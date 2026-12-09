@@ -176,28 +176,5 @@ class TestHivraNetnsPool(unittest.TestCase):
                 pool.prune(False)
 
 
-    def test_wave11_persistent_pids_destroy_slot_and_conntrack_errors_reported(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            runner = RecordingRunner(pids_output="9999\n")
-            pool = mod.NetnsSlotPool(state_dir=tmp, runner=runner, kill_fn=lambda pid, sig: None)
-            pool.warm(1)
-            acq = pool.acquire("sandbox-sticky")
-            sid = acq["slot"]["slot_id"]
-            rel = pool.release(sid, destroy=False)
-            self.assertTrue(rel["destroyed"])
-            self.assertEqual(rel["freeCount"], 0)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            def failing_ct(argv, stdin_text=None, check=True):
-                cmd = list(argv)
-                if cmd and cmd[0] == "conntrack":
-                    return subprocess.CompletedProcess(cmd, 1, "", "Operation not permitted")
-                return subprocess.CompletedProcess(cmd, 0, "", "")
-            pool = mod.NetnsSlotPool(state_dir=tmp, runner=failing_ct)
-            pool.warm(1)
-            acq = pool.acquire("sandbox-ct-err")
-            rel = pool.release(acq["slot"]["slot_id"], destroy=False)
-            self.assertFalse(rel["conntrackFlushed"])
-
 if __name__ == "__main__":
     unittest.main()

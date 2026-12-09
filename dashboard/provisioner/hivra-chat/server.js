@@ -952,19 +952,17 @@ function isValidSigninPasswordRecord(raw) {
     && Number.isInteger(r) && r >= 1 && r <= 8
     && Number.isInteger(p) && p >= 1 && p <= 4;
 }
-function verifySigninPasswordAsync(candidate, stored, cb) {
-  if (!stored) return cb(false);
+function verifySigninPassword(candidate, stored) {
+  if (!stored) return false;
   const m = SIGNIN_SCRYPT_RE.exec(stored);
-  if (!m) return cb(false);
+  if (!m) return false;
   const N = Number(m[1]), r = Number(m[2]), p = Number(m[3]);
   if (!(N >= 16384 && N <= 65536 && (N & (N - 1)) === 0 && r >= 1 && r <= 8 && p >= 1 && p <= 4)) {
-    return cb(false);
+    return false;
   }
   const salt = Buffer.from(m[4], "hex");
-  crypto.scrypt(String(candidate), salt, 32, { N, r, p, maxmem: 128 * 1024 * 1024 }, (err, derived) => {
-    if (err || !derived) return cb(false);
-    cb(safeEq(derived.toString("hex"), m[5]));
-  });
+  const derived = crypto.scryptSync(String(candidate), salt, 32, { N, r, p, maxmem: 128 * 1024 * 1024 }).toString("hex");
+  return safeEq(derived, m[5]);
 }
 (function loadSigninPassword() {
   if (!authStoreDirectoryTrusted()) return;
@@ -1038,7 +1036,6 @@ const LOGIN_FAIL_UNIT_MS = 1500;
 const LOGIN_FAIL_CAP_MS = 30000;
 let loginFails = 0;
 let loginBlockedUntil = 0;
-let loginInFlight = false;
 function loginPage(destination, error) {
   const notice = error ? "<p style=\"color:#c96f5f;margin:0 0 14px\">" + error + "</p>" : "";
   const hint = SIGNIN_PASSWORD_HASH || CONNECT_GRANTS.size
@@ -1151,32 +1148,29 @@ function handleConnectLogin(req, res) {
     // A failed guess delays the next answer rather than rejecting it outright:
     // a script's attempts stay throttled while a real owner who mistyped once
     // only waits a moment before the right password goes through.
-    const wait = loginBlockedUntil - Date.now();
-    if (loginInFlight || wait > 0) {
-      const retryAfter = Math.max(1, Math.ceil(Math.max(wait, 1000) / 1000));
-      res.setHeader("Retry-After", String(retryAfter));
-      return serveLoginPage(res, next || "/", "Too many sign-in attempts. Wait a moment and try again.", 429);
-    }
-    if (res.writableEnded) return;
-    // The dashboard only ever mints the username "hivra", so a password-only
-    // post still redeems a grant; an explicit different username is honoured.
-    const granted = redeemConnectGrant(username || "hivra", password);
-    if (granted) {
-      loginFails = 0;
-      return answerConnectSession(res, next && next !== "/" ? next : granted);
-    }
-    loginInFlight = true;
-    verifySigninPasswordAsync(password, SIGNIN_PASSWORD_HASH, (matched) => {
-      loginInFlight = false;
+    const process = () => {
       if (res.writableEnded) return;
-      if (matched) {
+      // The dashboard only ever mints the username "hivra", so a password-only
+      // post still redeems a grant; an explicit different username is honoured.
+      const granted = redeemConnectGrant(username || "hivra", password);
+      if (granted) {
+        loginFails = 0;
+        // Agent Zero's own semantics: honour the form's `next` when it points at a
+        // real path on this box; its default "/" (what a self-hosted A0 root would
+        // be) means the surface the grant was minted for.
+        return answerConnectSession(res, next && next !== "/" ? next : granted);
+      }
+      if (verifySigninPassword(password, SIGNIN_PASSWORD_HASH)) {
         loginFails = 0;
         return answerConnectSession(res, next || "/");
       }
       loginFails += 1;
       loginBlockedUntil = Date.now() + Math.min(loginFails * LOGIN_FAIL_UNIT_MS, LOGIN_FAIL_CAP_MS);
       return serveLoginPage(res, next || "/", "Wrong password.", 401);
-    });
+    };
+    const wait = loginBlockedUntil - Date.now();
+    if (wait > 0) return setTimeout(process, wait);
+    return process();
   });
 }
 
@@ -1363,19 +1357,14 @@ function handleFileWrite(req, res) {
   if (!API_TOKEN) return jsonRes(res, 403, { error: "writes are disabled on this box (no API token)" });
   // Own body reader: the shared readBody caps at 100KB which would make larger
   // files readable but silently unsavable. JSON envelope overhead ~ +30%.
-  const chunks = [];
-  let bytes = 0;
+  let body = "";
   let over = false;
-  const maxBytes = Math.floor(FILE_WRITE_MAX * 1.4);
   req.on("data", (c) => {
-    if (over) return;
-    bytes += c.length;
-    if (bytes > maxBytes) { over = true; req.destroy(); return; }
-    chunks.push(c);
+    body += c;
+    if (body.length > FILE_WRITE_MAX * 1.4) { over = true; req.destroy(); }
   });
   req.on("end", () => {
     if (over) return jsonRes(res, 413, { error: "file too large (>512KB)" });
-    const body = Buffer.concat(chunks).toString("utf8");
     let rel = "", content = "";
     try { const j = JSON.parse(body || "{}"); rel = String(j.path || ""); content = typeof j.content === "string" ? j.content : null; } catch {}
     if (!rel || content === null) return jsonRes(res, 400, { error: "need path + content (string)" });
@@ -1520,25 +1509,20 @@ async function handleTelegramConnect(res, body) {
   // itself has no general sudo. tg.env content comes over stdin (never argv).
   const child = spawn("sudo", ["-n", "/usr/local/bin/hivra-tg-apply", "apply"], { env: AGENT_ENV });
   let cerr = "";
-  let settled = false;
-  const reply = (status, payload) => { if (!settled) { settled = true; jsonRes(res, status, payload); } };
-  child.stdin.on("error", () => {});
   child.stderr.on("data", (d) => { cerr += d.toString(); });
-  try { child.stdin.write(content); child.stdin.end(); } catch {}
+  child.stdin.write(content); child.stdin.end();
   child.on("close", (code) => {
     if (code !== 0) {
-      return reply(500, { error: "Couldn't start the bot: " + (cerr.slice(0, 200) || "helper exit " + code) });
+      return jsonRes(res, 500, { error: "Couldn't start the bot: " + (cerr.slice(0, 200) || "helper exit " + code) });
     }
-    reply(200, { ok: true, botUsername: username, setupToken });
+    jsonRes(res, 200, { ok: true, botUsername: username, setupToken });
   });
-  child.on("error", (e) => reply(500, { error: "spawn failed: " + e.message }));
+  child.on("error", (e) => jsonRes(res, 500, { error: "spawn failed: " + e.message }));
 }
 function handleTelegramDisconnect(res) {
   const child = spawn("sudo", ["-n", "/usr/local/bin/hivra-tg-apply", "disable"], { env: AGENT_ENV });
-  let settled = false;
-  const reply = (status, payload) => { if (!settled) { settled = true; jsonRes(res, status, payload); } };
-  child.on("close", () => reply(200, { ok: true }));
-  child.on("error", () => reply(500, { error: "failed" }));
+  child.on("close", () => jsonRes(res, 200, { ok: true }));
+  child.on("error", () => jsonRes(res, 500, { error: "failed" }));
 }
 
 // ---- browser automation toggle (headful Chrome + VNC view stack on/off) ----
@@ -1556,11 +1540,9 @@ function handleBrowserToggle(res, body) {
   try { enabled = Boolean(JSON.parse(body || "{}").enabled); } catch {}
   const child = spawn("sudo", ["-n", "/usr/local/bin/hivra-browser-apply", enabled ? "enable" : "disable"], { env: AGENT_ENV });
   let cerr = "";
-  let settled = false;
-  const reply = (status, payload) => { if (!settled) { settled = true; jsonRes(res, status, payload); } };
   child.stderr.on("data", (d) => { cerr += d.toString(); });
-  child.on("close", (code) => code === 0 ? reply(200, { ok: true, enabled }) : reply(500, { error: "Couldn't toggle the browser: " + (cerr.slice(0, 200) || "helper exit " + code) }));
-  child.on("error", (e) => reply(500, { error: "spawn failed: " + e.message }));
+  child.on("close", (code) => code === 0 ? jsonRes(res, 200, { ok: true, enabled }) : jsonRes(res, 500, { error: "Couldn't toggle the browser: " + (cerr.slice(0, 200) || "helper exit " + code) }));
+  child.on("error", (e) => jsonRes(res, 500, { error: "spawn failed: " + e.message }));
 }
 
 // ---- Claude app on Ubuntu Desktop computers (optional, owner-initiated) ----
@@ -1692,31 +1674,17 @@ function jsonRes(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 function readBody(req, cb) {
-  const chunks = [];
-  let bytes = 0;
-  let over = false;
-  req.on("data", (c) => {
-    if (over) return;
-    bytes += c.length;
-    if (bytes > 1e5) { over = true; req.destroy(); return; }
-    chunks.push(c);
-  });
-  req.on("end", () => { if (!over) cb(Buffer.concat(chunks).toString("utf8")); });
+  let b = "";
+  req.on("data", (c) => { b += c; if (b.length > 1e5) req.destroy(); });
+  req.on("end", () => cb(b));
 }
 
 // Larger body reader for cookie uploads (the shared readBody caps at 100KB; a
 // full browser cookie export is bigger).
 function readBodyLarge(req, cb) {
-  const chunks = [];
-  let bytes = 0;
-  let tooBig = false;
-  req.on("data", (c) => {
-    if (tooBig) return;
-    bytes += c.length;
-    if (bytes > 8 * 1024 * 1024) { tooBig = true; req.destroy(); return; }
-    chunks.push(c);
-  });
-  req.on("end", () => { if (!tooBig) cb(Buffer.concat(chunks).toString("utf8")); });
+  let b = ""; let tooBig = false;
+  req.on("data", (c) => { b += c; if (b.length > 8 * 1024 * 1024) { tooBig = true; req.destroy(); } });
+  req.on("end", () => { if (!tooBig) cb(b); });
 }
 
 // ---- cookie import: log the agent's browser into the user's accounts --------
@@ -1809,32 +1777,12 @@ function parseCookies(input) {
   const domains = Array.from(new Set(finalized.map(ck_host).filter(Boolean))).sort();
   return { cookies: finalized, format, domains };
 }
-function ck_rpc(ws, method, params, timeoutMs = 10000) {
+function ck_rpc(ws, method, params) {
   return new Promise((resolve, reject) => {
-    const id = crypto.randomInt(1, 1_000_000_000);
-    let settled = false;
-    const finish = (err, val) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      ws.removeEventListener("message", onMessage);
-      ws.removeEventListener("close", onClose);
-      ws.removeEventListener("error", onError);
-      if (err) reject(err); else resolve(val);
-    };
-    const onMessage = (ev) => {
-      let m;
-      try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.id === id) finish(m.error ? new Error(JSON.stringify(m.error)) : null, m.result);
-    };
-    const onClose = () => finish(new Error("cdp socket closed"));
-    const onError = () => finish(new Error("cdp socket error"));
-    const timer = setTimeout(() => finish(new Error("cdp rpc timeout")), timeoutMs);
-    ws.addEventListener("message", onMessage);
-    ws.addEventListener("close", onClose);
-    ws.addEventListener("error", onError);
-    try { ws.send(JSON.stringify({ id, method, params })); }
-    catch (err) { finish(err); }
+    const id = Math.floor(Math.random() * 1e9);
+    const h = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.id === id) { ws.removeEventListener("message", h); m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result); } };
+    ws.addEventListener("message", h);
+    ws.send(JSON.stringify({ id, method, params }));
   });
 }
 // Inject into the box's live Chrome (the persistent profile the agent drives) via
@@ -1842,23 +1790,10 @@ function ck_rpc(ws, method, params, timeoutMs = 10000) {
 // big "export all" can't sink the whole import.
 async function injectCookiesViaCdp(cookies) {
   let ver;
-  try { ver = await (await fetch("http://127.0.0.1:" + CK_CDP_PORT + "/json/version", { signal: AbortSignal.timeout(5000) })).json(); }
+  try { ver = await (await fetch("http://127.0.0.1:" + CK_CDP_PORT + "/json/version")).json(); }
   catch { throw new Error("BROWSER_OFF"); }
   const ws = new WebSocket(ver.webSocketDebuggerUrl);
-  await new Promise((res, rej) => {
-    let settled = false;
-    const done = (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      ws.onopen = null; ws.onerror = null; ws.onclose = null;
-      if (err) rej(err); else res();
-    };
-    const timer = setTimeout(() => { try { ws.close(); } catch {} done(new Error("cdp connect timeout")); }, 10000);
-    ws.onopen = () => done(null);
-    ws.onerror = () => done(new Error("cdp connect failed"));
-    ws.onclose = () => done(new Error("cdp connect closed"));
-  });
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("cdp connect failed")); });
   let imported = 0;
   try {
     try { await ck_rpc(ws, "Storage.setCookies", { cookies }); imported = cookies.length; }
@@ -1968,12 +1903,7 @@ function handleGitCommit(res, body) {
   if (paths.some((p) => !p || p.includes("..") || p.startsWith("/") || p.startsWith("-"))) return jsonRes(res, 400, { error: "bad path in selection" });
   gitRoot(dir, (root) => {
     if (!root) return jsonRes(res, 400, { error: "not a git repo" });
-    for (const rel of paths) {
-      const workspaceRelative = path.relative(WORKSPACE_ROOT, path.join(root, rel));
-      try { GUARDED_FILES.inspectFile(workspaceRelative, true); }
-      catch (error) { return fileError(res, error); }
-    }
-    execFile(GIT, ["--literal-pathspecs", "-C", root, "add", "--", ...paths], GIT_OPTS, (e1, _o, se1) => {
+    execFile(GIT, ["-C", root, "add", "--", ...paths], GIT_OPTS, (e1, _o, se1) => {
       if (e1) return jsonRes(res, 500, { error: "git add failed: " + String(se1 || "").slice(0, 200) });
       // Fall back to a box identity only when the user never configured one
       // (-c would otherwise override their real identity).
@@ -2010,19 +1940,14 @@ function handleGitCheckout(res, body) {
 const UPLOAD_MAX = 8 * 1024 * 1024; // decoded bytes
 function handleUpload(req, res) {
   if (!API_TOKEN) return jsonRes(res, 403, { error: "uploads are disabled on this box (no API token)" });
-  const chunks = [];
-  let bytes = 0;
+  let body = "";
   let over = false;
-  const maxBytes = Math.floor(UPLOAD_MAX * 1.5);
   req.on("data", (c) => {
-    if (over) return;
-    bytes += c.length;
-    if (bytes > maxBytes) { over = true; req.destroy(); return; }
-    chunks.push(c);
+    body += c;
+    if (body.length > UPLOAD_MAX * 1.5) { over = true; req.destroy(); }
   });
   req.on("end", () => {
     if (over) return jsonRes(res, 413, { error: "file too large (>8MB)" });
-    const body = Buffer.concat(chunks).toString("utf8");
     let name = "", data = "";
     try { const j = JSON.parse(body || "{}"); name = String(j.name || ""); data = String(j.dataBase64 || ""); } catch {}
     name = path.basename(name).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
@@ -2051,7 +1976,7 @@ const IMPORT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const IMPORT_MAX = 256 * 1024 * 1024; // compressed bytes
 const IMPORT_SPEC = IMPORTER.specFor(AGENT_KIND, HOME, process.env);
 const importStatus = { state: "idle", detail: "", restored: [], skipped: [], files: 0, error: null, updatedAt: Date.now(), finishedAt: null };
-const IMPORT_BUSY = new Set(["receiving", "unpacking", "restoring", "restarting"]);
+const IMPORT_BUSY = new Set(["unpacking", "restoring", "restarting"]);
 
 function importTokenDigest(raw) { return crypto.createHash("sha256").update(raw).digest("hex"); }
 function mintImportToken() {
@@ -2082,20 +2007,11 @@ function handleImportStatus(res) {
 function handleImportUpload(req, res) {
   if (!IMPORT_SPEC) return jsonRes(res, 409, { error: "This agent has no movable state to import." });
   if (IMPORT_BUSY.has(importStatus.state)) return jsonRes(res, 409, { error: "An import is already running." });
-  Object.assign(importStatus, { state: "receiving", detail: "Receiving the bundle", restored: [], skipped: [], files: 0, error: null, finishedAt: null, updatedAt: Date.now() });
   const archive = path.join(HOME, ".hivra", "import-" + crypto.randomBytes(6).toString("hex") + ".tar.gz");
   fs.mkdirSync(path.dirname(archive), { recursive: true });
   const out = fs.createWriteStream(archive);
   let size = 0, over = false, failed = false;
-  const fail = (status, error) => {
-    if (!failed) {
-      failed = true;
-      out.destroy();
-      fs.rmSync(archive, { force: true });
-      Object.assign(importStatus, { state: "error", detail: "", error, finishedAt: Date.now(), updatedAt: Date.now() });
-      jsonRes(res, status, { error });
-    }
-  };
+  const fail = (status, error) => { if (!failed) { failed = true; out.destroy(); fs.rmSync(archive, { force: true }); jsonRes(res, status, { error }); } };
   req.on("data", (chunk) => {
     size += chunk.length;
     if (size > IMPORT_MAX && !over) { over = true; fail(413, "bundle too large (>256MB)"); req.destroy(); }
@@ -2445,22 +2361,18 @@ function applyOpenclawLlm(res, j) {
   // 1) schema-validated write of the provider block.
   const cp = spawn("openclaw", ["config", "patch", "--stdin"], { env: AGENT_ENV });
   let cperr = "";
-  let settled = false;
-  const reply = (status, payload) => { if (!settled) { settled = true; jsonRes(res, status, payload); } };
-  cp.stdin.on("error", () => {});
   cp.stderr.on("data", (d) => { cperr += d; });
-  cp.on("error", (e) => reply(500, { ok: false, error: "config patch spawn failed: " + e.message }));
+  cp.on("error", (e) => jsonRes(res, 500, { ok: false, error: "config patch spawn failed: " + e.message }));
   cp.on("close", (code) => {
-    if (settled) return;
-    if (code !== 0) return reply(400, { ok: false, error: "config rejected: " + (cperr.slice(0, 300) || ("exit " + code)) });
+    if (code !== 0) return jsonRes(res, 400, { ok: false, error: "config rejected: " + (cperr.slice(0, 300) || ("exit " + code)) });
     // 2) restart the gateway so the new provider loads (scoped sudo helper).
     const rs = spawn("sudo", ["-n", "/usr/local/bin/hivra-openclaw-apply", "restart"], { env: AGENT_ENV });
     let rserr = "";
     rs.stderr.on("data", (d) => { rserr += d; });
-    rs.on("error", (e) => reply(500, { ok: false, error: "restart spawn failed: " + e.message }));
+    rs.on("error", (e) => jsonRes(res, 500, { ok: false, error: "restart spawn failed: " + e.message }));
     rs.on("close", (rc) => {
-      if (rc !== 0) return reply(500, { ok: false, error: "gateway restart failed: " + (rserr.slice(0, 200) || ("exit " + rc)) });
-      reply(200, { ok: true, provider, api, model });
+      if (rc !== 0) return jsonRes(res, 500, { ok: false, error: "gateway restart failed: " + (rserr.slice(0, 200) || ("exit " + rc)) });
+      jsonRes(res, 200, { ok: true, provider, api, model });
     });
   });
   try { cp.stdin.write(JSON.stringify(patch)); cp.stdin.end(); } catch (e) { /* close handler reports */ }
@@ -2560,12 +2472,7 @@ function readGenericCmd() {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(HOME, ".hivra", "agent-cmd.json"), "utf8"));
     if (j && typeof j.bin === "string" && j.bin) {
-      return {
-        bin: j.bin,
-        args: Array.isArray(j.args) ? j.args.map(String) : [],
-        promptVia: j.promptVia === "arg" ? "arg" : "stdin",
-        envFile: typeof j.envFile === "string" && j.envFile ? j.envFile : null,
-      };
+      return { bin: j.bin, args: Array.isArray(j.args) ? j.args.map(String) : [], promptVia: j.promptVia === "arg" ? "arg" : "stdin" };
     }
   } catch {}
   if (process.env.HIVRA_AGENT_CMD) return { bin: process.env.HIVRA_AGENT_CMD, args: [], promptVia: "stdin" };
@@ -2734,18 +2641,9 @@ function admittedAttachmentPaths(raw) {
   return admitted;
 }
 function handleChat(req, res) {
-  const chunks = [];
-  let bytes = 0;
-  let over = false;
-  req.on("data", (c) => {
-    if (over) return;
-    bytes += c.length;
-    if (bytes > 2e6) { over = true; req.destroy(); return; }
-    chunks.push(c);
-  });
+  let body = "";
+  req.on("data", (c) => { body += c; if (body.length > 2e6) req.destroy(); });
   req.on("end", () => {
-    if (over) { res.writeHead(413); return res.end("payload too large"); }
-    const body = Buffer.concat(chunks).toString("utf8");
     let message, sessionId, imagesRaw, runId, clientRef, detach, effort;
     try {
       const j = JSON.parse(body);
@@ -2935,11 +2833,8 @@ function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders 
       }
     }
     res.writeHead(pr.statusCode || 502, h);
-    pr.on("error", () => { try { res.destroy(); } catch {} });
     pr.pipe(res);
   });
-  res.on("close", () => { if (!res.writableEnded) p.destroy(); });
-  req.on("aborted", () => p.destroy());
   p.on("error", error => { try {
     // An agent app's own update mechanism (a built-in self-updater, a crash
     // restart) never writes the managed updater's lock, so it does not trip
@@ -3369,11 +3264,8 @@ function a0Proxy(req, res, retried, csrfContext, editorContext) {
         return entryUnavailable();
       }
       res.writeHead(pr.statusCode || 502, h);
-      pr.on("error", () => { try { res.destroy(); } catch {} });
       pr.pipe(res);
     });
-    res.on("close", () => { if (!res.writableEnded) p.destroy(); });
-    req.on("aborted", () => p.destroy());
     p.on("error", () => { try {
       if (editor) return editor.settle("upstream-error");
       if (csrfResponse) return rejectCsrf("upstream-error");
@@ -4040,14 +3932,13 @@ function handleAttachedAgentProxy(req, res, u) {
 // token.
 let loginState = null;
 
-const NO_BOX_LOGIN_KINDS = new Set(["generic", "openclaw", "agent-zero", "hermes", "openbot", "nuphos", "catalog-app"]);
 function handleLoginStatus(res) {
   if (COMPUTER_PROFILE) return jsonRes(res, 200, { loggedIn: false, available: false, reason: "not-applicable" });
   // A generic CLI agent manages its own auth (outside the box's managed login),
   // so report logged-in to avoid gating the chat behind a login it doesn't have.
   // OpenClaw manages its own model credentials inside its Control UI, so there is
   // no box-managed login to gate on — report connected like a generic agent.
-  if (NO_BOX_LOGIN_KINDS.has(AGENT_KIND)) return jsonRes(res, 200, { loggedIn: true, email: null, sub: null });
+  if (AGENT_KIND === "generic" || AGENT_KIND === "openclaw" || AGENT_KIND === "agent-zero" || AGENT_KIND === "hermes" || AGENT_KIND === "openbot" || AGENT_KIND === "nuphos" || AGENT_KIND === "catalog-app") return jsonRes(res, 200, { loggedIn: true, email: null, sub: null });
   if (AGENT_KIND === "aeon") {
     // "Connected" = gh is authenticated (the dashboard can drive the user's repo
     // + Actions). Runs as the box user, so no sudo. gh prints to stderr.
@@ -4086,27 +3977,24 @@ function handleLoginStart(res) {
   const fresh = !(loginState && loginState.proc && loginState.proc.exitCode === null && !loginState.done);
   if (fresh) {
     const child = spawn(CLAUDE, ["auth", "login"], { env: CLAUDE_ENV, cwd: HOME, stdio: ["pipe", "pipe", "pipe"] });
-    const state = { proc: child, url: null, out: "", done: false, ok: false, code: null };
-    loginState = state;
-    child.stdin.on("error", () => {});
+    loginState = { proc: child, url: null, out: "", done: false, ok: false, code: null };
     const onData = (d) => {
-      state.out += d.toString();
-      if (!state.url) {
-        const m = state.out.match(/https:\/\/claude\.com\/[^\s'"]+/) || state.out.match(/https:\/\/[^\s'"]*oauth[^\s'"]+/);
-        if (m) state.url = m[0];
+      loginState.out += d.toString();
+      if (!loginState.url) {
+        const m = loginState.out.match(/https:\/\/claude\.com\/[^\s'"]+/) || loginState.out.match(/https:\/\/[^\s'"]*oauth[^\s'"]+/);
+        if (m) loginState.url = m[0];
       }
-      if (/Login successful/i.test(state.out)) state.ok = true;
+      if (/Login successful/i.test(loginState.out)) loginState.ok = true;
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("close", (c) => { state.done = true; state.code = c; });
-    child.on("error", () => { state.done = true; state.code = -1; });
+    child.on("close", (c) => { loginState.done = true; loginState.code = c; });
+    child.on("error", () => { loginState.done = true; loginState.code = -1; });
   }
-  const state = loginState;
   const start = Date.now();
   const poll = () => {
-    if (state.url) return jsonRes(res, 200, { url: state.url });
-    if (state.done) return jsonRes(res, 500, { error: "login exited before printing a URL" });
+    if (loginState.url) return jsonRes(res, 200, { url: loginState.url });
+    if (loginState.done) return jsonRes(res, 500, { error: "login exited before printing a URL" });
     if (Date.now() - start > 15000) return jsonRes(res, 504, { error: "timed out waiting for login URL" });
     setTimeout(poll, 300);
   };
@@ -4117,13 +4005,12 @@ function handleLoginComplete(res, body) {
   let code = "";
   try { code = String((JSON.parse(body || "{}")).code || "").trim(); } catch {}
   if (!code) return jsonRes(res, 400, { ok: false, error: "no code" });
-  const state = loginState;
-  if (!state || !state.proc) return jsonRes(res, 400, { ok: false, error: "no login in progress" });
-  try { state.proc.stdin.write(code + "\n"); } catch (e) { return jsonRes(res, 500, { ok: false, error: "write failed" }); }
+  if (!loginState || !loginState.proc) return jsonRes(res, 400, { ok: false, error: "no login in progress" });
+  try { loginState.proc.stdin.write(code + "\n"); } catch (e) { return jsonRes(res, 500, { ok: false, error: "write failed" }); }
   const start = Date.now();
   const poll = () => {
-    if (state.ok || (state.done && state.code === 0)) return jsonRes(res, 200, { ok: true });
-    if (state.done) return jsonRes(res, 400, { ok: false, error: "login failed" });
+    if (loginState.ok || (loginState.done && loginState.code === 0)) return jsonRes(res, 200, { ok: true });
+    if (loginState.done) return jsonRes(res, 400, { ok: false, error: "login failed" });
     if (Date.now() - start > 20000) return jsonRes(res, 504, { ok: false, error: "timed out completing login" });
     setTimeout(poll, 400);
   };
@@ -4159,26 +4046,26 @@ function handleLoginStartCodex(res) {
   const fresh = !(loginState && loginState.proc && loginState.proc.exitCode === null && !loginState.done);
   if (fresh) {
     const child = spawn(CODEX, ["login", "--device-auth"], { env: AGENT_ENV, cwd: HOME, stdio: ["pipe", "pipe", "pipe"] });
-    const state = { proc: child, url: null, code: null, out: "", done: false, ok: false, exit: null, baseline: codexAuthFingerprint() };
-    loginState = state;
-    child.stdin.on("error", () => {});
+    loginState = { proc: child, url: null, code: null, out: "", done: false, ok: false, exit: null, baseline: codexAuthFingerprint() };
     const onData = (d) => {
-      state.out += d.toString();
-      const clean = state.out.replace(/\x1b\[[0-9;]*m/g, "");
-      if (!state.url) { const m = clean.match(/https:\/\/auth\.openai\.com\/codex\/device/); if (m) state.url = m[0]; }
-      if (!state.code) { const m = clean.match(/\b([A-Z0-9]{4}-[A-Z0-9]{5})\b/); if (m) state.code = m[1]; }
-      if (/successfully logged in|logged in to|login successful/i.test(clean)) state.ok = true;
+      loginState.out += d.toString();
+      // codex colorizes its output (\x1b[..m); strip ANSI so the \b-anchored code
+      // regex matches the wrapped token (the escape's trailing 'm' is a word char,
+      // which otherwise kills the word boundary before the code).
+      const clean = loginState.out.replace(/\x1b\[[0-9;]*m/g, "");
+      if (!loginState.url) { const m = clean.match(/https:\/\/auth\.openai\.com\/codex\/device/); if (m) loginState.url = m[0]; }
+      if (!loginState.code) { const m = clean.match(/\b([A-Z0-9]{4}-[A-Z0-9]{5})\b/); if (m) loginState.code = m[1]; }
+      if (/successfully logged in|logged in to|login successful/i.test(clean)) loginState.ok = true;
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("close", (c) => { state.done = true; state.exit = c; });
-    child.on("error", () => { state.done = true; state.exit = -1; });
+    child.on("close", (c) => { loginState.done = true; loginState.exit = c; });
+    child.on("error", () => { loginState.done = true; loginState.exit = -1; });
   }
-  const state = loginState;
   const start = Date.now();
   const poll = () => {
-    if (state.url && state.code) return jsonRes(res, 200, { url: state.url, code: state.code, deviceAuth: true });
-    if (state.done) return jsonRes(res, 500, { error: "login exited before printing a device code" });
+    if (loginState.url && loginState.code) return jsonRes(res, 200, { url: loginState.url, code: loginState.code, deviceAuth: true });
+    if (loginState.done) return jsonRes(res, 500, { error: "login exited before printing a device code" });
     if (Date.now() - start > 15000) return jsonRes(res, 504, { error: "timed out waiting for device code" });
     setTimeout(poll, 300);
   };
@@ -4225,14 +4112,10 @@ function handleLoginCompleteAeon(res, body) {
   if (!pat) return jsonRes(res, 400, { ok: false, error: "no token" });
   const child = spawn(GH, ["auth", "login", "--with-token"], { env: AGENT_ENV, cwd: HOME });
   let cerr = "";
-  let ghSettled = false;
-  child.stdin.on("error", () => {});
   child.stderr.on("data", (d) => { cerr += d.toString(); });
-  child.on("error", (e) => { if (!ghSettled) { ghSettled = true; jsonRes(res, 500, { ok: false, error: "gh spawn failed: " + e.message }); } });
-  try { child.stdin.write(pat + "\n"); child.stdin.end(); } catch (e) { if (!ghSettled) { ghSettled = true; return jsonRes(res, 500, { ok: false, error: "token write failed" }); } }
+  child.on("error", (e) => jsonRes(res, 500, { ok: false, error: "gh spawn failed: " + e.message }));
+  try { child.stdin.write(pat + "\n"); child.stdin.end(); } catch (e) { return jsonRes(res, 500, { ok: false, error: "token write failed" }); }
   child.on("close", (code) => {
-    if (ghSettled) return;
-    ghSettled = true;
     if (code !== 0) return jsonRes(res, 400, { ok: false, error: "GitHub sign-in failed: " + (cerr.slice(0, 200) || "gh exit " + code) });
     // The box was provisioned from the upstream Aeon template, so the clone's
     // origin (and thus every `gh secret set` / repository_dispatch) points at a
@@ -4384,10 +4267,8 @@ function finalizeAeonConnect(venice, cb) {
     const payload = (m[2] || "").trim();
     cb({ status, message: payload, repo: status === "ok" ? payload : "", venice: veniceStatus });
   };
-  let cbDone = false;
-  const finish = (v) => { if (!cbDone) { cbDone = true; cb(v); } };
-  child.on("close", () => { if (!cbDone) { cbDone = true; done(); } });
-  child.on("error", () => finish({ status: "unknown", message: "", repo: "", venice: "" }));
+  child.on("close", done);
+  child.on("error", () => cb({ status: "unknown", message: "", repo: "", venice: "" }));
 }
 
 // ---- Aeon fork sync: the box clone must push to the user's fork -------------
@@ -5391,11 +5272,7 @@ const server = http.createServer((req, res) => {
   // MCP server management (Manage tab).
   if (req.method === "GET" && u === "/api/mcp") return authed(req) ? handleMcpList(res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/mcp") return authed(req) ? readBody(req, (b) => handleMcpAdd(res, b)) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "DELETE" && u.startsWith("/api/mcp/")) {
-    if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
-    let name; try { name = decodeURIComponent(u.slice("/api/mcp/".length)); } catch { return jsonRes(res, 400, { error: "malformed uri" }); }
-    return handleMcpRemove(res, name);
-  }
+  if (req.method === "DELETE" && u.startsWith("/api/mcp/")) return authed(req) ? handleMcpRemove(res, decodeURIComponent(u.slice("/api/mcp/".length))) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && (u === "/" || u === "/index.html")) {
     if (COMPUTER_PROFILE) return jsonRes(res, 404, { error: "agent chat is unavailable for this computer" });
     const home = nativeBoxHome();
@@ -5423,25 +5300,19 @@ const server = http.createServer((req, res) => {
     }
   }
   if (req.method === "GET" && u === "/api/login/status") return authed(req) ? handleLoginStatus(res) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "POST" && u === "/api/login/start") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : NO_BOX_LOGIN_KINDS.has(AGENT_KIND) ? jsonRes(res, 400, { error: "login not required for this agent" }) : AGENT_KIND === "aeon" ? jsonRes(res, 400, { error: "GitHub connect has no start step" }) : AGENT_KIND === "codex" ? handleLoginStartCodex(res) : handleLoginStart(res)) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "POST" && u === "/api/login/complete") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : NO_BOX_LOGIN_KINDS.has(AGENT_KIND) ? jsonRes(res, 200, { ok: true }) : AGENT_KIND === "aeon" ? readBody(req, (b) => handleLoginCompleteAeon(res, b)) : AGENT_KIND === "codex" ? handleLoginCompleteCodex(res) : readBody(req, (b) => handleLoginComplete(res, b))) : jsonRes(res, 401, { error: "unauthorized" });
+  if (req.method === "POST" && u === "/api/login/start") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : (AGENT_KIND === "generic" || AGENT_KIND === "openclaw" || AGENT_KIND === "agent-zero" || AGENT_KIND === "hermes" || AGENT_KIND === "openbot" || AGENT_KIND === "catalog-app") ? jsonRes(res, 400, { error: "login not required for this agent" }) : AGENT_KIND === "aeon" ? jsonRes(res, 400, { error: "GitHub connect has no start step" }) : AGENT_KIND === "codex" ? handleLoginStartCodex(res) : handleLoginStart(res)) : jsonRes(res, 401, { error: "unauthorized" });
+  if (req.method === "POST" && u === "/api/login/complete") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : (AGENT_KIND === "generic" || AGENT_KIND === "openclaw" || AGENT_KIND === "agent-zero" || AGENT_KIND === "hermes" || AGENT_KIND === "openbot" || AGENT_KIND === "catalog-app") ? jsonRes(res, 200, { ok: true }) : AGENT_KIND === "aeon" ? readBody(req, (b) => handleLoginCompleteAeon(res, b)) : AGENT_KIND === "codex" ? handleLoginCompleteCodex(res) : readBody(req, (b) => handleLoginComplete(res, b))) : jsonRes(res, 401, { error: "unauthorized" });
   // Introspection endpoints (token-gated): chat history, file browser, skills.
   if (req.method === "GET" && (u === "/api/sessions" || u.startsWith("/api/sessions/"))) {
     if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
     if (COMPUTER_PROFILE) return jsonRes(res, 409, { error: "agent sessions are unavailable for this computer" });
-    if (u === "/api/sessions") return handleSessionsList(res);
-    let sid; try { sid = decodeURIComponent(u.slice("/api/sessions/".length)); } catch { return jsonRes(res, 400, { error: "malformed uri" }); }
-    return handleSessionRead(res, sid);
+    return u === "/api/sessions" ? handleSessionsList(res) : handleSessionRead(res, decodeURIComponent(u.slice("/api/sessions/".length)));
   }
   if (req.method === "GET" && u === "/api/files") return authed(req) ? handleFilesList(res, q) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/file") return authed(req) ? handleFileRead(res, q) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/file") return authed(req) ? handleFileWrite(req, res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/skills") return authed(req) ? handleSkillsList(res) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "DELETE" && u.startsWith("/api/skills/")) {
-    if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
-    let skill; try { skill = decodeURIComponent(u.slice("/api/skills/".length)); } catch { return jsonRes(res, 400, { error: "malformed uri" }); }
-    return handleSkillDelete(res, skill);
-  }
+  if (req.method === "DELETE" && u.startsWith("/api/skills/")) return authed(req) ? handleSkillDelete(res, decodeURIComponent(u.slice("/api/skills/".length))) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/telegram/status") return authed(req) ? handleTelegramStatus(res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/telegram/connect") return authed(req) ? readBody(req, (b) => { void handleTelegramConnect(res, b); }) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/telegram/disconnect") return authed(req) ? handleTelegramDisconnect(res) : jsonRes(res, 401, { error: "unauthorized" });
@@ -5573,9 +5444,6 @@ server.on("upgrade", (req, socket, head) => {
   const openbotWs = AGENT_KIND === "openbot" && port === OPENBOT_PORT;
   const openbotSet = openbotWs ? openbotHeaders(req) : null;
   const nuphosWs = AGENT_KIND === "nuphos" && port === NUPHOS_PORT;
-  const nuphosSet = nuphosWs ? nuphosHeaders(req) : null;
-  const catalogAppWs = AGENT_KIND === "catalog-app" && CATALOG_APP && CATALOG_APP.hostPort && port === CATALOG_APP.hostPort;
-  const catalogAppSet = catalogAppWs ? catalogAppHeaders(req) : null;
   const openclawWs = openclawPort(port);
   // Terminals from the socket release listen on an owner-only unix socket; older
   // ones on the loopback port. Keep the positional connect for a port.
@@ -5595,8 +5463,7 @@ server.on("upgrade", (req, socket, head) => {
       if (hermesWs && (key === "host" || key in hermesSet)) continue;
       if (hermesDesktopUpgrade && (key === "cookie" || key === "authorization" || key === "x-hermes-session-token")) continue;
       if (openbotWs && (key === "host" || key in openbotSet)) continue;
-      if (nuphosWs && key in nuphosSet) continue;
-      if (catalogAppWs && key in catalogAppSet) continue;
+      if (nuphosWs && key in NUPHOS_SET_HEADERS) continue;
       if (openclawWs && key in OPENCLAW_SET_HEADERS) continue;
       if (key === "authorization") {
         const bearer = String(raw || "").match(/^Bearer\s+(.+)$/i);
@@ -5618,10 +5485,7 @@ server.on("upgrade", (req, socket, head) => {
       for (const [name, value] of Object.entries(openbotSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
     }
     if (nuphosWs) {
-      for (const [name, value] of Object.entries(nuphosSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
-    }
-    if (catalogAppWs) {
-      for (const [name, value] of Object.entries(catalogAppSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
+      for (const [name, value] of Object.entries(NUPHOS_SET_HEADERS)) if (value !== null) hdr += name + ": " + value + "\r\n";
     }
     const nativeCookie = a0Ws ? a0UpstreamCookie() : null;
     if (nativeCookie) hdr += "cookie: " + nativeCookie + "\r\n";

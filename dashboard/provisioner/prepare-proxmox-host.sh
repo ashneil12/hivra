@@ -145,10 +145,9 @@ if [ ! -s "$UBUNTU_IMAGE" ] || \
   log "downloading Ubuntu cloud image"
   IMAGE_TMP="${UBUNTU_IMAGE}.download.$$"
   rm -f "$IMAGE_TMP"
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 600 --output "$IMAGE_TMP" "$UBUNTU_IMAGE_URL" \
-    || { rm -f "$IMAGE_TMP"; fail "Ubuntu cloud image download failed"; }
+  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --output "$IMAGE_TMP" "$UBUNTU_IMAGE_URL"
   printf '%s  %s\n' "$UBUNTU_IMAGE_SHA256" "$IMAGE_TMP" | sha256sum -c - >/dev/null \
-    || { rm -f "$IMAGE_TMP"; fail "Ubuntu cloud image checksum verification failed"; }
+    || fail "Ubuntu cloud image checksum verification failed"
   qemu-img info "$IMAGE_TMP" >/dev/null 2>&1 || fail "downloaded cloud image is invalid"
   chmod 0644 "$IMAGE_TMP"
   mv "$IMAGE_TMP" "$UBUNTU_IMAGE"
@@ -258,8 +257,7 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable hivra-network.service >/dev/null
-systemctl restart hivra-network.service >/dev/null
+systemctl enable --now hivra-network.service >/dev/null
 
 cat > "${STATE_DIR}/target.env" <<EOF
 HIVRA_PROV_DIR=${INSTALL_DIR}

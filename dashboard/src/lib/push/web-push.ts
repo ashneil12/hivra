@@ -356,6 +356,9 @@ async function defaultFetchTransport(
   endpoint: string,
   init: { headers: Record<string, string>; body: Buffer },
 ): Promise<WebPushTransportResponse> {
+  if (!isValidWebPushEndpoint(endpoint)) {
+    return { status: 400, body: "Invalid push endpoint" };
+  }
   const res = await ssrfSafeFetch(endpoint, {
     method: "POST",
     redirect: "error",

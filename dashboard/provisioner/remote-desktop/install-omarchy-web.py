@@ -2,7 +2,6 @@
 """Install Hivra's browser stream beside an existing Omarchy Hyprland session."""
 
 import base64
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -248,7 +247,7 @@ def ensure_image(image):
     expected = "sha256:" + image.rsplit("@sha256:", 1)[1]
     probe = subprocess.run(["/usr/bin/docker", "image", "inspect", image, "--format",
                             '{"id":{{json .Id}},"repoDigests":{{json .RepoDigests}}}'],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
     if probe.returncode == 0:
         try:
@@ -269,13 +268,13 @@ def prune_superseded_streamer_images():
     Never the pinned one, never forced, best effort."""
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
     pinned = subprocess.run(["/usr/bin/docker", "image", "inspect", SELKIES_IMAGE, "--format", "{{.Id}}"],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30)
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
     pinned_id = pinned.stdout.decode().strip() if pinned.returncode == 0 else ""
     if not pinned_id.startswith("sha256:"):
         return []
     listed = subprocess.run(["/usr/bin/docker", "image", "ls", "--no-trunc", "--format", "{{.ID}}",
                              SELKIES_IMAGE.split("@", 1)[0]],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30)
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
     if listed.returncode != 0:
         return []
     removed = []
@@ -283,7 +282,7 @@ def prune_superseded_streamer_images():
         if not image_id.startswith("sha256:") or image_id == pinned_id:
             continue
         if subprocess.run(["/usr/bin/docker", "image", "rm", image_id],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=120).returncode == 0:
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env).returncode == 0:
             removed.append(image_id)
     return removed
 
@@ -304,19 +303,12 @@ def write(path, data, mode, uid=0, gid=0):
 def main():
     if os.geteuid() != 0:
         raise RuntimeError("root_required")
-    try:
-        request = json.loads(sys.stdin.buffer.read(32768))
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("input_shape") from exc
-    if not isinstance(request, dict) or set(request) != {"computerId", "guestPrivateIpv4", "ownerUid", "waylandDisplay", "controlOrigin", "publicOrigin"}:
+    request = json.loads(sys.stdin.buffer.read(32768))
+    if set(request) != {"computerId", "guestPrivateIpv4", "ownerUid", "waylandDisplay", "controlOrigin", "publicOrigin"}:
         raise RuntimeError("input_shape")
-    if not UUID.fullmatch(str(request["computerId"])) or isinstance(request["ownerUid"], bool) or not isinstance(request["ownerUid"], int) or request["ownerUid"] < 1000:
+    if not UUID.fullmatch(str(request["computerId"])) or not isinstance(request["ownerUid"], int) or request["ownerUid"] < 1000:
         raise RuntimeError("input_identity")
-    try:
-        guest_ip = ipaddress.IPv4Address(str(request["guestPrivateIpv4"]))
-    except ValueError as exc:
-        raise RuntimeError("input_network") from exc
-    if guest_ip not in ipaddress.IPv4Network("10.0.0.0/8"):
+    if not re.fullmatch(r"10\.(?:[0-9]{1,3}\.){2}[0-9]{1,3}", str(request["guestPrivateIpv4"])):
         raise RuntimeError("input_network")
     if not re.fullmatch(r"wayland-[0-9]{1,3}", str(request["waylandDisplay"])):
         raise RuntimeError("input_wayland")
@@ -383,7 +375,7 @@ def main():
     # firewall governs it (a published container port would bypass that check).
     # Allow exactly that one port; the Sunshine rules carry their own scopes.
     subprocess.run(["/usr/bin/ufw", "allow", "8090/tcp"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=30)
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     # The owner administers their own computer: Omarchy's updater calls sudo
     # for a changing set of commands, and pacman -S* was already root. Root here
     # can't reach the control plane (docs/SECURITY-MODEL.md). verifypw=any
@@ -397,7 +389,7 @@ def main():
     run(["/usr/bin/install", "-o", "root", "-g", "root", "-m", "0440",
          str(sudoers), "/etc/sudoers.d/90-hivra-desktop"])
     sudoers.unlink()
-    if subprocess.run(["/usr/bin/docker", "network", "inspect", NETWORK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode:
+    if subprocess.run(["/usr/bin/docker", "network", "inspect", NETWORK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         run(["/usr/bin/docker", "network", "create", "--label", "hivra.omarchy-web=v1", NETWORK])
     runtime = str(socket_path.parent)
     layout_unit = f"""[Unit]\nDescription=Hivra owner-scoped Omarchy display policy\nAfter=graphical.target\n\n[Service]\nUser={owner.pw_uid}\nGroup={owner.pw_gid}\nEnvironment=XDG_RUNTIME_DIR={runtime}\nExecStart=/usr/bin/python3 {ROOT / 'layout-service.py'} {request['waylandDisplay']} {layout_runtime / 'hivra-layout.sock'}\nRestart=on-failure\nRestartSec=2\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=read-only\nReadWritePaths={layout_runtime}\n\n[Install]\nWantedBy=multi-user.target\n"""
@@ -417,8 +409,8 @@ def main():
     run(["/usr/bin/systemctl", "restart", "hivra-omarchy-web.service", "hivra-omarchy-web-broker.service"])
     public_host = request["publicOrigin"].split("//", 1)[-1]
     for _ in range(45):
-        probe = subprocess.run(["/usr/bin/curl", "-fsS", "--connect-timeout", "3", "--max-time", "5", "-H", f"Host: {public_host}", "-o", "/dev/null", "-w", "%{http_code}",
-                                f"http://{request['guestPrivateIpv4']}:8090/desktop/health"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        probe = subprocess.run(["/usr/bin/curl", "-fsS", "-H", f"Host: {public_host}", "-o", "/dev/null", "-w", "%{http_code}",
+                                f"http://{request['guestPrivateIpv4']}:8090/desktop/health"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         if probe.stdout in (b"200", b"401", b"404"):
             break
         time.sleep(1)

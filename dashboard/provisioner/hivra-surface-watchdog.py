@@ -28,7 +28,6 @@
 
 import hashlib
 import http.client
-import urllib.parse
 import json
 import os
 import re
@@ -208,26 +207,8 @@ def lock_fresh(now=None):
         return False
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
-_DEFAULT_URLOPEN = urllib.request.urlopen
-
-
-def _open_no_redirect(req, timeout):
-    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
-        return urllib.request.urlopen(req, timeout=timeout)
-    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
-
-
 def http_get(url, token, timeout=HTTP_TIMEOUT_S):
     """(status, body_bytes, error) — error set on transport failure."""
-    parsed_url = urllib.parse.urlparse(str(url or ""))
-    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
-        return None, b"", "InvalidUrlScheme"
     headers = {
         "Accept": "application/json, text/html",
         "Authorization": "Bearer " + token,
@@ -241,7 +222,7 @@ def http_get(url, token, timeout=HTTP_TIMEOUT_S):
         headers["X-Hivra-Surface-Watchdog"] = key
     request = urllib.request.Request(url, headers=headers)
     try:
-        with _open_no_redirect(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, response.read(65536), None
     except urllib.error.HTTPError as error:
         try:

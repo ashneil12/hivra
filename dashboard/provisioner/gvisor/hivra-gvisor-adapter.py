@@ -58,8 +58,7 @@ while selector.get_map() or process.poll() is None:
         try: os.killpg(process.pid,signal.SIGKILL)
         except ProcessLookupError: pass
     if timed_out and now>=terminated_at+5: break
-    if selector.get_map(): events=selector.select(0.05)
-    else: time.sleep(0.05); events=[]
+    events=selector.select(0.05) if selector.get_map() else []
     for key,_ in events:
         chunk=os.read(key.fileobj.fileno(),8192)
         if not chunk:
@@ -103,53 +102,44 @@ def run_bounded(argv, *, timeout, limit):
     deadline = time.monotonic() + timeout
     timed_out = False
     timed_out_at = None
-    try:
-        while selector.get_map() or process.poll() is None:
-            now = time.monotonic()
-            if not timed_out and now >= deadline:
-                timed_out = True
-                timed_out_at = now
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            if selector.get_map():
-                events = selector.select(0.05)
-            else:
-                time.sleep(0.05)
-                events = []
-            for key, _ in events:
-                chunk = os.read(key.fileobj.fileno(), 8192)
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                target = streams[key.fileobj]
-                if len(target) < limit:
-                    target.extend(chunk[:limit - len(target)])
-            if timed_out and now >= timed_out_at + 2:
-                for stream in list(selector.get_map().values()):
-                    selector.unregister(stream.fileobj)
-                    stream.fileobj.close()
-                break
-            if timed_out and process.poll() is not None and not selector.get_map():
-                break
-        try:
-            returncode = process.wait(timeout=1)
-        except subprocess.TimeoutExpired:
+    while selector.get_map() or process.poll() is None:
+        now = time.monotonic()
+        if not timed_out and now >= deadline:
+            timed_out = True
+            timed_out_at = now
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            returncode = process.wait(timeout=1)
-        stdout = bytes(streams[process.stdout]).decode(errors="replace")
-        stderr = bytes(streams[process.stderr]).decode(errors="replace")
-    finally:
-        selector.close()
-        for stream in streams:
-            try:
-                stream.close()
-            except OSError:
-                pass
+        events = selector.select(0.05) if selector.get_map() else []
+        for key, _ in events:
+            chunk = os.read(key.fileobj.fileno(), 8192)
+            if not chunk:
+                selector.unregister(key.fileobj)
+                continue
+            target = streams[key.fileobj]
+            if len(target) < limit:
+                target.extend(chunk[:limit - len(target)])
+        if timed_out and now >= timed_out_at + 2:
+            for stream in list(selector.get_map().values()):
+                selector.unregister(stream.fileobj)
+                stream.fileobj.close()
+            break
+        if timed_out and process.poll() is not None and not selector.get_map():
+            break
+    selector.close()
+    try:
+        returncode = process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        returncode = process.wait(timeout=1)
+    stdout = bytes(streams[process.stdout]).decode(errors="replace")
+    stderr = bytes(streams[process.stderr]).decode(errors="replace")
+    for stream in streams:
+        stream.close()
     if timed_out:
         raise subprocess.TimeoutExpired(argv, timeout, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
@@ -669,10 +659,8 @@ def tier_cold_workspace(workspace):
     current = inspect_container(name, request, required=False)
     if current is None or current["State"]["Status"] != "exited" or current["State"]["Running"]:
         return False
-    ps = docker("ps", "-q", "--filter", f"volume={volume}", check=False)
-    return (ps.returncode == 0
-            and current["HostConfig"]["RestartPolicy"]["Name"] in {"no", ""}
-            and ps.stdout == "")
+    return (current["HostConfig"]["RestartPolicy"]["Name"] in {"no", ""}
+            and docker("ps", "-q", "--filter", f"volume={volume}").stdout == "")
 
 
 def disk_admission(request):
@@ -1003,9 +991,7 @@ def main():
     Path("/run/lock").mkdir(parents=True, exist_ok=True)
     operation = request.get("operation", "")
     read_only_op = operation in {"exec", "status"}
-    lock_fd = os.open("/run/lock/hivra-gvisor-adapter.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    os.fchmod(lock_fd, 0o600)
-    with os.fdopen(lock_fd, "a+", encoding="ascii") as lock:
+    with open("/run/lock/hivra-gvisor-adapter.lock", "a+", encoding="ascii") as lock:
         fcntl.flock(lock, fcntl.LOCK_SH if read_only_op else fcntl.LOCK_EX)
         if dispatch_tier_guard(request):
             return

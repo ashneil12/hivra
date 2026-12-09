@@ -558,11 +558,8 @@ def checked(packet, action):
     if not isinstance(installation, str) or not UUID.fullmatch(installation) or not isinstance(operation, str) or not UUID.fullmatch(operation):
         raise ValueError("invalid identity")
     boot = packet.get("bootId")
-    if boot is not None:
-        with open("/proc/sys/kernel/random/boot_id", encoding="utf-8") as _boot_f:
-            current_boot = _boot_f.read().strip()
-        if not isinstance(boot, str) or boot != current_boot:
-            raise ValueError("the computer restarted since this step was requested")
+    if boot is not None and (not isinstance(boot, str) or boot != open("/proc/sys/kernel/random/boot_id").read().strip()):
+        raise ValueError("the computer restarted since this step was requested")
     return installation, operation
 
 
@@ -900,14 +897,9 @@ def access(packet, helpers):
         # Refuse before Codex stops: the helper opens both ends without
         # following a link and names what it found.
         checked_state = run([HELPERS + "/attached-workspace", "state", installation], check=False)
-        try:
-            source = os.lstat("/home/bux/Hivra")
-            bux_uid = pwd.getpwnam("bux").pw_uid
-        except (OSError, KeyError):
-            source = None
-            bux_uid = -1
-        if (checked_state.returncode != 0 or source is None or not stat.S_ISDIR(source.st_mode)
-                or source.st_uid != bux_uid):
+        source = os.lstat("/home/bux/Hivra")
+        if (checked_state.returncode != 0 or not stat.S_ISDIR(source.st_mode)
+                or source.st_uid != pwd.getpwnam("bux").pw_uid):
             reason = "workspace_path_not_plain" if "workspace_path_not_plain" in checked_state.stderr or checked_state.returncode == 0 \
                 else "workspace_state_unavailable"
             return dict(receipt, state="refused", reason=reason)
@@ -1089,10 +1081,8 @@ def remove(packet, helpers):
             run([HELPERS + "/attached-workspace", "unmount", installation], check=False)
         except FileNotFoundError:
             pass
-    with open("/proc/self/mountinfo", encoding="utf-8") as _mi:
-        mount_lines = _mi.read().splitlines()
     mounted = any(line.split()[4] == view_path or line.split()[4].startswith(view_path + "/")
-                  for line in mount_lines if len(line.split()) > 4)
+                  for line in open("/proc/self/mountinfo").read().splitlines() if len(line.split()) > 4)
     receipt["viewUnmounted"] = not mounted
     if mounted:
         return dict(receipt, state="unresolved", reason="view_still_mounted")

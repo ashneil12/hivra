@@ -673,75 +673,24 @@ def validate_catalog_app_spec(spec):
     raise CatalogAppError("unsupported catalog app runtime kind")
 
 
-def _open_parent_dir_secure(parent: Path) -> int:
-    """Open parent directory; when writing inside AGENT_HOME, walk relative segments with O_NOFOLLOW."""
-    try:
-        rel = parent.relative_to(AGENT_HOME)
-        under_agent_home = True
-    except ValueError:
-        rel = None
-        under_agent_home = False
-
-    if not under_agent_home:
-        parent.mkdir(parents=True, exist_ok=True)
-        return os.open(str(parent), os.O_RDONLY | os.O_DIRECTORY)
-
-    dir_fd = os.open(str(AGENT_HOME), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        for part in rel.parts:
-            if part in ("", "."):
-                continue
-            if part == "..":
-                raise CatalogAppError("unsafe parent path")
-            try:
-                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
-            except FileNotFoundError:
-                os.mkdir(part, 0o755, dir_fd=dir_fd)
-                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
-                if os.geteuid() == 0:
-                    uid, gid = _agent_uid_gid()
-                    os.fchown(next_fd, uid, gid)
-            os.close(dir_fd)
-            dir_fd = next_fd
-        return dir_fd
-    except BaseException:
-        os.close(dir_fd)
-        raise
-
-
 def _write_atomic(path: Path, data: bytes, mode: int, uid: int = 0, gid: int = 0):
-    dir_fd = _open_parent_dir_secure(path.parent)
-    tmp_name = None
-    fd = None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".hivra-app-", dir=str(path.parent))
     try:
-        for _ in range(32):
-            candidate = f".hivra-app-{secrets.token_hex(8)}"
-            try:
-                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
-                tmp_name = candidate
-                break
-            except FileExistsError:
-                continue
-        if fd is None or tmp_name is None:
-            raise CatalogAppError("failed to allocate temporary file")
         os.fchmod(fd, mode)
         with os.fdopen(fd, "wb", closefd=False) as handle:
             handle.write(data)
             handle.flush()
             os.fsync(fd)
         if os.geteuid() == 0 and (uid != 0 or gid != 0):
-            os.fchown(fd, uid, gid)
-        os.replace(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        tmp_name = None
+            os.chown(tmp, uid, gid)
+        os.replace(tmp, path)
     finally:
-        if fd is not None:
-            os.close(fd)
-        if tmp_name is not None:
-            try:
-                os.unlink(tmp_name, dir_fd=dir_fd)
-            except FileNotFoundError:
-                pass
-        os.close(dir_fd)
+        os.close(fd)
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
 
 
 def _valid_public_origin(value):
@@ -934,26 +883,6 @@ def _detect_default_gateway():
     return None
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(
-            req.full_url, code, f"Unexpected redirect ({code}) rejected", headers, fp
-        )
-
-
-class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        parsed = urllib.parse.urlparse(newurl)
-        if parsed.scheme != "https" or not parsed.netloc:
-            raise CatalogAppError(f"release redirect to non-https URL rejected: {parsed.scheme!r}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
-_HTTPS_ONLY_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
-_DEFAULT_URLOPEN = urllib.request.urlopen
-
-
 def _probe_host_registry_mirror():
     gw = _detect_default_gateway()
     if not gw:
@@ -961,12 +890,7 @@ def _probe_host_registry_mirror():
     mirror_url = f"http://{gw}:5000"
     req = urllib.request.Request(f"{mirror_url}/v2/", method="GET")
     try:
-        opener = (
-            urllib.request.urlopen
-            if urllib.request.urlopen is not _DEFAULT_URLOPEN
-            else _NO_REDIRECT_OPENER.open
-        )
-        with opener(req, timeout=0.5) as resp:
+        with urllib.request.urlopen(req, timeout=0.5) as resp:
             if resp.status in (200, 401):
                 return mirror_url
     except urllib.error.HTTPError as exc:
@@ -989,12 +913,7 @@ def _configure_docker_daemon():
             existing = {}
     desired = dict(existing)
     changed = False
-    try:
-        raw_max_dl = desired.get("max-concurrent-downloads", 0)
-        current_max_dl = 0 if isinstance(raw_max_dl, bool) else int(raw_max_dl or 0)
-    except (TypeError, ValueError):
-        current_max_dl = 0
-    if current_max_dl < 10:
+    if int(desired.get("max-concurrent-downloads", 0) or 0) < 10:
         desired["max-concurrent-downloads"] = 10
         changed = True
     mirror_url = _probe_host_registry_mirror()
@@ -1198,12 +1117,7 @@ def _safe_extract_binary(archive_bytes: bytes, asset_name: str, dest_dir: Path, 
                     continue
                 base = os.path.basename(info.filename)
                 if base in wanted:
-                    if info.file_size > MAX_ARCHIVE_BYTES:
-                        raise CatalogAppError("extracted binary exceeds size limit")
-                    with zf.open(info, "r") as extracted:
-                        data = extracted.read(MAX_ARCHIVE_BYTES + 1)
-                    if len(data) > MAX_ARCHIVE_BYTES:
-                        raise CatalogAppError("extracted binary exceeds size limit")
+                    data = zf.read(info)
                     target = dest_dir / base
                     _write_atomic(target, data, 0o755, uid=uid, gid=gid)
                     found[base] = str(target)
@@ -1227,18 +1141,9 @@ def _safe_extract_binary(archive_bytes: bytes, asset_name: str, dest_dir: Path, 
 
 
 def _download_github_release(repo: str, asset_name: str) -> bytes:
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or "") or ".." in repo:
-        raise CatalogAppError("invalid GitHub release repository")
-    if not re.fullmatch(r"[A-Za-z0-9_.+-]+", asset_name or "") or ".." in asset_name:
-        raise CatalogAppError("invalid GitHub release asset name")
     url = f"https://github.com/{repo}/releases/latest/download/{asset_name}"
     req = urllib.request.Request(url, headers={"User-Agent": "hivra-catalog-app/1"})
-    opener = (
-        urllib.request.urlopen
-        if urllib.request.urlopen is not _DEFAULT_URLOPEN
-        else _HTTPS_ONLY_OPENER.open
-    )
-    with opener(req, timeout=300) as resp:
+    with urllib.request.urlopen(req, timeout=300) as resp:
         data = resp.read(MAX_ARCHIVE_BYTES + 1)
         if len(data) > MAX_ARCHIVE_BYTES:
             raise CatalogAppError("release archive exceeds size limit")
@@ -1269,10 +1174,9 @@ def install_cli_web(spec, model_key="", model_base_url="", model_name="", public
     uid, gid = _agent_uid_gid()
 
     bin_dir = AGENT_HOME / ".local" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
     if os.geteuid() == 0:
-        _as_agent(["/bin/mkdir", "-p", str(bin_dir)])
-    else:
-        bin_dir.mkdir(parents=True, exist_ok=True)
+        os.chown(bin_dir, uid, gid)
 
     if inst["method"] == "uv-tool":
         if shutil.which("uv") is None and not (bin_dir / "uv").exists():
@@ -1282,15 +1186,7 @@ def install_cli_web(spec, model_key="", model_base_url="", model_name="", public
             )
             if pip_check.returncode != 0:
                 _apt_install(["python3-pip"])
-            pip_help = subprocess.run(
-                ["/usr/bin/python3", "-m", "pip", "install", "--help"],
-                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15,
-            )
-            pip_args = ["/usr/bin/python3", "-m", "pip", "install", "--user"]
-            if "--break-system-packages" in (pip_help.stdout or ""):
-                pip_args.append("--break-system-packages")
-            pip_args.append("uv")
-            _as_agent(pip_args)
+            _as_agent(["/usr/bin/python3", "-m", "pip", "install", "--user", "--break-system-packages", "uv"])
         uv_bin = str(bin_dir / "uv") if (bin_dir / "uv").exists() else (shutil.which("uv") or "uv")
         _as_agent([uv_bin, "tool", "install", "--force", inst["packageName"]])
         resolved_bin = str(bin_dir / inst["binName"])

@@ -45,7 +45,7 @@ describe("OpsSecurityCenterPage", () => {
     render(<OpsSecurityCenterPage />);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/self-host/health");
+      expect(fetchMock).toHaveBeenCalledWith("/api/self-host/health", expect.objectContaining({ cache: "no-store" }));
     });
 
     expect(fetchMock).not.toHaveBeenCalledWith("/api/self-host/auth/passkeys");
@@ -76,7 +76,7 @@ describe("OpsSecurityCenterPage", () => {
     render(<OpsSecurityCenterPage />);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/self-host/auth/passkeys");
+      expect(fetchMock).toHaveBeenCalledWith("/api/self-host/auth/passkeys", expect.objectContaining({ cache: "no-store" }));
     });
     expect(screen.getByText(/Passkeys:/)).toHaveTextContent("Passkeys: n/a");
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -84,7 +84,7 @@ describe("OpsSecurityCenterPage", () => {
 
   it("validates spend budget Max USD before calling POST /api/infrastructure/spend-budgets", async () => {
     render(<OpsSecurityCenterPage />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/infrastructure/spend-budgets"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/infrastructure/spend-budgets", expect.objectContaining({ cache: "no-store" })));
 
     const maxUsdInput = screen.getByPlaceholderText("Max USD");
     const submitButton = screen.getByRole("button", { name: "Save Cap" });

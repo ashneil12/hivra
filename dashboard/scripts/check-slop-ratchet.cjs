@@ -3,7 +3,12 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const ts = require("typescript");
+let ts = null;
+try {
+  ts = require("typescript");
+} catch {
+  ts = null;
+}
 
 const DASHBOARD_ROOT = path.resolve(__dirname, "..");
 const BASELINE_PATH = path.join(__dirname, "slop-ratchet-baseline.json");
@@ -15,7 +20,51 @@ const PRIMITIVES_PATH_RE = /(?:^|\/)hooks\/primitives(?:\/|$)/;
 const UI_PATH_RE = /^src\/(?:components|app|hooks|lib\/client)\//;
 const API_PATH_RE = /^src\/app\/api\//;
 
+function stripCommentsAndStringsFallback(source) {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out += quote;
+      i += 1;
+      while (i < len && source[i] !== quote) {
+        if (source[i] === "\\") {
+          if (source[i + 1] === "\n") out += "\n";
+          i += 2;
+          continue;
+        }
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      out += quote;
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 function stripCommentsAndStrings(source, relPath = "file.tsx") {
+  if (!ts) return stripCommentsAndStringsFallback(source);
   const isTsx = relPath.endsWith(".tsx") || relPath.endsWith(".jsx");
   const sf = ts.createSourceFile(
     relPath,

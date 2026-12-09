@@ -94,7 +94,7 @@ function isSecretKey(key: string): boolean {
 // path. A token written into the path itself is still logged, so one-time
 // links belong in the query. An opaque url such as "magic:TOKEN" has no host
 // and its whole value sits in the path, so it is not logged at all.
-function logSafeUrl(raw: string): string {
+export function logSafeUrl(raw: string): string {
   try {
     const u = new URL(raw);
     if (!u.host) return "[REDACTED]";

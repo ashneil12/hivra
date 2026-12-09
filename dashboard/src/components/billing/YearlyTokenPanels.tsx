@@ -325,6 +325,12 @@ export function ManagedVeniceDepositModal({
     setWalletRefreshStatus("idle");
   }, [isOpen]);
 
+  const refreshSummaryRef = useRef(onRefreshSummary);
+  refreshSummaryRef.current = onRefreshSummary;
+  const handleQuoteSettled = useCallback(() => {
+    void refreshSummaryRef.current();
+  }, []);
+
   if (!isOpen) return null;
 
   async function refreshWalletSummary() {
@@ -356,12 +362,6 @@ export function ManagedVeniceDepositModal({
   // copy, whatever a deep link selected.
   // A token top-up already issued stays visible (and checkable) even when new
   // token payments are off: it is in flight, and checking it is never refused.
-  const refreshSummaryRef = useRef(onRefreshSummary);
-  refreshSummaryRef.current = onRefreshSummary;
-  const handleQuoteSettled = useCallback(() => {
-    void refreshSummaryRef.current();
-  }, []);
-
   const openTokenQuote = Boolean(
     quote && walletType === "hermesos" && (quote.status === "active" || quote.status === "expired" || quote.status === "settled")
   );

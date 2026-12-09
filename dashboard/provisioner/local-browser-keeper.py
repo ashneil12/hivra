@@ -73,12 +73,7 @@ def log(msg):
 def devtools_ws():
     url = "http://127.0.0.1:%d/json/version" % PORT
     with urllib.request.urlopen(url, timeout=5) as r:
-        raw = r.read(65536)
-    try:
-        parsed = json.loads(raw)
-    except (ValueError, TypeError):
-        return ""
-    return parsed.get("webSocketDebuggerUrl", "") if isinstance(parsed, dict) else ""
+        return json.loads(r.read()).get("webSocketDebuggerUrl", "")
 
 
 def write_env(ws):

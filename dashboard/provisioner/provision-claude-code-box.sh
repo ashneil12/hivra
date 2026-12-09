@@ -473,7 +473,7 @@ if ! uses_standalone_access_base && [ -z "$ACCESS_HOSTNAME" ] && { ! command -v 
   say "installing verified cloudflared ${CLOUDFLARED_VERSION}"
   CLOUDFLARED_TMP="$(mktemp /tmp/cloudflared.XXXXXX)"
   trap 'rm -f -- "${CLOUDFLARED_TMP:-}"' EXIT
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
+  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
     "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
     -o "$CLOUDFLARED_TMP"
   printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "$CLOUDFLARED_TMP" | sha256sum -c - >/dev/null \
@@ -497,7 +497,7 @@ if [ -n "$ACCESS_HOSTNAME" ]; then
     say "installing verified Caddy ${CADDY_VERSION} for standalone HTTPS"
     CADDY_TMP_DIR="$(mktemp -d /tmp/hivra-caddy.XXXXXX)"
     trap 'rm -rf -- "${CADDY_TMP_DIR:-}"' EXIT
-    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
+    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
       "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" \
       -o "$CADDY_TMP_DIR/caddy.tar.gz"
     printf '%s  %s\n' "$CADDY_LINUX_AMD64_SHA256" "$CADDY_TMP_DIR/caddy.tar.gz" | sha256sum -c - >/dev/null \
@@ -561,7 +561,7 @@ if uses_standalone_access_base; then
     if [ "$NEED_CLOUDFLARED" = 1 ]; then
       say "downloading verified cloudflared ${CLOUDFLARED_VERSION}"
       (
-        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
           "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
           -o "${STANDALONE_DL_DIR}/cloudflared" \
         && printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "${STANDALONE_DL_DIR}/cloudflared" | sha256sum -c - >/dev/null
@@ -570,7 +570,7 @@ if uses_standalone_access_base; then
     fi
     if [ "$NEED_NODE" = 1 ]; then
       (
-        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
           "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
           -o "${STANDALONE_DL_DIR}/node.tar.xz" \
         && printf '%s  %s\n' "$NODE_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/node.tar.xz" | sha256sum -c - >/dev/null
@@ -579,7 +579,7 @@ if uses_standalone_access_base; then
     fi
     if [ "$NEED_TTYD" = 1 ]; then
       (
-        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
           "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
           -o "${STANDALONE_DL_DIR}/ttyd" \
         && printf '%s  %s\n' "$TTYD_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/ttyd" | sha256sum -c - >/dev/null
@@ -916,7 +916,7 @@ Description=Hivra noVNC (websockify) on :6080
 After=hivra-x11vnc.service
 Requires=hivra-x11vnc.service
 [Service]
-ExecStart=/usr/bin/websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900
+ExecStart=/usr/bin/websockify --web /usr/share/novnc 6080 127.0.0.1:5900
 Restart=always
 RestartSec=2
 [Install]
@@ -1047,31 +1047,16 @@ ok "box API token ready: ${AGENT_HOME}/.hivra/api-token"
 # exempts only a loopback probe carrying it — proxied remote callers can never
 # know it). Owner-only like the api-token.
 if [ -L "${AGENT_HOME}/.hivra/surface-watchdog-key" ] || [ ! -f "${AGENT_HOME}/.hivra/surface-watchdog-key" ] || [ ! -s "${AGENT_HOME}/.hivra/surface-watchdog-key" ]; then
-  # Create the key as the agent user with O_EXCL|O_NOFOLLOW so root never
-  # performs directory creation, chown, or rename inside an agent-owned dir.
-  runuser -u "${AGENT_USER}" -- python3 -I -B -c '
-import os, secrets, sys
-target = sys.argv[1]
-parent = os.path.dirname(target)
-os.makedirs(parent, mode=0o700, exist_ok=True)
-token = secrets.token_hex(32).encode("ascii")
-for _ in range(16):
-    tmp = os.path.join(parent, ".watchdog-key." + secrets.token_hex(8))
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        continue
-    try:
-        os.fchmod(fd, 0o600)
-        os.write(fd, token)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, target)
-    break
-else:
-    raise SystemExit("failed to stage watchdog key")
-' "${AGENT_HOME}/.hivra/surface-watchdog-key"
+  # Stage inside a root-owned sibling directory (same filesystem, so the
+  # publish rename is atomic): the agent user owns .hivra and could plant a
+  # symlink at any predictable sibling path.
+  install -d -o root -g root -m 0700 "${AGENT_HOME}/.hivra/.watchdog-key-stage"
+  KEY_STAGE=$(mktemp "${AGENT_HOME}/.hivra/.watchdog-key-stage/key.XXXXXX")
+  head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$KEY_STAGE"
+  chown "${AGENT_USER}:${AGENT_USER}" "$KEY_STAGE"
+  chmod 600 "$KEY_STAGE"
+  mv -f -- "$KEY_STAGE" "${AGENT_HOME}/.hivra/surface-watchdog-key"
+  rmdir "${AGENT_HOME}/.hivra/.watchdog-key-stage" 2>/dev/null || true
 fi
 
 # Install the chat unit, templated with the chosen port + agent user/home/kind.
@@ -1289,9 +1274,8 @@ Environment=HOME=${AGENT_HOME}
 Environment=PATH=/usr/local/bin:/home/${AGENT_USER}/.npm-global/bin:/usr/bin:/bin
 Environment=AEON_BASE_PATH=/aeon
 Environment=AEON_DASHBOARD_ALLOW_ANY_HOST=1
-Environment=HOSTNAME=127.0.0.1
 Environment=PORT=${AEON_PORT}
-ExecStart=/usr/bin/env npm run start -- -H 127.0.0.1 -p ${AEON_PORT}
+ExecStart=/usr/bin/env npm run start -- -p ${AEON_PORT}
 Restart=on-failure
 RestartSec=5
 [Install]

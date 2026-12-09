@@ -100,11 +100,7 @@ def relay_tcp(client, bucket, slots):
 def serve_tcp(stream, bucket):
     slots = threading.BoundedSemaphore(MAX_TCP_CONNECTIONS)
     while True:
-        try:
-            client, _ = stream.accept()
-        except OSError:
-            time.sleep(0.05)
-            continue
+        client, _ = stream.accept()
         if not slots.acquire(blocking=False):
             client.close()
             continue

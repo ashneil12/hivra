@@ -10,9 +10,7 @@ set -euo pipefail
 umask 077
 
 VMID="${1:?usage: hivra-start-on-host.sh VMID [OCTET]}"
-[[ "$VMID" =~ ^[0-9]+$ ]] && [ "$VMID" -ge 100 ] || { echo "invalid VMID" >&2; exit 1; }
 OCTET="${2:-$((VMID - 1000))}"
-[[ "$OCTET" =~ ^[0-9]+$ ]] && [ "$OCTET" -ge 2 ] && [ "$OCTET" -le 254 ] || { echo "invalid IP octet" >&2; exit 1; }
 SUBNET_PREFIX="${HIVRA_SUBNET_PREFIX:-10.251.20}"
 CHAT_PORT="${HIVRA_CHAT_PORT:-8080}"
 VM_KEY="${HIVRA_VM_SSH_KEY_PATH:-/etc/hivra/keys/vm-orchestrator}"
@@ -187,7 +185,7 @@ GSSH=(ssh -i "$VM_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
 # wait for the box to boot + its chat server to answer
 GUEST_READY=0
 for _ in $(seq 1 48); do
-  if "${GSSH[@]}" "ubuntu@${IP}" 'curl -sf --max-time 5 -o /dev/null http://127.0.0.1:'"${CHAT_PORT}"'/healthz && echo ok' 2>/dev/null | grep -q ok; then GUEST_READY=1; break; fi
+  if "${GSSH[@]}" "ubuntu@${IP}" 'curl -sf -o /dev/null http://127.0.0.1:'"${CHAT_PORT}"'/healthz && echo ok' 2>/dev/null | grep -q ok; then GUEST_READY=1; break; fi
   sleep 5
 done
 if [ "$GUEST_READY" != "1" ]; then
@@ -328,7 +326,7 @@ set -e
 if ! command -v cloudflared >/dev/null 2>&1; then
   tmp="$(mktemp /tmp/cloudflared.XXXXXX)"
   trap 'rm -f -- "$tmp"' EXIT
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
+  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
     "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
     -o "$tmp"
   printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "$tmp" | sha256sum -c - >/dev/null
@@ -338,14 +336,12 @@ if ! command -v cloudflared >/dev/null 2>&1; then
 fi
 pkill -f "cloudflared tunnel" 2>/dev/null || true
 tmux kill-session -t cf 2>/dev/null || true
-install -d -m 0700 /home/ubuntu/.hivra-cf
-rm -f /home/ubuntu/.hivra-cf/cf.log
-tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /home/ubuntu/.hivra-cf/cf.log"
+tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /tmp/cf.log"
 TUN
 
 TUNNEL=""
 for _ in $(seq 1 30); do
-  TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /home/ubuntu/.hivra-cf/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
+  TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
   if [ -n "$TUNNEL" ] && curl -fsS -m 8 "${TUNNEL%/}/healthz" >/dev/null 2>&1; then break; fi
   TUNNEL=""
   sleep 4

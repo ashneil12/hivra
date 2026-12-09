@@ -1007,7 +1007,7 @@ export function useBillingController() {
       });
       const result = await res.json().catch(() => null);
 
-      if (res.ok && result?.success) {
+      if (res.ok !== false && result?.success) {
         const planMessage = result.data?.message || "Plan changed successfully.";
         // The charge went through but the local record is still catching up.
         setSuccessMsg(result.data?.syncPending && result.data?.warning
@@ -1169,7 +1169,7 @@ export function useBillingController() {
       const res = await fetch("/api/billing/token-holding", { method: "POST" });
       const result = await res.json().catch(() => null);
 
-      if (res.ok && result?.success) {
+      if (res.ok !== false && result?.success) {
         setTokenHolding((current) => ({
           token: result.data.token,
           wallet: result.data.refresh?.status === "no_verified_wallet"
@@ -1278,7 +1278,7 @@ export function useBillingController() {
     try {
       const res = await fetch("/api/billing/portal", { method: "POST" });
       const result = await res.json().catch(() => null);
-      if (res.ok && result?.success && typeof result.data?.url === "string") {
+      if (res.ok !== false && result?.success && typeof result.data?.url === "string") {
         const nav = redirectToCheckoutUrl(result.data.url);
         if (!nav.ok) setCheckoutConfirmError(nav.message);
       } else {
@@ -1300,7 +1300,7 @@ export function useBillingController() {
     try {
       const res = await fetch("/api/billing/end-trial", { method: "POST" });
       const result = await res.json().catch(() => null);
-      if (res.ok && result?.success) {
+      if (res.ok !== false && result?.success) {
         setSuccessMsg("You're on full Pro now: 3 agents, 2 vCPU and 4 GB, and Keep awake.");
         await fetchUsage();
       } else {
@@ -1327,7 +1327,7 @@ export function useBillingController() {
         body: JSON.stringify({ instanceId }),
       });
       const result = await res.json().catch(() => null);
-      if (res.ok && result?.success) {
+      if (res.ok !== false && result?.success) {
         await fetchUsage();
         alert("Daily backups enabled successfully.");
       } else {

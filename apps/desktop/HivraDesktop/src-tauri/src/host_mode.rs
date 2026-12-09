@@ -4257,8 +4257,8 @@ mod tests {
 
     #[test]
     fn wave20b_production_code_has_no_panicking_mutex_lock_unwraps() {
-        let src = include_str!("host_mode.rs");
-        let prod = src.split("\n#[cfg(test)]\n").next().unwrap_or(src);
+        let src = include_str!("host_mode.rs").replace("\r\n", "\n");
+        let prod = src.split("\n#[cfg(test)]\n").next().unwrap_or(&src);
         assert!(!prod.contains(".lock().unwrap()"), "production host_mode.rs must recover poisoned mutexes");
     }
 

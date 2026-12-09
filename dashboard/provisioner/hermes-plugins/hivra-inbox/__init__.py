@@ -29,7 +29,6 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
@@ -120,25 +119,7 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
-_DEFAULT_URLOPEN = urllib.request.urlopen
-
-
-def _open_no_redirect(req: urllib.request.Request, timeout: float):
-    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
-        return urllib.request.urlopen(req, timeout=timeout)
-    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
-
-
 def _post(payload: dict, cfg: dict) -> Optional[dict]:
-    parsed_url = urllib.parse.urlparse(str(cfg.get("url") or ""))
-    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
-        return None
     request = urllib.request.Request(
         cfg["url"],
         data=json.dumps(payload).encode("utf-8"),
@@ -150,7 +131,7 @@ def _post(payload: dict, cfg: dict) -> Optional[dict]:
         },
     )
     try:
-        with _open_no_redirect(request, timeout=TIMEOUT_S) as response:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
             if 200 <= response.status < 300:
                 body = response.read(65536)
                 return json.loads(body) if body else {}

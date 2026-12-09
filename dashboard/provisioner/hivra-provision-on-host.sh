@@ -78,17 +78,9 @@ notify_provision_callback() {
   local stage="$1"
   [ -n "${HIVRA_CALLBACK_URL:-}" ] && [ -n "${HIVRA_CALLBACK_TOKEN:-}" ]     && [ -n "${HIVRA_CALLBACK_AGENT_ID:-}" ] && [ -n "${OPERATION_ID:-}" ] || return 0
   [[ "${HIVRA_CALLBACK_URL}" == https://* ]] || return 0
-  [[ "${HIVRA_CALLBACK_AGENT_ID}" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 0
-  [[ "${OPERATION_ID}" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 0
-  [[ "${stage}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || return 0
-  [[ "${HIVRA_CALLBACK_TOKEN}" != *$'\n'* && "${HIVRA_CALLBACK_TOKEN}" != *$'\r'* && "${HIVRA_CALLBACK_TOKEN}" != *'"'* && "${HIVRA_CALLBACK_TOKEN}" != *'\\'* ]] || return 0
   (
     exec 8>&- 9>&- 2>/dev/null || true
-    printf 'header = "X-Hivra-Callback-Token: %s"\n' "${HIVRA_CALLBACK_TOKEN}" | \
-      curl -fsS --max-time 3 -K - -X POST "${HIVRA_CALLBACK_URL}" \
-        -H "Content-Type: application/json" \
-        -d "{\"agentId\":\"${HIVRA_CALLBACK_AGENT_ID}\",\"operationId\":\"${OPERATION_ID}\",\"stage\":\"${stage}\"}" \
-        >/dev/null 2>&1 || true
+    curl -fsS --max-time 3 -X POST "${HIVRA_CALLBACK_URL}"       -H "X-Hivra-Callback-Token: ${HIVRA_CALLBACK_TOKEN}"       -H "Content-Type: application/json"       -d "{\"agentId\":\"${HIVRA_CALLBACK_AGENT_ID}\",\"operationId\":\"${OPERATION_ID}\",\"stage\":\"${stage}\"}"       >/dev/null 2>&1 || true
   ) &
 }
 launch_stage() {
@@ -241,11 +233,6 @@ cleanup() {
     rm -f -- "$HIVRA_PID_FILE"
   fi
   if [ "$CREATED" = "1" ]; then
-    if [ "$ALLOCATION_LOCK_FD" != "8" ] && [ "$STANDBY_ACTION" != claim ]; then
-      if exec 8>"${HIVRA_ALLOCATION_LOCK_PATH:-/run/lock/hivra-allocation.lock}" 2>/dev/null && flock -w 30 8 2>/dev/null; then
-        ALLOCATION_LOCK_FD=8
-      fi
-    fi
     log "provisioning failed; removing newly-created VM $VMID with verification"
     if qm status "$VMID" >/dev/null 2>&1; then
       if ! vm_owned_by_operation; then
@@ -487,8 +474,6 @@ if [ -z "$STANDBY_ACTION" ] && [ "$PROVISION_MODE" = install ]   && [ -f "$BASE_
       launch_stage disk_clone_start
       if qm clone "$BASE_TEMPLATE_VMID" "$VMID" --name "hivra-cc-${VMID}" --full 0 >/dev/null 2>&1; then
         CLONED_FROM_TEMPLATE=1
-        CREATED=1
-        qm set "$VMID" --tags "$TAGS" >/dev/null 2>&1 || true
       fi
     fi
   fi
@@ -499,6 +484,7 @@ if [ "$CLONED_FROM_TEMPLATE" = "1" ]; then
     CICUSTOM_ARGS=(--cicustom "vendor=${CLOUD_INIT_SNIPPET_STORAGE}:snippets/$(basename "$CLOUD_INIT_SNIPPET")")
   fi
   qm set "$VMID" --tags "$TAGS" --memory "$MEM_MB" --cores "$CORES" --cpu host     --cpulimit "$CPU_LIMIT" --net0 "virtio,bridge=${BRIDGE}"     --ipconfig0 "ip=${IP}/24,gw=${GW}" --ide2 "${STORAGE}:cloudinit"     --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS"     --nameserver "$NAMESERVERS" --agent enabled=1 ${CICUSTOM_ARGS[@]+"${CICUSTOM_ARGS[@]}"} >/dev/null
+  CREATED=1
   write_allocation_receipt
   qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
   launch_stage disk_cloned
@@ -911,13 +897,11 @@ command -v cloudflared >/dev/null 2>&1 || { echo "cloudflared is missing" >&2; e
 pkill -f "cloudflared tunnel" 2>/dev/null || true
 tmux kill-session -t cf 2>/dev/null || true
 # http2 is mandatory: default QUIC/UDP does not survive the isolated NAT.
-install -d -m 0700 /home/ubuntu/.hivra-cf
-rm -f /home/ubuntu/.hivra-cf/cf.log
-tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /home/ubuntu/.hivra-cf/cf.log"
+tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /tmp/cf.log"
 TUN
   for quick_try in $(seq 1 120); do
-    TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /home/ubuntu/.hivra-cf/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
-    REG="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -cE "Registered tunnel connection" /home/ubuntu/.hivra-cf/cf.log 2>/dev/null || echo 0' 2>/dev/null || echo 0)"
+    TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
+    REG="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -cE "Registered tunnel connection" /tmp/cf.log 2>/dev/null || echo 0' 2>/dev/null || echo 0)"
     if [ -n "$TUNNEL" ] && [ "$REG" -ge 1 ] && curl -fsS -m 8 "${TUNNEL%/}/healthz" >/dev/null 2>&1; then break; fi
     TUNNEL=""
     if [ "$quick_try" -le 20 ]; then sleep 1; else sleep 2; fi
