@@ -72,29 +72,30 @@ test("install.sh --dry-run --domain sets https appUrl and rejects invalid ports"
   assert.ok(errParsed.error.includes('--bad"flag\\x'));
 });
 
-test("run-migrations.sh wraps PL/pgSQL DO BEGIN blocks in --single-transaction and skips only real autocommit DDL", () => {
-  const runMigScript = path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh");
-  const check = (sqlContent) =>
-    execFileSync(
-      "bash",
-      [
-        "-c",
-        `eval "$(sed -n '/^migration_requires_autocommit()/,/^}/p' "$1")"
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-printf '%s\n' "$2" > "$tmp"
-if migration_requires_autocommit "$tmp"; then echo autocommit; else echo single_tx; fi`,
-        "--",
-        runMigScript,
-        sqlContent,
-      ],
-      { encoding: "utf8" },
-    ).trim();
+test("run-migrations.sh wraps PL/pgSQL DO BEGIN blocks in --single-transaction and skips only real autocommit DDL", async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const os = await import("node:os");
+  const runMigSrc = readFileSync(path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh"), "utf8");
+  const fnMatch = runMigSrc.match(/^migration_requires_autocommit\(\) \{[\s\S]*?^\}/m);
+  assert.ok(fnMatch, "migration_requires_autocommit should exist in run-migrations.sh");
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-mig-ac-"));
+  const check = (sqlContent) => {
+    const sqlFile = path.join(tmpDir, "check.sql");
+    writeFileSync(sqlFile, sqlContent + "\n", "utf8");
+    return execFileSync("bash", ["-s", sqlFile], {
+      input: `${fnMatch[0]}\nif migration_requires_autocommit "$1"; then echo autocommit; else echo single_tx; fi\n`,
+      encoding: "utf8",
+    }).trim();
+  };
+  try {
 
   assert.equal(check("DO $$\nBEGIN\n  PERFORM 1;\nEND $$;"), "single_tx");
   assert.equal(check("-- note: runs concurrently in prod\nCREATE TABLE t(id int);"), "single_tx");
   assert.equal(check("CREATE INDEX CONCURRENTLY idx_t ON t(id);"), "autocommit");
   assert.equal(check("BEGIN;\nCREATE TABLE t(id int);\nCOMMIT;"), "autocommit");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("install.sh generate_env_python preserves custom port, honors explicit --image, and quotes special chars", () => {
@@ -286,16 +287,17 @@ fi
     assert.ok(compose.includes("PGPASSWORD:"));
 
     // 5. run-migrations.sh detects multi-line CREATE INDEX CONCURRENTLY and uses advisory lock
-    const migSh = path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh");
+    const migShSrc = readFileSync(path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh"), "utf8");
+    const migFn = migShSrc.match(/^migration_requires_autocommit\(\) \{[\s\S]*?^\}/m);
+    assert.ok(migFn);
     const multiLineSql = path.join(tmpDir, "concurrent.sql");
     writeFileSync(multiLineSql, "CREATE INDEX\n  CONCURRENTLY idx_x ON t(id);\n", "utf8");
-    const migOut = execFileSync(
-      "bash",
-      ["-c", `eval "$(sed -n '/^migration_requires_autocommit()/,/^}/p' '${migSh}')"; migration_requires_autocommit '${multiLineSql}' && echo autocommit || echo tx`],
-      { encoding: "utf8" },
-    ).trim();
+    const migOut = execFileSync("bash", ["-s", multiLineSql], {
+      input: `${migFn[0]}\nif migration_requires_autocommit "$1"; then echo autocommit; else echo tx; fi\n`,
+      encoding: "utf8",
+    }).trim();
     assert.equal(migOut, "autocommit");
-    assert.ok(readFileSync(migSh, "utf8").includes("pg_advisory_xact_lock"));
+    assert.ok(migShSrc.includes("pg_advisory_xact_lock"));
 
     // 6. hivra-panel resolves custom --dir via symlink and ignores empty quoted HIVRA_DOMAIN=""
     const customDir = path.join(tmpDir, "custom-install");

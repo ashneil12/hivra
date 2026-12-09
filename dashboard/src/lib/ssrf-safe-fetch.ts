@@ -112,22 +112,33 @@ type RequestInitWithDispatcher = RequestInit & { dispatcher?: Agent };
  * the dashboard fetches a user-supplied / agent-supplied URL. Pair it with a
  * `checkOutboundUrlSafety` pre-check for the cheap literal-IP rejection.
  */
+const localNetworkAgent = new Agent();
+
 export async function ssrfSafeFetch(
   url: string,
   options: RequestInit = {},
+  policy?: { allowPrivateNetwork?: boolean },
 ): Promise<Response> {
+  const allowPrivateNetwork = policy?.allowPrivateNetwork === true;
   // Node's net.connect skips custom lookup for literal IPs, so enforce URL/IP safety upfront too.
-  const safety = checkOutboundUrlSafety(url);
+  const safety = checkOutboundUrlSafety(url, { allowPrivateNetwork });
   if (!safety.ok) {
     throw new BlockedAddressError(url, url, safety.reason ?? "unsafe_url");
+  }
+  const parsed = new URL(url);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new BlockedAddressError(url, url, "unsupported_protocol");
+  }
+  if (parsed.username || parsed.password) {
+    throw new BlockedAddressError(url, url, "embedded_credentials");
   }
   if (options.redirect === "follow") {
     throw new BlockedAddressError(url, url, "redirect_follow_disallowed");
   }
-  return fetch(url, {
+  return fetch(parsed.toString(), {
     ...(options as RequestInitWithDispatcher),
     redirect: options.redirect === "error" ? "error" : "manual",
-    dispatcher: ssrfSafeAgent,
+    dispatcher: allowPrivateNetwork ? localNetworkAgent : ssrfSafeAgent,
   } as RequestInitWithDispatcher);
 }
 

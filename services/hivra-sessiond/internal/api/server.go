@@ -721,51 +721,44 @@ func (s *Server) openConfinedRoot(raw string, forWrite bool) (*os.Root, string, 
 		return nil, "", "", errors.New("path must be a non-empty absolute path")
 	}
 	clean := filepath.Clean(trimmed)
-	var resolved string
-	if !forWrite {
-		r, err := filepath.EvalSymlinks(clean)
-		if err != nil {
-			return nil, "", "", err
-		}
-		resolved = r
-	} else {
-		// Resolve deepest existing ancestor while rejecting dangling symlinks along the path.
-		cur := clean
-		var tail []string
-		for {
-			if st, lerr := os.Lstat(cur); lerr == nil && st.Mode()&os.ModeSymlink != 0 {
-				if r, err := filepath.EvalSymlinks(cur); err == nil {
-					resolved = filepath.Join(append([]string{r}, tail...)...)
-					break
-				}
-				return nil, "", "", fmt.Errorf("refusing dangling symlink target %q", clean)
-			}
-			if r, err := filepath.EvalSymlinks(cur); err == nil {
-				resolved = filepath.Join(append([]string{r}, tail...)...)
-				break
-			}
-			parent := filepath.Dir(cur)
-			if parent == cur {
-				return nil, "", "", errors.New("cannot resolve parent directory")
-			}
-			tail = append([]string{filepath.Base(cur)}, tail...)
-			cur = parent
-		}
-	}
+	sep := string(filepath.Separator)
 	for _, allowed := range s.allowedRoots {
-		realRoot, err := filepath.EvalSymlinks(allowed)
+		cleanAllowed := filepath.Clean(allowed)
+		realRoot, err := filepath.EvalSymlinks(cleanAllowed)
 		if err != nil {
-			realRoot = filepath.Clean(allowed)
+			realRoot = cleanAllowed
 		}
-		if resolved == realRoot || !strings.HasPrefix(resolved, realRoot+string(filepath.Separator)) {
+		var rel string
+		if strings.HasPrefix(clean, realRoot+sep) {
+			rel, err = filepath.Rel(realRoot, clean)
+		} else if cleanAllowed != realRoot && strings.HasPrefix(clean, cleanAllowed+sep) {
+			rel, err = filepath.Rel(cleanAllowed, clean)
+		} else {
 			continue
 		}
-		rel, err := filepath.Rel(realRoot, resolved)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			continue
 		}
 		root, err := os.OpenRoot(realRoot)
 		if err != nil {
+			return nil, "", "", err
+		}
+		if forWrite {
+			parts := strings.Split(filepath.ToSlash(rel), "/")
+			prefix := ""
+			for _, part := range parts {
+				if prefix == "" {
+					prefix = part
+				} else {
+					prefix = filepath.Join(prefix, part)
+				}
+				if st, lerr := root.Lstat(prefix); lerr == nil && st.Mode()&os.ModeSymlink != 0 {
+					_ = root.Close()
+					return nil, "", "", fmt.Errorf("refusing symlink target %q", clean)
+				}
+			}
+		} else if _, err := root.Stat(rel); err != nil {
+			_ = root.Close()
 			return nil, "", "", err
 		}
 		return root, rel, filepath.Join(realRoot, rel), nil

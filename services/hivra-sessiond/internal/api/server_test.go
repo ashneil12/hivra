@@ -550,3 +550,40 @@ func TestWave10FIFORejectAndNegativeRatioAndEffectiveTier(t *testing.T) {
 		t.Fatalf("expected effective tier 'observe' in 403 error, got %s", tRec.Body.String())
 	}
 }
+
+func TestOpenConfinedRootRejectsSymlinksAndOutsideRoots(t *testing.T) {
+	tmp := t.TempDir()
+	allowed := filepath.Join(tmp, "allowed")
+	outside := filepath.Join(tmp, "outside")
+	if err := os.MkdirAll(allowed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{allowedRoots: []string{allowed}}
+
+	// Outside root rejected
+	if _, _, _, err := srv.openConfinedRoot(filepath.Join(outside, "secret.txt"), true); err == nil {
+		t.Fatal("expected outside path to be rejected")
+	}
+
+	// Dangling symlink inside allowed root rejected on write
+	dangling := filepath.Join(allowed, "dangling.txt")
+	if err := os.Symlink(filepath.Join(outside, "pwn.txt"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := srv.openConfinedRoot(dangling, true); err == nil {
+		t.Fatal("expected dangling symlink write target to be rejected")
+	}
+
+	// Valid new file inside allowed root succeeds
+	root, rel, _, err := srv.openConfinedRoot(filepath.Join(allowed, "sub", "ok.txt"), true)
+	if err != nil {
+		t.Fatalf("expected valid nested write path to succeed, got %v", err)
+	}
+	_ = root.Close()
+	if rel != filepath.Join("sub", "ok.txt") {
+		t.Fatalf("unexpected rel path %q", rel)
+	}
+}

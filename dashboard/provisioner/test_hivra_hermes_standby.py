@@ -211,10 +211,10 @@ class StandbyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def fixture_secrets(self):
-        secrets = {"TUNNEL_TOKEN": "fixture-tunnel-token", "TUNNEL_URL": "https://fixture.example.test",
-                   "MODEL_KEY": "fixture-model-key", "MODEL_BASE_URL": "", "HERMES_MODEL": ""}
+        fixture_values = {"TUNNEL_TOKEN": "fixture-tunnel-token", "TUNNEL_URL": "https://fixture.example.test",
+                          "MODEL_KEY": "fixture-model-key", "MODEL_BASE_URL": "", "HERMES_MODEL": ""}
         self.secret.write_text("".join(
-            f"HIVRA_{key}_B64={base64.b64encode(value.encode()).decode()}\n" for key, value in secrets.items()))
+            f"HIVRA_{key}_B64={base64.b64encode(value.encode()).decode()}\n" for key, value in fixture_values.items()))
         self.secret.chmod(0o600)
 
     def test_stage_and_claim_then_one_typed_continuation_without_a_second_vm(self):

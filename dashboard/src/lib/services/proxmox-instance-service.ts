@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "crypto";
+import { formatHostLoginCommand, type HostInvocation, type HostLoginCommand } from "./proxmox/host-login-command";
 import { spawn } from "child_process";
 
 // SCRIPTURE_ANCHOR: proxmox-foundation | Luke 14:28 | Verse: Which of you, desiring to build a tower, doesn't first sit down and count the cost?
@@ -1593,15 +1594,7 @@ function spawnWithInput(
   });
 }
 
-/** One host script run. `loginCommand`/`loginInput` are today's exact SSH
- * command and stdin; `script`/`stdin` are what the sudo transport frames
- * instead, for connections whose privilege is "sudo". */
-type HostInvocation = {
-  loginCommand: string;
-  loginInput: string;
-  script: string;
-  stdin: string;
-};
+
 
 /**
  * Whether the early-finish marker has arrived. With `wholeLine` the line that
@@ -1667,7 +1660,7 @@ async function runProxmoxHostInvocation(
     return { ok: false, stdout: "", stderr: "", error: "Invalid host script for the sudo transport" };
   }
   const remoteLimit = typeof timeoutMsOverride === "object" && timeoutMsOverride.remoteLimit === "none" ? "none" : "bounded";
-  const command = sudoTransport ? buildSudoTransportCommand(timeoutMs, remoteLimit) : invocation.loginCommand;
+  const command = sudoTransport ? buildSudoTransportCommand(timeoutMs, remoteLimit) : formatHostLoginCommand(invocation.loginCommand);
   const input = sudoTransport ? sudoInput! : invocation.loginInput;
 
   if (mode === "local") {
@@ -1996,12 +1989,14 @@ async function runProxmoxHostInvocation(
           stream.end();
           debugLog("script.written", { bytes: input.length });
         };
-        if (session) {
-          try { conn.exec(command, consume); } catch (error) {
-            finish({ ok: false, ...capturedOutput(), error: `SSH exec failed: ${String(error)}` });
-          }
-        } else {
+        try {
           conn.exec(command, consume);
+        } catch (error) {
+          if (session) {
+            finish({ ok: false, ...capturedOutput(), error: `SSH exec failed: ${String(error)}` });
+          } else {
+            throw error;
+          }
         }
       };
 
@@ -2091,7 +2086,7 @@ export async function runProxmoxHostScript(
   timeoutMsOverride?: HostScriptTimeoutOverride,
 ): Promise<HostScriptResult> {
   return runProxmoxHostInvocation(
-    { loginCommand: "bash -s", loginInput: script, script, stdin: "" },
+    { loginCommand: { kind: "bash-stdin" }, loginInput: script, script, stdin: "" },
     env,
     timeoutMsOverride,
   );
@@ -2130,7 +2125,7 @@ export function createManagedProxmoxHostScriptSession(
       busy = true;
       try {
         return await runProxmoxHostInvocation(
-          { loginCommand: "bash -s", loginInput: script, script, stdin: "" }, resolved, timeout, session,
+          { loginCommand: { kind: "bash-stdin" }, loginInput: script, script, stdin: "" }, resolved, timeout, session,
         );
       } finally {
         busy = false;
@@ -2155,15 +2150,15 @@ export async function runProxmoxHostScriptWithStdin(
     return { ok: false, stdout: "", stderr: "", error: "Invalid Proxmox host script or stdin" };
   }
   const encoded = Buffer.from(script, "utf8").toString("base64");
-  const command = `/bin/bash -c "$(printf '%s' '${encoded}' | /usr/bin/base64 --decode)"`;
+  const loginCommand: HostLoginCommand = { kind: "base64-script", encodedScript: encoded };
   // A root login runs this command as one argument to its shell, and Linux
   // refuses any one argument of 128 KiB or more: a script near 96 KiB would
   // fail on the host as "Argument list too long".
-  if (Buffer.byteLength(command) > 128 * 1024 - 1) {
+  if (Buffer.byteLength(formatHostLoginCommand(loginCommand)) > 128 * 1024 - 1) {
     return { ok: false, stdout: "", stderr: "", error: "Invalid Proxmox host script or stdin" };
   }
   return runProxmoxHostInvocation(
-    { loginCommand: command, loginInput: stdin, script, stdin },
+    { loginCommand, loginInput: stdin, script, stdin },
     env,
     timeoutMsOverride,
   );

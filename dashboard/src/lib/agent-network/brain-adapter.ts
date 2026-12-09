@@ -654,7 +654,8 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
   if (!bearerToken) {
     throw new Error("gbrain bearerToken is required");
   }
-  const fetchFn = config.fetchImpl ?? (isLocalAuthMode() ? fetch : (ssrfSafeFetch as unknown as typeof fetch));
+  const allowPrivateNetwork = isLocalAuthMode();
+  const fetchFn: typeof fetch = config.fetchImpl ?? ((input, init) => ssrfSafeFetch(String(input), init, { allowPrivateNetwork }));
   let requestCounter = 0;
 
   async function callGbrainTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
