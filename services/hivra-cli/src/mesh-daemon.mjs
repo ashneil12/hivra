@@ -27,15 +27,17 @@ import {
 export { DEFAULT_WAKE_MAX_DURATION_MS, DEFAULT_WAKE_SILENCE_MS };
 export const MAX_HOP_DEPTH = 8;
 export const DEFAULT_PRESENCE_TTL_MS = 5 * 60 * 1000;
-export const DEFAULT_MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
-export const MAX_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const DEFAULT_ARTIFACT_TTL_MS = 24 * 60 * 60 * 1000;
-export const MAX_ARTIFACT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const KNOWN_LOCAL_PEER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const DEFAULT_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_MESSAGE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export const DEFAULT_ARTIFACT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_ARTIFACT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const MAX_ARTIFACT_BYTES = 256 * 1024;
+export const MAX_BINARY_ARTIFACT_BYTES = 500 * 1024 * 1024;
 export const MAX_ARTIFACTS = 200;
 export const DEFAULT_MAX_EDGE_PER_HOUR = 60;
 export const MAX_BODY_CHARS = 8192;
-export const MAX_INBOX_PER_PEER = 200;
+export const MAX_INBOX_PER_PEER = 1000;
 export const MAX_CHANNELS = 64;
 export const MAX_MESSAGES_PER_CHANNEL = 200;
 
@@ -181,6 +183,8 @@ const AGY_READONLY_HIVRA_MCP_SETTINGS = JSON.stringify({
       "mcp(hivra/hivra_peer_fetch_artifact)",
       "mcp(hivra/hivra_peer_inbox)",
       "mcp(hivra/hivra_peer_thread)",
+      "mcp(hivra/hivra_peer_history)",
+      "mcp(hivra/hivra_peer_sessions)",
       "mcp(hivra/hivra_peer_list)",
       "mcp(hivra/hivra_peer_receipt)",
       "mcp(hivra/hivra_memory_brief)",
@@ -261,6 +265,14 @@ export function buildPeerWakeCommand(
   const inlineArtifactBlocks = [];
   let inlineBudget = 8192;
   for (const rec of Array.isArray(resolvedArtifacts) ? resolvedArtifacts.slice(0, 3) : []) {
+    if (rec?.is_binary) {
+      const sz = Number(rec.size_bytes || 0);
+      const safeName = stripControlChars(rec.name || rec.artifact_id, 120);
+      metaLines.push(
+        `Binary/media artifact: ${rec.artifact_id} (${safeName}, ${rec.mime || "application/octet-stream"}, ${sz} bytes) — download via: hivra peer fetch ${rec.artifact_id} --out ${safeName}`,
+      );
+      continue;
+    }
     if (!rec?.content || inlineBudget <= 0) continue;
     const safeContent = scrubSecretsFromText(String(rec.content)).slice(0, inlineBudget);
     inlineBudget -= safeContent.length;
@@ -422,6 +434,8 @@ export class LocalMeshStore {
     /** @type {Map<string, any>} */
     this.localPeers = new Map();
     /** @type {Map<string, any>} */
+    this.knownLocalPeers = new Map();
+    /** @type {Map<string, any>} */
     this.cloudPeers = new Map();
     /** @type {Map<string, any[]>} */
     this.inboxes = new Map();
@@ -456,6 +470,9 @@ export class LocalMeshStore {
     }
     for (const [peerId, rec] of this.cloudPeers.entries()) {
       if (rec._expiresAtMs <= t) this.cloudPeers.delete(peerId);
+    }
+    for (const [peerId, rec] of this.knownLocalPeers.entries()) {
+      if ((rec._knownExpiresAtMs || 0) <= t) this.knownLocalPeers.delete(peerId);
     }
     for (const [peerId, list] of this.inboxes.entries()) {
       const kept = list.filter((msg) => Date.parse(msg.expires_at) > t);
@@ -540,6 +557,12 @@ export class LocalMeshStore {
       _expiresAtMs: nowMs + ttlMs,
     };
     targetMap.set(peerId, record);
+    if (record.location === "local") {
+      this.knownLocalPeers.set(peerId, {
+        ...record,
+        _knownExpiresAtMs: nowMs + KNOWN_LOCAL_PEER_TTL_MS,
+      });
+    }
     return this.publicPeer(record);
   }
 
@@ -634,12 +657,14 @@ export class LocalMeshStore {
     for (const [id, rec] of this.artifacts.entries()) {
       if (Date.parse(rec.expires_at) <= nowMs) this.artifacts.delete(id);
     }
-    const rawContent = String(input?.content ?? "");
-    const cleaned = scrubSecretsFromText(rawContent);
-    const byteLen = Buffer.byteLength(cleaned, "utf8");
-    if (byteLen === 0 || byteLen > MAX_ARTIFACT_BYTES) {
+    const isBinary = Boolean(input?.is_binary || input?.local_blob_path || input?.cloud_artifact_id && !input?.content);
+    const rawContent = isBinary ? "" : String(input?.content ?? "");
+    const cleaned = isBinary ? "" : scrubSecretsFromText(rawContent);
+    const byteLen = isBinary ? Number(input?.size_bytes || 0) : Buffer.byteLength(cleaned, "utf8");
+    const maxAllowed = isBinary ? MAX_BINARY_ARTIFACT_BYTES : MAX_ARTIFACT_BYTES;
+    if (!Number.isSafeInteger(byteLen) || byteLen <= 0 || byteLen > maxAllowed) {
       throw Object.assign(
-        new Error(`Artifact content must be 1..${MAX_ARTIFACT_BYTES} bytes`),
+        new Error(`Artifact content must be 1..${maxAllowed} bytes`),
         { status: 400 },
       );
     }
@@ -650,7 +675,10 @@ export class LocalMeshStore {
     const ttlMs = Math.max(60_000, Math.min(Number(input?.ttl_ms) || DEFAULT_ARTIFACT_TTL_MS, MAX_ARTIFACT_TTL_MS));
     const fromPeerId = stripControlChars(input?.from_peer_id || "local", 160);
     const threadId = input?.thread_id ? stripControlChars(input.thread_id, 120) : undefined;
-    const sha256 = crypto.createHash("sha256").update(cleaned, "utf8").digest("hex");
+    const sha256 =
+      isBinary && typeof input?.sha256 === "string" && /^[a-fA-F0-9]{64}$/.test(input.sha256.trim())
+        ? input.sha256.trim().toLowerCase()
+        : crypto.createHash("sha256").update(cleaned, "utf8").digest("hex");
 
     const existing = this.artifacts.get(artifactId);
     if (existing && Date.parse(existing.expires_at) > nowMs) {
@@ -678,7 +706,23 @@ export class LocalMeshStore {
       sha256,
       created_at: new Date(nowMs).toISOString(),
       expires_at: new Date(nowMs + ttlMs).toISOString(),
-      content: cleaned,
+      ...(isBinary
+        ? {
+            is_binary: true,
+            ...(typeof input?.local_blob_path === "string" && input.local_blob_path.trim()
+              ? { local_blob_path: input.local_blob_path.trim() }
+              : {}),
+            ...(typeof input?.cloud_artifact_id === "string" && input.cloud_artifact_id.trim()
+              ? { cloud_artifact_id: input.cloud_artifact_id.trim() }
+              : {}),
+          }
+        : {
+            is_binary: false,
+            content: cleaned,
+            ...(typeof input?.cloud_artifact_id === "string" && input.cloud_artifact_id.trim()
+              ? { cloud_artifact_id: input.cloud_artifact_id.trim() }
+              : {}),
+          }),
     };
     this.artifacts.set(artifactId, rec);
     while (this.artifacts.size > MAX_ARTIFACTS) {
@@ -1318,6 +1362,58 @@ export class LocalMeshStore {
     return entry;
   }
 
+  exportKnownLocalPeersSnapshot() {
+    this.pruneExpired({ force: true });
+    const out = [];
+    for (const rec of this.knownLocalPeers.values()) {
+      const { _expiresAtMs, _knownExpiresAtMs, ...pub } = rec;
+      out.push({ ...pub, known_expires_at_ms: _knownExpiresAtMs });
+    }
+    return out;
+  }
+
+  importKnownLocalPeersSnapshot(records = []) {
+    if (!Array.isArray(records)) return;
+    const nowMs = this.now();
+    for (const rec of records) {
+      if (!rec?.peer_id || rec.location !== "local") continue;
+      const exp = Number(rec.known_expires_at_ms || 0);
+      if (exp > 0 && exp <= nowMs) continue;
+      this.knownLocalPeers.set(rec.peer_id, {
+        ...rec,
+        state: "idle",
+        _expiresAtMs: nowMs - 1,
+        _knownExpiresAtMs: exp > nowMs ? exp : nowMs + KNOWN_LOCAL_PEER_TTL_MS,
+      });
+    }
+  }
+
+  listHistory({ peerId = null, threadId = null, query = null, limit = 50 } = {}) {
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 50, 200));
+    const needlePeer = peerId ? String(peerId).trim().toLowerCase() : null;
+    const needleThread = threadId ? String(threadId).trim() : null;
+    const needleQuery = query ? String(query).trim().toLowerCase() : null;
+    const out = [];
+    for (const env of this.messagesById.values()) {
+      if (needleThread && env.thread_id !== needleThread) continue;
+      if (
+        needlePeer &&
+        String(env.from_peer_id || "").toLowerCase() !== needlePeer &&
+        String(env.to_peer_id || "").toLowerCase() !== needlePeer
+      ) {
+        continue;
+      }
+      if (needleQuery && !String(env.body || "").toLowerCase().includes(needleQuery)) continue;
+      out.push({ ...env, untrusted_framing: true });
+    }
+    out.sort((a, b) =>
+      needleThread
+        ? String(a.created_at).localeCompare(String(b.created_at))
+        : String(b.created_at).localeCompare(String(a.created_at)),
+    );
+    return out.slice(0, safeLimit);
+  }
+
   exportChannelsSnapshot() {
     const out = [];
     for (const ch of this.channels.values()) {
@@ -1379,7 +1475,7 @@ export async function startMeshDaemon({
   autoNotifyOnSend,
   enableCloudBridge = true,
   enablePersistence = true,
-  cloudSyncIntervalMs = 20_000,
+  cloudSyncIntervalMs = 8_000,
   socketLivenessIntervalMs = 2000,
 } = {}) {
   const store = new LocalMeshStore();
@@ -1471,10 +1567,12 @@ export async function startMeshDaemon({
     try {
       const queued = store.exportUnreadInboxSnapshot();
       const channels = store.exportChannelsSnapshot();
+      const knownLocalPeers = store.exportKnownLocalPeersSnapshot();
       const wakeQueue = wakeManager ? wakeManager.exportSnapshot() : { paused_peers: [], queued: [] };
       const hasData =
         queued.length > 0 ||
         channels.length > 0 ||
+        knownLocalPeers.length > 0 ||
         wakeQueue.queued.length > 0 ||
         wakeQueue.paused_peers.length > 0;
       if (!hasData) {
@@ -1484,7 +1582,7 @@ export async function startMeshDaemon({
       const tmp = `${inboxSnapshotPath}.tmp.${process.pid}.${Date.now()}`;
       fs.writeFileSync(
         tmp,
-        JSON.stringify({ version: 2, messages: queued, channels, wakeQueue }),
+        JSON.stringify({ version: 3, messages: queued, channels, knownLocalPeers, wakeQueue }),
         { encoding: "utf8", mode: 0o600 },
       );
       try {
@@ -1524,6 +1622,9 @@ export async function startMeshDaemon({
       if (Array.isArray(raw?.channels)) {
         store.importChannelsSnapshot(raw.channels);
       }
+      if (Array.isArray(raw?.knownLocalPeers)) {
+        store.importKnownLocalPeersSnapshot(raw.knownLocalPeers);
+      }
       if (raw?.wakeQueue && typeof raw.wakeQueue === "object") {
         pendingRestoredWakeQueue = raw.wakeQueue;
       }
@@ -1552,11 +1653,31 @@ export async function startMeshDaemon({
           "Content-Type": "application/json",
         };
 
-        const localPeers = store.listPeers({ location: "local" });
+        const activeLocalPeers = store.listPeers({ location: "local" });
+        const activeLocalIds = new Set(activeLocalPeers.map((p) => p.peer_id));
+        const allowCloudWake =
+          enableAutoWake &&
+          isFeatureEnabled("peer-wake", cliDir) &&
+          isFeatureEnabled("cloud-peer-wake", cliDir);
+        const advertisePeers = [...activeLocalPeers];
+        for (const known of store.knownLocalPeers.values()) {
+          if (activeLocalIds.has(known.peer_id)) continue;
+          if (!buildPeerWakeCommand(known, "ping")) continue;
+          advertisePeers.push({
+            ...store.publicPeer(known),
+            state: "idle",
+            summary: known.summary || "Idle — wakeable via cloud mesh",
+          });
+        }
         const [, presenceRes, inboxRes] = await Promise.all([
           Promise.all(
-            localPeers.map((localPeer) =>
-              fetchImpl(`${base}/api/agent-network/mesh/presence`, {
+            advertisePeers.map((localPeer) => {
+              const baseCaps = Array.isArray(localPeer.capabilities) ? [...localPeer.capabilities] : ["memory", "mesh_inbox"];
+              const canCloudWakePeer = allowCloudWake && Boolean(buildPeerWakeCommand(localPeer, "ping"));
+              const caps = canCloudWakePeer
+                ? [...new Set([...baseCaps, "cloud_wake"])]
+                : baseCaps.filter((c) => c !== "cloud_wake");
+              return fetchImpl(`${base}/api/agent-network/mesh/presence`, {
                 method: "POST",
                 headers,
                 signal: AbortSignal.timeout(10_000),
@@ -1569,11 +1690,11 @@ export async function startMeshDaemon({
                   git_branch: localPeer.git_branch,
                   state: localPeer.state,
                   summary: localPeer.summary,
-                  capabilities: localPeer.capabilities,
+                  capabilities: caps,
                   ttl_seconds: 90,
                 }),
-              }).catch(() => {}),
-            ),
+              }).catch(() => {});
+            }),
           ),
           fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null),
           fetchImpl(`${base}/api/agent-network/mesh/messages`, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null),
@@ -1593,6 +1714,10 @@ export async function startMeshDaemon({
             try {
               const id = msg.messageId || msg.message_id;
               const inReplyTo = msg.inReplyTo || msg.in_reply_to || undefined;
+              const requestedDelivery = msg.deliveryMode || msg.delivery_mode || "inbox";
+              const wantsCloudWake =
+                allowCloudWake &&
+                (requestedDelivery === "wake_async" || requestedDelivery === "wake_sync");
               const enqueued = store.enqueueMessage({
                 message_id: id,
                 thread_id: msg.threadId || msg.thread_id,
@@ -1601,13 +1726,25 @@ export async function startMeshDaemon({
                 from_principal_id: msg.fromPrincipalId || msg.from_principal_id,
                 to_peer_id: msg.toPeerId || msg.to_peer_id,
                 kind: msg.kind || "note",
-                delivery_mode: "inbox", // Force inbox-only for cloud->local (SM-M6)
+                delivery_mode: wantsCloudWake ? "wake_async" : "inbox",
                 hop_depth: Number(msg.hopDepth ?? msg.hop_depth ?? 0),
                 trace_id: msg.traceId || msg.trace_id || crypto.randomUUID(),
                 body: msg.bodyMd || msg.body_md || msg.body || "",
                 artifacts: msg.artifacts || [],
               });
               if (enqueued?.in_reply_to) notifyReplyWaiters(enqueued.in_reply_to);
+              const localTarget =
+                store.localPeers.get(enqueued.to_peer_id) ||
+                store.findPeer(enqueued.to_peer_id) ||
+                store.knownLocalPeers.get(enqueued.to_peer_id) ||
+                null;
+              if (localTarget && localTarget.location === "local") {
+                pingLocalPeerOnMessage(localTarget, enqueued, {
+                  ping: true,
+                  allowWakeAsync: wantsCloudWake,
+                  tierOverride: wantsCloudWake ? "observe" : null,
+                });
+              }
               if (id) ackIds.push(id);
             } catch {
               // Ignore duplicate or rejected message.
@@ -1664,6 +1801,7 @@ export async function startMeshDaemon({
       body: JSON.stringify({
         message_id: envelope.message_id,
         thread_id: envelope.thread_id,
+        ...(envelope.in_reply_to ? { in_reply_to: envelope.in_reply_to } : {}),
         to_principal_id: targetPeer.principal_id,
         from_peer_id: envelope.from_peer_id,
         to_peer_id: targetPeer.peer_id,
@@ -1706,12 +1844,14 @@ export async function startMeshDaemon({
   wakeManager = new WakeManager({
     buildCommand: (peer, prompt, opts) => {
       const policy = readAgentPolicy({ homeDir, env });
+      const effectiveTier = opts?.tierOverride || policy.tier;
       return buildPeerWakeCommand(peer, prompt, {
-        tier: policy.tier,
         ...opts,
+        tier: effectiveTier,
       });
     },
-    resolvePeer: (peerId) => store.localPeers.get(peerId) || store.findPeer(peerId),
+    resolvePeer: (peerId) =>
+      store.localPeers.get(peerId) || store.findPeer(peerId) || store.knownLocalPeers.get(peerId) || null,
     resolveArtifacts: resolveEnvelopeArtifacts,
     onSessionCaptured: (peerId, sessionRef) => {
       const localRec = store.localPeers.get(peerId);
@@ -1759,7 +1899,19 @@ export async function startMeshDaemon({
           }
         }
         scheduleInboxPersist();
-        const senderPeer = store.findPeer(job.envelope.from_peer_id);
+        let senderPeer = store.findPeer(job.envelope.from_peer_id);
+        if (
+          !senderPeer &&
+          String(job.envelope.from_peer_id || "").toLowerCase().startsWith("cloud:") &&
+          job.envelope.from_principal_id &&
+          job.envelope.from_principal_id !== "local"
+        ) {
+          senderPeer = {
+            peer_id: job.envelope.from_peer_id,
+            principal_id: job.envelope.from_principal_id,
+            location: "cloud",
+          };
+        }
         if (senderPeer?.location === "cloud") {
           forwardMessageToCloud(answerEnvelope, senderPeer).catch(() => {});
         } else if (senderPeer) {
@@ -1827,6 +1979,7 @@ export async function startMeshDaemon({
       channelName = null,
       channelHistory = null,
       channelInstructions = null,
+      tierOverride = null,
     } = {},
   ) {
     if (
@@ -1875,6 +2028,7 @@ export async function startMeshDaemon({
           channelName,
           channelHistory,
           channelInstructions,
+          tierOverride,
           silenceTimeoutMs,
           maxDurationMs,
           sync: false,
@@ -2352,9 +2506,86 @@ export async function startMeshDaemon({
         return sendJson(res, 201, { ok: true, routed: "local", envelope, ping });
       }
 
+      async function fetchCloudHistoryMessages(queryString) {
+        try {
+          const bDir = resolveBrainStateDir(brainStateDir);
+          const cfg = loadBrainConfig(bDir);
+          if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return [];
+          const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
+          const base = stripTrailingSlashes(cfg.gatewayUrl);
+          const cRes = await fetchImpl(`${base}/api/agent-network/mesh/messages?${queryString}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (!cRes?.ok) return [];
+          const parsed = await cRes.json().catch(() => ({}));
+          const rows = parsed?.data?.messages ?? parsed?.messages ?? [];
+          return rows.map((m) => ({
+            message_id: m.messageId || m.message_id,
+            thread_id: m.threadId || m.thread_id,
+            ...(m.inReplyTo || m.in_reply_to ? { in_reply_to: m.inReplyTo || m.in_reply_to } : {}),
+            from_peer_id: m.fromPeerId || m.from_peer_id,
+            from_principal_id: m.fromPrincipalId || m.from_principal_id,
+            to_peer_id: m.toPeerId || m.to_peer_id,
+            kind: m.kind || "note",
+            delivery_mode: m.deliveryMode || m.delivery_mode || "inbox",
+            hop_depth: Number(m.hopDepth ?? m.hop_depth ?? 0),
+            trace_id: m.traceId || m.trace_id,
+            body: m.bodyMd || m.body_md || m.body || "",
+            artifacts: Array.isArray(m.artifacts) ? m.artifacts : [],
+            status: m.status || "delivered",
+            created_at: m.createdAt || m.created_at,
+            expires_at: m.expiresAt || m.expires_at,
+            untrusted_framing: true,
+          }));
+        } catch {
+          return [];
+        }
+      }
+
+      if (req.method === "GET" && pathname === "/v1/history") {
+        const peerFilter = parsedUrl.searchParams.get("peer") || null;
+        const threadFilter = parsedUrl.searchParams.get("thread") || null;
+        const queryFilter = parsedUrl.searchParams.get("q") || null;
+        const limitVal = Math.max(1, Math.min(Number(parsedUrl.searchParams.get("limit")) || 50, 200));
+        const localMsgs = store.listHistory({
+          peerId: peerFilter,
+          threadId: threadFilter,
+          query: queryFilter,
+          limit: limitVal,
+        });
+        const qs = new URLSearchParams({ history: "1", limit: String(limitVal) });
+        if (peerFilter) qs.set("peer", peerFilter);
+        if (threadFilter) qs.set("thread", threadFilter);
+        if (queryFilter) qs.set("q", queryFilter);
+        const cloudMsgs = await fetchCloudHistoryMessages(qs.toString());
+        const mergedMap = new Map();
+        for (const m of [...cloudMsgs, ...localMsgs]) {
+          if (m?.message_id) mergedMap.set(m.message_id, m);
+        }
+        const messages = [...mergedMap.values()]
+          .sort((a, b) =>
+            threadFilter
+              ? String(a.created_at || "").localeCompare(String(b.created_at || ""))
+              : String(b.created_at || "").localeCompare(String(a.created_at || "")),
+          )
+          .slice(0, limitVal);
+        return sendJson(res, 200, { ok: true, count: messages.length, messages });
+      }
+
       if (req.method === "GET" && pathname.startsWith("/v1/threads/") && pathname.split("/").length === 4) {
         const threadId = decodeURIComponent(pathname.split("/")[3] || "");
-        const messages = store.getThread(threadId);
+        const localMsgs = store.getThread(threadId);
+        const cloudMsgs = await fetchCloudHistoryMessages(
+          new URLSearchParams({ thread: threadId, limit: "200" }).toString(),
+        );
+        const mergedMap = new Map();
+        for (const m of [...cloudMsgs, ...localMsgs]) {
+          if (m?.message_id) mergedMap.set(m.message_id, m);
+        }
+        const messages = [...mergedMap.values()].sort((a, b) =>
+          String(a.created_at || "").localeCompare(String(b.created_at || "")),
+        );
         return sendJson(res, 200, {
           ok: true,
           thread_id: threadId,
@@ -2364,7 +2595,7 @@ export async function startMeshDaemon({
       }
 
       if (req.method === "POST" && pathname === "/v1/artifacts") {
-        const body = await readJsonBody(req, MAX_ARTIFACT_BYTES + 16 * 1024);
+        const body = await readJsonBody(req, MAX_ARTIFACT_BYTES + 32 * 1024);
         const rec = store.saveArtifact(body);
         wakeManager.touchPeerActivity(rec.from_peer_id);
         persistArtifactToDisk(rec);
@@ -2375,10 +2606,48 @@ export async function startMeshDaemon({
       if (req.method === "GET" && pathname.startsWith("/v1/artifacts/") && pathname.split("/").length === 4) {
         const artifactId = decodeURIComponent(pathname.split("/")[3] || "");
         const rec = store.getArtifact(artifactId) || loadArtifactFromDisk(artifactId);
-        if (!rec) {
-          return sendJson(res, 404, { error: `Artifact "${artifactId}" not found or expired.`, code: "artifact_not_found" });
+        if (rec) {
+          return sendJson(res, 200, { ok: true, artifact: rec });
         }
-        return sendJson(res, 200, { ok: true, artifact: rec });
+        try {
+          const bDir = resolveBrainStateDir(brainStateDir);
+          const cfg = loadBrainConfig(bDir);
+          if (cfg?.gatewayUrl && cfg?.orgId && cfg?.principalId) {
+            const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
+            const base = stripTrailingSlashes(cfg.gatewayUrl);
+            const cRes = await fetchImpl(`${base}/api/agent-network/mesh/artifacts/${encodeURIComponent(artifactId)}`, {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: AbortSignal.timeout(8_000),
+            });
+            if (cRes?.ok) {
+              const parsed = await cRes.json().catch(() => null);
+              const art = parsed?.artifact;
+              if (art) {
+                return sendJson(res, 200, {
+                  ok: true,
+                  artifact: {
+                    artifact_id: art.artifactId || art.artifact_id,
+                    name: art.name,
+                    kind: art.kind,
+                    mime: art.contentType || art.content_type || "application/octet-stream",
+                    from_peer_id: art.fromPeerId || art.from_peer_id,
+                    thread_id: art.threadId || art.thread_id || undefined,
+                    size_bytes: art.sizeBytes ?? art.size_bytes,
+                    sha256: art.sha256 || undefined,
+                    is_binary: art.storageBackend !== "inline",
+                    ...(art.inlineContent !== undefined ? { content: art.inlineContent } : {}),
+                    created_at: art.createdAt || art.created_at,
+                    expires_at: art.expiresAt || art.expires_at,
+                  },
+                  download: parsed?.download || null,
+                });
+              }
+            }
+          }
+        } catch {
+          // Fall through to 404.
+        }
+        return sendJson(res, 404, { error: `Artifact "${artifactId}" not found or expired.`, code: "artifact_not_found" });
       }
 
       if (req.method === "GET" && pathname.startsWith("/v1/messages/") && pathname.endsWith("/wait")) {

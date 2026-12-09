@@ -78,6 +78,7 @@ import {
   ensureMeshDaemon,
   fetchPeerArtifact,
   getMeshChannel,
+  getPeerHistory,
   getPeerMessageReceipt,
   getPeerThread,
   getPeerWake,
@@ -1349,6 +1350,28 @@ export async function runCli(
       return 0;
     }
 
+    if (sub === "history") {
+      const res = await getPeerHistory({
+        peerId: typeof flags.peer === "string" ? flags.peer : undefined,
+        threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+        query: typeof flags.query === "string" ? flags.query : typeof flags.q === "string" ? flags.q : undefined,
+        limit: flags.limit ? Number(flags.limit) : 50,
+        socketPath,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines:
+          res.messages?.length > 0
+            ? res.messages.map(
+                (m) =>
+                  `[${m.created_at}] (${m.thread_id}) ${m.from_peer_id} -> ${m.to_peer_id}: ${m.body}`,
+              )
+            : ["No mesh history messages found."],
+      });
+      return 0;
+    }
+
     if (sub === "thread") {
       const threadId = positionals[2];
       if (!threadId) throw new Error("Usage: hivra peer thread <thread-id> [--json]");
@@ -1382,8 +1405,10 @@ export async function runCli(
           fromPeerId,
           threadId: typeof flags.thread === "string" ? flags.thread : undefined,
           cwd: cwdResolved,
+          localOnly: Boolean(flags["local-only"]),
+          allowExternalPath: Boolean(isExistingFile && path.isAbsolute(targetArg)),
         },
-        { socketPath },
+        { socketPath, fetchImpl },
       );
       if (typeof flags.to === "string" && flags.to.trim()) {
         const art = shared.artifact;
@@ -1420,12 +1445,18 @@ export async function runCli(
 
     if (sub === "fetch") {
       const artifactId = positionals[2];
-      if (!artifactId) throw new Error("Usage: hivra peer fetch <artifact-id> [--json]");
-      const res = await fetchPeerArtifact(artifactId, { socketPath });
+      if (!artifactId) throw new Error("Usage: hivra peer fetch <artifact-id> [--out <path>] [--json]");
+      const res = await fetchPeerArtifact(artifactId, {
+        outputPath: typeof flags.out === "string" ? flags.out : undefined,
+        socketPath,
+        fetchImpl,
+      });
       emit(res, {
         json,
         stdout,
-        lines: [res.artifact?.content || ""],
+        lines: res.saved_path
+          ? [`SAVED  ${res.artifact?.artifact_id || artifactId} (${res.artifact?.name || "file"}, ${res.artifact?.size_bytes || 0} bytes) -> ${res.saved_path}`]
+          : [res.artifact?.content || ""],
       });
       return 0;
     }

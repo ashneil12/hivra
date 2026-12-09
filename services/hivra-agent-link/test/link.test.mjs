@@ -1166,3 +1166,191 @@ it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call sh
     fsMod.rmSync(emptyDir, { recursive: true, force: true });
   }
 });
+
+
+it("agent-link CLI supports peer history, thread, ask --wake, share video, fetch --out, and artifacts", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-link-mesh-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const stateDir = path.join(tmpDir, "state");
+  fs.mkdirSync(stateDir, { recursive: true });
+
+  const { ensureAgentKeyPair, saveConfig } = await import("../src/key-store.mjs");
+  const { publicKey } = ensureAgentKeyPair(stateDir);
+  saveConfig(stateDir, {
+    gatewayUrl: "http://127.0.0.1:49993",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000021",
+    publicKey,
+  });
+
+  const videoBytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x01, 0x02, 0x03, 0x04]);
+  const videoPath = path.join(tmpDir, "clip.mp4");
+  fs.writeFileSync(videoPath, videoBytes);
+
+  let sentDeliveryMode = null;
+  let storedVideo = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (u.endsWith("/api/agent-network/brain/challenge")) {
+      return new Response(JSON.stringify({ nonce: "n-link" }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/brain/token")) {
+      return new Response(JSON.stringify({ token: "tok-link", expiresIn: 3600 }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          peers: [
+            {
+              peerId: "local:antigravity:workspace",
+              principalId: "00000000-0000-4000-8000-000000000022",
+              runtime: "antigravity",
+              location: "local",
+              state: "idle",
+              capabilities: ["memory", "mesh_inbox", "cloud_wake"],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/mesh/messages") && method === "POST") {
+      const body = JSON.parse(init.body);
+      sentDeliveryMode = body.delivery_mode;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          message: {
+            messageId: "00000000-0000-4000-8000-000000000051",
+            threadId: body.thread_id || "t-ask",
+            deliveryMode: body.delivery_mode,
+            createdAt: "2026-12-09T23:00:00Z",
+          },
+        }),
+        { status: 201 },
+      );
+    }
+    if (u.includes("/api/agent-network/mesh/messages?thread=")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          messages: [
+            {
+              messageId: "00000000-0000-4000-8000-000000000052",
+              threadId: "t-ask",
+              inReplyTo: "00000000-0000-4000-8000-000000000051",
+              fromPeerId: "local:antigravity:workspace",
+              toPeerId: "cloud:grok-bot:post-writer",
+              kind: "answer",
+              bodyMd: "Video script locked and ready.",
+              createdAt: "2026-12-09T23:00:02Z",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes("/api/agent-network/mesh/messages?history=1")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          messages: [
+            {
+              messageId: "00000000-0000-4000-8000-000000000050",
+              threadId: "t-old",
+              fromPeerId: "local:antigravity:workspace",
+              toPeerId: "cloud:grok-bot:post-writer",
+              bodyMd: "Historical note from yesterday",
+              createdAt: "2026-12-08T10:00:00Z",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts") && method === "POST") {
+      const body = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          artifact: {
+            artifactId: "art_clip001",
+            name: body.name,
+            kind: body.kind,
+            contentType: body.content_type,
+            sizeBytes: body.size_bytes,
+          },
+          upload: {
+            method: "PUT",
+            url: "http://127.0.0.1:49993/upload/art_clip001",
+            headers: { "Content-Type": body.content_type },
+          },
+        }),
+        { status: 201 },
+      );
+    }
+    if (u.endsWith("/upload/art_clip001") && method === "PUT") {
+      const chunks = [];
+      for await (const c of init.body) chunks.push(Buffer.from(c));
+      storedVideo = Buffer.concat(chunks);
+      return new Response("", { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts/art_clip001/complete")) {
+      return new Response(JSON.stringify({ ok: true, artifact: { artifactId: "art_clip001", status: "ready" } }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts/art_clip001") && method === "GET") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          artifact: { artifactId: "art_clip001", name: "clip.mp4", sizeBytes: videoBytes.length, contentType: "video/mp4" },
+          download: { url: "http://127.0.0.1:49993/download/art_clip001", expiresInSeconds: 3600 },
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/download/art_clip001") && method === "GET") {
+      return new Response(storedVideo || videoBytes, { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts") && method === "GET") {
+      return new Response(JSON.stringify({ ok: true, artifacts: [{ artifactId: "art_clip001", name: "clip.mp4", kind: "video", sizeBytes: videoBytes.length }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const run = async (args) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(args, {
+      stateDir,
+      fetchImpl: mockFetch,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+    });
+    return { code, out, err };
+  };
+
+  const askRes = await run(["peer", "ask", "antigravity", "Status on video?", "--wake", "--timeout", "1000"]);
+  assert.equal(askRes.code, 0, askRes.err);
+  assert.equal(sentDeliveryMode, "wake_async");
+  assert.match(askRes.out, /Video script locked and ready/);
+
+  const histRes = await run(["peer", "history", "--query", "yesterday"]);
+  assert.equal(histRes.code, 0, histRes.err);
+  assert.match(histRes.out, /Historical note from yesterday/);
+
+  const shareRes = await run(["peer", "share", videoPath, "--to", "antigravity", "--wake"]);
+  assert.equal(shareRes.code, 0, shareRes.err);
+  assert.match(shareRes.out, /SHARED\s+art_clip001/);
+  assert.equal(Buffer.compare(storedVideo, videoBytes), 0);
+
+  const outFile = path.join(tmpDir, "fetched-clip.mp4");
+  const fetchRes = await run(["peer", "fetch", "art_clip001", "--out", outFile]);
+  assert.equal(fetchRes.code, 0, fetchRes.err);
+  assert.equal(Buffer.compare(fs.readFileSync(outFile), videoBytes), 0);
+
+  const listRes = await run(["peer", "artifacts"]);
+  assert.equal(listRes.code, 0, listRes.err);
+  assert.match(listRes.out, /art_clip001/);
+});

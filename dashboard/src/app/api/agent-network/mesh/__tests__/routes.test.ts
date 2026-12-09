@@ -5,6 +5,8 @@ jest.mock("@/lib/agent-network/brain-token", () => ({
   verifyBrainAccessToken: jest.fn(),
 }));
 jest.mock("@/lib/agent-network/mesh-store", () => ({
+  MESH_DEFAULT_TTL_SECONDS: 2_592_000,
+  MESH_MAX_TTL_SECONDS: 7_776_000,
   MESH_VALID_STATES: ["working", "idle", "blocked", "done", "offline"],
   MESH_VALID_KINDS: ["note", "question", "answer", "handoff", "status_ping"],
   MESH_VALID_DELIVERY_MODES: ["inbox", "wake_sync", "wake_async"],
@@ -13,6 +15,8 @@ jest.mock("@/lib/agent-network/mesh-store", () => ({
   listMeshPresence: jest.fn(),
   enqueueMeshMessage: jest.fn(),
   listMeshInbox: jest.fn(),
+  listMeshHistory: jest.fn(),
+  targetPeerSupportsCloudWake: jest.fn().mockResolvedValue(false),
   ackMeshMessage: jest.fn(),
 }));
 jest.mock("@/lib/agent-network/store", () => ({
@@ -24,14 +28,16 @@ jest.mock("@/lib/supabase", () => ({
 }));
 
 import { GET as getPresence, POST as postPresence } from "../presence/route";
-import { POST as postMessage } from "../messages/route";
+import { GET as getMessages, POST as postMessage } from "../messages/route";
 import { POST as ackMessage } from "../messages/[messageId]/ack/route";
 import { extractBearerBrainToken, verifyBrainAccessToken } from "@/lib/agent-network/brain-token";
 import {
   ackMeshMessage,
   authorizeMeshAction,
   enqueueMeshMessage,
+  listMeshHistory,
   listMeshPresence,
+  targetPeerSupportsCloudWake,
   upsertMeshPresence,
 } from "@/lib/agent-network/mesh-store";
 
@@ -146,6 +152,64 @@ describe("/api/agent-network/mesh/* routes", () => {
     expect(enqueueMeshMessage).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ deliveryMode: "inbox" }),
+    );
+  });
+
+  it("allows cloud -> local wake_async in personal org when target advertises cloud_wake", async () => {
+    (extractBearerBrainToken as jest.Mock).mockReturnValue("tok");
+    (verifyBrainAccessToken as jest.Mock).mockReturnValue({
+      ok: true,
+      claims: { orgId: ORG_ID, principalId: P1 },
+    });
+    (authorizeMeshAction as jest.Mock).mockResolvedValue({ allow: true, reason: "ok", orgKind: "personal" });
+    (targetPeerSupportsCloudWake as jest.Mock).mockResolvedValueOnce(true);
+    (enqueueMeshMessage as jest.Mock).mockResolvedValue({ messageId: MSG_ID, deliveryMode: "wake_async" });
+
+    const req = new NextRequest("https://hivra.cloud/api/agent-network/mesh/messages", {
+      method: "POST",
+      body: JSON.stringify({
+        to_principal_id: P2,
+        from_peer_id: "cloud:grok-bot:post-writer",
+        to_peer_id: "local:antigravity:workspace",
+        kind: "question",
+        delivery_mode: "wake_async",
+        body: "What did we decide in the video chat?",
+      }),
+    });
+    const res = await postMessage(req);
+    expect(res.status).toBe(201);
+    expect(enqueueMeshMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ deliveryMode: "wake_async" }),
+    );
+  });
+
+  it("queries durable history and threads via GET /messages?history=1 and ?thread=", async () => {
+    (extractBearerBrainToken as jest.Mock).mockReturnValue("tok");
+    (verifyBrainAccessToken as jest.Mock).mockReturnValue({
+      ok: true,
+      claims: { orgId: ORG_ID, principalId: P1 },
+    });
+    (authorizeMeshAction as jest.Mock).mockResolvedValue({ allow: true, reason: "ok", orgKind: "personal" });
+    (listMeshHistory as jest.Mock).mockResolvedValue([
+      { messageId: MSG_ID, threadId: "t-1", bodyMd: "Earlier decision" },
+    ]);
+
+    const req = new NextRequest("https://hivra.cloud/api/agent-network/mesh/messages?history=1&thread=t-1&q=decision");
+    const res = await getMessages(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.history).toBe(true);
+    expect(json.messages).toHaveLength(1);
+    expect(listMeshHistory).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        orgId: ORG_ID,
+        principalId: P1,
+        orgWide: true,
+        threadId: "t-1",
+        query: "decision",
+      }),
     );
   });
 });

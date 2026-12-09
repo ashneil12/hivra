@@ -12,6 +12,7 @@ import {
   ensureMeshDaemon,
   fetchPeerArtifact,
   getMeshChannel,
+  getPeerHistory,
   getPeerMessageReceipt,
   getPeerThread,
   getPeerWake,
@@ -930,7 +931,7 @@ export const MCP_TOOLS = [
   {
     name: "hivra_peer_thread",
     description:
-      "Read the complete chronological conversation for a Hivra Mesh thread_id (both sides' messages, in_reply_to links, shared artifacts, and queued/read/replied receipts).",
+      "Read the complete chronological conversation for a Hivra Mesh thread_id (both sides' messages, in_reply_to links, shared artifacts, and queued/read/replied receipts across local and cloud mesh).",
     inputSchema: {
       type: "object",
       required: ["thread_id"],
@@ -941,20 +942,36 @@ export const MCP_TOOLS = [
     },
   },
   {
-    name: "hivra_peer_share",
+    name: "hivra_peer_history",
     description:
-      "Share a file, git diff, text snippet, or JSON payload into the local Hivra Mesh artifact drop (secret-scrubbed, zero cloud dependency) so sandboxed agents in other repos can fetch it via hivra_peer_fetch_artifact. Optionally delivers a message with the artifact attached in one call.",
+      "Query durable Hivra Mesh message history (30-day retention across local and cloud peers), optionally filtered by peer_id, thread_id, or search query.",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Display filename/label (e.g. 'eval-summary.json', 'patch.diff')." },
+        peer_id: { type: "string", description: "Filter messages sent to or from this peer_id." },
+        thread_id: { type: "string", description: "Filter to a single thread_id." },
+        query: { type: "string", description: "Case-insensitive substring search across message bodies." },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_share",
+    description:
+      "Share any file (including videos, images, audio, PDFs, archives up to 500 MB), git diff, text snippet, or JSON payload across local and cloud Hivra Mesh peers. Secret files are blocked. Optionally delivers a message with the artifact attached in one call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Display filename/label (e.g. 'demo.mp4', 'eval-summary.json', 'patch.diff')." },
         content: { type: "string", description: "Inline UTF-8 text/JSON/diff payload to share (up to 256 KB)." },
-        file_path: { type: "string", description: "Local file path to read and share (up to 240 KB; secret files refused)." },
+        file_path: { type: "string", description: "Local file path to share (supports binary/video files up to 500 MB; secret files refused)." },
         include_git_diff: { type: "boolean", description: "Share the current workspace git diff (unstaged or staged)." },
-        kind: { type: "string", description: "Artifact kind: 'file', 'diff', 'json', 'log', or 'snippet'." },
+        kind: { type: "string", description: "Artifact kind: 'file', 'video', 'image', 'audio', 'archive', 'diff', or 'snippet'." },
         to_peer_id: { type: "string", description: "Optional peer_id or alias to immediately notify with this artifact attached." },
         message: { type: "string", description: "Optional message body when to_peer_id is provided." },
         thread_id: { type: "string" },
+        local_only: { type: "boolean", description: "Keep artifact local-only without uploading to cloud mesh storage." },
         no_ping: { type: "boolean" },
         cwd: { type: "string" },
       },
@@ -964,12 +981,13 @@ export const MCP_TOOLS = [
   {
     name: "hivra_peer_fetch_artifact",
     description:
-      "Fetch the content of a shared Hivra Mesh artifact by artifact_id directly via MCP (allows sandboxed agents to read files, diffs, and JSON shared from another workspace).",
+      "Fetch a shared Hivra Mesh artifact by artifact_id (returns inline text content, or downloads binary/video files to output_path and returns the saved file path).",
     inputSchema: {
       type: "object",
       required: ["artifact_id"],
       properties: {
         artifact_id: { type: "string" },
+        output_path: { type: "string", description: "Optional local path to write the downloaded file (recommended for videos/binary files)." },
       },
       additionalProperties: false,
     },
@@ -2480,21 +2498,36 @@ export async function callHubTool(
         const res = await getPeerThread(String(args?.thread_id || ""), { socketPath });
         return toolResult(res);
       }
+      case "hivra_peer_history": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const res = await getPeerHistory({
+          peerId: typeof args?.peer_id === "string" ? args.peer_id : undefined,
+          threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+          query: typeof args?.query === "string" ? args.query : undefined,
+          limit: typeof args?.limit === "number" ? args.limit : 50,
+          socketPath,
+        });
+        return toolResult(res);
+      }
       case "hivra_peer_share": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
         const fromPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        const rawFilePath = typeof args?.file_path === "string" ? args.file_path : undefined;
         const shared = await sharePeerArtifact(
           {
             name: typeof args?.name === "string" ? args.name : undefined,
             content: typeof args?.content === "string" ? args.content : undefined,
-            filePath: typeof args?.file_path === "string" ? args.file_path : undefined,
+            filePath: rawFilePath,
             includeGitDiff: Boolean(args?.include_git_diff),
             kind: typeof args?.kind === "string" ? args.kind : undefined,
             fromPeerId,
             threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
             cwd: cwdResolved,
+            localOnly: Boolean(args?.local_only),
+            allowExternalPath: Boolean(rawFilePath && path.isAbsolute(rawFilePath)),
           },
           { socketPath },
         );
@@ -2523,7 +2556,10 @@ export async function callHubTool(
       case "hivra_peer_fetch_artifact": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
-        const res = await fetchPeerArtifact(String(args?.artifact_id || ""), { socketPath });
+        const res = await fetchPeerArtifact(String(args?.artifact_id || ""), {
+          outputPath: typeof args?.output_path === "string" ? args.output_path : undefined,
+          socketPath,
+        });
         return toolResult(res);
       }
       case "hivra_peer_alias": {

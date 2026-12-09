@@ -7,13 +7,44 @@ import { AgentNetworkError, appendAudit } from "./store";
 
 export const MESH_MAX_HOP_DEPTH = 3;
 export const MESH_MAX_BODY_CHARS = 8192;
+export const MESH_DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const MESH_MAX_TTL_SECONDS = 90 * 24 * 60 * 60;
+export const MESH_MAX_ARTIFACT_BYTES = 500 * 1024 * 1024;
+export const MESH_MAX_INLINE_ARTIFACT_BYTES = 256 * 1024;
 export const MESH_VALID_STATES = ["working", "idle", "blocked", "done", "offline"] as const;
 export const MESH_VALID_KINDS = ["note", "question", "answer", "handoff", "status_ping"] as const;
 export const MESH_VALID_DELIVERY_MODES = ["inbox", "wake_sync", "wake_async"] as const;
+export const MESH_VALID_ARTIFACT_KINDS = [
+  "file",
+  "diff",
+  "media",
+  "video",
+  "image",
+  "audio",
+  "snippet",
+  "archive",
+] as const;
 
 export type MeshPeerState = (typeof MESH_VALID_STATES)[number];
 export type MeshMessageKind = (typeof MESH_VALID_KINDS)[number];
 export type MeshDeliveryMode = (typeof MESH_VALID_DELIVERY_MODES)[number];
+export type MeshArtifactKind = (typeof MESH_VALID_ARTIFACT_KINDS)[number];
+
+const BLOCKED_ARTIFACT_FILENAME_RE =
+  /(?:^|[._/-])(?:env|secrets?|credentials?|id_rsa|id_ed25519|private[_-]?key|keychain|cookies?|tokens?)(?:$|[._/-])|\.(?:pem|key|p12|pfx|kdbx)$/i;
+
+export function isBlockedArtifactFilename(rawName: string): boolean {
+  const clean = String(rawName || "").trim();
+  if (!clean) return true;
+  if (clean.includes("..") || clean.includes("/") || clean.includes("\\")) return true;
+  return BLOCKED_ARTIFACT_FILENAME_RE.test(clean);
+}
+
+export function sanitizeArtifactFilename(rawName: string): string {
+  const base = String(rawName || "").trim().replace(/^.*[/\\]/, "");
+  const cleaned = base.replace(/[^A-Za-z0-9._ -]/g, "_").replace(/\s+/g, " ").trim().slice(0, 180);
+  return cleaned || "file";
+}
 
 export interface MeshPresenceRow {
   org_id: string;
@@ -53,6 +84,7 @@ export interface MeshMessageRow {
   org_id: string;
   message_id: string;
   thread_id: string;
+  in_reply_to?: string | null;
   from_principal_id: string;
   to_principal_id: string;
   from_peer_id: string;
@@ -73,6 +105,7 @@ export interface MeshMessageRecord {
   orgId: string;
   messageId: string;
   threadId: string;
+  inReplyTo: string | null;
   fromPrincipalId: string;
   toPrincipalId: string;
   fromPeerId: string;
@@ -88,6 +121,44 @@ export interface MeshMessageRecord {
   expiresAt: string;
   ackedAt: string | null;
   untrustedFraming: true;
+}
+
+export interface MeshArtifactRow {
+  org_id: string;
+  artifact_id: string;
+  owner_principal_id: string;
+  from_peer_id: string;
+  thread_id: string | null;
+  name: string;
+  kind: MeshArtifactKind;
+  content_type: string;
+  size_bytes: number;
+  sha256: string | null;
+  storage_backend: "supabase_storage" | "r2" | "inline";
+  storage_key: string | null;
+  inline_content: string | null;
+  status: "pending" | "ready" | "deleted";
+  created_at: string;
+  expires_at: string;
+}
+
+export interface MeshArtifactRecord {
+  orgId: string;
+  artifactId: string;
+  ownerPrincipalId: string;
+  fromPeerId: string;
+  threadId: string | null;
+  name: string;
+  kind: MeshArtifactKind;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string | null;
+  storageBackend: "supabase_storage" | "r2" | "inline";
+  storageKey: string | null;
+  inlineContent?: string | null;
+  status: "pending" | "ready" | "deleted";
+  createdAt: string;
+  expiresAt: string;
 }
 
 function mapPresenceRow(row: MeshPresenceRow): MeshPresenceRecord {
@@ -114,6 +185,7 @@ function mapMessageRow(row: MeshMessageRow): MeshMessageRecord {
     orgId: row.org_id,
     messageId: row.message_id,
     threadId: row.thread_id,
+    inReplyTo: row.in_reply_to ?? null,
     fromPrincipalId: row.from_principal_id,
     toPrincipalId: row.to_principal_id,
     fromPeerId: row.from_peer_id,
@@ -129,6 +201,27 @@ function mapMessageRow(row: MeshMessageRow): MeshMessageRecord {
     expiresAt: row.expires_at,
     ackedAt: row.acked_at ?? null,
     untrustedFraming: true,
+  };
+}
+
+function mapArtifactRow(row: MeshArtifactRow, includeInlineContent = false): MeshArtifactRecord {
+  return {
+    orgId: row.org_id,
+    artifactId: row.artifact_id,
+    ownerPrincipalId: row.owner_principal_id,
+    fromPeerId: row.from_peer_id,
+    threadId: row.thread_id ?? null,
+    name: row.name,
+    kind: row.kind,
+    contentType: row.content_type,
+    sizeBytes: Number(row.size_bytes),
+    sha256: row.sha256 ?? null,
+    storageBackend: row.storage_backend,
+    storageKey: row.storage_key ?? null,
+    ...(includeInlineContent && row.inline_content !== null ? { inlineContent: row.inline_content } : {}),
+    status: row.status,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
   };
 }
 
@@ -181,7 +274,6 @@ export async function authorizeMeshAction(
 
   const orgKind = String(orgRow?.kind ?? "team");
 
-  // Always verify caller principal is joined and org network is enabled via live B1 brain.read check
   const selfDecision = await authorizeNetworkRequest(authzStore, {
     orgId: input.orgId,
     principalId: input.principalId,
@@ -201,7 +293,6 @@ export async function authorizeMeshAction(
   }
 
   if (orgKind === "personal") {
-    // Verify recipient is an active joined principal in the exact same personal org
     const { data: targetRow } = await db
       .from("hivra_principals")
       .select("state")
@@ -215,7 +306,6 @@ export async function authorizeMeshAction(
     return { allow: true, reason: "personal_org_mesh", orgKind };
   }
 
-  // Multi-user team org: strict B1 a2a.send edge policy (NET-4 default deny)
   const edgeDecision = await authorizeNetworkRequest(authzStore, {
     orgId: input.orgId,
     principalId: input.principalId,
@@ -223,6 +313,21 @@ export async function authorizeMeshAction(
     peerPrincipalId: input.peerPrincipalId,
   });
   return { allow: edgeDecision.allow, reason: edgeDecision.reason, orgKind };
+}
+
+export async function targetPeerSupportsCloudWake(
+  db: SupabaseClient,
+  input: { orgId: string; toPeerId: string; toPrincipalId: string },
+): Promise<boolean> {
+  const peers = await listMeshPresence(db, input.orgId);
+  const match = peers.find(
+    (p) =>
+      p.peerId === input.toPeerId &&
+      p.principalId === input.toPrincipalId &&
+      p.location === "local",
+  );
+  if (!match) return false;
+  return Array.isArray(match.capabilities) && match.capabilities.includes("cloud_wake");
 }
 
 export async function upsertMeshPresence(
@@ -280,6 +385,7 @@ export async function enqueueMeshMessage(
     orgId: string;
     messageId: string;
     threadId: string;
+    inReplyTo?: string | null;
     fromPrincipalId: string;
     toPrincipalId: string;
     fromPeerId: string;
@@ -310,7 +416,17 @@ export async function enqueueMeshMessage(
     );
   }
 
-  const { data, error } = await db.rpc("hivra_mesh_enqueue_message", {
+  const ttlSeconds = Math.max(
+    60,
+    Math.min(
+      typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds)
+        ? Math.floor(input.ttlSeconds)
+        : MESH_DEFAULT_TTL_SECONDS,
+      MESH_MAX_TTL_SECONDS,
+    ),
+  );
+
+  const { data, error } = await db.rpc("hivra_mesh_enqueue_message_v2", {
     p_org_id: input.orgId,
     p_message_id: input.messageId,
     p_thread_id: input.threadId,
@@ -324,8 +440,9 @@ export async function enqueueMeshMessage(
     p_trace_id: input.traceId,
     p_body_md: trimmedBody,
     p_artifacts: input.artifacts ?? [],
-    p_ttl_seconds: input.ttlSeconds ?? 900,
+    p_ttl_seconds: ttlSeconds,
     p_max_per_hour: input.maxPerHour ?? 60,
+    p_in_reply_to: input.inReplyTo ?? null,
   });
   if (error) throwRpcFailure("enqueue mesh message", error);
 
@@ -344,7 +461,9 @@ export async function enqueueMeshMessage(
     detail: {
       messageId: mapped.messageId,
       threadId: mapped.threadId,
+      inReplyTo: mapped.inReplyTo,
       kind: mapped.kind,
+      deliveryMode: mapped.deliveryMode,
       hopDepth: mapped.hopDepth,
     },
   }).catch(() => {});
@@ -374,6 +493,34 @@ export async function listMeshInbox(
   return rows.map(mapMessageRow);
 }
 
+export async function listMeshHistory(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    principalId: string;
+    orgWide?: boolean;
+    peerId?: string | null;
+    threadId?: string | null;
+    query?: string | null;
+    before?: string | null;
+    limit?: number;
+  },
+): Promise<MeshMessageRecord[]> {
+  const { data, error } = await db.rpc("hivra_mesh_list_history", {
+    p_org_id: input.orgId,
+    p_principal_id: input.principalId,
+    p_org_wide: Boolean(input.orgWide),
+    p_peer_id: input.peerId ?? null,
+    p_thread_id: input.threadId ?? null,
+    p_query: input.query ?? null,
+    p_before: input.before ?? null,
+    p_limit: Math.max(1, Math.min(input.limit ?? 50, 200)),
+  });
+  if (error) throwRpcFailure("list mesh history", error);
+  const rows = Array.isArray(data) ? (data as MeshMessageRow[]) : [];
+  return rows.map(mapMessageRow);
+}
+
 export async function ackMeshMessage(
   db: SupabaseClient,
   input: {
@@ -391,4 +538,151 @@ export async function ackMeshMessage(
   });
   if (error) throwRpcFailure("ack mesh message", error);
   return mapMessageRow(data as MeshMessageRow);
+}
+
+export async function createMeshArtifact(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    artifactId: string;
+    ownerPrincipalId: string;
+    fromPeerId: string;
+    threadId?: string | null;
+    name: string;
+    kind: MeshArtifactKind;
+    contentType: string;
+    sizeBytes: number;
+    sha256?: string | null;
+    storageBackend: "supabase_storage" | "r2" | "inline";
+    storageKey?: string | null;
+    inlineContent?: string | null;
+    status?: "pending" | "ready";
+    ttlSeconds?: number;
+  },
+): Promise<MeshArtifactRecord> {
+  const cleanName = sanitizeArtifactFilename(input.name);
+  if (isBlockedArtifactFilename(cleanName)) {
+    throw new AgentNetworkError(`Refused to share sensitive or invalid filename: ${cleanName}`, 422, "HN422");
+  }
+  if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > MESH_MAX_ARTIFACT_BYTES) {
+    throw new AgentNetworkError(`size_bytes must be between 1 and ${MESH_MAX_ARTIFACT_BYTES}`, 422, "HN422");
+  }
+  if (input.storageBackend === "inline") {
+    const text = String(input.inlineContent ?? "");
+    const byteLen = Buffer.byteLength(text, "utf8");
+    if (byteLen < 1 || byteLen > MESH_MAX_INLINE_ARTIFACT_BYTES) {
+      throw new AgentNetworkError(
+        `Inline artifact content must be 1..${MESH_MAX_INLINE_ARTIFACT_BYTES} bytes`,
+        422,
+        "HN422",
+      );
+    }
+    const sensitive = detectSensitiveMemoryContent(text);
+    if (!sensitive.ok) {
+      throw new AgentNetworkError(
+        sensitive.message || `Refused to share artifact containing potential secret (${sensitive.kind})`,
+        422,
+        "HN422",
+      );
+    }
+  }
+
+  const ttlSeconds = Math.max(
+    300,
+    Math.min(
+      typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds)
+        ? Math.floor(input.ttlSeconds)
+        : MESH_DEFAULT_TTL_SECONDS,
+      MESH_MAX_TTL_SECONDS,
+    ),
+  );
+
+  const { data, error } = await db.rpc("hivra_mesh_create_artifact", {
+    p_org_id: input.orgId,
+    p_artifact_id: input.artifactId,
+    p_owner_principal_id: input.ownerPrincipalId,
+    p_from_peer_id: input.fromPeerId,
+    p_thread_id: input.threadId ?? null,
+    p_name: cleanName,
+    p_kind: input.kind,
+    p_content_type: input.contentType,
+    p_size_bytes: input.sizeBytes,
+    p_sha256: input.sha256 ?? null,
+    p_storage_backend: input.storageBackend,
+    p_storage_key: input.storageKey ?? null,
+    p_inline_content: input.inlineContent ?? null,
+    p_status: input.status ?? (input.storageBackend === "inline" ? "ready" : "pending"),
+    p_ttl_seconds: ttlSeconds,
+  });
+  if (error) throwRpcFailure("create mesh artifact", error);
+
+  const mapped = mapArtifactRow(data as MeshArtifactRow, false);
+  await appendAudit(db, {
+    orgId: input.orgId,
+    action: "mesh.artifact.create",
+    actorPrincipalId: input.ownerPrincipalId,
+    resource: `artifact:${mapped.artifactId}`.slice(0, 256),
+    decision: "allow",
+    rule: "mesh:artifact_create",
+    digest: mapped.sha256 ?? undefined,
+    sizeBytes: mapped.sizeBytes,
+    detail: {
+      artifactId: mapped.artifactId,
+      name: mapped.name,
+      kind: mapped.kind,
+      contentType: mapped.contentType,
+      storageBackend: mapped.storageBackend,
+    },
+  }).catch(() => {});
+
+  return mapped;
+}
+
+export async function completeMeshArtifact(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    artifactId: string;
+    ownerPrincipalId: string;
+    sha256?: string | null;
+    sizeBytes?: number | null;
+  },
+): Promise<MeshArtifactRecord> {
+  const { data, error } = await db.rpc("hivra_mesh_complete_artifact", {
+    p_org_id: input.orgId,
+    p_artifact_id: input.artifactId,
+    p_owner_principal_id: input.ownerPrincipalId,
+    p_sha256: input.sha256 ?? null,
+    p_size_bytes: input.sizeBytes ?? null,
+  });
+  if (error) throwRpcFailure("complete mesh artifact", error);
+  return mapArtifactRow(data as MeshArtifactRow, false);
+}
+
+export async function getMeshArtifact(
+  db: SupabaseClient,
+  input: { orgId: string; artifactId: string; includeInlineContent?: boolean },
+): Promise<MeshArtifactRecord | null> {
+  const { data, error } = await db.rpc("hivra_mesh_get_artifact", {
+    p_org_id: input.orgId,
+    p_artifact_id: input.artifactId,
+  });
+  if (error) throwRpcFailure("get mesh artifact", error);
+  const row = Array.isArray(data) ? (data[0] as MeshArtifactRow | undefined) : (data as MeshArtifactRow | null);
+  if (!row || !row.artifact_id) return null;
+  return mapArtifactRow(row, Boolean(input.includeInlineContent));
+}
+
+export async function listMeshArtifacts(
+  db: SupabaseClient,
+  input: { orgId: string; threadId?: string | null; limit?: number },
+): Promise<MeshArtifactRecord[]> {
+  const { data, error } = await db.rpc("hivra_mesh_list_artifacts", {
+    p_org_id: input.orgId,
+    p_thread_id: input.threadId ?? null,
+    p_limit: Math.max(1, Math.min(input.limit ?? 50, 100)),
+  });
+  if (error) throwRpcFailure("list mesh artifacts", error);
+  const rows = Array.isArray(data) ? (data as MeshArtifactRow[]) : [];
+  return rows.map((row) => mapArtifactRow(row, false));
 }

@@ -144,6 +144,12 @@ export const FEATURE_CATALOG = [
     defaultEnabled: true,
   },
   {
+    id: "cloud-peer-wake",
+    name: "Cloud-to-Local Peer Wake",
+    description: "Allow invited personal-org cloud peers to wake idle local agents at read-only observe tier.",
+    defaultEnabled: true,
+  },
+  {
     id: "host-mode",
     name: "Host Mode",
     description: "Use this computer as a paired Hivra Host for remote terminal, agents, and LAN discovery.",
@@ -170,6 +176,9 @@ const FEATURE_ALIASES = {
   "agent_hooks": "agent-hooks",
   wake: "peer-wake",
   "peer_wake": "peer-wake",
+  "cloud-wake": "cloud-peer-wake",
+  "cloud_wake": "cloud-peer-wake",
+  "cloud_peer_wake": "cloud-peer-wake",
   host: "host-mode",
   "host_mode": "host-mode",
 };

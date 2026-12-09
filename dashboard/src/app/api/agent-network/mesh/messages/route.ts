@@ -9,9 +9,13 @@ import { extractBearerBrainToken, verifyBrainAccessToken } from "@/lib/agent-net
 import {
   authorizeMeshAction,
   enqueueMeshMessage,
+  listMeshHistory,
   listMeshInbox,
+  MESH_DEFAULT_TTL_SECONDS,
+  MESH_MAX_TTL_SECONDS,
   MESH_VALID_DELIVERY_MODES,
   MESH_VALID_KINDS,
+  targetPeerSupportsCloudWake,
   type MeshDeliveryMode,
   type MeshMessageKind,
 } from "@/lib/agent-network/mesh-store";
@@ -43,13 +47,37 @@ export async function GET(req: NextRequest) {
     if (!decision.allow) {
       return jsonNoStore({ error: "Forbidden", reason: decision.reason }, 403);
     }
-    const toPeerId = req.nextUrl.searchParams.get("peer");
-    const includeDelivered = req.nextUrl.searchParams.get("all") === "1";
+
+    const params = req.nextUrl.searchParams;
+    const threadId = params.get("thread")?.trim() || null;
+    const wantsHistory = params.get("history") === "1" || params.get("history") === "true" || Boolean(threadId);
+    const peerId = params.get("peer")?.trim() || null;
+    const rawLimit = params.get("limit");
+    const limit = rawLimit ? Math.max(1, Math.min(Number.parseInt(rawLimit, 10) || 50, 200)) : 50;
+
+    if (wantsHistory) {
+      const query = params.get("q")?.trim() || null;
+      const before = params.get("before")?.trim() || null;
+      const messages = await listMeshHistory(supabaseAdmin, {
+        orgId,
+        principalId,
+        orgWide: decision.orgKind === "personal",
+        peerId,
+        threadId,
+        query,
+        before,
+        limit,
+      });
+      return jsonNoStore({ ok: true, history: true, threadId, messages }, 200);
+    }
+
+    const includeDelivered = params.get("all") === "1";
     const messages = await listMeshInbox(supabaseAdmin, {
       orgId,
       toPrincipalId: principalId,
-      toPeerId,
+      toPeerId: peerId,
       includeDelivered,
+      limit: Math.min(limit, 100),
     });
     return jsonNoStore({ ok: true, messages }, 200);
   } catch (err) {
@@ -108,9 +136,23 @@ export async function POST(req: NextRequest) {
     let deliveryMode: MeshDeliveryMode = (MESH_VALID_DELIVERY_MODES as readonly string[]).includes(rawDelivery)
       ? (rawDelivery as MeshDeliveryMode)
       : "inbox";
-    // SM-M6 defense in depth: cloud peers cannot request remote wake on a local laptop
-    if (fromPeerId.toLowerCase().startsWith("cloud:") && toPeerId.toLowerCase().startsWith("local:")) {
-      deliveryMode = "inbox";
+
+    // SM-M6: cloud -> local wake requires personal org AND explicit target cloud_wake opt-in capability.
+    if (
+      deliveryMode !== "inbox" &&
+      fromPeerId.toLowerCase().startsWith("cloud:") &&
+      toPeerId.toLowerCase().startsWith("local:")
+    ) {
+      const canWake =
+        decision.orgKind === "personal" &&
+        (await targetPeerSupportsCloudWake(supabaseAdmin, {
+          orgId,
+          toPeerId,
+          toPrincipalId,
+        }).catch(() => false));
+      if (!canWake) {
+        deliveryMode = "inbox";
+      }
     }
 
     const rawMsgId = typeof body.message_id === "string" && UUID_PATTERN.test(body.message_id)
@@ -119,16 +161,24 @@ export async function POST(req: NextRequest) {
     const threadId = typeof body.thread_id === "string" && body.thread_id.trim()
       ? body.thread_id.trim()
       : randomUUID();
+    const inReplyTo = typeof body.in_reply_to === "string" && UUID_PATTERN.test(body.in_reply_to.trim())
+      ? body.in_reply_to.trim()
+      : null;
     const traceId = typeof body.trace_id === "string" && body.trace_id.trim()
       ? body.trace_id.trim()
       : randomUUID();
     const hopDepth = typeof body.hop_depth === "number" ? body.hop_depth : 0;
+    const ttlSeconds =
+      typeof body.ttl_seconds === "number" && Number.isFinite(body.ttl_seconds)
+        ? Math.max(60, Math.min(Math.floor(body.ttl_seconds), MESH_MAX_TTL_SECONDS))
+        : MESH_DEFAULT_TTL_SECONDS;
 
     const message = await enqueueMeshMessage(supabaseAdmin, {
       orgId,
       messageId: rawMsgId,
       threadId,
-      fromPrincipalId: principalId, // Strictly stamped from verified token (SM-M7)
+      inReplyTo,
+      fromPrincipalId: principalId,
       toPrincipalId,
       fromPeerId,
       toPeerId,
@@ -138,6 +188,7 @@ export async function POST(req: NextRequest) {
       traceId,
       bodyMd,
       artifacts: Array.isArray(body.artifacts) ? body.artifacts.slice(0, 10) : [],
+      ttlSeconds,
     });
 
     return jsonNoStore({ ok: true, message }, 201);
