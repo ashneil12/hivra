@@ -4326,14 +4326,7 @@ function normalizeWebuiNextPath(rawPath) {
 }
 
 function buildWebuiCookie(sessionId) {
-  // SameSite=None; Secure. Production traffic is HTTPS-only via the
-  // outer Caddy, so unconditional Secure is required by the browser
-  // when SameSite=None. Earlier attempts added Partitioned (CHIPS) for
-  // the inline iframe path, but that broke top-level navigation and
-  // wasn't reliable in iframe contexts either. The "Open in new tab"
-  // button is the supported path: top-level navigation, plain
-  // SameSite=None;Secure cookie, identical to the working
-  // dashboard-login flow.
+  // SameSite=None; Secure for top-level navigation behind HTTPS Caddy.
   return WEBUI_SESSION_COOKIE + '=' + sessionId +
     '; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=' +
     Math.floor(WEBUI_SESSION_TTL_MS / 1000);

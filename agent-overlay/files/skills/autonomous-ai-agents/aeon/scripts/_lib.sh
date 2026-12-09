@@ -15,9 +15,13 @@ _aeon_load_pat() {
   AEON_PAT="$(CFG="$(_aeon_cfg_path)" python3 - <<'PY'
 import os, sys
 try:
-    import yaml
     with open(os.environ["CFG"]) as fh:
-        data = yaml.safe_load(fh) or {}
+        try:
+            import yaml
+            data = yaml.safe_load(fh) or {}
+        except ImportError:
+            from ruamel.yaml import YAML
+            data = YAML(typ="safe").load(fh) or {}
 except Exception:
     sys.exit(0)
 sc = (((data.get("skills") or {}).get("config")) or {})
@@ -64,9 +68,13 @@ _aeon_repo_from_config() {
   CFG="$(_aeon_cfg_path)" python3 - <<'PY'
 import os, sys
 try:
-    import yaml
     with open(os.environ["CFG"]) as fh:
-        data = yaml.safe_load(fh) or {}
+        try:
+            import yaml
+            data = yaml.safe_load(fh) or {}
+        except ImportError:
+            from ruamel.yaml import YAML
+            data = YAML(typ="safe").load(fh) or {}
 except Exception:
     sys.exit(0)
 sc = (((data.get("skills") or {}).get("config")) or {})
@@ -93,12 +101,23 @@ _aeon_persist_repo() {
 import os
 try:
     import yaml
+    def _load(fh): return yaml.safe_load(fh)
+    def _dump(d, fh): yaml.safe_dump(d, fh, default_flow_style=False, sort_keys=False)
+except ImportError:
+    try:
+        from ruamel.yaml import YAML
+        _ry = YAML()
+        _ry.default_flow_style = False
+        def _load(fh): return _ry.load(fh)
+        def _dump(d, fh): _ry.dump(d, fh)
+    except Exception:
+        raise SystemExit(0)
 except Exception:
     raise SystemExit(0)
 cfg = os.environ["CFG"]
 try:
     with open(cfg) as fh:
-        data = yaml.safe_load(fh) or {}
+        data = _load(fh) or {}
 except FileNotFoundError:
     data = {}
 except Exception:
@@ -119,7 +138,7 @@ try:
     os.makedirs(cfg_dir, exist_ok=True)
     tmp_cfg = f"{cfg}.tmp.{os.getpid()}"
     with open(tmp_cfg, "w") as fh:
-        yaml.safe_dump(data, fh, default_flow_style=False, sort_keys=False)
+        _dump(data, fh)
     os.replace(tmp_cfg, cfg)
 except Exception:
     raise SystemExit(0)
