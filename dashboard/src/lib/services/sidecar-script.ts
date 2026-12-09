@@ -3729,8 +3729,9 @@ async function handleGetTerminal(req, res, requestUrl, rawBody) {
   req.on('aborted', cleanup);
 }
 
+const parseObj = (s) => (s ? JSON.parse(s) : null) || {};
 async function handlePostTerminal(req, res, rawBody) {
-  const parsedBody = (rawBody ? JSON.parse(rawBody) : null) || {};
+  const parsedBody = parseObj(rawBody);
   const action = typeof parsedBody.action === 'string' ? parsedBody.action.trim() : '';
 
   if (action === 'start') {
@@ -3848,7 +3849,7 @@ async function handleGetIntegrations(req, res, requestUrl) {
 }
 
 async function handlePostIntegrations(req, res, rawBody) {
-  const parsedBody = (rawBody ? JSON.parse(rawBody) : null) || {};
+  const parsedBody = parseObj(rawBody);
   const profile = normalizeProfileName(parsedBody.profile);
   const isSubProfile = profile && profile !== 'default';
   const targetEnvFile = getTargetEnvFile(profile);
@@ -3923,7 +3924,7 @@ async function ensureTs() {
   };
 }
 async function handleTailscaleUp(req, res, rawBody) {
-  const b = (rawBody ? JSON.parse(rawBody) : null) || {};
+  const b = parseObj(rawBody);
   const k = typeof b.authKey === 'string' ? b.authKey.trim() : '';
   if (!k) { sendJson(res, 400, { error: 'authKey is required' }); return; }
   const inst = await ensureTs();
@@ -3942,7 +3943,7 @@ async function handleTailscaleUp(req, res, rawBody) {
   sendJson(res, 200, { ok: true, statusJson: s.stdout });
 }
 async function handleTailscaleSet(req, res, rawBody) {
-  const b = (rawBody ? JSON.parse(rawBody) : null) || {};
+  const b = parseObj(rawBody);
   const args = ['set'];
   if (typeof b.machineName === 'string' && b.machineName.trim()) args.push('--hostname=' + b.machineName.trim());
   if (b.enableSsh === true) args.push('--ssh');

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import types
@@ -443,7 +444,7 @@ class TestOverlayRegressions(unittest.TestCase):
             cfg_file.write_text("skills: null\n")
             subprocess.run(
                 ["bash", "-c", f"source '{scripts_dir}/_lib.sh'; HERMES_HOME='{tmp_path}' _aeon_persist_repo owner/aeon"],
-                env={"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin:/usr/local/bin"}, check=True,
+                env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '/usr/bin:/bin:/usr/local/bin')}"}, check=True,
             )
             self.assertIn("owner/aeon", cfg_file.read_text())
             # 3. aeon-enable-skill rejects newline injection in schedule
