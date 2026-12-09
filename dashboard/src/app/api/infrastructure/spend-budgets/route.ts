@@ -140,9 +140,9 @@ async function handlePOST(request: NextRequest) {
   const maxUsd = parsedMaxUsd.value;
   const maxTokens = parsedMaxTokens.value;
   const maxWallSeconds = parsedMaxWallSeconds.value;
-  const existingUsedUsd = nonNeg(existingBudget?.used_usd);
-  const existingUsedTokens = Math.floor(nonNeg(existingBudget?.used_tokens));
-  const existingUsedWallSeconds = Math.floor(nonNeg(existingBudget?.used_wall_seconds));
+  const existingUsedUsd = nonNeg(existingBudget?.used_usd != null ? Number(existingBudget.used_usd) : 0);
+  const existingUsedTokens = Math.floor(nonNeg(existingBudget?.used_tokens != null ? Number(existingBudget.used_tokens) : 0));
+  const existingUsedWallSeconds = Math.floor(nonNeg(existingBudget?.used_wall_seconds != null ? Number(existingBudget.used_wall_seconds) : 0));
   const usedUsd = body.usedUsd !== undefined ? Math.max(existingUsedUsd, nonNeg(body.usedUsd)) : existingUsedUsd;
   const usedTokens = body.usedTokens !== undefined ? Math.max(existingUsedTokens, Math.floor(nonNeg(body.usedTokens))) : existingUsedTokens;
   const usedWallSeconds = body.usedWallSeconds !== undefined ? Math.max(existingUsedWallSeconds, Math.floor(nonNeg(body.usedWallSeconds))) : existingUsedWallSeconds;

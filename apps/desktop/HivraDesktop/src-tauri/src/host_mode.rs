@@ -1159,7 +1159,7 @@ impl HostModeManager {
     }
 
     pub fn merge_settings(&self, patch: HostSettingsPatch) -> HostModeStatus {
-        let mut guard = self.settings.lock().unwrap();
+        let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
         let next = guard.merged_with(patch);
         self.lan_discoverable.store(next.lan_discoverable, Ordering::Release);
         *guard = next;

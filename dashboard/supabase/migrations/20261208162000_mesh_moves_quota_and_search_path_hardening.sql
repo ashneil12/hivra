@@ -516,6 +516,14 @@ begin
      where n.nspname = 'public'
        and p.prosecdef = true
        and p.prokind = 'f'
+       and not exists (
+         select 1
+           from pg_depend d
+          where d.classid = 'pg_proc'::regclass
+            and d.objid = p.oid
+            and d.deptype = 'e'
+       )
+       and pg_has_role(current_user, p.proowner, 'USAGE')
        and exists (
          select 1
            from unnest(coalesce(p.proconfig, array[]::text[])) cfg
