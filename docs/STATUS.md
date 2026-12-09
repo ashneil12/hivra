@@ -21,7 +21,7 @@ must match it.
 
 ## Agents
 
-All seven launch from Launch. Hivra Cloud requires a paid plan or, for
+Launch includes seven agents by default. OpenBot and Nuphos each require their own deployment switch. Hivra Cloud requires a paid plan or, for
 supported managed computers, [token-holder admission](#token-holder-access).
 A free account alone works with a server the person connects.
 
@@ -46,8 +46,8 @@ apps are listed separately.
 | Agent Zero | Available | Hivra Cloud or a Proxmox server you connected |
 | Aeon | Available | Hivra Cloud or a Proxmox server you connected |
 | DeepSeek Harness | Available (alpha) | Hivra Cloud only, on a paid plan. It needs a host on provisioner release 2026.11.10.5 or later |
-| OpenBot (CopilotKit) | Available | Hivra Cloud only, on a paid plan (needs your own CopilotKit Intelligence key and provisioner release 2026.11.12.4 or later) |
-| Nuphos | Available | Hivra Cloud only, on a paid plan (uses your own Nuphos and Claude sign-ins; needs provisioner release 2026.11.12.5 or later) |
+| OpenBot (CopilotKit) | Available where `NEXT_PUBLIC_HIVRA_OPENBOT_AGENT` is enabled | Hivra Cloud only, on a paid plan (needs your own CopilotKit Intelligence key and provisioner release 2026.11.12.4 or later) |
+| Nuphos | Available where `NEXT_PUBLIC_HIVRA_NUPHOS_AGENT` is enabled | Hivra Cloud only, on a paid plan (uses your own Nuphos and Claude sign-ins; needs provisioner release 2026.11.12.5 or later) |
 
 Claude Code can sign in with the person's own Claude account, or run on Hivra
 credits: Hivra translates its requests for Venice's Claude models and bills the
