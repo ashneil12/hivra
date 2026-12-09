@@ -1,18 +1,20 @@
 FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 ARG GBRAIN_VERSION=v0.60.791.0
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl tar \
+  && apt-get install -y --no-install-recommends ca-certificates curl tar xz-utils \
   && rm -rf /var/lib/apt/lists/*
 
 # Install unmodified pinned upstream garrytan/gbrain binary (stable channel).
-RUN ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "linux-arm64" || echo "linux-x64") \
-  && curl -fsSL "https://github.com/garrytan/gbrain/releases/download/${GBRAIN_VERSION}/gbrain-${ARCH}.tar.gz" -o /tmp/gbrain.tar.gz \
-  && tar -xzf /tmp/gbrain.tar.gz -C /usr/local/bin \
+RUN test "$TARGETARCH" = amd64 || { echo 'The pinned gbrain release supports Linux x64 only' >&2; exit 1; }
+RUN curl -fsSL "https://github.com/garrytan/gbrain/releases/download/${GBRAIN_VERSION}/gbrain-linux-x64.tar.xz" -o /tmp/gbrain.tar.xz \
+  && echo 'add331fdb54dd5abdf2fff64e93f8053626a2aec7c9880a38915ef7c8d7de47b  /tmp/gbrain.tar.xz' | sha256sum -c - \
+  && tar -xJf /tmp/gbrain.tar.xz -C /usr/local/bin gbrain \
   && chmod +x /usr/local/bin/gbrain \
-  && rm -f /tmp/gbrain.tar.gz
+  && gbrain --version \
+  && rm -f /tmp/gbrain.tar.xz
 
 WORKDIR /app
 COPY package.json ./

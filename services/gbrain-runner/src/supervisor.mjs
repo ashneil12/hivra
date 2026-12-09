@@ -90,13 +90,17 @@ function terminateChild(child, killGraceMs) {
 }
 
 export function createGbrainSupervisor(options = {}) {
+  const baseEnv = options.env || process.env;
+  const mcpToken = options.mcpToken ?? baseEnv.HIVRA_GBRAIN_MCP_TOKEN;
+  const assignedOrg = options.orgId ?? baseEnv.HIVRA_GBRAIN_ORG_ID;
+  if (assignedOrg) validateOrgId(assignedOrg);
   const gbrainBin = options.gbrainBin || process.env.GBRAIN_BIN || "gbrain";
   const dataRoot =
     options.dataRoot || process.env.GBRAIN_DATA_ROOT || "/var/lib/hivra-gbrain";
   const databaseUrl =
     options.databaseUrl !== undefined
       ? options.databaseUrl
-      : process.env.GBRAIN_DATABASE_URL || null;
+      : baseEnv.GBRAIN_DATABASE_URL || null;
   const idleTimeoutMs =
     typeof options.idleTimeoutMs === "number" && options.idleTimeoutMs > 0
       ? options.idleTimeoutMs
@@ -105,10 +109,10 @@ export function createGbrainSupervisor(options = {}) {
     typeof options.reaperIntervalMs === "number" && options.reaperIntervalMs > 0
       ? options.reaperIntervalMs
       : Math.min(Math.max(Math.floor(idleTimeoutMs / 2), 50), 30_000);
-  const startupTimeoutMs =
-    typeof options.startupTimeoutMs === "number" && options.startupTimeoutMs > 0
-      ? options.startupTimeoutMs
-      : 15_000;
+  const startupTimeoutMs = Number(options.startupTimeoutMs ?? baseEnv.GBRAIN_STARTUP_TIMEOUT_MS ?? 15_000);
+  if (!Number.isSafeInteger(startupTimeoutMs) || startupTimeoutMs <= 0 || startupTimeoutMs > 300_000) {
+    throw new Error("GBRAIN_STARTUP_TIMEOUT_MS must be between 1 and 300000");
+  }
   const healthPollIntervalMs =
     typeof options.healthPollIntervalMs === "number" &&
     options.healthPollIntervalMs > 0
@@ -118,11 +122,10 @@ export function createGbrainSupervisor(options = {}) {
     typeof options.killGraceMs === "number" && options.killGraceMs > 0
       ? options.killGraceMs
       : 3_000;
-  const baseEnv = options.env || process.env;
 
-  /** @type {Map<string, { orgId: string, port: number, token: string, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>} */
+  /** @type {Map<string, { orgId: string, port: number, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>} */
   const workers = new Map();
-  /** @type {Map<string, Promise<{ orgId: string, port: number, token: string, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>>} */
+  /** @type {Map<string, Promise<{ orgId: string, port: number, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>>} */
   const inflightWakes = new Map();
   const inflightSleeps = new Map();
 
@@ -186,6 +189,7 @@ export function createGbrainSupervisor(options = {}) {
       NO_UPDATE_NOTIFIER: "1",
     };
     delete childEnv.HIVRA_GBRAIN_RUNNER_SECRET;
+    delete childEnv.HIVRA_GBRAIN_MCP_TOKEN;
     if (databaseUrl) {
       childEnv.GBRAIN_DATABASE_URL = databaseUrl;
     }
@@ -216,7 +220,6 @@ export function createGbrainSupervisor(options = {}) {
     const worker = {
       orgId,
       port,
-      token,
       child,
       startedAt: Date.now(),
       lastActivityAt: Date.now(),
@@ -255,8 +258,18 @@ export function createGbrainSupervisor(options = {}) {
     }
   }
 
-  async function ensureRunning(orgId) {
+  function requireAssignedOrg(orgId) {
     validateOrgId(orgId);
+    if (!assignedOrg) {
+      throw new RunnerHttpError("Configure HIVRA_GBRAIN_ORG_ID for this database", 503);
+    }
+    if (orgId !== assignedOrg) {
+      throw new RunnerHttpError("Organization is not assigned to this runner", 403);
+    }
+  }
+
+  async function ensureRunning(orgId) {
+    requireAssignedOrg(orgId);
     if (closed) {
       throw new RunnerHttpError("Supervisor is shutting down", 503);
     }
@@ -293,7 +306,10 @@ export function createGbrainSupervisor(options = {}) {
   }
 
   async function proxyMcp(orgId, rpcBody) {
-    validateOrgId(orgId);
+    requireAssignedOrg(orgId);
+    if (!mcpToken) {
+      throw new RunnerHttpError("Configure the assigned organization’s MCP credential", 503);
+    }
     const { worker, coldStart, wakeMs } = await ensureRunning(orgId);
 
     const payload =
@@ -307,7 +323,8 @@ export function createGbrainSupervisor(options = {}) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${worker.token}`,
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${mcpToken}`,
         },
         body: payload,
         signal: AbortSignal.timeout(Math.max(startupTimeoutMs, 60_000)),
@@ -331,13 +348,14 @@ export function createGbrainSupervisor(options = {}) {
     return {
       status: res.status,
       body: parsedBody,
+      contentType: contentType.split(";")[0] === "text/event-stream" ? "text/event-stream" : "text/plain; charset=utf-8",
       wakeMs,
       coldStart,
     };
   }
 
   async function sleepOrg(orgId) {
-    validateOrgId(orgId);
+    requireAssignedOrg(orgId);
     const existingSleep = inflightSleeps.get(orgId);
     if (existingSleep) {
       await existingSleep.catch(() => {});

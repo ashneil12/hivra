@@ -20,7 +20,7 @@ const bindIdx = args.indexOf("--bind");
 const port = portIdx >= 0 ? Number(args[portIdx + 1]) : 0;
 const bind = bindIdx >= 0 ? args[bindIdx + 1] : "127.0.0.1";
 const suppressed = args.includes("--suppress-bootstrap-token");
-const expectedToken = process.env.GBRAIN_ADMIN_BOOTSTRAP_TOKEN || "";
+const expectedToken = "fixture-mcp-token";
 
 if (!args.includes("serve") || !args.includes("--http") || !port || !suppressed) {
   process.stderr.write("Unexpected mock gbrain args: " + JSON.stringify(args) + "\\n");
@@ -36,15 +36,20 @@ const server = http.createServer((req, res) => {
 
   if (req.method === "POST" && req.url === "/mcp") {
     const auth = req.headers.authorization || "";
-    if (!expectedToken || auth !== "Bearer " + expectedToken) {
+    if (auth !== "Bearer " + expectedToken || process.env.HIVRA_GBRAIN_MCP_TOKEN || !req.headers.accept?.includes("text/event-stream")) {
       res.writeHead(401, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "invalid bootstrap token" }));
+      res.end(JSON.stringify({ error: "invalid MCP credentials or transport" }));
       return;
     }
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      if (body.method === "fixture/sse") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end('event: message\\ndata: {"jsonrpc":"2.0","result":{},"id":13}\\n\\n');
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -97,6 +102,8 @@ describe("gbrain-runner supervisor & HTTP server", () => {
     await fs.chmod(mockBinPath, 0o755);
 
     supervisor = createGbrainSupervisor({
+      orgId: "org_11111111",
+      env: { ...process.env, HIVRA_GBRAIN_MCP_TOKEN: "fixture-mcp-token" },
       gbrainBin: mockBinPath,
       dataRoot,
       idleTimeoutMs: 350,
@@ -189,6 +196,13 @@ describe("gbrain-runner supervisor & HTTP server", () => {
     const coldBody = await coldRes.json();
     assert.equal(coldBody.result.echoedMethod, "tools/list");
     assert.equal(coldBody.result.home, path.join(dataRoot, orgId));
+    const eventRes = await fetch(`${baseUrl}/orgs/${orgId}/mcp`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 13, method: "fixture/sse" }),
+    });
+    assert.equal(eventRes.headers.get("content-type"), "text/event-stream");
+    assert.match(await eventRes.text(), /event: message/);
     const firstPid = coldBody.result.pid;
     assert.ok(typeof firstPid === "number" && firstPid > 0);
 
@@ -242,8 +256,9 @@ describe("gbrain-runner supervisor & HTTP server", () => {
     assert.notEqual(rewakeBody.result.pid, firstPid);
   });
 
-  it("cleanly terminates all workers on shutdownAll()", async () => {
+  it("keeps its database bound to one org and shuts down its worker", async () => {
     const dedicated = createGbrainSupervisor({
+      orgId: "org_22222222",
       gbrainBin: mockBinPath,
       dataRoot,
       idleTimeoutMs: 60_000,
@@ -253,17 +268,37 @@ describe("gbrain-runner supervisor & HTTP server", () => {
       killGraceMs: 1_000,
     });
 
+    await assert.rejects(dedicated.proxyMcp("org_22222222", {}), { status: 503 });
     await dedicated.ensureRunning("org_22222222");
-    await dedicated.ensureRunning("org_33333333");
-    assert.equal(dedicated.listStatus().length, 2);
-
-    await dedicated.shutdownAll();
+    try {
+      await assert.rejects(dedicated.ensureRunning("org_33333333"), { status: 403 });
+      assert.equal(dedicated.listStatus().length, 1);
+    } finally {
+      await dedicated.shutdownAll();
+    }
     assert.equal(dedicated.listStatus().length, 0);
+  });
+
+  it("refuses to start an unbound runner even with an existing database URL", async () => {
+    assert.throws(() => createGbrainSupervisor({ env: { GBRAIN_STARTUP_TIMEOUT_MS: "later" } }), /GBRAIN_STARTUP_TIMEOUT_MS/);
+    const unbound = createGbrainSupervisor({
+      env: { GBRAIN_DATABASE_URL: "postgresql://fixture.invalid/brain" },
+      gbrainBin: mockBinPath,
+      dataRoot,
+    });
+    try {
+      await assert.rejects(unbound.ensureRunning("unassigned"), { status: 503 });
+      assert.equal(unbound.listStatus().length, 0);
+      await assert.rejects(fs.stat(path.join(dataRoot, "unassigned")), { code: "ENOENT" });
+    } finally {
+      await unbound.shutdownAll();
+    }
   });
 
   it("Wave 3B: fails fast on missing binary instead of waiting full startupTimeoutMs", async () => {
     const t0 = Date.now();
     const badSup = createGbrainSupervisor({
+      orgId: "org_44444444",
       gbrainBin: "/nonexistent/hivra-missing-gbrain-bin",
       dataRoot,
       startupTimeoutMs: 10_000,
