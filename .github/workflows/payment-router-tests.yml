@@ -34,8 +34,12 @@ jobs:
           ref: 69c8def5f222ff96f2b5beff05dfba996368aa79 # v5.1.0
           path: contracts/lib/openzeppelin-contracts
           persist-credentials: false
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
-        with:
-          version: v1.5.1
-      - run: forge test -vv
+      - name: Test the payment router
         working-directory: contracts
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error --output forge.tar.gz \
+            https://github.com/foundry-rs/foundry/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.tar.gz
+          echo '73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88  forge.tar.gz' | sha256sum --check
+          tar -xzf forge.tar.gz forge
+          "$RUNNER_TEMP/forge" test --root "$GITHUB_WORKSPACE/contracts" -vv

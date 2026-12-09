@@ -1618,25 +1618,30 @@ func (m *Manager) ListForwards() []PortForward {
 
 func (m *Manager) CloseForward(idOrPort string) error {
 	m.mu.Lock()
-	var closed *PortForward
-	if f, ok := m.forwards[idOrPort]; ok {
-		delete(m.forwards, idOrPort)
-		cp := f
-		closed = &cp
-	} else if p, err := strconv.Atoi(idOrPort); err == nil {
-		for k, f := range m.forwards {
-			if f.LocalPort == p {
-				delete(m.forwards, k)
-				cp := f
-				closed = &cp
-				break
+	id := idOrPort
+	if port, err := strconv.Atoi(idOrPort); err == nil {
+		var matches []string
+		for key, forward := range m.forwards {
+			if forward.LocalPort == port {
+				matches = append(matches, key)
 			}
 		}
+		if len(matches) > 1 {
+			m.mu.Unlock()
+			sort.Strings(matches)
+			return &AmbiguousError{Kind: "forward", Query: idOrPort, Matches: matches}
+		}
+		if len(matches) == 1 {
+			id = matches[0]
+		}
 	}
-	m.mu.Unlock()
-	if closed == nil {
+	closed, ok := m.forwards[id]
+	if !ok {
+		m.mu.Unlock()
 		return ErrNotFound
 	}
+	delete(m.forwards, id)
+	m.mu.Unlock()
 	m.emit(Event{Type: "preview.closed", SessionID: closed.SessionID, BlockID: closed.BlockID, Payload: map[string]any{"forward_id": closed.ForwardID}})
 	return nil
 }

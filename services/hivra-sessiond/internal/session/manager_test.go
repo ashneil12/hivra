@@ -416,3 +416,33 @@ func TestManagerCloseCancelsPersistTimerAndPreventsLateFlush(t *testing.T) {
 		t.Fatalf("expected closed block Wait to complete, got %v", err)
 	}
 }
+
+func TestCloseForwardRequiresIDForSharedPortNumber(t *testing.T) {
+	mgr := NewManager(ManagerConfig{})
+	defer mgr.Close()
+	first, err := mgr.OpenForward("first", "", 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := mgr.OpenForward("second", "", 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ambiguous *AmbiguousError
+	if err := mgr.CloseForward("3000"); !errors.As(err, &ambiguous) {
+		t.Fatalf("closing an ambiguous port returned %v", err)
+	}
+	if len(ambiguous.Matches) != 2 || len(mgr.ListForwards()) != 2 {
+		t.Fatal("ambiguous close must identify and preserve both forwards")
+	}
+	if err := mgr.CloseForward(first.ForwardID); err != nil {
+		t.Fatal(err)
+	}
+	remaining := mgr.ListForwards()
+	if len(remaining) != 1 || remaining[0].ForwardID != second.ForwardID {
+		t.Fatalf("unexpected forwards after closing by id: %v", remaining)
+	}
+	if err := mgr.CloseForward("3000"); err != nil {
+		t.Fatal(err)
+	}
+}
