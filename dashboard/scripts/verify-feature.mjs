@@ -201,10 +201,16 @@ export function runCli(argv = process.argv.slice(2)) {
 
   if (args.runE2e && plan.safeE2eSpecs.length > 0 && report.ok) {
     const relSpecs = plan.safeE2eSpecs.map((s) => s.replace(/^dashboard\//, ""));
+    // Playwright treats each positional filter as a regex and reserves everything
+    // after "--" for user arguments. Keep each mapped spec an exact file match.
+    const fileFilters = relSpecs.map((spec) => {
+      const file = path.resolve(DASHBOARD_ROOT, spec);
+      return "^" + file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+    });
     const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-feature-browser-"));
     const resultFile = path.join(outputDir, "playwright.json");
     try {
-      execFileSync("npx", ["playwright", "test", "--reporter=json", "--", ...relSpecs], {
+      execFileSync("npx", ["playwright", "test", "--reporter=json", ...fileFilters], {
         cwd: DASHBOARD_ROOT,
         env: { ...process.env, E2E_BASE_URL: plan.baseUrl, PLAYWRIGHT_JSON_OUTPUT_FILE: resultFile },
         stdio: "pipe",

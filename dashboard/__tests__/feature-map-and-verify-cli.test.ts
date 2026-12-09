@@ -65,10 +65,13 @@ describe("docs/feature-map.json and verify-feature CLI", () => {
       fs.writeFileSync(path.join(fixture, "docs/feature-map.json"), JSON.stringify({
         features: [{ id: "fixture", ...feature }],
       }));
+      const env = { ...process.env };
+      // Playwright rejects Jest worker processes. Invoke the CLI in its normal shell environment.
+      delete env.JEST_WORKER_ID;
       const result = spawnSync(process.execPath, [cli, "fixture", "--e2e"], {
         encoding: "utf8",
         env: {
-          ...process.env, TMPDIR: fixture, TEMP: fixture, TMP: fixture,
+          ...env, TMPDIR: fixture, TEMP: fixture, TMP: fixture,
           PATH: [fixture, process.env.PATH].join(path.delimiter),
         },
       });
@@ -85,6 +88,21 @@ describe("docs/feature-map.json and verify-feature CLI", () => {
       expect(report.steps).toEqual([]);
       expect(report.reason).toMatch(/no checks ran/i);
     });
+
+    test("Playwright runs only the mapped spec, including literal brackets in its name", () => {
+      const dashboard = path.join(fixture, "dashboard");
+      fs.symlinkSync(path.join(DASHBOARD_ROOT, "node_modules"), path.join(dashboard, "node_modules"), "dir");
+      fs.mkdirSync(path.join(dashboard, "e2e"));
+      fs.writeFileSync(path.join(dashboard, "playwright.config.js"), "module.exports = { testDir: './e2e', workers: 1 };");
+      const spec = (value: boolean) =>
+        `const { test, expect } = require('@playwright/test'); test('check', () => expect(${value}).toBe(true));`;
+      fs.writeFileSync(path.join(dashboard, "e2e/mapped[1].spec.js"), spec(true));
+      fs.writeFileSync(path.join(dashboard, "e2e/mapped1.spec.js"), spec(false));
+
+      const { report, exitCode } = verify({ e2eSpecs: ["dashboard/e2e/mapped[1].spec.js"] });
+      expect(report.steps).toEqual([expect.objectContaining({ status: "passed", expected: 1 })]);
+      expect(exitCode).toBe(0);
+    }, 60_000);
 
     test.each([
       { unitPassed: 2, browserPassed: 1, gated: false, ok: true },
