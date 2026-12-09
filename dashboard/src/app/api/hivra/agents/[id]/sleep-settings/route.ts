@@ -1,3 +1,4 @@
+import { log } from "@/lib/logger";
 // The owner's two sleep settings for one agent: "Sleep when idle" (sleep_policy
 // full or off) and "Keep awake" (always_on). Nothing here puts an agent to sleep.
 // Opting out of sleep (Keep awake on, or Sleep when idle off) does wake an agent
@@ -126,7 +127,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         if ("sleep_policy" in patch) revertPatch.sleep_policy = (seat as { sleep_policy?: string }).sleep_policy ?? "full";
         const { error: revertErr } = await supabaseAdmin.from("hivra_agents").update(revertPatch).eq("id", id).eq("user_id", userId);
         if (revertErr) {
-          console.error("[sleep-settings] failed to revert always-on limit breach", { agentId: id, code: revertErr.code });
+          log.error("[sleep-settings] failed to revert always-on limit breach", revertErr, { source: "sleep-settings", agentId: id, code: revertErr.code });
         }
         return apiError(alwaysOnLimitMessage(ladder.name, ladder.alwaysOnLimit), 403, undefined, {
           reason: "always_on_limit",

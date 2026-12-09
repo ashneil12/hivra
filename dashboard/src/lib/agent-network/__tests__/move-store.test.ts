@@ -56,7 +56,7 @@ describe("move-store key separation and AES-256-GCM bundle encryption (SM-M9)", 
 
 describe("Wave 12: strict AES-256-GCM IV and authTag lengths", () => {
   it("rejects truncated GCM auth tag and invalid IV length", () => {
-    const env = { HIVRA_MOVE_BUNDLE_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" };
+    const env = { HIVRA_MOVE_BUNDLE_KEY: Buffer.alloc(32, 0x22).toString("hex") };
     const { encrypted } = encryptMoveBundle("hello", env);
     const parts = encrypted.split(".");
     const shortTag = Buffer.from(parts[2], "base64url").subarray(0, 4).toString("base64url");

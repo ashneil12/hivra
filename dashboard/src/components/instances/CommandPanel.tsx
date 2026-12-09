@@ -298,7 +298,6 @@ export function CommandPanel({
   const [agentBrief, setAgentBrief] = useState<string | null>(null);
   useEffect(() => {
     activeInstanceIdRef.current = instanceId;
-    setAgentBrief(null);
     let alive = true;
     const controller = new AbortController();
     void (async () => {
@@ -309,7 +308,7 @@ export function CommandPanel({
         if (alive && typeof text === 'string' && text.trim()) setAgentBrief(text.trim());
       } catch { /* keep the heuristic */ }
     })();
-    return () => { alive = false; controller.abort(); };
+    return () => { alive = false; controller.abort(); setAgentBrief(null); };
   }, [instanceId]);
 
   const quickConnects = useMemo(

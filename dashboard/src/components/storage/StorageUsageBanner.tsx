@@ -47,8 +47,6 @@ export function StorageUsageBanner({ instanceId }: StorageUsageBannerProps) {
   const [dismissedRank, setDismissedRank] = useState(0);
 
   useEffect(() => {
-    setUsage(null);
-    setDismissedRank(0);
     if (!instanceId) return;
     const controller = new AbortController();
 
@@ -74,6 +72,8 @@ export function StorageUsageBanner({ instanceId }: StorageUsageBannerProps) {
 
     return () => {
       controller.abort();
+      setUsage(null);
+      setDismissedRank(0);
     };
   }, [instanceId]);
 

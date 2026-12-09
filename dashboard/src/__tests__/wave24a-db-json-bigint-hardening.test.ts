@@ -63,7 +63,7 @@ describe("Wave 24a DB, BigInt, JSON & redirect hardening", () => {
       { agentId: "agent-1", backupId: "bak-1" },
       {
         db: db as unknown as NonNullable<Parameters<typeof startComputerRestore>[1]>["db"],
-        env: { HIVRA_COMPUTER_BACKUP_KEY: "0123456789abcdef0123456789abcdef" },
+        env: { HIVRA_COMPUTER_BACKUP_KEY: Buffer.alloc(32, 0x11).toString("hex") },
       },
     );
     expect(res).toEqual({ ok: false, reason: "db_error" });

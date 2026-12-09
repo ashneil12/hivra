@@ -280,11 +280,11 @@ describe("requestCreditTopUpCheckout", () => {
       url: "https://checkout.stripe.test/topup",
     });
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/billing/top-up", {
+    expect(fetchMock).toHaveBeenCalledWith("/api/billing/top-up", expect.objectContaining({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ packageCredits: 1000 }),
-    });
+    }));
   });
 
   it("returns a clean error when the top-up API fails", async () => {

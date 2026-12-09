@@ -35,14 +35,13 @@ export function OffSiteBackupCard({ agentId, cardStyle, labelStyle }: {
   const shown = offSiteBackupsUiEnabled();
 
   useEffect(() => {
-    setStatus(null);
     if (!shown) return;
     const controller = new AbortController();
     fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/backups`, { cache: "no-store", signal: controller.signal })
       .then((res) => (res.ok ? res.json().catch(() => null) : null))
       .then((body) => { if (!controller.signal.aborted) setStatus((body?.data ?? body) as BackupStatus | null); })
       .catch(() => { if (!controller.signal.aborted) setStatus(null); });
-    return () => { controller.abort(); };
+    return () => { controller.abort(); setStatus(null); };
   }, [agentId, shown]);
 
   if (!shown || !status?.supported || !status.enabled) return null;

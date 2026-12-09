@@ -205,7 +205,6 @@ function WebAgentSwitcher({
   // Probe the live-browser readiness endpoint (Hermes only). r.ok ⇒ a noVNC
   // stream is up, i.e. browser automation is enabled and reachable.
   useEffect(() => {
-    setBrowserReady(false);
     // Hivra agents use their own Browser tab, so the probe (and button) are
     // Hermes-only. browserReady stays false for non-Hermes.
     if (activeKind !== 'hermes' || !activeId) return;
@@ -219,6 +218,7 @@ function WebAgentSwitcher({
       });
     return () => {
       controller.abort();
+      setBrowserReady(false);
     };
   }, [activeKind, activeId]);
 

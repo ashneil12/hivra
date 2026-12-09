@@ -1,3 +1,4 @@
+import { log } from "@/lib/logger";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -112,7 +113,7 @@ export async function POST(request: NextRequest) {
 
     return noStore(NextResponse.json(response, { status: 200 }));
   } catch (error) {
-    console.error("[cli/mcp] unhandled JSON-RPC error:", error instanceof Error ? error.message : String(error));
+    log.error("[cli/mcp] unhandled JSON-RPC error", error, { source: "cli-mcp" });
     return noStore(
       NextResponse.json(
         {

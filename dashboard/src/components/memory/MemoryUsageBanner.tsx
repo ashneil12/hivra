@@ -94,8 +94,6 @@ export function MemoryUsageBanner({ instanceId, upgradeHref = "/dashboard/billin
   };
 
   useEffect(() => {
-    setUsage(null);
-    setDismissedRank(0);
     if (!instanceId) return;
     const controller = new AbortController();
 
@@ -129,6 +127,8 @@ export function MemoryUsageBanner({ instanceId, upgradeHref = "/dashboard/billin
 
     return () => {
       controller.abort();
+      setUsage(null);
+      setDismissedRank(0);
     };
   }, [instanceId]);
 

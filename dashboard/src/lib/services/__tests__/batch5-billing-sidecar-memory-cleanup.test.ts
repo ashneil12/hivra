@@ -151,13 +151,11 @@ describe("Batch 5 regressions", () => {
               }),
               update: (patch: unknown) => {
                 resolvedUpdates.push(patch);
-                return {
-                  eq: () => ({
-                    eq: () => ({
-                      select: async () => ({ data: [{ id: "rec-1" }], error: null }),
-                    }),
-                  }),
+                const chain = {
+                  eq: () => chain,
+                  select: async () => ({ data: [{ id: "rec-1" }], error: null }),
                 };
+                return chain;
               },
             };
           }

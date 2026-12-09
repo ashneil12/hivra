@@ -35,8 +35,6 @@ export function MovedFromNotice({ agentId, enabled }: Props) {
   const [canUndo, setCanUndo] = useState(false);
 
   useEffect(() => {
-    setMovedFrom(null);
-    setCanUndo(false);
     if (!enabled) return;
     const controller = new AbortController();
     void (async () => {
@@ -58,6 +56,8 @@ export function MovedFromNotice({ agentId, enabled }: Props) {
     })();
     return () => {
       controller.abort();
+      setMovedFrom(null);
+      setCanUndo(false);
     };
   }, [agentId, enabled]);
 
