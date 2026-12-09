@@ -369,7 +369,7 @@ export function LanHostsSection() {
     ]
       .filter(Boolean)
       .join(" ");
-    const joinCommand = `npx @hivra/cli host enable ${cliFlags} --hub ${shellQuote(data.hubUrl)} --claim-token ${shellQuote(data.claimToken)}`;
+    const joinCommand = `hivra host enable ${cliFlags} --hub ${shellQuote(data.hubUrl)} --claim-token ${shellQuote(data.claimToken)}`;
     return {
       joinCommand,
       deepLink,
@@ -425,13 +425,13 @@ export function LanHostsSection() {
       const fallbackDeepLink = `hivra://agents/connect?hub=${encodeURIComponent(data.hubUrl)}&code=${encodeURIComponent(data.code)}`;
       const rawDeepLink = typeof data.deepLinkUrl === "string" ? data.deepLinkUrl.trim() : "";
       const deepLinkUrl = (() => { try { return rawDeepLink && new URL(rawDeepLink).protocol === "hivra:" ? rawDeepLink : fallbackDeepLink; } catch { return fallbackDeepLink; } })();
-      const cliCommand = `npx @hivra/cli agents install --hub ${data.hubUrl} --code ${data.code}`;
+      const cliCommand = `hivra agents install --hub ${data.hubUrl} --code ${data.code}`;
       const mcpJson = JSON.stringify(
         {
           mcpServers: {
             hivra: {
-              command: "npx",
-              args: ["-y", "@hivra/cli", "mcp"],
+              command: "hivra",
+              args: ["mcp"],
             },
           },
         },
@@ -836,7 +836,7 @@ export function LanHostsSection() {
             </button>
           </div>
           <p style={{ margin: 0, opacity: 0.8 }}>
-            If you don&apos;t have the Hivra desktop app open on this machine, run this 1-time command (valid 5 minutes) to sign in and wire every detected coding agent automatically:
+            With the <a href="https://github.com/ashneil12/hivra/tree/main/services/hivra-cli#install-from-source">Hivra CLI installed</a>, run this command within five minutes to sign in and connect your coding agents.
           </p>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <code

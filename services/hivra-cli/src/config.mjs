@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -19,14 +19,20 @@ function readJsonSafe(filePath) {
   }
 }
 
-function writeJsonSecure(filePath, data) {
+function writeJsonSecure(filePath, data, { createOnly = false } = {}) {
   const dir = path.dirname(filePath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomBytes(3).toString("hex")}`;
   try {
     writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
     try { chmodSync(tmp, 0o600); } catch {}
-    renameSync(tmp, filePath);
+    if (createOnly) {
+      // Publish the complete file only if another process has not created it.
+      linkSync(tmp, filePath);
+      rmSync(tmp);
+    } else {
+      renameSync(tmp, filePath);
+    }
     try { chmodSync(filePath, 0o600); } catch {}
   } catch (err) {
     try { rmSync(tmp, { force: true }); } catch {}
@@ -68,10 +74,31 @@ export function hostIdentityPath(cliDir) {
   return path.join(resolveCliDir(cliDir), "host-node", "identity.json");
 }
 
+function readHostIdentity(filePath) {
+  let contents;
+  try {
+    contents = readFileSync(filePath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  let identity;
+  try {
+    identity = JSON.parse(contents);
+  } catch {
+    // Report malformed and incomplete files with the same recovery instructions.
+  }
+  if (!identity || typeof identity.nodeId !== "string" || !identity.nodeId ||
+      typeof identity.publicKeyPem !== "string" || !identity.publicKeyPem) {
+    throw new Error(`Invalid host identity at ${filePath}. Restore the identity file from a backup.`);
+  }
+  return identity;
+}
+
 export function loadOrCreateHostIdentity({ cliDir, name } = {}) {
   const filePath = hostIdentityPath(cliDir);
-  const existing = readJsonSafe(filePath);
-  if (existing && typeof existing.nodeId === "string" && typeof existing.publicKeyPem === "string") {
+  const existing = readHostIdentity(filePath);
+  if (existing) {
     if (name && name.trim() && name.trim() !== existing.name) {
       const updated = { ...existing, name: name.trim(), updatedAt: new Date().toISOString() };
       writeJsonSecure(filePath, updated);
@@ -91,7 +118,14 @@ export function loadOrCreateHostIdentity({ cliDir, name } = {}) {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
-  writeJsonSecure(filePath, identity);
+  try {
+    writeJsonSecure(filePath, identity, { createOnly: true });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const winner = readHostIdentity(filePath);
+    if (winner) return winner;
+    throw error;
+  }
   return identity;
 }
 

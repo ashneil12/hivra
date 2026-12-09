@@ -9,6 +9,7 @@
 //! The app's own pages (`ui/`) are the only ones that can call into the app.
 //! Hivra's web pages get no access to it (see capabilities/default.json).
 
+mod bundled_cli;
 mod host_mode;
 mod sign_in;
 

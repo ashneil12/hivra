@@ -20,10 +20,10 @@ export function defaultMcpServerEntry({ command, args, stateDir } = {}) {
     };
   }
   const hasLocalBin = fs.existsSync(PACKAGE_BIN_PATH);
-  const resolvedCommand = hasLocalBin ? "node" : "npx";
+  const resolvedCommand = hasLocalBin ? "node" : "hivra";
   const resolvedArgs = hasLocalBin
     ? [PACKAGE_BIN_PATH, "mcp"]
-    : ["-y", "@hivra/cli", "mcp"];
+    : ["mcp"];
   if (stateDir) {
     resolvedArgs.push("--state-dir", stateDir);
   }

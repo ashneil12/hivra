@@ -2,12 +2,21 @@
 
 Zero-dependency Node.js (20+ ESM) CLI for Hivra — Zero-MCP Shared Memory, Unified Local + Cloud Agent Mesh, Local <-> Cloud session lift-and-shift, feature enable/disable toggles, spare-laptop Host Mode daemon, UDP LAN auto-discovery, coding-agent installer, `hivra doctor` diagnostics, and stdio MCP server.
 
+## Install from source
+
+Install Node.js 20 or later. Keep a checkout of the [public repository](https://github.com/ashneil12/hivra) on the machine that will run the CLI. From its root, run:
+
+```bash
+node services/hivra-cli/bin/hivra.mjs cli install
+```
+
+Add the printed shim directory to your PATH if needed, then run `hivra --version`. The shim uses the checkout, including the adjacent `services/hivra-agent-link` modules. For a standalone Agent Link executable, run `npm install --global ./services/hivra-agent-link` from the same checkout.
+
 ## Quick start
 
 ```bash
-# 1. Sign in via browser approval (PKCE), install CLI shim on PATH, and connect all local agents
+# 1. Sign in via browser approval (PKCE) and connect all local agents
 hivra login --url https://hivra.cloud
-hivra cli install
 hivra setup --accept-memory-consent     # add --no-mcp for pure Zero-MCP mode
 hivra doctor
 

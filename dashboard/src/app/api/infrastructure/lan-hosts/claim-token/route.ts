@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
     const hubUrl = stripTrailingSlashes(
       process.env.NEXT_PUBLIC_APP_URL?.trim() || new URL(request.url).origin,
     );
-    const joinCommand = `npx @hivra/cli host enable --lid-closed --hub ${hubUrl} --claim-token ${issued.claimToken}`;
+    const joinCommand = `hivra host enable --lid-closed --hub ${hubUrl} --claim-token ${issued.claimToken}`;
 
     return noStore(
       apiSuccess(
