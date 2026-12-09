@@ -38,7 +38,7 @@ jobs:
         working-directory: contracts
         run: |
           cd "$RUNNER_TEMP"
-          curl --fail --location --silent --show-error --output forge.tar.gz \
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 --output forge.tar.gz \
             https://github.com/foundry-rs/foundry/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.tar.gz
           echo '73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88  forge.tar.gz' | sha256sum --check
           tar -xzf forge.tar.gz forge
