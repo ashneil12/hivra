@@ -442,9 +442,12 @@ class TestOverlayRegressions(unittest.TestCase):
             # 2. _aeon_persist_repo tolerates skills: null
             cfg_file = tmp_path / "config.yaml"
             cfg_file.write_text("skills: null\n")
+            py3_shim = fake_bin / "python3"
+            py3_shim.write_text(f"#!/usr/bin/env bash\nexec '{sys.executable}' \"$@\"\n")
+            py3_shim.chmod(0o755)
             subprocess.run(
-                ["bash", "-c", f"source '{scripts_dir}/_lib.sh'; HERMES_HOME='{tmp_path}' _aeon_persist_repo owner/aeon"],
-                env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '/usr/bin:/bin:/usr/local/bin')}"}, check=True,
+                ["bash", "-c", f"source '{scripts_dir}/_lib.sh'; _aeon_persist_repo owner/aeon"],
+                env={**os.environ, "HERMES_HOME": str(tmp_path), "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin:/usr/local/bin')}"}, check=True,
             )
             self.assertIn("owner/aeon", cfg_file.read_text())
             # 3. aeon-enable-skill rejects newline injection in schedule
