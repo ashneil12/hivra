@@ -166,6 +166,7 @@ else: sys.exit(2)
 const FAKE_QEMU = String.raw`#!/usr/bin/env python3
 import json, os, socketserver, sys, threading, time
 d, qdir, vmid = sys.argv[1], sys.argv[2], sys.argv[3]
+owner_pid = os.getppid()
 SP = os.path.join(d, "state.json")
 def load(): return json.load(open(SP))
 def save(s): json.dump(s, open(SP, "w"))
@@ -233,6 +234,13 @@ class Qga(socketserver.StreamRequestHandler):
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
+
+    def service_actions(self):
+        # A terminated Jest worker cannot run its finally block to stop this daemon.
+        try:
+            os.kill(owner_pid, 0)
+        except ProcessLookupError:
+            os._exit(0)
 
 os.makedirs(qdir, exist_ok=True)
 paths = [os.path.join(qdir, vmid + ".qmp"), os.path.join(qdir, vmid + ".qga")]
@@ -351,6 +359,9 @@ print("HIVRA_VM_CTL " + json.dumps(dict(op=op, ok=ok, reason="ok" if ok else "so
 PYCTL
 `);
     put(path.join(bin, "systemctl"), "#!/bin/sh\n[ \"$*\" = 'is-active --quiet caddy' ]\n");
+  }
+  // The guest-exec wrapper measures stdout using Linux stat -c %s.
+  if (options.socketless || process.platform === "darwin") {
     put(path.join(bin, "stat"), `#!/bin/sh
 if [ "$1" = -c ]; then wc -c < "$3"; else exec /usr/bin/stat "$@"; fi
 `);

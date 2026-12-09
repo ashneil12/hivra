@@ -219,6 +219,28 @@ host("sleep script against a stub host", () => {
   beforeAll(() => { h = makeHostHarness(); });
   afterAll(() => h.cleanup());
 
+  it("stops the fake QEMU when its test worker exits before cleanup", async () => {
+    const socketDir = path.join(h.dir, "owner-exit");
+    // A short-lived shell stands in for the Jest worker that normally starts the fixture.
+    const owner = spawnSync("sh", ["-c", 'python3 "$@"; exit $?', "fixture-owner",
+      path.join(h.dir, "fake-qemu.py"), h.dir, socketDir, String(VMID)], { encoding: "utf8" });
+    expect(owner.status).toBe(0);
+    const pid = Number(readFileSync(path.join(h.dir, "qemu.pid"), "utf8"));
+    const running = () => {
+      const status = spawnSync("ps", ["-ww", "-p", String(pid), "-o", "stat=,command="], { encoding: "utf8" });
+      return status.status === 0 && !status.stdout.trim().startsWith("Z") && status.stdout.includes(socketDir);
+    };
+    try {
+      const deadline = Date.now() + 5000;
+      while (running() && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      expect(running()).toBe(false);
+    } finally {
+      if (running()) process.kill(pid, "SIGKILL");
+    }
+  }, 15_000);
+
   const nap = (manual = false) => buildSleepHostScript({ vmid: VMID, bindingTag: TAG, tier: "nap", manual });
   const hib = (manual = false) => buildSleepHostScript({ vmid: VMID, bindingTag: TAG, tier: "hibernate", manual });
   const withProbe = (state: HostState, overrides: Record<string, unknown> = {}): HostState =>
