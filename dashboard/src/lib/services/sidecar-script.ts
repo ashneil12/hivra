@@ -2467,10 +2467,7 @@ function writeEnvFile(targetEnvFile, envUpdates, prefixToRemove, keysToRemove) {
 
 function restartProfile(profile, isSubProfile) {
   if (isSubProfile) {
-        // Stop the gateway so the supervisor (installed by the start / SSH-CONNECT
-        // paths) respawns it with the new .env. No relaunch here: this sidecar is
-        // inlined into the size-capped userdata so it can't carry a supervisor of
-        // its own. See dashboard/src/lib/services/gateway-supervisor.ts.
+        // Stop gateway so supervisor respawns it with new .env.
         setTimeout(() => {
           const restartCommand =
             "docker exec agent-" + INSTANCE_ID +
