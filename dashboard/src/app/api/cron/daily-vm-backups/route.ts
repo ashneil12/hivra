@@ -610,6 +610,9 @@ async function handle(req: NextRequest) {
   }
 
   if (!enabled && manualAction !== "apply-one") {
+    if (!manualAction) {
+      await recordCronHeartbeat("daily-vm-backups", { ok: true, detail: "Disabled by configuration" });
+    }
     log.info("daily VM backups dry-run", {
       source: LOG_SOURCE,
       route: ROUTE,

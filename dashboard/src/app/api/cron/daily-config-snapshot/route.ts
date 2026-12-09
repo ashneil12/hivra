@@ -77,6 +77,9 @@ async function handle(req: NextRequest) {
   // forces a real stage+scan (no push); `?action=run-one` forces a full apply. Mirrors
   // daily-instance-backups' dark mode.
   if (!shouldStage) {
+    if (!action) {
+      await recordCronHeartbeat(HEARTBEAT, { ok: true, detail: "Disabled by configuration" });
+    }
     return apiSuccess({
       ok: true,
       mode: "disabled",

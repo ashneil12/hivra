@@ -112,6 +112,17 @@ describe("GET /api/cron/daily-instance-backups — one drifted host can't abort 
     process.env = { ...originalEnv };
   });
 
+  it("records a scheduled disabled run without starting a backup", async () => {
+    process.env.DAILY_INSTANCE_BACKUPS_ENABLED = "false";
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.mode).toBe("dry_run");
+    expect(mockedRun).not.toHaveBeenCalled();
+    expect(mockedHeartbeat).toHaveBeenCalledWith("daily-instance-backups", {
+      ok: true, detail: "Disabled by configuration",
+    });
+  });
+
   it("still backs up the healthy host, and reports the drifted one as a per-instance failure", async () => {
     const response = await GET(request());
 

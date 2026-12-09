@@ -425,6 +425,9 @@ async function handle(req: NextRequest) {
   }
 
   if (!enabled) {
+    if (!manualAction) {
+      await recordCronHeartbeat("daily-instance-backups", { ok: true, detail: "Disabled by configuration" });
+    }
     return apiSuccess({
       ok: true,
       mode: "dry_run",
