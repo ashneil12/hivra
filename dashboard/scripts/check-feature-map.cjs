@@ -21,6 +21,21 @@ function apiRouteToFile(route, appDir = APP_DIR) {
   return path.join(appDir, clean, "route.ts");
 }
 
+// Route groups organize source without adding a URL segment. Private folders
+// have no route, and intercepted/parallel views belong to the host page.
+function listPageRoutes(dir, segments = [], routes = new Set()) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (/^[_@]|^\(\.{1,3}\)/.test(entry.name)) continue;
+      const next = /^\(.*\)$/.test(entry.name) ? segments : [...segments, entry.name];
+      listPageRoutes(path.join(dir, entry.name), next, routes);
+    } else if (/^page\.(tsx?|jsx?)$/.test(entry.name)) {
+      routes.add("/" + segments.join("/"));
+    }
+  }
+  return routes;
+}
+
 function validateFeatureMap(map, repoRoot = REPO_ROOT) {
   const errors = [];
   const appDir = path.join(repoRoot, "dashboard", "src", "app");
@@ -29,6 +44,8 @@ function validateFeatureMap(map, repoRoot = REPO_ROOT) {
     return { ok: false, errors: ["docs/feature-map.json must export { version, features: [] }"] };
   }
 
+  const pageRoutes = listPageRoutes(appDir);
+  const mappedRoutes = new Set();
   const seenIds = new Set();
   for (const feature of map.features) {
     const id = feature?.id;
@@ -56,7 +73,8 @@ function validateFeatureMap(map, repoRoot = REPO_ROOT) {
     } else {
       for (const route of feature.routes) {
         const pageFile = routeToPageFile(route, appDir);
-        if (!fs.existsSync(pageFile)) {
+        mappedRoutes.add(route);
+        if (!pageRoutes.has(route)) {
           errors.push(`[${id}] Route "${route}" has no page file at ${path.relative(repoRoot, pageFile)}`);
         }
         if (feature.readOnlyExplorerSafe && /\[/.test(route)) {
@@ -92,6 +110,10 @@ function validateFeatureMap(map, repoRoot = REPO_ROOT) {
         errors.push(`[${id}] Missing e2eSpec: ${spec}`);
       }
     }
+  }
+
+  for (const route of pageRoutes) {
+    if (!mappedRoutes.has(route)) errors.push(`Unmapped page route: ${route}`);
   }
 
   return { ok: errors.length === 0, errors, featureCount: seenIds.size };

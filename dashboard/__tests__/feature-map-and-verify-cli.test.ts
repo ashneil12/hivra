@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import os from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   FEATURE_MAP_PATH,
   validateFeatureMap,
@@ -16,6 +17,12 @@ describe("docs/feature-map.json and verify-feature CLI", () => {
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.featureCount).toBeGreaterThanOrEqual(10);
+  });
+
+  test("requires feature coverage when a page exists on disk", () => {
+    const map = JSON.parse(fs.readFileSync(FEATURE_MAP_PATH, "utf8"));
+    map.features = map.features.filter((feature: { id: string }) => feature.id !== "agent-tools");
+    expect(validateFeatureMap(map, REPO_ROOT).errors).toContain("Unmapped page route: /dashboard/tools");
   });
 
   test("validateFeatureMap rejects missing routes, missing APIs, and unsafe operator flags", () => {
@@ -38,6 +45,76 @@ describe("docs/feature-map.json and verify-feature CLI", () => {
     const result = validateFeatureMap(broken, REPO_ROOT);
     expect(result.ok).toBe(false);
     expect(result.errors.length).toBeGreaterThanOrEqual(5);
+  });
+
+  describe("verification reports", () => {
+    let fixture: string;
+    let cli: string;
+    beforeEach(() => {
+      fixture = fs.mkdtempSync(path.join(os.tmpdir(), "verify-feature-test-"));
+      fs.mkdirSync(path.join(fixture, "dashboard/scripts"), { recursive: true });
+      fs.mkdirSync(path.join(fixture, "docs"));
+      const script = path.join(fixture, "dashboard/scripts/verify-feature.mjs");
+      fs.copyFileSync(path.join(DASHBOARD_ROOT, "scripts/verify-feature.mjs"), script);
+      cli = path.join(fixture, "feature-check.mjs");
+      fs.symlinkSync(script, cli);
+    });
+    afterEach(() => fs.rmSync(fixture, { recursive: true, force: true }));
+
+    function verify(feature: object) {
+      fs.writeFileSync(path.join(fixture, "docs/feature-map.json"), JSON.stringify({
+        features: [{ id: "fixture", ...feature }],
+      }));
+      const result = spawnSync(process.execPath, [cli, "fixture", "--e2e"], {
+        encoding: "utf8",
+        env: {
+          ...process.env, TMPDIR: fixture, TEMP: fixture, TMP: fixture,
+          PATH: [fixture, process.env.PATH].join(path.delimiter),
+        },
+      });
+      if (!result.stdout) throw new Error(result.stderr || "Verifier emitted no report");
+      const report = JSON.parse(result.stdout);
+      expect(JSON.parse(fs.readFileSync(report.reportPath, "utf8")).ok).toBe(report.ok);
+      return { exitCode: result.status, report };
+    }
+
+    test("gated-only plans cannot claim verification", () => {
+      const { report, exitCode } = verify({ e2eSpecs: ["dashboard/e2e/launch-sweep.spec.ts"] });
+      expect(exitCode).toBe(1);
+      expect(report.ok).toBe(false);
+      expect(report.steps).toEqual([]);
+      expect(report.reason).toMatch(/no checks ran/i);
+    });
+
+    test.each([
+      { unitPassed: 2, browserPassed: 1, gated: false, ok: true },
+      { unitPassed: 0, browserPassed: 1, gated: false, ok: false },
+      { unitPassed: 2, browserPassed: 0, gated: false, ok: false },
+      { unitPassed: 2, browserPassed: 0, gated: true, ok: false },
+    ])("checks actual results for $unitPassed unit, $browserPassed browser, gated=$gated",
+      ({ unitPassed, browserPassed, gated, ok }) => {
+        fs.writeFileSync(path.join(fixture, "dashboard/sample.test.ts"), "");
+        fs.writeFileSync(path.join(fixture, "npx"), [
+          "#!/usr/bin/env node",
+          "if (process.argv[2] === 'jest' && process.argv.includes('--json')) {",
+          `  console.log(JSON.stringify({ numPassedTests: ${unitPassed}, numPendingTests: 1 }));`,
+          "} else if (process.argv[2] === 'playwright' && process.argv.includes('--reporter=json')) {",
+          `  require('node:fs').writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({ stats: { expected: ${browserPassed}, flaky: 0, skipped: 1 } }));`,
+          "} else process.exitCode = 2;",
+        ].join("\n"), { mode: 0o755 });
+        const { report, exitCode } = verify({
+          unitTests: ["dashboard/sample.test.ts"],
+          e2eSpecs: [gated ? "dashboard/e2e/launch-sweep.spec.ts" : "dashboard/e2e/sample.spec.ts"],
+        });
+        expect(exitCode).toBe(ok ? 0 : 1);
+        expect(report.ok).toBe(ok);
+        expect(report.steps[0].status).toBe(unitPassed ? "passed" : "failed");
+        if (gated) expect(report.reason).toMatch(/no eligible browser specs/i);
+        if (unitPassed && !gated) {
+          expect(report.steps[1].status).toBe(browserPassed ? "passed" : "failed");
+        }
+      },
+    );
   });
 
   test("verify-feature CLI lists features and emits structured dry-run plans", () => {

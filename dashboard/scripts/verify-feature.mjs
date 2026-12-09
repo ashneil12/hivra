@@ -171,9 +171,9 @@ export function runCli(argv = process.argv.slice(2)) {
       const nodeOptions = existingNodeOptions.includes("--experimental-vm-modules")
         ? existingNodeOptions
         : `--experimental-vm-modules ${existingNodeOptions}`.trim();
-      execFileSync(
+      const stdout = execFileSync(
         "npx",
-        ["jest", "--no-coverage", "--runTestsByPath", ...plan.unitTests],
+        ["jest", "--json", "--runInBand", "--no-coverage", "--runTestsByPath", ...plan.unitTests],
         {
           cwd: DASHBOARD_ROOT,
           env: { ...process.env, NODE_OPTIONS: nodeOptions },
@@ -182,7 +182,12 @@ export function runCli(argv = process.argv.slice(2)) {
           maxBuffer: 32 * 1024 * 1024,
         }
       );
-      report.steps.push({ kind: "jest", files: plan.unitTests, status: "passed" });
+      const { numPassedTests, numPendingTests } = JSON.parse(stdout);
+      if (!(numPassedTests > 0)) throw new Error("Jest completed without a passing test.");
+      report.steps.push({
+        kind: "jest", files: plan.unitTests, status: "passed",
+        passed: numPassedTests, skipped: numPendingTests,
+      });
     } catch (err) {
       report.ok = false;
       report.steps.push({
@@ -196,15 +201,22 @@ export function runCli(argv = process.argv.slice(2)) {
 
   if (args.runE2e && plan.safeE2eSpecs.length > 0 && report.ok) {
     const relSpecs = plan.safeE2eSpecs.map((s) => s.replace(/^dashboard\//, ""));
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-feature-browser-"));
+    const resultFile = path.join(outputDir, "playwright.json");
     try {
-      execFileSync("npx", ["playwright", "test", "--", ...relSpecs], {
+      execFileSync("npx", ["playwright", "test", "--reporter=json", "--", ...relSpecs], {
         cwd: DASHBOARD_ROOT,
-        env: { ...process.env, E2E_BASE_URL: plan.baseUrl },
+        env: { ...process.env, E2E_BASE_URL: plan.baseUrl, PLAYWRIGHT_JSON_OUTPUT_FILE: resultFile },
         stdio: "pipe",
         encoding: "utf8",
         maxBuffer: 32 * 1024 * 1024,
       });
-      report.steps.push({ kind: "playwright", specs: relSpecs, status: "passed" });
+      const { stats } = JSON.parse(fs.readFileSync(resultFile, "utf8"));
+      if (!(stats.expected + stats.flaky > 0)) throw new Error("Playwright completed without an executed test.");
+      report.steps.push({
+        kind: "playwright", specs: relSpecs, status: "passed",
+        expected: stats.expected, flaky: stats.flaky, skipped: stats.skipped,
+      });
     } catch (err) {
       report.ok = false;
       report.steps.push({
@@ -213,7 +225,17 @@ export function runCli(argv = process.argv.slice(2)) {
         status: "failed",
         output: String(err?.stdout || err?.stderr || err?.message || "").slice(-1500),
       });
+    } finally {
+      fs.rmSync(outputDir, { recursive: true, force: true });
     }
+  }
+
+  if (report.steps.length === 0) {
+    report.ok = false;
+    report.reason = "No checks ran for this feature. Inspect its dry-run plan for mapped tests and gated specs.";
+  } else if (args.runE2e && plan.safeE2eSpecs.length === 0) {
+    report.ok = false;
+    report.reason = "Browser verification was requested but no eligible browser specs were mapped.";
   }
 
   const outDir = path.join(os.tmpdir(), "hivra-verify-feature");
@@ -228,9 +250,9 @@ export function runCli(argv = process.argv.slice(2)) {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename)) {
   const res = runCli();
   if (res.stdout) console.log(res.stdout);
   if (res.stderr) console.error(res.stderr);
-  process.exit(res.exitCode);
+  process.exitCode = res.exitCode;
 }

@@ -12,7 +12,10 @@
         "/about",
         "/features",
         "/why-hivra",
-        "/download"
+        "/download",
+        "/why-hivra/evolution",
+        "/memory",
+        "/ecosystem"
       ],
       "apiRoutes": [
         "/api/health"
@@ -21,7 +24,13 @@
         "dashboard/src/app/page.tsx"
       ],
       "unitTests": [
-        "dashboard/src/app/__tests__/homepage-structured-data.test.tsx"
+        "dashboard/src/app/__tests__/homepage-structured-data.test.tsx",
+        "dashboard/src/app/about/__tests__/page.test.tsx",
+        "dashboard/src/app/features/__tests__/page.test.tsx",
+        "dashboard/src/app/why-hivra/__tests__/page.test.tsx",
+        "dashboard/src/app/download/__tests__/page.test.tsx",
+        "dashboard/src/app/memory/__tests__/page.test.tsx",
+        "dashboard/src/app/ecosystem/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
@@ -47,7 +56,8 @@
         "dashboard/src/app/agents/page.tsx"
       ],
       "unitTests": [
-        "dashboard/src/app/agents/__tests__/pages.test.tsx"
+        "dashboard/src/app/agents/__tests__/pages.test.tsx",
+        "dashboard/src/app/sandboxes/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
@@ -68,17 +78,28 @@
         "/status",
         "/security",
         "/roadmap",
-        "/tools"
+        "/tools",
+        "/privacy",
+        "/terms",
+        "/stats",
+        "/week"
       ],
       "apiRoutes": [
-        "/api/health"
+        "/api/health",
+        "/api/status"
       ],
       "owningFiles": [
         "dashboard/src/app/docs/page.tsx",
         "dashboard/src/app/status/page.tsx"
       ],
       "unitTests": [
-        "dashboard/src/app/docs/__tests__/pages.test.tsx"
+        "dashboard/src/app/docs/__tests__/pages.test.tsx",
+        "dashboard/src/app/changelog/__tests__/page.test.tsx",
+        "dashboard/src/app/status/__tests__/page.test.tsx",
+        "dashboard/src/app/security/__tests__/page.test.tsx",
+        "dashboard/src/app/roadmap/__tests__/page.test.tsx",
+        "dashboard/src/app/terms/__tests__/page.test.tsx",
+        "dashboard/src/app/stats/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
@@ -103,7 +124,8 @@
         "dashboard/src/app/venice/page.tsx"
       ],
       "unitTests": [
-        "dashboard/src/lib/billing/__tests__/paid-entitlement-guard.test.ts"
+        "dashboard/src/lib/billing/__tests__/paid-entitlement-guard.test.ts",
+        "dashboard/src/app/venice/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/venice.public.spec.ts",
@@ -122,16 +144,19 @@
       "routes": [
         "/sign-in/[[...sign-in]]",
         "/sign-up/[[...sign-up]]",
-        "/desktop/sign-in"
+        "/desktop/sign-in",
+        "/desktop/finish"
       ],
       "apiRoutes": [
-        "/api/health"
+        "/api/health",
+        "/api/desktop/session"
       ],
       "owningFiles": [
         "dashboard/src/app/sign-in/[[...sign-in]]/page.tsx"
       ],
       "unitTests": [
-        "dashboard/src/app/sign-in/[[...sign-in]]/__tests__/page.test.tsx"
+        "dashboard/src/app/sign-in/[[...sign-in]]/__tests__/page.test.tsx",
+        "dashboard/src/app/sign-up/[[...sign-up]]/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/clerk-standing-sign-in.offline.spec.ts"
@@ -150,7 +175,9 @@
         "/dashboard",
         "/dashboard/agents",
         "/dashboard/computers",
-        "/dashboard/activity"
+        "/dashboard/activity",
+        "/dashboard/command",
+        "/dashboard/welcome"
       ],
       "apiRoutes": [
         "/api/hivra/agents",
@@ -161,7 +188,10 @@
         "dashboard/src/components/dashboard/command-center/HivraAgentsPanel.tsx"
       ],
       "unitTests": [
-        "dashboard/src/components/dashboard/command-center/__tests__/HivraAgentsPanel.test.tsx"
+        "dashboard/src/components/dashboard/command-center/__tests__/HivraAgentsPanel.test.tsx",
+        "dashboard/src/app/dashboard/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/activity/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/welcome/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/activity-canary.authed.spec.ts"
@@ -179,7 +209,9 @@
       "routes": [
         "/dashboard/launch",
         "/dashboard/templates",
-        "/dashboard/library"
+        "/dashboard/library",
+        "/dashboard/templates/shared/[token]",
+        "/dashboard/runtimes/deepseek-harness"
       ],
       "apiRoutes": [
         "/api/hivra/agents",
@@ -192,7 +224,11 @@
       "unitTests": [
         "dashboard/src/components/launch/__tests__/LaunchJourney.test.tsx",
         "dashboard/src/components/launch/__tests__/LaunchJourney.catalog.test.tsx",
-        "dashboard/src/components/launch/__tests__/LaunchJourney.first-run.test.tsx"
+        "dashboard/src/components/launch/__tests__/LaunchJourney.first-run.test.tsx",
+        "dashboard/src/app/dashboard/launch/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/templates/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/library/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/templates/shared/[token]/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/launch-sweep/first-run.offline.spec.ts",
@@ -224,7 +260,10 @@
       ],
       "unitTests": [
         "dashboard/src/components/hivra/__tests__/HivraChat.test.tsx",
-        "dashboard/src/components/hivra/__tests__/HivraChat.gateway.test.tsx"
+        "dashboard/src/components/hivra/__tests__/HivraChat.gateway.test.tsx",
+        "dashboard/src/app/dashboard/agent/[id]/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/chat/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/workspace/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/workspace-canary.authed.spec.ts"
@@ -241,7 +280,9 @@
       "risk": "high",
       "routes": [
         "/dashboard/instances/[id]",
-        "/dashboard/instances/[id]/console"
+        "/dashboard/instances/[id]/console",
+        "/dashboard/instances/[id]/explorer",
+        "/dashboard/instances/[id]/tui"
       ],
       "apiRoutes": [
         "/api/remote-desktop/sessions",
@@ -254,7 +295,10 @@
       ],
       "unitTests": [
         "dashboard/src/components/hivra/__tests__/HivraRemoteDesktop.test.tsx",
-        "dashboard/src/components/hivra/__tests__/remote-desktop-recovery-machine.test.ts"
+        "dashboard/src/components/hivra/__tests__/remote-desktop-recovery-machine.test.ts",
+        "dashboard/src/app/dashboard/instances/[id]/console/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/instances/[id]/explorer/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/instances/[id]/tui/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/remote-desktop-canary.spec.ts"
@@ -301,7 +345,8 @@
         "/dashboard/billing",
         "/dashboard/billing/activity",
         "/dashboard/usage",
-        "/dashboard/wallet"
+        "/dashboard/wallet",
+        "/dashboard/convert"
       ],
       "apiRoutes": [],
       "owningFiles": [
@@ -310,7 +355,11 @@
       ],
       "unitTests": [
         "dashboard/src/lib/billing/__tests__/paid-entitlement-guard.test.ts",
-        "dashboard/src/lib/billing/__tests__/apple-stripe-lane-isolation.test.ts"
+        "dashboard/src/lib/billing/__tests__/apple-stripe-lane-isolation.test.ts",
+        "dashboard/src/app/dashboard/billing/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/billing/activity/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/wallet/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/convert/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/trial-to-pro.spec.ts"
@@ -330,18 +379,28 @@
         "/dashboard/settings",
         "/dashboard/settings/memory",
         "/dashboard/settings/applications",
-        "/dashboard/vault"
+        "/dashboard/vault",
+        "/dashboard/settings/agents",
+        "/dashboard/settings/help",
+        "/dashboard/settings/lab",
+        "/dashboard/settings/referral"
       ],
       "apiRoutes": [
         "/api/account/memory",
         "/api/account/shared-memory",
-        "/api/settings/global"
+        "/api/settings/global",
+        "/api/account/shared-memory/export"
       ],
       "owningFiles": [
         "dashboard/src/app/dashboard/memory/page.tsx",
         "dashboard/src/app/dashboard/settings/page.tsx"
       ],
-      "unitTests": [],
+      "unitTests": [
+        "dashboard/src/app/dashboard/settings/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/vault/__tests__/page.test.tsx",
+        "dashboard/src/app/api/account/shared-memory/__tests__/routes.test.ts",
+        "dashboard/src/__tests__/vault-schema.test.ts"
+      ],
       "e2eSpecs": [
         "dashboard/e2e/targeted-surfaces.vrt.spec.ts"
       ],
@@ -356,9 +415,7 @@
       "surface": "authenticated",
       "risk": "high",
       "routes": [
-        "/dashboard/infrastructure",
-        "/your-cloud",
-        "/workspace-cloud"
+        "/dashboard/infrastructure"
       ],
       "apiRoutes": [
         "/api/infrastructure/connections",
@@ -369,7 +426,8 @@
         "dashboard/src/lib/services/instance-service.ts"
       ],
       "unitTests": [
-        "dashboard/src/lib/services/__tests__/instance-service.test.ts"
+        "dashboard/src/lib/services/__tests__/instance-service.test.ts",
+        "dashboard/src/app/dashboard/infrastructure/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
         "dashboard/e2e/public.public.spec.ts"
@@ -378,6 +436,232 @@
       "verificationHints": [
         "Never mutate live Proxmox/Hetzner connections in automated runs."
       ]
+    },
+    {
+      "id": "workspace-cloud",
+      "name": "Workspace Cloud management, connection and billing",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/workspace-cloud",
+        "/workspace-cloud/billing",
+        "/workspace-cloud/connect"
+      ],
+      "apiRoutes": [
+        "/api/workspace-cloud/handoff",
+        "/api/workspace-cloud/billing/portal",
+        "/api/workspace-cloud/billing/subscribe"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/workspace-cloud/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/services/__tests__/workspace-cloud-billing-service.test.ts"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "public-start",
+      "name": "Getting started, activation and setup",
+      "surface": "public",
+      "risk": "high",
+      "routes": [
+        "/get-started",
+        "/get-started/activate",
+        "/setup",
+        "/reserve",
+        "/reserved",
+        "/your-cloud"
+      ],
+      "apiRoutes": [],
+      "owningFiles": [
+        "dashboard/src/app/get-started/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/get-started/__tests__/page.test.tsx",
+        "dashboard/src/app/get-started/activate/__tests__/page.test.tsx",
+        "dashboard/src/app/reserve/__tests__/page.test.ts",
+        "dashboard/src/app/your-cloud/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "public-details",
+      "name": "Agent, feature, documentation and tool detail pages",
+      "surface": "public",
+      "risk": "normal",
+      "routes": [
+        "/agents/[slug]",
+        "/features/[slug]",
+        "/docs/[slug]",
+        "/tools/[slug]"
+      ],
+      "apiRoutes": [],
+      "owningFiles": [
+        "dashboard/src/app/agents/[slug]/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/agents/__tests__/pages.test.tsx",
+        "dashboard/src/app/tools/__tests__/new-tools-pages.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "updates-and-offline",
+      "name": "Release announcements and offline fallback",
+      "surface": "public",
+      "risk": "normal",
+      "routes": [
+        "/newupdate",
+        "/offline"
+      ],
+      "apiRoutes": [],
+      "owningFiles": [
+        "dashboard/src/app/newupdate/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/newupdate/__tests__/page.test.tsx",
+        "dashboard/src/app/offline/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "computer-recovery",
+      "name": "Computer export and folder recovery",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/computers/recovery",
+        "/dashboard/computers/export"
+      ],
+      "apiRoutes": [
+        "/api/hivra/folder-recovery",
+        "/api/hivra/computer-export"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/computers/recovery/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/hivra/__tests__/folder-recovery-service.test.ts",
+        "dashboard/src/lib/hivra/__tests__/agent-export.test.ts"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "collaboration",
+      "name": "Agent collaboration, Buzz and maker profiles",
+      "surface": "authenticated",
+      "risk": "normal",
+      "routes": [
+        "/dashboard/collaboration",
+        "/dashboard/buzz",
+        "/dashboard/makers/[profile]"
+      ],
+      "apiRoutes": [
+        "/api/hivra/buzz",
+        "/api/hivra/buzz/bindings"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/collaboration/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/components/hivra/__tests__/BuzzConnectionsPage.test.tsx",
+        "dashboard/src/app/dashboard/makers/[profile]/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "agent-connections",
+      "name": "Agent setup, CLI sign-in and OAuth authorization",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/dashboard/cli-auth",
+        "/dashboard/oauth/authorize",
+        "/dashboard/agent-setup/[code]"
+      ],
+      "apiRoutes": [
+        "/api/cli/auth/approve",
+        "/api/oauth/authorize",
+        "/api/agent-setup/claim"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/cli-auth/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/lib/infrastructure/__tests__/cli-auth.test.ts",
+        "dashboard/src/app/dashboard/oauth/authorize/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "agent-tools",
+      "name": "Tool catalog and installation",
+      "surface": "authenticated",
+      "risk": "normal",
+      "routes": [
+        "/dashboard/tools"
+      ],
+      "apiRoutes": [
+        "/api/tools"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/tools/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/components/tools/__tests__/ToolsBrowser.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "operator-console",
+      "name": "Operational insights and infrastructure operations",
+      "surface": "operator",
+      "risk": "high",
+      "routes": [
+        "/dashboard/insights",
+        "/dashboard/infrastructure/ops-center"
+      ],
+      "apiRoutes": [
+        "/api/infrastructure/command-approvals"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/dashboard/insights/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/dashboard/insights/__tests__/page.test.tsx",
+        "dashboard/src/app/dashboard/infrastructure/ops-center/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "wake-instance",
+      "name": "Wake a sleeping instance",
+      "surface": "authenticated",
+      "risk": "high",
+      "routes": [
+        "/wake/[instanceId]"
+      ],
+      "apiRoutes": [
+        "/api/instances/[id]/wake"
+      ],
+      "owningFiles": [
+        "dashboard/src/app/wake/[instanceId]/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/wake/[instanceId]/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false
     }
   ]
 }
