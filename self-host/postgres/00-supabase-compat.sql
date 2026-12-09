@@ -22,6 +22,9 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'authenticator') then
     create role authenticator noinherit login;
   end if;
+  if not exists (select 1 from pg_roles where rolname = 'postgres') then
+    create role postgres nologin noinherit;
+  end if;
 end
 $$;
 
@@ -29,9 +32,21 @@ grant anon, authenticated, service_role to authenticator;
 
 grant usage on schema public to anon, authenticated, service_role;
 grant usage on schema extensions to anon, authenticated, service_role;
-grant all privileges on all tables in schema public to service_role;
-grant all privileges on all sequences in schema public to service_role;
-grant all privileges on all functions in schema public to service_role;
+do $$
+declare
+  has_migrations boolean := false;
+begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations limit 1)'
+      into has_migrations;
+  end if;
+  if not has_migrations then
+    grant all privileges on all tables in schema public to service_role;
+    grant all privileges on all sequences in schema public to service_role;
+    grant all privileges on all functions in schema public to service_role;
+  end if;
+end
+$$;
 
 alter default privileges in schema public
   grant all privileges on tables to service_role;

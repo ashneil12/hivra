@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     const previews = await listFleetPreviewLinks(resolved.userId);
     return noStore(apiSuccess({ previews }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to list preview links.", 500));
+    return noStore(apiError("Failed to list preview links.", 500));
   }
 }
 
@@ -54,6 +54,6 @@ export async function POST(request: NextRequest) {
     return noStore(apiSuccess({ preview }, 201));
   } catch (error) {
     if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to create preview link.", 500));
+    return noStore(apiError("Failed to create preview link.", 500));
   }
 }

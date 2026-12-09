@@ -44,6 +44,18 @@ private struct APIErrorBody: Decodable {
     let instanceStatus: String?
 }
 
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 /// Actor-isolated REST client for the Hivra control plane (`canary.hermesos.cloud` / `hivra.cloud`).
 public actor HivraAPIClient {
     public typealias TokenProvider = @Sendable () async throws -> String?
@@ -66,7 +78,10 @@ public actor HivraAPIClient {
             let config = URLSessionConfiguration.default
             config.waitsForConnectivity = true
             config.timeoutIntervalForResource = 180
-            self.session = URLSession(configuration: config)
+            config.httpShouldSetCookies = false
+            config.httpCookieAcceptPolicy = .never
+            config.httpCookieStorage = nil
+            self.session = URLSession(configuration: config, delegate: NoRedirectSessionDelegate(), delegateQueue: nil)
         }
         self.tokenProvider = tokenProvider
         self.decoder = JSONDecoder()
@@ -450,6 +465,10 @@ public actor HivraAPIClient {
         }
     }
 
+    private static let unreservedPathSegmentCharacters = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+    )
+
     private func encodedPathSegment(_ raw: String, label: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -460,7 +479,8 @@ public actor HivraAPIClient {
               !trimmed.contains("?"),
               !trimmed.contains("#"),
               !trimmed.contains("%"),
-              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              trimmed.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }),
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: Self.unreservedPathSegmentCharacters),
               !encoded.isEmpty else {
             throw HivraAPIError.badRequest("Invalid \(label) id.")
         }
@@ -508,11 +528,19 @@ public actor HivraAPIClient {
         }
         do {
             let envelope = try decoder.decode(APIEnvelope<T>.self, from: data)
+            if envelope.success == false {
+                throw HivraAPIError.serverError(
+                    statusCode: httpResponse.statusCode,
+                    message: envelope.error ?? envelope.message ?? "Request failed."
+                )
+            }
             if let payload = envelope.data {
                 return payload
             }
             // Fallback in case an endpoint returns bare T on 200.
             return try decoder.decode(T.self, from: data)
+        } catch let apiError as HivraAPIError {
+            throw apiError
         } catch {
             throw HivraAPIError.decodingFailed(error.localizedDescription)
         }
@@ -527,6 +555,7 @@ public actor HivraAPIClient {
         let url = try buildURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
+        request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("HivraIOS/1.0", forHTTPHeaderField: "User-Agent")
         if let token = try await tokenProvider(), !token.isEmpty {
@@ -588,6 +617,10 @@ public actor HivraAPIClient {
             } catch {
                 throw HivraAPIError.network(error.localizedDescription)
             }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch let apiError as HivraAPIError {
             throw apiError
         } catch {

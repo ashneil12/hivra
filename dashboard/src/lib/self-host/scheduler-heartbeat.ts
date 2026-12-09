@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -19,7 +20,7 @@ export function recordSchedulerHeartbeat(options: { filePath?: string; nowMs?: n
   const filePath = resolveHeartbeatPath(options.filePath);
   const nowIso = new Date(options.nowMs ?? Date.now()).toISOString();
   mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp`;
+  const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`;
   writeFileSync(tmpPath, JSON.stringify({ lastBeatAt: nowIso }), { encoding: "utf8", mode: 0o600 });
   renameSync(tmpPath, filePath);
   return nowIso;

@@ -297,7 +297,12 @@ const MIN_CLASSIC_VMID = 100;
 const MAX_CLASSIC_VMID = 999_999_999;
 
 function normalizeHostSlug(value: string): string {
-  return value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  const raw = value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+  let start = 0;
+  let end = raw.length;
+  while (start < end && raw.charCodeAt(start) === 95) start += 1;
+  while (end > start && raw.charCodeAt(end - 1) === 95) end -= 1;
+  return raw.slice(start, end);
 }
 
 export function resolveClassicReclaimTarget(

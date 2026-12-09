@@ -281,14 +281,12 @@ async function attemptAutoRestart(
     // VM no longer exists on the host. Flip to error so the dashboard
     // surfaces a clear "delete and re-create" path; cap attempts so we
     // don't keep retrying a phantom VM.
-    await db
-      .from("hermes_instances")
-      .update({
-        ...buildInstanceLifecyclePatch("error", { now: nowIso }),
-        last_auto_restart_at: nowIso,
-        auto_restart_attempts: MAX_AUTO_RESTART_ATTEMPTS,
-      })
-      .eq("id", row.id);
+    const missQ = db.from("hermes_instances").update({
+      ...buildInstanceLifecyclePatch("error", { now: nowIso }),
+      last_auto_restart_at: nowIso,
+      auto_restart_attempts: MAX_AUTO_RESTART_ATTEMPTS,
+    }).eq("id", row.id);
+    await (typeof missQ.is === "function" ? missQ.is("deleted_at", null) : missQ);
     log.warn("recover-stuck-instances auto-restart found missing VM", {
       source: "recover-stuck-instances",
       failureType: "auto_restart_vm_missing",
@@ -303,14 +301,12 @@ async function attemptAutoRestart(
   if (!result.ok) {
     // Proxmox host issue (SSH, qm start error). Bump the counter so we
     // eventually give up, but keep lifecycle_state where it was.
-    await db
-      .from("hermes_instances")
-      .update({
-        last_auto_restart_at: nowIso,
-        auto_restart_attempts: nextAttempts,
-        updated_at: nowIso,
-      })
-      .eq("id", row.id);
+    const failQ = db.from("hermes_instances").update({
+      last_auto_restart_at: nowIso,
+      auto_restart_attempts: nextAttempts,
+      updated_at: nowIso,
+    }).eq("id", row.id);
+    await (typeof failQ.is === "function" ? failQ.is("deleted_at", null) : failQ);
     log.warn("recover-stuck-instances auto-restart failed", {
       source: "recover-stuck-instances",
       failureType: "auto_restart_failed",
@@ -327,14 +323,12 @@ async function attemptAutoRestart(
   // VM start succeeded. Flip to provisioning so the existing
   // probe-and-promote path takes over once the agent is up; the next
   // healthy probe resets auto_restart_attempts to 0.
-  await db
-    .from("hermes_instances")
-    .update({
-      ...buildInstanceLifecyclePatch("provisioning", { now: nowIso }),
-      last_auto_restart_at: nowIso,
-      auto_restart_attempts: nextAttempts,
-    })
-    .eq("id", row.id);
+  const okQ = db.from("hermes_instances").update({
+    ...buildInstanceLifecyclePatch("provisioning", { now: nowIso }),
+    last_auto_restart_at: nowIso,
+    auto_restart_attempts: nextAttempts,
+  }).eq("id", row.id);
+  await (typeof okQ.is === "function" ? okQ.is("deleted_at", null) : okQ);
   log.info("recover-stuck-instances auto-restart attempted", {
     source: "recover-stuck-instances",
     instanceId: row.id,
@@ -575,7 +569,7 @@ export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInsta
       // gates on proxmox_vmid+node). Skip them; the proper cleanup is
       // to terminal-delete them, not revive.
       const hasProxmoxHandle = row.proxmox_vmid != null && row.proxmox_node != null;
-      const hasHetznerHandle = row.host_id != null;
+      const hasHetznerHandle = row.host_id != null || (row as { hetzner_server_id?: number | null }).hetzner_server_id != null;
       if (!hasProxmoxHandle && !hasHetznerHandle) {
         return false;
       }

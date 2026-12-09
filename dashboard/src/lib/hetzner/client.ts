@@ -176,7 +176,7 @@ async function hetznerFetch<T = unknown>(
     }
 
     if (expectedStatus !== undefined && res.status !== expectedStatus) {
-      throw new HetznerCloudApiError(
+      await res.body?.cancel().catch(() => {}); throw new HetznerCloudApiError(
         res.status,
         options.method || "GET",
         path,
@@ -1300,10 +1300,10 @@ export function mapHetznerStatus(
 ): "provisioning" | "running" | "stopped" | "error" | "redeploying" {
   switch (hs) {
     case "running":      return "running";
-    case "off":          return "stopped";
+    case "off": case "stopping": return "stopped";
     case "initializing":
     case "starting":     return "provisioning";
-    case "rebuilding":   return "redeploying";
+    case "rebuilding": case "migrating": return "redeploying";
     default:             return "error";
   }
 }

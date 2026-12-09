@@ -15,12 +15,15 @@ export function parseProxmoxProvisionOutput(output: string): {
     throw new Error("Proxmox provisioning did not return VM metadata.");
   }
 
-  const parsed = JSON.parse(match[1]) as {
-    vmid?: unknown;
-    privateIpv4?: unknown;
-    gatewayHost?: unknown;
-  };
+  let parsed: { vmid?: unknown; privateIpv4?: unknown; gatewayHost?: unknown } | null = null;
+  try {
+    const raw = JSON.parse(match[1]);
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) parsed = raw;
+  } catch {
+    throw new Error("Proxmox provisioning returned invalid VM metadata.");
+  }
   if (
+    !parsed ||
     typeof parsed.vmid !== "number" ||
     !Number.isFinite(parsed.vmid) ||
     typeof parsed.privateIpv4 !== "string" ||
@@ -44,11 +47,15 @@ export function parseProxmoxInfrastructureDiscoveryOutput(output: string): {
   const match = output.match(/^HERMES_PROXMOX_DISCOVERY\s+(\{.*\})$/m);
   if (!match?.[1]) return null;
 
-  const parsed = JSON.parse(match[1]) as {
-    vmid?: unknown;
-    privateIpv4?: unknown;
-  };
+  let parsed: { vmid?: unknown; privateIpv4?: unknown } | null = null;
+  try {
+    const raw = JSON.parse(match[1]);
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) parsed = raw;
+  } catch {
+    return null;
+  }
   if (
+    !parsed ||
     typeof parsed.vmid !== "number" ||
     !Number.isFinite(parsed.vmid) ||
     typeof parsed.privateIpv4 !== "string" ||

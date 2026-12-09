@@ -65,12 +65,22 @@ export async function getOrCreatePoolId(userId: string, productSurface = "hermes
       .eq("product_surface", productSurface)
       .maybeSingle();
     if (existing?.id) return existing.id as string;
-    const { data: created } = await supabaseAdmin
+    const { data: created, error: createError } = await supabaseAdmin
       .from("pools")
       .insert({ user_id: userId, product_surface: productSurface })
       .select("id")
       .single();
-    return (created?.id as string) ?? null;
+    if (created?.id) return created.id as string;
+    if ((createError as { code?: string } | null)?.code === "23505") {
+      const { data: raced } = await supabaseAdmin
+        .from("pools")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("product_surface", productSurface)
+        .maybeSingle();
+      return (raced?.id as string) ?? null;
+    }
+    return null;
   } catch (err) {
     // eslint-disable-next-line no-console -- Best-effort error log for pool bookkeeping; see above.
     console.error("[pools] getOrCreatePoolId failed", { userId, productSurface, err: String(err) });

@@ -45,9 +45,8 @@ async function handle(req: NextRequest) {
     log.info("feedback-emails cron complete", { source: LOG_SOURCE, ...summary });
     return apiSuccess({ ok: true, enabled: true, ...summary });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.error("feedback-emails cron failed", err, { source: LOG_SOURCE });
-    return apiError(`feedback email sweep failed: ${message}`, 500);
+    return apiError("Feedback email sweep failed", 500);
   }
 }
 

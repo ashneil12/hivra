@@ -33,22 +33,42 @@ function tryGh(args) {
   }
 }
 
-function currentCatalogIds() {
+export function currentCatalogIds() {
   // Classify against the fetched canary ref, not whatever checkout happened to
   // invoke the scheduler. Fall back to the worktree only outside the repo.
-  let index = "";
+  let idsSource = "";
   try {
-    index = execFileSync("git", ["-C", REPO_ROOT, "show", "origin/canary:dashboard/src/lib/hivra/catalog-manifests/manifests/index.ts"], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+    idsSource = execFileSync("git", ["-C", REPO_ROOT, "show", "origin/canary:dashboard/src/lib/hivra/catalog-manifests/ids.ts"], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
   } catch {
-    index = readFileSync(path.join(DASHBOARD_DIR, "src/lib/hivra/catalog-manifests/manifests/index.ts"), "utf8");
+    idsSource = readFileSync(path.join(DASHBOARD_DIR, "src/lib/hivra/catalog-manifests/ids.ts"), "utf8");
   }
-  const body = index.split("export const UNIVERSAL_CATALOG_IDS = [")[1]?.split("] as const")[0] ?? "";
-  return new Set([...body.matchAll(/"([a-z0-9-]+)"/g)].map((match) => match[1]));
+  const body = idsSource.split("export const UNIVERSAL_CATALOG_IDS = [")[1]?.split("] as const")[0] ?? "";
+  const ids = new Set([...body.matchAll(/"([a-z0-9-]+)"/g)].map((match) => match[1]));
+  if (ids.size === 0) {
+    throw new Error("currentCatalogIds() found 0 entries in catalog-manifests/ids.ts");
+  }
+  return ids;
 }
 
-function addedManifestIds(diff) {
-  // Only count entries added by the PR. Context lines and deletions do not.
-  return new Set([...diff.matchAll(/^\+\s*id:\s*"([a-z0-9-]+)"/gm)].map((match) => match[1]));
+export function addedManifestIds(diff) {
+  // Only count entries added within catalog-manifests/manifests/ (TS or JSON waves).
+  const ids = new Set();
+  let inManifestFile = false;
+  for (const line of String(diff || "").split(/\r?\n/)) {
+    if (line.startsWith("+++ b/")) {
+      const filePath = line.slice(6).trim();
+      inManifestFile = filePath.startsWith("dashboard/src/lib/hivra/catalog-manifests/manifests/");
+      continue;
+    }
+    if (line.startsWith("diff --git ")) {
+      inManifestFile = false;
+      continue;
+    }
+    if (!inManifestFile || !line.startsWith("+") || line.startsWith("+++")) continue;
+    const m = /^\+\s*"?id"?:\s*"([a-z0-9-]+)"/.exec(line);
+    if (m) ids.add(m[1]);
+  }
+  return ids;
 }
 
 function ghApi(endpoint, extra = []) {

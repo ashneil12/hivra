@@ -2,7 +2,7 @@
 
 Scale-to-zero process supervisor for unmodified upstream `garrytan/gbrain` (`v0.60.791.0`, `stable` channel).
 
-Bind each runner to the organization that owns its database using `HIVRA_GBRAIN_ORG_ID`. Use a dedicated database and data volume per organization. For existing installations, confirm the database owner before setting the ID. This service does not allocate tenant databases.
+Bind each runner to the organization that owns its database using `HIVRA_GBRAIN_ORG_ID`. Use a dedicated database and data volume per organization. For existing installations, confirm the database owner before setting the ID. This service does not allocate tenant databases. Compose selects the public schema in its dedicated database. For external databases, set the connection URL’s search path to the schema where migrations were applied. Otherwise the runner selects its organization-specific schema.
 
 The published Linux executable is x64. Docker Compose uses the AMD64 runner image, which requires emulation on ARM hosts.
 

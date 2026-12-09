@@ -146,6 +146,7 @@ async function requestLiveModels(key: string | null, signal: AbortSignal): Promi
   return fetch(VENICE_LIVE_MODELS_URL, {
     headers: key ? { Authorization: `Bearer ${key}` } : {},
     cache: "no-store",
+    redirect: "error",
     signal,
   });
 }
@@ -162,13 +163,16 @@ async function fetchLiveVenicePricing(): Promise<{
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let response = await requestLiveModels(resolvedKey?.key ?? null, signal);
   if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
+    await response.body?.cancel().catch(() => {});
     response = await requestLiveModels(null, signal);
   }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
   }
-  const json = (await response.json()) as { data?: unknown };
-  const items = Array.isArray(json.data) ? json.data : [];
+  let json: { data?: unknown } | null = null;
+  try { json = (await response.json()) as { data?: unknown } | null; } catch { throw new Error("Venice /v1/models returned invalid JSON"); }
+  const items = Array.isArray(json?.data) ? json.data : [];
 
   const baseline = staticMap();
   // Start from static so models Venice hasn't published prices for still

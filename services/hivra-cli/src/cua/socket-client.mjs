@@ -112,11 +112,22 @@ export class UnixSocketCuaClient {
         if (settled) return;
         settled = true;
         clearTimeout(connectTimer);
+        sock.off("close", onPreConnectClose);
         this.connectPromise = null;
         this.connectReject = null;
         reject(err instanceof Error ? err : new Error(String(err)));
       };
+      const onPreConnectClose = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        sock.off("error", onError);
+        this.connectPromise = null;
+        this.connectReject = null;
+        reject(new Error("CUA daemon socket closed before connect."));
+      };
       sock.once("error", onError);
+      sock.once("close", onPreConnectClose);
       sock.once("connect", () => {
         if (settled) {
           try { sock.destroy(); } catch {}
@@ -126,11 +137,13 @@ export class UnixSocketCuaClient {
         clearTimeout(connectTimer);
         this.connectReject = null;
         sock.off("error", onError);
+        sock.off("close", onPreConnectClose);
         this.socket = sock;
         this.connectPromise = null;
         this.decoder = new StringDecoder("utf8");
         this.readBuf = "";
         sock.on("data", (chunk) => {
+          if (this.socket !== sock) return;
           this.readBuf += this.decoder.write(chunk);
           if (this.readBuf.length > MAX_READ_BUF_CHARS) {
             this.failAll(new Error("CUA socket response exceeded buffer limit."));
@@ -156,8 +169,14 @@ export class UnixSocketCuaClient {
             if (this.pending.size === 0) this.armIdleTimer();
           }
         });
-        sock.on("error", (err) => this.failAll(err instanceof Error ? err : new Error(String(err))));
-        sock.on("close", () => this.failAll(new Error("CUA daemon socket closed.")));
+        sock.on("error", (err) => {
+          if (this.socket !== sock) return;
+          this.failAll(err instanceof Error ? err : new Error(String(err)));
+        });
+        sock.on("close", () => {
+          if (this.socket !== sock) return;
+          this.failAll(new Error("CUA daemon socket closed."));
+        });
         resolve(sock);
       });
     });

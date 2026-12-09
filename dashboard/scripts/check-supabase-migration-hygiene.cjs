@@ -141,33 +141,97 @@ function validateCurrentMigrations(migrationsDir) {
   }
 }
 
+function stripSqlCommentsAndLiterals(sql) {
+  let out = "";
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (ch === "-" && next === "-") {
+      while (i < n && sql[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (sql[i] === "/" && sql[i + 1] === "*") { depth += 1; i += 2; }
+        else if (sql[i] === "*" && sql[i + 1] === "/") { depth -= 1; i += 2; }
+        else { i += 1; }
+      }
+      out += " ";
+      continue;
+    }
+    if (ch === "'") {
+      out += "''";
+      i += 1;
+      while (i < n) {
+        if (sql[i] === "'" && sql[i + 1] === "'") { i += 2; continue; }
+        if (sql[i] === "'") { i += 1; break; }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "$") {
+      const m = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (m) {
+        const tag = m[0];
+        const end = sql.indexOf(tag, i + tag.length);
+        if (end >= 0) {
+          out += " $$ ";
+          i = end + tag.length;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 function validateAddedMigrationApiGrants(filename, sql) {
   if (/--\s*allow-api-role-grant\s*:\s*\S+/i.test(sql)) {
     return [];
   }
-  const stripped = sql
-    .replace(/--[^\n]*/g, "")
-    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const stripped = stripSqlCommentsAndLiterals(sql);
 
-  const createdTables = [...stripped.matchAll(/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?"?([a-z0-9_]+)"?/gi)].map((m) => m[1]);
-  const createdFuncs = [...stripped.matchAll(/\bcreate\s+(?:or\s+replace\s+)?function\s+(?:public\.)?"?([a-z0-9_]+)"?/gi)].map((m) => m[1]);
+  const createdTables = [...stripped.matchAll(/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?(?:(?:"?([a-z0-9_]+)"?)\.)?"?([a-z0-9_]+)"?/gi)]
+    .filter((m) => !m[1] || m[1].toLowerCase() === "public")
+    .map((m) => m[2].toLowerCase());
+  const createdFuncs = [...stripped.matchAll(/\bcreate\s+(?:or\s+replace\s+)?function\s+(?:(?:"?([a-z0-9_]+)"?)\.)?"?([a-z0-9_]+)"?/gi)]
+    .filter((m) => !m[1] || m[1].toLowerCase() === "public")
+    .map((m) => m[2].toLowerCase());
 
   if (createdTables.length === 0 && createdFuncs.length === 0) {
     return [];
   }
 
-  const hasRevokeAnon = /\brevoke\b[^;]*\bfrom\b[^;]*\banon\b/i.test(stripped);
-  const hasRevokeAuth = /\brevoke\b[^;]*\bfrom\b[^;]*\bauthenticated\b/i.test(stripped);
-  if (hasRevokeAnon && hasRevokeAuth) {
+  const revokeStmts = stripped
+    .split(";")
+    .filter((stmt) => /\brevoke\b/i.test(stmt) && /\bfrom\b/i.test(stmt));
+
+  const isRevoked = (objName, kind) => {
+    const escaped = objName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const onObj = new RegExp(`\\b(?:on\\s+(?:${kind === "table" ? "(?:table\\s+)?" : "function\\s+"})?(?:public\\.)?"?${escaped}"?|all\\s+${kind === "table" ? "tables" : "functions"}\\s+in\\s+schema\\s+public)\\b`, "i");
+    const matching = revokeStmts.filter((s) => onObj.test(s));
+    const revAnon = matching.some((s) => /\bfrom\b[^;]*\b(?:anon|public)\b/i.test(s));
+    const revAuth = matching.some((s) => /\bfrom\b[^;]*\b(?:authenticated|public)\b/i.test(s));
+    return revAnon && revAuth;
+  };
+
+  const missingTargets = [
+    ...[...new Set(createdTables)].filter((t) => !isRevoked(t, "table")).map((t) => `table public.${t}`),
+    ...[...new Set(createdFuncs)].filter((f) => !isRevoked(f, "function")).map((f) => `function public.${f}`),
+  ];
+
+  if (missingTargets.length === 0) {
     return [];
   }
 
-  const targets = [
-    ...createdTables.map((t) => `table public.${t}`),
-    ...createdFuncs.map((f) => `function public.${f}`),
-  ];
   return [
-    `Added migration ${filename} creates ${targets.join(", ")} without revoking anon/authenticated grants. Add explicit ` +
+    `Added migration ${filename} creates ${missingTargets.join(", ")} without revoking anon/authenticated grants. Add explicit ` +
       `"revoke all on <object> from public, anon, authenticated; grant ... to service_role;" (or annotate with "-- allow-api-role-grant: <reason>" when public API access is intentional).`,
   ];
 }

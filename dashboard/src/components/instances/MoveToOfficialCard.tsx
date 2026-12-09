@@ -55,8 +55,8 @@ const MONO_LABEL = {
 } as const;
 const BODY_TEXT = { margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--text-secondary)' } as const;
 
-async function readJson(url: string) {
-  const res = await fetch(url, { cache: 'no-store' });
+async function readJson(url: string, init?: RequestInit) {
+  const res = await fetch(url, { cache: 'no-store', ...init });
   const body = await res.json().catch(() => null);
   return { ok: res.ok, body };
 }
@@ -71,28 +71,44 @@ const isRunning = (m: MoveView | null) =>
  */
 export function MoveToOfficialCard({ instanceId, children }: Props) {
   const router = useRouter();
-  const url = `/api/${API_AGENTS}/${instanceId}/move`;
+  const url = `/api/${API_AGENTS}/${encodeURIComponent(instanceId)}/move`;
   const [data, setData] = useState<MoveResponse | null>(null);
   const [settled, setSettled] = useState(false);
+  const [pollTick, setPollTick] = useState(0);
   const alive = useRef(true);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<MoveResponse | null> => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     try {
-      const { ok, body } = await readJson(url);
-      if (!alive.current) return;
-      if (ok && body?.success && body.data?.offer) setData(body.data as MoveResponse);
+      const { ok, body } = await readJson(url, { signal: controller.signal });
+      if (!alive.current || seq !== loadSeqRef.current || controller.signal.aborted) return null;
+      if (ok && body?.success && body.data?.offer) {
+        const next = body.data as MoveResponse;
+        setData(next);
+        return next;
+      }
+      return null;
     } catch {
       // Keep what we had; the next poll tries again.
+      return null;
     } finally {
-      if (alive.current) setSettled(true);
+      if (alive.current && seq === loadSeqRef.current) setSettled(true);
     }
   }, [url]);
 
   useEffect(() => {
     alive.current = true;
+    setData(null);
+    setSettled(false);
     void load();
     return () => {
       alive.current = false;
+      loadAbortRef.current?.abort();
     };
   }, [load]);
 
@@ -101,20 +117,28 @@ export function MoveToOfficialCard({ instanceId, children }: Props) {
 
   useEffect(() => {
     if (!running) return;
-    const t = setTimeout(() => void load(), POLL_MS);
-    return () => clearTimeout(t);
-  }, [running, data, load]);
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      const next = await load();
+      if (cancelled || !alive.current) return;
+      if (!next || isRunning(next.move)) setPollTick((n) => n + 1);
+    }, POLL_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [running, data, pollTick, load]);
 
   // While a move is being undone the old row still points at the new computer; stay here and show it.
   const undoing = move?.state === 'undoing';
   const movedTo = undoing ? null : data?.movedTo?.agentId ?? null;
   useEffect(() => {
-    if (movedTo) router.replace(`/dashboard/agent/${movedTo}`);
+    if (movedTo) router.replace(`/dashboard/agent/${encodeURIComponent(movedTo)}`);
   }, [movedTo, router]);
 
   const doneAgentId = move?.state === 'done' ? move.agentId : null;
   useEffect(() => {
-    if (doneAgentId) router.push(`/dashboard/agent/${doneAgentId}`);
+    if (doneAgentId) router.push(`/dashboard/agent/${encodeURIComponent(doneAgentId)}`);
   }, [doneAgentId, router]);
 
   if (!settled) return null;

@@ -213,10 +213,11 @@ export async function fetchFirstReachableGatewayResponse(
   } = options;
 
   const headersWithRequestId = withRequestIdHeader(headers, requestId);
-  const hasSensitiveHeaders = Object.keys(headersWithRequestId ?? {}).some((k) => {
-    const lower = k.toLowerCase();
-    return lower === "authorization" || lower === "cookie" || lower === "x-hermes-signature";
-  });
+  const normalizedHeaders = new Headers(headersWithRequestId ?? {});
+  const hasSensitiveHeaders =
+    normalizedHeaders.has("authorization") ||
+    normalizedHeaders.has("cookie") ||
+    normalizedHeaders.has("x-hermes-signature");
   const baseIsHttps = baseUrl.trim().toLowerCase().startsWith("https://");
   const rawProbeUrls = buildGatewayProbeUrls(baseUrl.replace(/\/$/, ""), pathname, { instanceIpv4, profileGatewayPort });
   const probeUrls = rawProbeUrls.filter((u) => {

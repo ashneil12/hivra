@@ -31,3 +31,11 @@ describe("hetzner client user_data guard", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 });
+
+import { mapHetznerStatus } from "../client";
+describe("mapHetznerStatus", () => {
+  it("maps transient stopping and migrating states away from error", () => {
+    expect(mapHetznerStatus("stopping")).toBe("stopped");
+    expect(mapHetznerStatus("migrating")).toBe("redeploying");
+  });
+});

@@ -102,7 +102,7 @@ export async function GET(request: NextRequest) {
       lanHosts,
     }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to list computers.", 500));
+    return noStore(apiError("Failed to list computers.", 500));
   }
 }
 
@@ -175,6 +175,6 @@ export async function POST(request: NextRequest) {
     const response = await launchHivraAgentForUser(resolved.userId, launchBody);
     return noStore(response);
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to launch computer.", 500));
+    return noStore(apiError("Failed to launch computer.", 500));
   }
 }

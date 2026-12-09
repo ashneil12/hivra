@@ -1938,11 +1938,11 @@ describe("BillingPage", () => {
       fireEvent.click(await screen.findByRole("button", { name: /open checkout/i }));
 
       await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ plan: "operator", cadence: "monthly", returnTo: launchReturn }),
-        });
+        }));
       });
       expect(location.assignMock).toHaveBeenCalledWith("https://checkout.stripe.test/session");
     } finally {
@@ -2028,11 +2028,11 @@ describe("BillingPage", () => {
       fireEvent.click(screen.getByRole("button", { name: /open checkout/i }));
 
       await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ plan: "operator", cadence: "monthly" }),
-        });
+        }));
       });
 
       expect(fetchMock.mock.calls.some(([url]) => url === "/api/billing/change-plan")).toBe(false);
@@ -2105,11 +2105,11 @@ describe("BillingPage", () => {
       fireEvent.click(screen.getByRole("button", { name: /open checkout/i }));
 
       await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ plan: "fleet", cadence: "monthly" }),
-        });
+        }));
       });
 
       expect(fetchMock.mock.calls.some(([url]) => url === "/api/billing/change-plan")).toBe(false);
@@ -2326,11 +2326,11 @@ describe("BillingPage", () => {
 
       fireEvent.click(within(pro).getByRole("button", { name: "Subscribe · $79/yr" }));
       await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+        expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ plan: "operator", cadence: "yearly" }),
-        });
+        }));
       });
       expect(location.assignMock).toHaveBeenCalledWith("https://checkout.stripe.test/yearly");
     } finally {
@@ -2551,11 +2551,11 @@ describe("BillingPage", () => {
 
         fireEvent.click(within(dialog).getByRole("button", { name: /open checkout/i }));
         await waitFor(() => {
-          expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+          expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ plan: "operator", cadence: "yearly" }),
-          });
+          }));
         });
       } finally {
         location.restore();

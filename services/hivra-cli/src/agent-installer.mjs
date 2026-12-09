@@ -371,7 +371,15 @@ function removeJsonMcpConfig(configPath, { dryRun = false } = {}) {
   if (!fs.existsSync(configPath)) return { configPath, removed: false };
   const raw = fs.readFileSync(configPath, "utf8").trim();
   if (!raw) return { configPath, removed: false };
-  const parsed = JSON.parse(raw);
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Existing config at ${configPath} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Existing config at ${configPath} is not a JSON object.`);
+  }
   const hasHivra = Boolean(parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, "hivra"));
   const hasLegacy = Boolean(
     parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, "hivra-stack"),
@@ -424,7 +432,15 @@ function removeOpencodeMcpConfig(configPath, { dryRun = false } = {}) {
   if (!fs.existsSync(configPath)) return { configPath, removed: false };
   const raw = fs.readFileSync(configPath, "utf8").trim();
   if (!raw) return { configPath, removed: false };
-  const parsed = JSON.parse(raw);
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Existing config at ${configPath} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Existing config at ${configPath} is not a JSON object.`);
+  }
   const hasHivra = parsed?.mcp && Object.prototype.hasOwnProperty.call(parsed.mcp, "hivra");
   const hasLegacy = parsed?.mcp && Object.prototype.hasOwnProperty.call(parsed.mcp, "hivra-stack");
   if (!hasHivra && !hasLegacy) {
@@ -483,7 +499,11 @@ function parseTomlHeaderName(line) {
 }
 
 function stripTomlSection(text, sectionHeader) {
-  const targetName = sectionHeader.replace(/^\[+/, "").replace(/\]+$/, "").trim();
+  let s = 0;
+  let e = sectionHeader.length;
+  while (s < e && sectionHeader.charCodeAt(s) === 91) s += 1;
+  while (e > s && sectionHeader.charCodeAt(e - 1) === 93) e -= 1;
+  const targetName = sectionHeader.slice(s, e).trim();
   const lines = text.split(/\r?\n/);
   const kept = [];
   let skipping = false;
@@ -1170,7 +1190,7 @@ export function installHivraForAgents({
       installed.push({
         id: agent.id,
         name: agent.name,
-        configPath: mcpWritten ? agent.configPath : null,
+        configPath: mcpWritten || agent.format === "skill-only" ? agent.configPath : null,
         skillPath: agent.skillPath,
         mcpConfigured: mcpWritten,
       });
@@ -1253,6 +1273,7 @@ export function uninstallHivraForAgents({
   platform = process.platform,
   env = process.env,
   dryRun = false,
+  mcpOnly = false,
 } = {}) {
   const detected = detectCodingAgents({ homeDir, platform, env });
   const requestedIds = Array.isArray(agents) && agents.length > 0
@@ -1275,6 +1296,7 @@ export function uninstallHivraForAgents({
       } else if (agent.format === "json-opencode-mcp") {
         res = removeOpencodeMcpConfig(agent.configPath, { dryRun });
       } else if (agent.format === "skill-only") {
+        if (mcpOnly) continue;
         const isSharedUniversal = path.resolve(agent.configPath) === universalSkillPath;
         if (agent.detected && fs.existsSync(agent.configPath) && (!isSharedUniversal || isFullUninstall)) {
           if (!dryRun) fs.rmSync(agent.configPath, { force: true });

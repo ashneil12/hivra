@@ -14,7 +14,7 @@ import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-lim
 const Input = z.object({ argv: z.array(z.string().min(1).max(4096)).min(1).max(32) }).strict()
   .refine(value => value.argv.reduce((size, item) => size + Buffer.byteLength(item), 0) <= 16 * 1024);
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { userId } = await auth(); if (!userId) return apiError("Unauthorized", 401);
   const rateLimit = enforceAuthenticatedRouteRateLimit(request, { routeKey: "hivra_gvisor_exec", userId, limit: 20, windowMs: 60_000 });
   if (rateLimit) return rateLimit;
@@ -30,4 +30,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         : error.code === "conflict" ? 409 : 503, undefined, { code: error.code });
     return apiError("The gVisor command could not be confirmed.", 500);
   }
+}
+
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const res = await handlePOST(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

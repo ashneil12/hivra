@@ -32,7 +32,8 @@ struct OnboardingWizardView: View {
                         agentName: launch.agent.name,
                         emoji: launch.agent.emoji ?? selectedPersona?.emoji ?? "✨",
                         firstTask: firstTask.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : firstTask,
-                        pollIntervalMs: launch.polling.retryAfterMs
+                        pollIntervalMs: launch.polling.retryAfterMs,
+                        onBack: { provisioningLaunch = nil }
                     ) { readyInstance in
                         onLaunched(readyInstance, firstTask.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : firstTask)
                         if isModal { dismiss() }
@@ -87,11 +88,21 @@ struct OnboardingWizardView: View {
                 }
 
                 if appState.personas.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading specialists…")
-                            .font(.system(size: 14))
-                            .foregroundStyle(HivraTheme.secondary(for: scheme))
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let loadErr = appState.personasLoadError {
+                            ErrorBanner(message: loadErr)
+                            Button("Retry") {
+                                Task { await appState.loadPersonas() }
+                            }
+                            .buttonStyle(HivraSecondaryButtonStyle())
+                        } else {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("Loading specialists…")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(HivraTheme.secondary(for: scheme))
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .hivraCard()
@@ -258,22 +269,33 @@ struct OnboardingWizardView: View {
     }
 
     private func handleLaunchTap() async {
-        await appState.refreshBilling()
+        guard !isLaunching else { return }
+        isLaunching = true
+        errorMessage = nil
+        let refreshed = await appState.refreshBilling()
+        if !refreshed && appState.billing == nil {
+            // Fall through to /api/mobile/launch so server verifies entitlement rather than misrouting paid users to Paywall.
+            await submitLaunch(alreadyLocked: true)
+            return
+        }
         if appState.billing?.canLaunchMobileSpecialist == true {
-            await submitLaunch()
+            await submitLaunch(alreadyLocked: true)
         } else {
+            isLaunching = false
             showPaywall = true
         }
     }
 
-    private func submitLaunch() async {
+    private func submitLaunch(alreadyLocked: Bool = false) async {
+        if !alreadyLocked {
+            guard !isLaunching else { return }
+            isLaunching = true
+        }
+        defer { isLaunching = false }
         guard let persona = selectedPersona else { return }
         let trimmedName = agentName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
-
-        isLaunching = true
         errorMessage = nil
-        defer { isLaunching = false }
 
         let payload: MobileLaunchRequest
         if persona.isCustom {

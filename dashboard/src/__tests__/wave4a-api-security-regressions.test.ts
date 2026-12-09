@@ -94,11 +94,21 @@ describe("Wave 4A API security & validation regressions", () => {
       }));
       jest.doMock("@/lib/supabase", () => ({
         supabaseAdmin: {
-          from: jest.fn(() => ({
-            insert: jest.fn(() => ({
-              select: jest.fn(() => ({ single: mockSingle })),
-            })),
-          })),
+          from: jest.fn((table: string) => {
+            if (table === "hivra_host_nodes") {
+              const chain = {
+                eq: () => chain,
+                neq: () => chain,
+                maybeSingle: jest.fn().mockResolvedValue({ data: { id: "00000000-0000-4000-8000-000000000001" }, error: null }),
+              };
+              return { select: () => chain };
+            }
+            return {
+              insert: jest.fn(() => ({
+                select: jest.fn(() => ({ single: mockSingle })),
+              })),
+            };
+          }),
         },
       }));
 

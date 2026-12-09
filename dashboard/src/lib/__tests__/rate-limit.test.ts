@@ -458,3 +458,12 @@ describe("failure budget", () => {
     reserveFailureBudget(identifier, config);
   }
 });
+
+describe("Wave 12: RFC 7239 Forwarded parsing", () => {
+  it("extracts client IP from semicolon-delimited Forwarded header", () => {
+    const req = new Request("https://example.com/api/test", {
+      headers: { forwarded: 'for="198.51.100.7:443";proto=https;by=203.0.113.1' },
+    });
+    expect(getIP(req, { HIVRA_TRUSTED_CLIENT_ADDRESS_HEADER: "forwarded" })).toBe("198.51.100.7");
+  });
+});

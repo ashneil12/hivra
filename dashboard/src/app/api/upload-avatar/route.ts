@@ -14,8 +14,10 @@ import {
 } from "@/lib/image-magic-bytes";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import { saveLocalAvatar } from "@/lib/self-host/local-avatars";
+import { readBoundedFormData } from "@/lib/mcp/bounded-body";
 
 const MAX_AVATAR_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_AVATAR_MULTIPART_BYTES = MAX_AVATAR_SIZE_BYTES + 256 * 1024;
 
 // The avatars bucket either exists or it doesn't — one check per process is
 // enough, and a failed create retries on the next request (the promise is
@@ -65,12 +67,14 @@ export async function POST(req: Request) {
       );
     }
 
-    let formData: FormData;
-    try {
-      formData = await req.formData();
-    } catch {
-      return NextResponse.json({ success: false, error: 'Invalid multipart form data' }, { status: 400 });
+    const bounded = await readBoundedFormData(req, MAX_AVATAR_MULTIPART_BYTES);
+    if (!bounded.ok) {
+      return NextResponse.json(
+        { success: false, error: bounded.status === 413 ? 'Avatar file is too large' : 'Invalid multipart form data' },
+        { status: bounded.status },
+      );
     }
+    const formData = bounded.formData;
     const file = formData.get('file');
 
     // A form field can be a string instead of a File (e.g. a forged or

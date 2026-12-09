@@ -277,24 +277,16 @@ function isSafeMountPath(mountPath: string): boolean {
   return true;
 }
 
+const trimDashes = (s: string): string => { let a = 0, b = s.length; while (a < b && s.charCodeAt(a) === 45) a += 1; while (b > a && s.charCodeAt(b - 1) === 45) b -= 1; return s.slice(a, b); };
 function slugifyVolumeName(raw: string, fallbackIndex: number): string {
-  const cleaned = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 30);
+  const cleaned = trimDashes(raw.toLowerCase().replace(/[^a-z0-9-]+/g, "-")).slice(0, 30);
   if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(cleaned)) return cleaned;
   return `data-${fallbackIndex}`;
 }
-
 function slugifyServiceName(raw: string, fallbackIndex: number): string {
-  let cleaned = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 24);
+  let cleaned = trimDashes(raw.toLowerCase().replace(/[^a-z0-9-]+/g, "-")).slice(0, 24);
   if (!/^[a-z]/.test(cleaned)) cleaned = `svc-${cleaned || fallbackIndex}`;
-  cleaned = cleaned.slice(0, 24).replace(/-+$/g, "");
+  cleaned = trimDashes(cleaned.slice(0, 24));
   return /^[a-z][a-z0-9-]{0,23}$/.test(cleaned) ? cleaned : `svc-${fallbackIndex}`;
 }
 

@@ -73,7 +73,7 @@ export function reservedAddressReason(rawAddress: string): string | null {
   // IPv6 forms (only reached for colon-bearing hosts).
   if (address.includes(":")) {
     const hextets = parseIpv6Hextets(address);
-    if (!hextets) return null;
+    if (!hextets) return "unparseable_v6";
 
     // Detect mapped and deprecated compatible forms after expansion, not by a
     // textual ::ffff: prefix. Full spellings such as
@@ -134,6 +134,29 @@ function reservedIpv6Reason(hextets: number[]): string | null {
   // Unique-local fc00::/7. Includes the AWS IPv6 metadata fd00:ec2::254.
   if ((hextets[0] & 0xfe00) === 0xfc00) {
     return "unique_local_v6";
+  }
+  // Deprecated site-local fec0::/10 (RFC 3879).
+  if ((hextets[0] & 0xffc0) === 0xfec0) {
+    return "site_local_v6";
+  }
+  // Discard-only 100::/64 (RFC 6666).
+  if (hextets[0] === 0x0100 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0) {
+    return "discard_v6";
+  }
+  // Teredo 2001:0000::/32 (RFC 4380).
+  if (hextets[0] === 0x2001 && hextets[1] === 0x0000) {
+    return "teredo_v6";
+  }
+  // 6to4 2002::/16 (RFC 3056): embeds IPv4 in hextets[1..2].
+  if (hextets[0] === 0x2002) {
+    const embedded6to4 = [
+      (hextets[1] >> 8) & 0xff,
+      hextets[1] & 0xff,
+      (hextets[2] >> 8) & 0xff,
+      hextets[2] & 0xff,
+    ].join(".");
+    const v4Reason = reservedIpv4Reason(embedded6to4);
+    if (v4Reason) return `6to4_${v4Reason}`;
   }
   // Multicast ff00::/8.
   if ((hextets[0] & 0xff00) === 0xff00) {
@@ -200,8 +223,10 @@ function parseIpv6Hextets(rawAddress: string): number[] | null {
 function ipv4FromIpv6Hextets(hextets: number[]): string | null {
   const mappedPrefix = hextets.slice(0, 5).every((part) => part === 0)
     && hextets[5] === 0xffff;
+  const translatedPrefix = hextets.slice(0, 4).every((part) => part === 0)
+    && hextets[4] === 0xffff && hextets[5] === 0;
   const compatiblePrefix = hextets.slice(0, 6).every((part) => part === 0);
-  if (!mappedPrefix && !compatiblePrefix) return null;
+  if (!mappedPrefix && !translatedPrefix && !compatiblePrefix) return null;
   const octets = [
     (hextets[6] >> 8) & 0xff,
     hextets[6] & 0xff,

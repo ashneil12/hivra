@@ -34,4 +34,10 @@ describe("checkDbHealth", () => {
     expect(result.status).toBe("down");
     expect(result.latency_ms).toBeGreaterThanOrEqual(0);
   });
+
+  it("returns status 'down' when PostgREST resolves with a non-null error object", async () => {
+    mockLimit.mockResolvedValueOnce({ count: null, error: { message: "connection refused" } });
+    const result = await checkDbHealth();
+    expect(result.status).toBe("down");
+  });
 });

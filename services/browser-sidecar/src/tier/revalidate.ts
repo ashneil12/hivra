@@ -73,10 +73,12 @@ export async function revalidateTierOrExit(
     const res = await fetch(url, {
       method: "GET",
       headers: { Authorization: `Bearer ${TIER_CHECK_TOKEN}` },
+      redirect: "error",
       signal: AbortSignal.timeout(5_000),
     });
 
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       if (res.status >= 400 && res.status < 500) {
         // Definitive refusal (bad token, unknown instance, revoked access) —
         // not an outage. Fail closed so a downgraded or misconfigured box

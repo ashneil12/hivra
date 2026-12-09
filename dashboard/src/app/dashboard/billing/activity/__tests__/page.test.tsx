@@ -44,7 +44,7 @@ describe("BillingActivityPage", () => {
     const back = screen.getByRole("link", { name: "Back to billing" });
     expect(back).toHaveAttribute("href", "/dashboard/billing");
     expect(await screen.findByTestId("activity-panel")).toHaveTextContent("activity loaded");
-    expect(global.fetch).toHaveBeenCalledWith("/api/billing/activity");
+    expect(global.fetch).toHaveBeenCalledWith("/api/billing/activity", expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }));
   });
 
   it("pads the top with the shell's safe-area variable, falling back to the raw inset", () => {

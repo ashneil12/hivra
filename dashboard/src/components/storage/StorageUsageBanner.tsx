@@ -48,18 +48,21 @@ export function StorageUsageBanner({ instanceId }: StorageUsageBannerProps) {
 
   useEffect(() => {
     if (!instanceId) return;
-    let cancelled = false;
+    const controller = new AbortController();
 
     (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/storage`);
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/storage`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
         if (!res.ok) return;
-        const json = await res.json();
+        const json = await res.json().catch(() => null);
         const data = json?.data;
-        if (!cancelled && data && typeof data.level === "string") {
+        if (!controller.signal.aborted && data && (data.level === "ok" || data.level === "warn" || data.level === "critical")) {
           setUsage({
             level: data.level as StorageLevel,
-            percent: typeof data.percent === "number" ? data.percent : 0,
+            percent: typeof data.percent === "number" && Number.isFinite(data.percent) ? data.percent : 0,
           });
         }
       } catch {
@@ -68,11 +71,13 @@ export function StorageUsageBanner({ instanceId }: StorageUsageBannerProps) {
     })();
 
     return () => {
-      cancelled = true;
+      controller.abort();
+      setUsage(null);
+      setDismissedRank(0);
     };
   }, [instanceId]);
 
-  if (!usage || usage.level === "ok") return null;
+  if (!usage || (usage.level !== "warn" && usage.level !== "critical")) return null;
   if (storageLevelRank(usage.level) <= dismissedRank) return null;
 
   const level = usage.level as WarnLevel;

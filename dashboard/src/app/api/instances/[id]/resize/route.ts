@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { loadActiveHivraAgentsComputeMb } from "@/lib/hivra/resource-gate";
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
@@ -121,8 +122,10 @@ export async function PATCH(
         .eq("product_surface", productSurface)
         .neq("status", "deleted");
       if (siblingErr) return apiError("Could not verify plan compute budget.", 503);
-      const otherCpu = (surfaceSiblings ?? []).filter((s) => s.id !== id).reduce((acc, r) => acc + Number(r.cpu_limit ?? 0), 0);
-      const otherRam = (surfaceSiblings ?? []).filter((s) => s.id !== id).reduce((acc, r) => acc + Number(r.ram_limit ?? 0), 0);
+      const hivraCompute = productSurface === "hermesos" ? await loadActiveHivraAgentsComputeMb(userId) : { cpu: 0, ramMb: 0, error: null };
+      if (hivraCompute.error) return apiError("Could not verify plan compute budget.", 503);
+      const otherCpu = (surfaceSiblings ?? []).filter((s) => s.id !== id).reduce((acc, r) => acc + Number(r.cpu_limit ?? 0), 0) + hivraCompute.cpu;
+      const otherRam = (surfaceSiblings ?? []).filter((s) => s.id !== id).reduce((acc, r) => acc + Number(r.ram_limit ?? 0), 0) + hivraCompute.ramMb;
       const effectiveCpuBudget = veniceBoost ? Math.max(sub.total_cpu_budget, spec.cpuLimit) : sub.total_cpu_budget;
       const effectiveRamBudget = veniceBoost ? Math.max(sub.total_ram_budget, spec.ramLimitMb) : sub.total_ram_budget;
       if (cpuIncreasing && otherCpu + spec.cpuLimit > effectiveCpuBudget) {
@@ -191,9 +194,14 @@ export async function PATCH(
   );
   if (preDispatchBlock) {
     if (!holder && !storedResizeOperationId) {
-      await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
+      const { error: rbErr } = await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
         p_instance_id: id, p_user_id: userId, p_operation_id: resizeOperationId,
       });
+      if (rbErr) {
+        log.error("instance resize pre-dispatch rollback failed", rbErr, {
+          source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_rollback_failed",
+        });
+      }
     }
     return apiError(preDispatchBlock, 409);
   }
@@ -205,9 +213,14 @@ export async function PATCH(
       hostConfig = getProxmoxHostRoutingConfigFromInfrastructure(infrastructure, { host_id: instance.host_id ?? null });
     } catch (routingErr) {
       if (resizeOperationPersisted && !storedResizeOperationId) {
-        await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
+        const { error: rbErr } = await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
           p_instance_id: id, p_user_id: userId, p_operation_id: resizeOperationId,
         });
+        if (rbErr) {
+          log.error("instance resize routing-failure rollback failed", rbErr, {
+            source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_rollback_failed",
+          });
+        }
       }
       log.error("instance resize host routing failed", routingErr instanceof Error ? routingErr : new Error(String(routingErr)), {
         source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_routing_failed",

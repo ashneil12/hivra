@@ -421,7 +421,8 @@ async function gh(
     const snippet = text.replace(/gh[pousr]_[A-Za-z0-9_]{20,}/g, "[REDACTED]").slice(0, 500);
     throw new Error(`github ${method} ${path} -> ${res.status}: ${snippet}`);
   }
-  return text ? JSON.parse(text) : {};
+  if (!text) return {};
+  try { return JSON.parse(text); } catch { throw new Error(`github ${method} ${path} -> invalid JSON response`); }
 }
 
 /**

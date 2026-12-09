@@ -123,8 +123,9 @@ function chooseEmail(user: ClerkAnnouncementUser) {
 }
 
 function formatClerkCreatedAt(value: number | null | undefined) {
-  if (!value) return null;
-  return new Date(value).toISOString();
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 function sleep(ms: number) {
@@ -203,7 +204,8 @@ function buildAnnouncementRecipients(users: ClerkAnnouncementUser[]) {
 export async function fetchClerkAnnouncementUsers(secretKey = requireEnv("CLERK_SECRET_KEY")) {
   const users: ClerkAnnouncementUser[] = [];
 
-  for (let offset = 0; ; offset += CLERK_PAGE_SIZE) {
+  const MAX_CLERK_PAGES = 1000;
+  for (let pageIndex = 0, offset = 0; pageIndex < MAX_CLERK_PAGES; pageIndex += 1, offset += CLERK_PAGE_SIZE) {
     const url = new URL("/v1/users", CLERK_API_BASE_URL);
     url.searchParams.set("limit", String(CLERK_PAGE_SIZE));
     url.searchParams.set("offset", String(offset));
@@ -212,15 +214,20 @@ export async function fetchClerkAnnouncementUsers(secretKey = requireEnv("CLERK_
       headers: {
         Authorization: `Bearer ${secretKey}`,
       },
+      redirect: "error",
       signal: AbortSignal.timeout(CLERK_FETCH_TIMEOUT_MS),
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       throw new Error(`Failed to fetch Clerk users: ${response.status}`);
     }
 
-    const page = (await response.json()) as ClerkAnnouncementUser[];
-    users.push(...page);
+    const page = (await response.json().catch(() => null)) as unknown;
+    if (!Array.isArray(page)) {
+      throw new Error("Clerk users API returned a non-array response");
+    }
+    users.push(...(page as ClerkAnnouncementUser[]));
 
     if (page.length < CLERK_PAGE_SIZE) break;
   }

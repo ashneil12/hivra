@@ -145,10 +145,10 @@ export function ConfigurationDangerZone({
                 value={deleteInputText}
                 onChange={(e) => setDeleteInputText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && confirmed) {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && confirmed && !actionLoading) {
                     handleDeleteInstance();
                   }
-                  if (e.key === 'Escape') {
+                  if (e.key === 'Escape' && !actionLoading) {
                     closeDialog();
                   }
                 }}

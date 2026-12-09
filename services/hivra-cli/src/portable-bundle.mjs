@@ -14,7 +14,10 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 function isSensitiveRelPath(relPath) {
   const segments = String(relPath || "").replaceAll("\\", "/").split("/");
   for (const seg of segments) {
-    const lower = seg.trim().toLowerCase();
+    const trimmed = seg.trim();
+    let end = trimmed.length;
+    while (end > 0 && (trimmed.charCodeAt(end - 1) === 46 || trimmed.charCodeAt(end - 1) === 32)) end -= 1;
+    const lower = trimmed.slice(0, end).toLowerCase();
     if (!lower) continue;
     if (
       lower === ".env" ||
@@ -152,6 +155,23 @@ function readZipEntriesBounded(buf) {
     entries.push({ name, content });
     offset = dataStart + compSize;
   }
+  if (entries.length === 0) {
+    throw new Error("Invalid or empty ZIP archive.");
+  }
+  if (offset + 4 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) {
+    throw new Error("Truncated or malformed ZIP archive: missing central directory.");
+  }
+  let hasEocd = false;
+  const searchStart = Math.max(offset, buf.length - 65557);
+  for (let i = buf.length - 22; i >= searchStart; i -= 1) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      hasEocd = true;
+      break;
+    }
+  }
+  if (!hasEocd) {
+    throw new Error("Truncated or malformed ZIP archive: missing end-of-central-directory.");
+  }
   return entries;
 }
 
@@ -238,6 +258,13 @@ export function importAgentBundle({ bundlePath, targetDir } = {}) {
     mkdirSync(path.dirname(dest), { recursive: true });
     writeFileSync(dest, entry.content);
     importedFiles.push(rel);
+  }
+
+  const importedSet = new Set(importedFiles);
+  for (const expectedRel of Object.keys(checksums)) {
+    if (!importedSet.has(expectedRel)) {
+      throw new Error(`Bundle is missing manifest file: ${expectedRel}`);
+    }
   }
 
   return { targetDir: realTarget, importedFiles, manifest };

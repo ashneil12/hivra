@@ -33,6 +33,29 @@ const CONCURRENCY = 5;
 // upsert finish safely under maxDuration.
 const DEADLINE_MS = 50_000;
 const FETCH_TIMEOUT_MS = 10_000;
+const MAX_HTML_SNIFF_BYTES = 128 * 1024;
+
+async function readBoundedHtmlHead(response: Response): Promise<string> {
+  if (!response.body) {
+    const txt = await response.text();
+    return txt.slice(0, MAX_HTML_SNIFF_BYTES);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < MAX_HTML_SNIFF_BYTES) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = MAX_HTML_SNIFF_BYTES - total;
+      chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+      total += Math.min(value.byteLength, remaining);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 interface InventoryRow {
   url: string;
@@ -89,8 +112,8 @@ async function checkUrl(url: string): Promise<InventoryRow> {
   let response: Response | null = null;
   try {
     response = await fetchWithTimeout(url, { method: "HEAD" });
-    // Some frameworks reject HEAD outright; retry those as GET.
     if (response.status === 405 || response.status === 501) {
+      await response.body?.cancel().catch(() => {});
       response = await fetchWithTimeout(url, { method: "GET" });
     }
   } catch {
@@ -103,9 +126,11 @@ async function checkUrl(url: string): Promise<InventoryRow> {
   }
 
   row.last_status = response.status;
+  const redirectLocation = response.headers.get("location");
+  await response.body?.cancel().catch(() => {});
 
   if (response.status >= 300 && response.status < 400) {
-    row.redirect_target = response.headers.get("location");
+    row.redirect_target = redirectLocation;
     return row;
   }
 
@@ -114,7 +139,7 @@ async function checkUrl(url: string): Promise<InventoryRow> {
       const pageResponse = await fetchWithTimeout(url, { method: "GET" });
       const contentType = pageResponse.headers.get("content-type") ?? "";
       if (pageResponse.status === 200 && contentType.includes("text/html")) {
-        const html = await pageResponse.text();
+        const html = await readBoundedHtmlHead(pageResponse);
         const canonical = extractCanonical(html);
         if (canonical) {
           row.canonical_ok = normalizeUrl(canonical) === normalizeUrl(url);
@@ -125,6 +150,8 @@ async function checkUrl(url: string): Promise<InventoryRow> {
           row.canonical_ok = false;
           row.notes = "no canonical tag";
         }
+      } else {
+        await pageResponse.body?.cancel().catch(() => {});
       }
     } catch {
       row.notes = "canonical check failed";

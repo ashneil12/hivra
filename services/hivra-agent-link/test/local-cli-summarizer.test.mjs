@@ -5,6 +5,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { runCaptureHook, scrubSecretsFromText } from "../src/capture-hook.mjs";
+import { runCli } from "../src/cli.mjs";
+import { joinWithNonce } from "../src/gateway-client.mjs";
 import { ensureAgentKeyPair, saveConfig } from "../src/key-store.mjs";
 import {
   buildLocalCliCommand,
@@ -12,6 +14,7 @@ import {
   parseSummarizerJsonOutput,
   RECURSION_GUARD_ENV,
   runLocalCliSummarizeJob,
+  runSummarizeWorkerFile,
 } from "../src/local-cli-summarizer.mjs";
 
 function tmpDir(prefix = "hivra-local-cli-test-") {
@@ -165,6 +168,111 @@ describe("local-cli-summarizer", () => {
     } finally {
       if (prev === undefined) delete process.env[RECURSION_GUARD_ENV];
       else process.env[RECURSION_GUARD_ENV] = prev;
+    }
+  });
+
+  it("Wave 10: refuses to delete non-job files or symlinks in runSummarizeWorkerFile", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-w10-summ-"));
+    try {
+      const precious = path.join(dir, "config.json");
+      fs.writeFileSync(precious, '{"keep":true}', "utf8");
+      const r1 = await runSummarizeWorkerFile(precious);
+      assert.equal(r1.ok, false);
+      assert.equal(r1.reason, "invalid_job_file");
+      assert.equal(fs.existsSync(precious), true, "non-job file must not be deleted");
+
+      const link = path.join(dir, "pending-summarize-link.json");
+      fs.symlinkSync(precious, link);
+      const r2 = await runSummarizeWorkerFile(link);
+      assert.equal(r2.ok, false);
+      assert.equal(r2.reason, "invalid_job_file");
+      assert.equal(fs.existsSync(precious), true);
+      assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Wave 10: rejects invalid gatewayUrl schemes and boolean init flags, and scrubs peer inbox JSON", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-w10-cli-"));
+    try {
+      await assert.rejects(
+        () => joinWithNonce({ stateDir: dir, gatewayUrl: "file:///etc/passwd", orgId: "o1", principalId: "p1", nonce: "n1" }),
+        /http|https|gateway/i,
+      );
+
+      let stderr = "";
+      const rc = await runCli(["init", "--gateway", "--org", "o1", "--principal", "p1", "--nonce", "n1"], {
+        stateDir: dir,
+        stdout: { write() {} },
+        stderr: { write(s) { stderr += s; } },
+      });
+      assert.equal(rc, 1);
+      assert.match(stderr, /Usage: hivra-mem init/);
+
+      // Configure valid stateDir to test peer inbox scrubbing & signal timeout
+      const { saveConfig, ensureAgentKeyPair } = await import("../src/key-store.mjs");
+      const { publicKey } = ensureAgentKeyPair(dir);
+      saveConfig(dir, {
+        gatewayUrl: "https://example.invalid",
+        orgId: "o1",
+        principalId: "p1",
+        publicKey,
+      });
+
+      let capturedSignal = null;
+      let stdoutJson = "";
+      const fakeFetch = async (url, init) => {
+        if (String(url).includes("/challenge")) {
+          return new Response(
+            JSON.stringify({ nonce: "test-nonce-w10", expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (String(url).includes("/token")) {
+          return new Response(
+            JSON.stringify({ token: "hvra_brain_v1.fake.w10", expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        capturedSignal = init?.signal ?? null;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            messages: [
+              {
+                message_id: "m1",
+                from_peer_id: "cloud:agent\ninjected",
+                body_md: "token is sk-ant-api03-1234567890abcdefghijklmnop",
+              },
+            ],
+          }),
+        };
+      };
+
+      const rcInbox = await runCli(["peer", "inbox", "--json"], {
+        stateDir: dir,
+        stdout: { write(s) { stdoutJson += s; } },
+        stderr: { write() {} },
+        fetchImpl: fakeFetch,
+      });
+      assert.equal(rcInbox, 0);
+      assert.ok(capturedSignal instanceof AbortSignal, "mesh fetch must attach AbortSignal timeout");
+      const parsed = JSON.parse(stdoutJson);
+      assert.doesNotMatch(parsed.messages[0].body_md, /sk-ant-api03/);
+
+      let stdoutText = "";
+      const rcInboxText = await runCli(["peer", "inbox"], {
+        stateDir: dir,
+        stdout: { write(s) { stdoutText += s; } },
+        stderr: { write() {} },
+        fetchImpl: fakeFetch,
+      });
+      assert.equal(rcInboxText, 0);
+      assert.doesNotMatch(stdoutText, /from: \[CLOUD\] cloud:agent\ninjected/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

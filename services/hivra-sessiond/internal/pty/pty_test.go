@@ -129,3 +129,14 @@ func TestRingBufferTrimBeforeLines(t *testing.T) {
 		t.Fatalf("expected trim-before-lines to return 'line2\\nline3', got %q", got)
 	}
 }
+
+func TestWave10StripANSIPendingCR(t *testing.T) {
+	got := StripANSI([]byte("hello\r\r\nworld\r\x1b[0m\nnext"))
+	if got != "hello\nworld\nnext" {
+		t.Fatalf("expected preserved lines across CR-CR-LF and CR-ANSI-LF, got %q", got)
+	}
+	overwrite := StripANSI([]byte("old\rnew\n"))
+	if overwrite != "new\n" {
+		t.Fatalf("expected CR followed by printable text to overwrite line, got %q", overwrite)
+	}
+}

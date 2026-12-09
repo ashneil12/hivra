@@ -61,11 +61,6 @@ export async function POST(request: NextRequest) {
 
     return noStore(apiSuccess({ ok: true, id: result.id }));
   } catch (error) {
-    return noStore(
-      apiError(
-        error instanceof Error ? error.message : "Heartbeat failed.",
-        500,
-      ),
-    );
+    return noStore(apiError("Heartbeat failed.", 500));
   }
 }

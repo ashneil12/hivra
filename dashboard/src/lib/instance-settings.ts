@@ -477,24 +477,25 @@ export function buildAdvancedInstanceConfigPayload(
 ): StoredConfig {
   const { model, honcho, agentSettings, a2a, autoUpdate, memorySystem, configMode, heartbeatModel } = patchDto;
 
-  const normalizedFallbackModels = typeof agentSettings?.fallbackModels === "string"
-    ? (() => {
-        try {
-          const parsed = JSON.parse(agentSettings.fallbackModels);
-          if (!Array.isArray(parsed)) return agentSettings.fallbackModels;
-          return JSON.stringify(
-            parsed.map((item: { provider?: string; model?: string; apiKey?: string }) => ({
-              ...item,
-              ...(typeof item.model === "string"
-                ? { model: normalizeModelValue(item.model, item.provider || "openrouter") }
-                : {}),
-            }))
-          );
-        } catch {
-          return agentSettings.fallbackModels;
-        }
-      })()
-    : undefined;
+  const normalizedFallbackModels = typeof agentSettings?.fallbackModels === "string" ? (() => {
+    try {
+      const parsed = JSON.parse(agentSettings.fallbackModels);
+      if (!Array.isArray(parsed)) return agentSettings.fallbackModels;
+      const prevRaw = typeof (currentConfig?.agentSettings as Record<string, unknown> | undefined)?.fallbackModels === "string"
+        ? (currentConfig?.agentSettings as Record<string, string>).fallbackModels : "";
+      const prevList: Array<{ provider?: string; model?: string; apiKeyEncrypted?: string }> = (() => {
+        try { const p = JSON.parse(prevRaw); return Array.isArray(p) ? p : []; } catch { return []; }
+      })();
+      return JSON.stringify(parsed.map((item: { provider?: string; model?: string; apiKey?: string; apiKeyEncrypted?: string; clearApiKey?: boolean }, idx: number) => {
+        const next: Record<string, unknown> = { ...item, ...(typeof item.model === "string" ? { model: normalizeModelValue(item.model, item.provider || "openrouter") } : {}) };
+        if (typeof item.apiKey === "string" && item.apiKey.trim()) { next.apiKeyEncrypted = encryptApiKey(item.apiKey.trim()); delete next.apiKey; }
+        else if (item.clearApiKey) { delete next.apiKey; delete next.apiKeyEncrypted; }
+        else { delete next.apiKey; if (!next.apiKeyEncrypted && prevList[idx]?.apiKeyEncrypted) next.apiKeyEncrypted = prevList[idx].apiKeyEncrypted; }
+        delete next.clearApiKey;
+        return next;
+      }));
+    } catch { return agentSettings.fallbackModels; }
+  })() : undefined;
 
   const normalizedSubagentModel = typeof agentSettings?.subagentModel === "string"
     ? (() => {
@@ -774,7 +775,7 @@ export function getRuntimeAgentSettings(config: Record<string, unknown> | undefi
     compressionProvider: stored.compressionProvider,
     compressionModel: stored.compressionModel,
     contextEngine: stored.contextEngine,
-    fallbackModels: stored.fallbackModels,
+    fallbackModels: typeof stored.fallbackModels === "string" ? (() => { try { const p = JSON.parse(stored.fallbackModels); return Array.isArray(p) ? JSON.stringify(p.map((it: { apiKey?: string; apiKeyEncrypted?: string } & Record<string, unknown>) => { const out = { ...it }; const dec = decryptOptionalSecret(it.apiKeyEncrypted, it.apiKey); delete out.apiKeyEncrypted; if (dec) out.apiKey = dec; else delete out.apiKey; return out; })) : stored.fallbackModels; } catch { return stored.fallbackModels; } })() : stored.fallbackModels,
     mountPersistentSource: stored.mountPersistentSource,
     enableRootAccess: stored.enableRootAccess,
     terminalBackend: stored.terminalBackend,
@@ -852,9 +853,8 @@ export function getPublicInstanceConfig(config: Record<string, unknown> | undefi
       hasBrowserProxyPassword: Boolean(
         agentSettings.browserProxyPasswordEncrypted || agentSettings.browserProxyPassword
       ),
-      hasDaytonaApiKey: Boolean(
-        agentSettings.daytonaApiKeyEncrypted || agentSettings.daytonaApiKey
-      ),
+      hasDaytonaApiKey: Boolean(agentSettings.daytonaApiKeyEncrypted || agentSettings.daytonaApiKey),
+      ...(typeof agentSettings.fallbackModels === "string" ? { fallbackModels: (() => { try { const p = JSON.parse(agentSettings.fallbackModels); return Array.isArray(p) ? JSON.stringify(p.map((it: { apiKey?: string; apiKeyEncrypted?: string } & Record<string, unknown>) => { const out: Record<string, unknown> = { ...it, hasApiKey: Boolean(it.apiKeyEncrypted || it.apiKey) }; delete out.apiKey; delete out.apiKeyEncrypted; return out; })) : agentSettings.fallbackModels; } catch { return agentSettings.fallbackModels; } })() } : {}),
       browserbaseApiKey: undefined,
       browserbaseApiKeyEncrypted: undefined,
       browserUseApiKey: undefined,

@@ -313,7 +313,8 @@ struct HivraAgentDetailView: View {
     }
 
     private var resourcesCard: some View {
-        let canResize = caps?.resize?.cap.isAvailable ?? true
+        let isServerTypeResize = caps?.resize?.kind == "hetzner-server-type"
+        let canResize = !isServerTypeResize && (caps?.resize?.cap.isAvailable ?? true)
         let busy = activeActionLabel != nil
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -357,6 +358,10 @@ struct HivraAgentDetailView: View {
                 }
                 .buttonStyle(HivraSecondaryButtonStyle())
                 .disabled(busy)
+            } else if isServerTypeResize {
+                Text("My Cloud server-type resize is managed on the web dashboard.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(HivraTheme.secondary(for: scheme))
             } else if let reason = caps?.resize?.cap.reason {
                 Text(reason)
                     .font(.system(size: 13))
@@ -605,14 +610,26 @@ struct HivraAgentDetailView: View {
                         title: tool.name,
                         subtitle: tool.description
                     )
-                    ForEach(tool.envKeys, id: \.self) { key in
+                    let missingRequired = tool.envFields.contains { field in
+                        field.required && (toolEnvDraft[field.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }
+                    ForEach(tool.envFields) { field in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(key)
+                            Text(field.label ?? field.key)
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            TextField("Enter \(key)", text: Binding(
-                                get: { toolEnvDraft[key] ?? "" },
-                                set: { toolEnvDraft[key] = $0 }
-                            ))
+                            Group {
+                                if field.secret {
+                                    SecureField(field.placeholder ?? "Enter \(field.key)", text: Binding(
+                                        get: { toolEnvDraft[field.key] ?? "" },
+                                        set: { toolEnvDraft[field.key] = $0 }
+                                    ))
+                                } else {
+                                    TextField(field.placeholder ?? "Enter \(field.key)", text: Binding(
+                                        get: { toolEnvDraft[field.key] ?? "" },
+                                        set: { toolEnvDraft[field.key] = $0 }
+                                    ))
+                                }
+                            }
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .padding(12)
@@ -637,6 +654,7 @@ struct HivraAgentDetailView: View {
                         }
                     }
                     .buttonStyle(HivraPrimaryButtonStyle())
+                    .disabled(activeActionLabel != nil || missingRequired)
                 }
                 .padding(20)
             }
@@ -741,10 +759,13 @@ struct HivraAgentDetailView: View {
     }
 
     private func runSandboxCommand() async {
-        let parts = commandInput
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(whereSeparator: { $0.isWhitespace })
-            .map(String.init)
+        let parts: [String]
+        do {
+            parts = try SandboxCommandTokenizer.tokenize(commandInput)
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
         guard !parts.isEmpty else { return }
 
         isRunningCommand = true

@@ -9,10 +9,13 @@ export interface CommandRiskAssessment {
 }
 
 function normalizeCommandForRisk(raw: string): string {
-  // Collapse backslash escapes on letters (e.g. \rm -> rm), strip quotes, and normalize whitespace.
+  // Collapse POSIX token-concatenation obfuscations (r""m, s''udo, $'...', \rm, empty ${})
+  // by stripping quotes rather than replacing them with spaces.
   return String(raw || "")
+    .replace(/\$'/g, "'")
+    .replace(/\$\{\}/g, "")
     .replace(/\\([A-Za-z0-9/_-])/g, "$1")
-    .replace(/["']/g, " ")
+    .replace(/["']/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }

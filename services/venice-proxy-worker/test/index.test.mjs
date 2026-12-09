@@ -490,3 +490,47 @@ test('rejects encoded traversal subpaths and JSON null chat completion bodies wi
   });
   assert.equal(nullBody.status, 400);
 });
+
+test('Wave 10: rejects non-/v1/ paths with 404, double-slash subpaths with 400, and unauthenticated chat with 401 before authorize', async (t) => {
+  const harness = await create(t, () => json({ ok: true }, 200));
+  const notV1 = await harness.mf.dispatchFetch('https://proxy.example.test/arbitrary/path');
+  assert.equal(notV1.status, 404);
+
+  const dblSlash = await harness.mf.dispatchFetch('https://proxy.example.test/v1/chat//completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer mv_test' },
+    body: '{}',
+  });
+  assert.equal(dblSlash.status, 400);
+
+  const noAuth = await harness.mf.dispatchFetch('https://proxy.example.test/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'test', messages: [] }),
+  });
+  assert.equal(noAuth.status, 401);
+  assert.equal(harness.calls.length, 0);
+});
+
+test('Wave 20a: rejects non-https upstreamUrl and 302 redirect on authorize without leaking keys', async (t) => {
+  const redir = await create(t, (call) => {
+    if (call.url === authorize) {
+      return new Response(null, { status: 302, headers: { location: 'https://evil.example.test/steal' } });
+    }
+    return json({ ok: true });
+  });
+  const redirRes = await chat(redir.mf);
+  assert.equal(redirRes.status, 502);
+  assert.equal(redir.calls.some((c) => c.url.includes('evil.example.test')), false);
+
+  const httpUps = await create(t, (call) => {
+    if (call.url === authorize) {
+      return json({ ...auth, upstreamUrl: 'http://insecure.example.test/v1/chat/completions' });
+    }
+    return json({ ok: true });
+  });
+  const httpRes = await chat(httpUps.mf);
+  assert.equal(httpRes.status, 502);
+  assert.equal(httpUps.calls.some((c) => c.url.includes('insecure.example.test')), false);
+});
+

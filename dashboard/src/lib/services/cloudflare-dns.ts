@@ -46,12 +46,21 @@ function envFlag(value: string | undefined): boolean {
   return /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
 }
 
+function trimEdgeDots(value: string | null | undefined): string {
+  const s = value?.trim() ?? "";
+  let start = 0;
+  let end = s.length;
+  while (start < end && s.charCodeAt(start) === 46) start += 1;
+  while (end > start && s.charCodeAt(end - 1) === 46) end -= 1;
+  return s.slice(start, end);
+}
+
 export function getCloudflareDnsConfig(
   env: Record<string, string | undefined> = process.env,
 ): CloudflareDnsConfig | null {
   const apiToken = env.CLOUDFLARE_API_TOKEN?.trim();
   const zoneId = env.CLOUDFLARE_ZONE_ID?.trim();
-  const domain = env.CLOUDFLARE_DNS_DOMAIN?.trim().replace(/^\.+|\.+$/g, "");
+  const domain = trimEdgeDots(env.CLOUDFLARE_DNS_DOMAIN);
   if (!apiToken || !zoneId || !domain) return null;
   return { apiToken, zoneId, domain, proxied: envFlag(env.CLOUDFLARE_DNS_PROXIED) };
 }
@@ -98,10 +107,7 @@ export function deriveDnsDomainFromGatewayUrl(
     if (!hostname.startsWith(prefix)) return null;
     const domain = hostname.slice(prefix.length);
     const zone = config.domain.toLowerCase();
-    const proxmoxGatewayDomain = env.PROXMOX_GATEWAY_DOMAIN
-      ?.trim()
-      .replace(/^\.+|\.+$/g, "")
-      .toLowerCase();
+    const proxmoxGatewayDomain = trimEdgeDots(env.PROXMOX_GATEWAY_DOMAIN).toLowerCase() || undefined;
     if (
       domain === zone ||
       domain.endsWith(`.${zone}`) ||
@@ -433,13 +439,17 @@ export async function mintInstanceDns(
   // Reconcile every existing record: keep one, repoint it to the new IP,
   // delete the rest; only create when none exist.
   let recordId: string;
+  let previousRecord: { ip: string; proxied: boolean } | null = null;
+  let repointedExisting = false;
   const existingRecords = await findAllDnsRecords(config, fqdn).catch(
     () => [] as CloudflareDnsRecord[],
   );
 
   if (existingRecords.length > 0) {
     const [primary, ...duplicates] = existingRecords;
+    previousRecord = { ip: primary.content, proxied: Boolean(primary.proxied) };
     const needsRepoint = primary.content !== params.ip || Boolean(primary.proxied) !== proxied;
+    repointedExisting = needsRepoint;
 
     const deleteDuplicatesPromise = Promise.all(
       duplicates.map(async (dup) => {
@@ -595,13 +605,29 @@ export async function mintInstanceDns(
       ip: params.ip,
       recordId,
     });
-    await deleteDnsRecordById(config, recordId).catch((err) => {
-      log.error("cloudflare DNS rollback delete failed", err, {
-        source: LOG_SOURCE,
-        fqdn,
-        recordId,
+    if (previousRecord) {
+      if (repointedExisting) {
+        await updateDnsRecordContent(config, recordId, {
+          ip: previousRecord.ip,
+          proxied: previousRecord.proxied,
+          comment: params.comment,
+        }).catch((err) => {
+          log.error("cloudflare DNS rollback restore failed", err, {
+            source: LOG_SOURCE,
+            fqdn,
+            recordId,
+          });
+        });
+      }
+    } else {
+      await deleteDnsRecordById(config, recordId).catch((err) => {
+        log.error("cloudflare DNS rollback delete failed", err, {
+          source: LOG_SOURCE,
+          fqdn,
+          recordId,
+        });
       });
-    });
+    }
     return { ok: false, error: "dns_propagation_timeout" };
   }
 
@@ -664,7 +690,7 @@ export async function removeInstanceDnsBestEffort(
 ): Promise<void> {
   if (!subdomain) return;
   const baseConfig = getCloudflareDnsConfig();
-  const dnsDomain = options.dnsDomain?.trim().replace(/^\.+|\.+$/g, "");
+  const dnsDomain = trimEdgeDots(options.dnsDomain);
   const config =
     baseConfig && dnsDomain
       ? { ...baseConfig, domain: dnsDomain }

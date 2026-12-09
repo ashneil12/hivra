@@ -159,11 +159,15 @@ export function normalizeSkillContent(content: string, meta: SkillRepairMetadata
 // reads the real skill name from each file's frontmatter, so the directory name
 // only needs to be unique + filesystem-safe.
 export function bankrSkillSlug(identifier: string): string {
-  return identifier
+  const raw = identifier
     .replace(/^BankrBot\/skills\//, "")
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
     .toLowerCase();
+  let start = 0;
+  let end = raw.length;
+  while (start < end && raw.charCodeAt(start) === 45) start += 1;
+  while (end > start && raw.charCodeAt(end - 1) === 45) end -= 1;
+  return raw.slice(start, end);
 }
 
 type CuratedSkillSource = Pick<CuratedSkillEntry, "identifier" | "installedAs" | "description" | "content">;

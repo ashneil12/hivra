@@ -75,6 +75,8 @@ function log(...args) {
 
 // ── Chrome supervisor ──────────────────────────────────────────────────────
 let chromeProc = null;
+let shuttingDown = false;
+let relaunchTimer = null;
 
 // The user-data-dir lives on a persistent volume, so a previous container's
 // Chrome leaves SingletonLock/Cookie/Socket behind. A fresh container has a new
@@ -145,16 +147,24 @@ function launchChrome() {
     "--window-position=0,0",
     "about:blank",
   ];
+  if (shuttingDown) return;
   log("launching chrome:", exe);
-  chromeProc = spawn(exe, args, { stdio: "inherit", env: process.env });
-  chromeProc.on("exit", (code, sig) => {
-    log(`chrome exited (code=${code} sig=${sig}); relaunching in 1s`);
-    chromeProc = null;
-    setTimeout(launchChrome, 1000);
-  });
-  chromeProc.on("error", (err) => {
-    log("chrome spawn error:", String(err));
-  });
+  const proc = spawn(exe, args, { stdio: "inherit", env: process.env });
+  chromeProc = proc;
+  let relaunchScheduled = false;
+  const scheduleRelaunch = (reason) => {
+    if (relaunchScheduled) return;
+    relaunchScheduled = true;
+    if (chromeProc === proc) chromeProc = null;
+    if (shuttingDown) return;
+    log(`chrome ${reason}; relaunching in 1s`);
+    relaunchTimer = setTimeout(() => {
+      relaunchTimer = null;
+      launchChrome();
+    }, 1000);
+  };
+  proc.on("exit", (code, sig) => scheduleRelaunch(`exited (code=${code} sig=${sig})`));
+  proc.on("error", (err) => scheduleRelaunch(`spawn error: ${String(err)}`));
 }
 
 // ── HTTP proxy (with /json host rewrite) ───────────────────────────────────
@@ -179,6 +189,14 @@ const server = http.createServer((creq, cres) => {
       headers: { ...creq.headers, host: `${CHROME_HOST}:${CHROME_PORT}` },
     },
     (pres) => {
+      pres.on("error", (err) => {
+        if (!cres.headersSent) {
+          cres.writeHead(502, { "content-type": "text/plain" });
+          cres.end(`cdp-proxy response error: ${String(err)}`);
+        } else if (!cres.destroyed) {
+          cres.destroy();
+        }
+      });
       if (!isJson) {
         cres.writeHead(pres.statusCode || 200, pres.headers);
         pres.pipe(cres);
@@ -203,8 +221,17 @@ const server = http.createServer((creq, cres) => {
     },
   );
   upstream.on("error", (err) => {
-    if (!cres.headersSent) cres.writeHead(502, { "content-type": "text/plain" });
-    cres.end(`cdp-proxy upstream error: ${String(err)}`);
+    if (!cres.headersSent) {
+      cres.writeHead(502, { "content-type": "text/plain" });
+      cres.end(`cdp-proxy upstream error: ${String(err)}`);
+    } else if (!cres.destroyed) {
+      cres.destroy();
+    }
+  });
+  creq.on("aborted", () => upstream.destroy());
+  cres.on("error", () => upstream.destroy());
+  cres.on("close", () => {
+    if (!cres.writableEnded) upstream.destroy();
   });
   creq.pipe(upstream);
 });
@@ -246,3 +273,21 @@ server.listen(LISTEN_PORT, "0.0.0.0", () =>
 );
 
 launchChrome();
+
+function shutdownProxy(sig) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log(`received ${sig}; shutting down cdp-proxy and chrome`);
+  if (relaunchTimer) {
+    clearTimeout(relaunchTimer);
+    relaunchTimer = null;
+  }
+  try { server.close(); } catch {}
+  if (chromeProc && chromeProc.exitCode === null) {
+    try { chromeProc.kill("SIGTERM"); } catch {}
+  }
+  const forceExit = setTimeout(() => process.exit(0), 3000);
+  forceExit.unref?.();
+}
+process.on("SIGTERM", () => shutdownProxy("SIGTERM"));
+process.on("SIGINT", () => shutdownProxy("SIGINT"));

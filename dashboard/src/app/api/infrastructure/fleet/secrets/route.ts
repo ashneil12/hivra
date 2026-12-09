@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     const secrets = await listFleetSecrets(resolved.userId);
     return noStore(apiSuccess({ secrets }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to list fleet secrets.", 500));
+    return noStore(apiError("Failed to list fleet secrets.", 500));
   }
 }
 
@@ -62,6 +62,6 @@ export async function POST(request: NextRequest) {
     return noStore(apiSuccess({ secret }, 201));
   } catch (error) {
     if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to store fleet secret.", 500));
+    return noStore(apiError("Failed to store fleet secret.", 500));
   }
 }

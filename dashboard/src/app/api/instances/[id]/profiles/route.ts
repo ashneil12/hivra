@@ -163,12 +163,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!userId) return apiError("Unauthorized", 401);
     const { id: instanceId } = await params;
 
-    const { data: instanceRow, error: instanceError } = await supabaseAdmin!
+    let getInstQ = supabaseAdmin!
        .from("hermes_instances")
        .select("name, config, backend")
        .eq("id", instanceId)
-       .eq("user_id", userId)
-       .single();
+       .eq("user_id", userId);
+    if (typeof getInstQ.neq === "function") getInstQ = getInstQ.neq("status", "deleted");
+    const { data: instanceRow, error: instanceError } = await getInstQ.single();
 
     if (instanceError || !instanceRow) {
       return apiError("Instance not found", 404);
@@ -348,32 +349,63 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400);
 
     const profileOrder = sanitizeProfileOrder(parsed.data.order);
-    const { data: instanceRow, error: instanceError } = await supabaseAdmin!
-      .from("hermes_instances")
-      .select("config")
-      .eq("id", instanceId)
-      .eq("user_id", userId)
-      .single();
+    let saved = false;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      let readQ = supabaseAdmin!
+        .from("hermes_instances")
+        .select("config, updated_at")
+        .eq("id", instanceId)
+        .eq("user_id", userId);
+      if (typeof readQ.neq === "function") readQ = readQ.neq("status", "deleted");
+      const { data: instanceRow, error: instanceError } = await readQ.single();
 
-    if (instanceError || !instanceRow) {
-      return apiError("Instance not found", 404);
+      if (instanceError || !instanceRow) {
+        return apiError("Instance not found", 404);
+      }
+
+      const nextConfig = {
+        ...readInstanceConfig(instanceRow.config),
+        profileOrder,
+      };
+      const prevUpdatedAt = (instanceRow as { updated_at?: string | null }).updated_at;
+      const nowIso = new Date().toISOString();
+      if (prevUpdatedAt) {
+        const updQ = supabaseAdmin!
+          .from("hermes_instances")
+          .update({ config: nextConfig, updated_at: nowIso })
+          .eq("id", instanceId)
+          .eq("user_id", userId)
+          .eq("updated_at", prevUpdatedAt);
+        if (typeof updQ.select === "function") {
+          const { data: rows, error: updateError } = await updQ.select("id");
+          if (updateError) {
+            return apiError("Failed to save profile order", 500, { failureType: "profile_order_update_failed" });
+          }
+          if (Array.isArray(rows) && rows.length === 0) continue;
+          saved = true;
+          break;
+        }
+        const { error: updateError } = await updQ;
+        if (updateError) {
+          return apiError("Failed to save profile order", 500, { failureType: "profile_order_update_failed" });
+        }
+        saved = true;
+        break;
+      } else {
+        const { error: updateError } = await supabaseAdmin!
+          .from("hermes_instances")
+          .update({ config: nextConfig })
+          .eq("id", instanceId)
+          .eq("user_id", userId);
+        if (updateError) {
+          return apiError("Failed to save profile order", 500, { failureType: "profile_order_update_failed" });
+        }
+        saved = true;
+        break;
+      }
     }
-
-    const nextConfig = {
-      ...readInstanceConfig(instanceRow.config),
-      profileOrder,
-    };
-
-    const { error: updateError } = await supabaseAdmin!
-      .from("hermes_instances")
-      .update({ config: nextConfig })
-      .eq("id", instanceId)
-      .eq("user_id", userId);
-
-    if (updateError) {
-      return apiError("Failed to save profile order", 500, {
-        failureType: "profile_order_update_failed",
-      });
+    if (!saved) {
+      return apiError("Concurrent configuration update conflict — please retry.", 409);
     }
 
     return apiSuccess({ profileOrder });

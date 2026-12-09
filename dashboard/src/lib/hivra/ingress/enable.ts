@@ -142,9 +142,13 @@ async function resolveTargetFromRow(row: AgentRow): Promise<IngressTarget | null
   };
 }
 
+const SAFE_EDGE_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
 async function edgeHealthyDefault(hostname: string): Promise<boolean> {
+  const normalizedHost = hostname.trim();
+  if (!SAFE_EDGE_HOSTNAME_RE.test(normalizedHost)) return false;
   try {
-    const response = await fetch(`https://${hostname}/healthz`, {
+    const response = await fetch(`https://${normalizedHost}/healthz`, {
       redirect: "manual",
       cache: "no-store",
       signal: AbortSignal.timeout(8_000),

@@ -22,7 +22,10 @@ const decoder = new TextDecoder();
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const encoded = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_");
+  let end = encoded.length;
+  while (end > 0 && encoded.charCodeAt(end - 1) === 61) end -= 1;
+  return encoded.slice(0, end);
 }
 
 function stringToBase64Url(value: string): string {

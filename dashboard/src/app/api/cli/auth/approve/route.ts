@@ -58,6 +58,6 @@ export async function POST(request: NextRequest) {
       userCode: approved.userCode,
     }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to approve CLI login.", 500));
+    return noStore(apiError("Failed to approve CLI login.", 500));
   }
 }

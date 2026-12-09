@@ -44,7 +44,9 @@ export async function GET() {
   if (!isComposioConnectFlagOn()) return apiSuccess({ apps: [] });
 
   const apps = await listComposioConnectedApps(userId);
-  return apiSuccess({ apps: apps ?? [] });
+  const res = apiSuccess({ apps: apps ?? [] });
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }
 
 export async function POST(req: NextRequest) {
@@ -74,5 +76,7 @@ export async function POST(req: NextRequest) {
   }
 
   const apps = await listComposioConnectedApps(userId, parsed.data.slugs);
-  return apiSuccess({ apps: apps ?? [] });
+  const res = apiSuccess({ apps: apps ?? [] });
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

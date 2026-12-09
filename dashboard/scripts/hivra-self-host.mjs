@@ -2,7 +2,7 @@
 
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { createReadStream, existsSync, realpathSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -988,8 +988,10 @@ async function status(options) {
   try {
     const response = await fetch(`${values.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/`, {
       headers: { apikey: values.NEXT_PUBLIC_SUPABASE_ANON_KEY },
+      redirect: "error",
       signal: AbortSignal.timeout(5_000),
     });
+    await response.body?.cancel().catch(() => {});
     database = response.status < 500 ? "up" : `unhealthy (${response.status})`;
   } catch {
     database = "down";
@@ -1039,8 +1041,10 @@ async function databaseIsReachable(values) {
   try {
     const response = await fetch(`${values.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/`, {
       headers: { apikey: values.NEXT_PUBLIC_SUPABASE_ANON_KEY },
+      redirect: "error",
       signal: AbortSignal.timeout(3_000),
     });
+    await response.body?.cancel().catch(() => {});
     return response.status < 500;
   } catch {
     return false;
@@ -1325,12 +1329,16 @@ async function ensureNoRetainedComputers(values) {
           apikey: values.SUPABASE_SERVICE_ROLE_KEY,
           authorization: `Bearer ${values.SUPABASE_SERVICE_ROLE_KEY}`,
         },
+        redirect: "error",
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
       fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
     }
-    if (!response.ok) fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
+    }
     const rows = await response.json().catch(() => null);
     if (!Array.isArray(rows)) fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
     if (rows.length > 0) {
@@ -1398,6 +1406,7 @@ async function uninstall(options) {
 async function runDatabaseRestore(sqlFile, projectId) {
   const docker = executableOnPath("docker");
   if (!docker) fail("Docker-compatible CLI not found.");
+  const preamble = await databaseRestorePreamble(sqlFile);
   const child = spawn(docker, databaseRestorePsqlArgs(projectId), {
     cwd: dashboardRoot,
     env: process.env,
@@ -1414,7 +1423,7 @@ async function runDatabaseRestore(sqlFile, projectId) {
     child.stdin.on("error", reject);
     child.stdin.on("finish", resolve);
   });
-  child.stdin.write(await databaseRestorePreamble(sqlFile));
+  child.stdin.write(preamble);
   input.pipe(child.stdin);
   const exitPromise = new Promise((resolve, reject) => {
     child.on("error", reject);

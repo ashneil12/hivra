@@ -17,18 +17,29 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   if (limit) return limit;
   try {
     const { origin, token } = await openClaudeSandboxTerminal(userId, (await context.params).id);
+    let safeOrigin: string;
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol !== "https:" || parsed.origin !== origin) {
+        return apiError("Invalid terminal origin.", 502);
+      }
+      safeOrigin = parsed.origin;
+    } catch {
+      return apiError("Invalid terminal origin.", 502);
+    }
+    const escapedToken = token.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const nonce = randomBytes(18).toString("base64");
     return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Open Claude Code</title>
-<form method="post" action="${origin}/auth/bootstrap">
+<form method="post" action="${safeOrigin}/auth/bootstrap">
 <input type="hidden" name="destination" value="/terminal/">
-<input type="hidden" name="token" value="${token}">
+<input type="hidden" name="token" value="${escapedToken}">
 <button>Open Claude Code</button></form>
 <script nonce="${nonce}">document.forms[0].submit()</script></html>`, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
         "Referrer-Policy": "origin",
-        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${origin}; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${safeOrigin}; frame-ancestors 'none'; base-uri 'none'`,
       },
     });
   } catch (error) {

@@ -66,9 +66,10 @@ describe("hivra archive safety", () => {
     expect(s.indexOf("__rsha=")).toBeLessThan(s.indexOf("qm destroy"));
   });
 
-  it("is idempotent — skips vzdump when an archive already exists", () => {
+  it("is idempotent — skips vzdump only when an archive has a verified manifest and matching sha256", () => {
     const s = buildHivraArchiveScript(2100, "fixturenode21", AGENT);
     expect(s).toContain("archive already present");
+    expect(s).toContain('"$__msha" = "$__esum"');
   });
 });
 

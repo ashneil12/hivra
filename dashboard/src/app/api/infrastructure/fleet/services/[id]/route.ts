@@ -61,6 +61,6 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     if (!deleted) return noStore(apiError("Network service not found.", 404));
     return noStore(apiSuccess({ deleted: true, id }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to remove network service.", 500));
+    return noStore(apiError("Failed to remove network service.", 500));
   }
 }

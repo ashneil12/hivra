@@ -16,7 +16,7 @@ import { auth } from "@clerk/nextjs/server";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { getReferralSummary } from "@/lib/referral";
 
-export async function GET() {
+async function handleGET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -25,4 +25,10 @@ export async function GET() {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function GET() {
+  const res = await handleGET();
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

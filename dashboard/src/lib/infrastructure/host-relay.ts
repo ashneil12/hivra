@@ -105,6 +105,7 @@ async function adminCall(path: string, init: RequestInit): Promise<Response> {
       ...init,
       headers: { ...init.headers, authorization: `Bearer ${adminToken(config.secret)}` },
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
@@ -210,12 +211,14 @@ export async function execViaRelay(connectionId: string, ticket: string, request
   const config = requireConfig();
   let response: Response;
   try {
+    const safeTimeoutSec = Number.isFinite(request.timeoutSeconds) ? Math.max(1, Math.min(3600, request.timeoutSeconds)) : 60;
     response = await fetch(`${config.httpBase}/v1/hosts/${connectionId}/exec`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${adminToken(config.secret)}` },
       body: JSON.stringify({ ticket, request }),
       cache: "no-store",
-      signal: AbortSignal.timeout(request.timeoutSeconds * 1000 + 20_000),
+      redirect: "error",
+      signal: AbortSignal.timeout(safeTimeoutSec * 1000 + 20_000),
     });
   } catch {
     throw new HostRelayError("unavailable", "Hivra's relay could not be reached.");

@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
 
-import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
+import { apiError, apiSuccess as _apiSuccess, handleApiError } from "@/lib/api-response";
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import {
   getBankrWalletForInstance,
   instanceBankrWalletPublicSummary,

@@ -531,7 +531,7 @@ done
 created=0
 cleanup() { status=$?; if [ "$status" -ne 0 ] && [ "$created" -eq 1 ]; then
   tags=$(qm config "$VMID" 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p' || true)
-  case ";$tags;" in *\\;${operationTag}\\;*\\;${agentTag}\\;*) qm stop "$VMID" --timeout 30 9>&- >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 9>&- >/dev/null 2>&1 || true;; esac
+  case ";$tags;" in *\\;${operationTag}\\;*) case ";$tags;" in *\\;${agentTag}\\;*) qm stop "$VMID" --timeout 30 9>&- >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 9>&- >/dev/null 2>&1 || true;; esac;; esac
 fi; exit "$status"; }
 trap cleanup EXIT
 verify_iso || { echo iso-evidence-changed >&2; exit 4; }

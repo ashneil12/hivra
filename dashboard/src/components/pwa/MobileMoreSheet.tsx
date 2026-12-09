@@ -181,6 +181,7 @@ export function MobileMoreSheet({ onClose, onOpenSwitcher, attentionCount, userN
   const text = mobileNavigationCopy(copy);
   const { resolvedTheme, setTheme } = useTheme();
   const [signingOut, setSigningOut] = useState(false);
+  const signingOutRef = useRef(false);
   const localAuth = isLocalAuthMode();
   // On phones this sheet is the only sign-out, so rows enable once ClerkJS loads.
   const [hosted, setHosted] = useState(() => (localAuth ? null : hostedAccountControls()));
@@ -198,19 +199,24 @@ export function MobileMoreSheet({ onClose, onOpenSwitcher, attentionCount, userN
   useEffect(() => {
     const previous = document.activeElement;
     const current = dialog.current;
-    current?.showModal();
+    if (current && !current.open && typeof current.showModal === 'function') current.showModal();
     return () => {
-      current?.close();
+      if (current?.open && typeof current.close === 'function') current.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
 
   const signOut = async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     setSigningOut(true);
     try {
       if (localAuth) await signOutLocalOperator();
       else await hosted?.signOut();
+    } catch {
+      // Sign-out failed; unlock button so the user can retry.
     } finally {
+      signingOutRef.current = false;
       setSigningOut(false);
     }
   };

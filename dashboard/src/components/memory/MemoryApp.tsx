@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDebouncedTimer } from "@/hooks/primitives";
 import { ArrowRight, Check, Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
 
 import { MEMORY_MAX_ITEMS } from "@/lib/memory/facts";
@@ -37,12 +38,13 @@ const ERRORS: Record<string, string> = {
   rate_limited: "That was a lot of requests. Wait a minute and try again.",
 };
 
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function api<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
+    signal,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -108,11 +110,12 @@ const MUTED: React.CSSProperties = { margin: 0, color: "var(--text-secondary)", 
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
+  const resetTimer = useDebouncedTimer();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      resetTimer.schedule(() => setCopied(false), 1600);
     } catch {
       setCopied(false);
     }
@@ -126,8 +129,9 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 function when(ms: number | null): string {
-  if (!ms) return "never used";
-  return `last used ${new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+  if (!ms || !Number.isFinite(ms)) return "never used";
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? "never used" : `last used ${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
 }
 
 export function MemoryApp() {
@@ -141,67 +145,96 @@ export function MemoryApp() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState("claude-code");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     try {
       const [list, usage] = await Promise.all([
-        api<{ keys: MemoryKey[]; endpoint: string }>("GET", "/keys"),
-        api<Stats>("GET", "/stats"),
+        api<{ keys: MemoryKey[]; endpoint: string }>("GET", "/keys", undefined, controller.signal),
+        api<Stats>("GET", "/stats", undefined, controller.signal),
       ]);
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
       setKeys(list.keys ?? []);
       setEndpoint(list.endpoint ?? "");
       setStats(usage);
       setError(null);
     } catch (problem) {
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
       setKeys((current) => current ?? []);
-      setError((problem as Error).message);
+      setError(problem instanceof Error ? problem.message : "Something went wrong. Try again.");
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void load();
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+    };
   }, [load]);
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       const made = await api<{ key: string }>("POST", "/keys", { label: label.trim() || "My agents", scope: readOnly ? "ro" : "rw" });
+      if (!mountedRef.current) return;
       setFresh(made.key);
       setLabel("");
       setReadOnly(false);
       await load();
     } catch (problem) {
-      setError((problem as Error).message);
+      if (mountedRef.current) setError(problem instanceof Error ? problem.message : "Something went wrong. Try again.");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const revoke = async (keyId: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
+    setError(null);
     try {
       await api("DELETE", "/keys", { keyId });
+      if (!mountedRef.current) return;
       await load();
     } catch (problem) {
-      setError((problem as Error).message);
+      if (mountedRef.current) setError(problem instanceof Error ? problem.message : "Something went wrong. Try again.");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const wipe = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
+    setError(null);
     try {
       await api("DELETE", "/account");
+      if (!mountedRef.current) return;
       setFresh(null);
       setConfirmDelete(false);
       await load();
     } catch (problem) {
-      setError((problem as Error).message);
+      if (mountedRef.current) setError(problem instanceof Error ? problem.message : "Something went wrong. Try again.");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 

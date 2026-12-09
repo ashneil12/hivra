@@ -103,6 +103,9 @@ function normalize(report: unknown): CspReportFields | null {
   };
 }
 
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+const MAX_CSP_REPORT_BYTES = 1024 * 1024;
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   // Same reply whether we stored the reports or not: a browser ignores it, and
   // an attacker learns nothing about which limit they hit.
@@ -114,10 +117,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   let body: unknown;
   try {
-    body = await request.json();
+    const raw = await readBoundedText(request, MAX_CSP_REPORT_BYTES);
+    if (!raw.ok) return accepted();
+    body = JSON.parse(raw.text);
   } catch {
-    // Malformed payload — silently accept so attackers can't blow up
-    // logs by spamming garbage. Real browsers always send valid JSON.
     return accepted();
   }
 

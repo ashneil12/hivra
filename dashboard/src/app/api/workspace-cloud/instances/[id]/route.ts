@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 export const runtime = "nodejs";
 
 import { auth } from "@clerk/nextjs/server";
@@ -14,7 +16,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PatchSchema = z.object({ name: z.string().trim().min(1).max(60) });
 
 /** Rename a Workspace Cloud agent. Owner + lane scoped. */
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
@@ -48,7 +50,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 /** Delete a Workspace Cloud agent (VM + caddy site + row). Owner-scoped. */
-export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
@@ -63,4 +65,26 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePATCH(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handleDELETE(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

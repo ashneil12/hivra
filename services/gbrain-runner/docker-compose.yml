@@ -33,7 +33,7 @@ services:
       HIVRA_GBRAIN_MCP_TOKEN: ${HIVRA_GBRAIN_MCP_TOKEN:-}
       HIVRA_GBRAIN_ORG_ID: ${HIVRA_GBRAIN_ORG_ID:?Bind the runner to the organization owning this database}
       # Only the private Compose network can reach the bundled Postgres service.
-      GBRAIN_DATABASE_URL: postgresql://${GBRAIN_PG_USER:-gbrain}:${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}@postgres:5432/${GBRAIN_PG_DB:-gbrain}?sslmode=disable
+      GBRAIN_DATABASE_URL: postgresql://${GBRAIN_PG_USER:-gbrain}:${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}@postgres:5432/${GBRAIN_PG_DB:-gbrain}?sslmode=disable&options=-c%20search_path%3Dpublic
       GBRAIN_DATA_ROOT: /var/lib/hivra-gbrain
       # The upstream AMD64 binary can take longer to start under ARM emulation.
       GBRAIN_STARTUP_TIMEOUT_MS: ${GBRAIN_STARTUP_TIMEOUT_MS:-90000}

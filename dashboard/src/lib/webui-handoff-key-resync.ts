@@ -36,6 +36,11 @@ function markApiServerKeyResyncAttempt(instanceId: string, now: number): void {
         apiServerKeyResyncAttempts.delete(key);
       }
     }
+    while (apiServerKeyResyncAttempts.size >= API_SERVER_KEY_RESYNC_TRACKER_MAX) {
+      const oldest = apiServerKeyResyncAttempts.keys().next().value;
+      if (oldest === undefined) break;
+      apiServerKeyResyncAttempts.delete(oldest);
+    }
   }
   apiServerKeyResyncAttempts.set(instanceId, now);
 }

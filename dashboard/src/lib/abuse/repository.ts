@@ -110,6 +110,27 @@ export async function upsertRiskAssessment(
     last_checked_at: row.last_checked_at ?? new Date().toISOString(),
   };
 
+  // Never overwrite an existing hard "block" decision with a lower automated decision.
+  if (payload.decision !== "block") {
+    const { data: existingRow, error: readErr } = await supabaseAdmin
+      .from("signup_risk_assessments")
+      .select("decision")
+      .eq("user_id", payload.user_id)
+      .maybeSingle();
+    if (readErr) {
+      log.warn("upsertRiskAssessment aborted: could not verify existing decision", {
+        source: LOG_SOURCE,
+        failureType: "risk_assessment_read_failed",
+        userId: row.user_id,
+        errorCode: readErr.code,
+      });
+      return;
+    }
+    if ((existingRow as { decision?: string } | null)?.decision === "block") {
+      return;
+    }
+  }
+
   const { error } = await supabaseAdmin
     .from("signup_risk_assessments")
     .upsert(payload, { onConflict: "user_id" });
@@ -189,25 +210,51 @@ export async function markCardOnFile(params: {
 
   const now = new Date().toISOString();
 
-  const existingRow = await getRiskAssessment(params.userId).catch(() => null);
-  if (existingRow?.decision === "block") return { collision: false };
+  const { data: existingData, error: existingErr } = await supabaseAdmin
+    .from("signup_risk_assessments")
+    .select("decision")
+    .eq("user_id", params.userId)
+    .maybeSingle();
+  if (existingErr) {
+    log.error(
+      "markCardOnFile failed to read existing risk decision",
+      new Error(existingErr.message || "supabase read failed"),
+      { source: LOG_SOURCE, failureType: "card_on_file_read_failed", userId: params.userId, errorCode: existingErr.code }
+    );
+    return { collision: false };
+  }
+  const existingDecision = (existingData as { decision?: string } | null)?.decision ?? null;
+  if (existingDecision === "block") return { collision: false };
 
-  const { error } = await supabaseAdmin.from("signup_risk_assessments").upsert(
-    {
-      user_id: params.userId,
-      card_satisfied_at: now,
-      card_setup_intent_id: params.setupIntentId,
-      card_payment_method_id: params.paymentMethodId,
-      card_fingerprint: params.cardFingerprint,
-      card_funding: params.cardFunding,
-      decision: "allow",
-      // Defaults for fresh-row inserts (NOT NULL columns with CHECKs)
-      risk_score: 0,
-      risk_tier: "low",
-      raw_signals: { source: "card_on_file_webhook" },
-    },
-    { onConflict: "user_id" }
-  );
+  const { error } = existingData
+    ? await supabaseAdmin
+        .from("signup_risk_assessments")
+        .update({
+          card_satisfied_at: now,
+          card_setup_intent_id: params.setupIntentId,
+          card_payment_method_id: params.paymentMethodId,
+          card_fingerprint: params.cardFingerprint,
+          card_funding: params.cardFunding,
+          decision: "allow",
+        })
+        .eq("user_id", params.userId)
+        .neq("decision", "block")
+    : await supabaseAdmin.from("signup_risk_assessments").upsert(
+        {
+          user_id: params.userId,
+          card_satisfied_at: now,
+          card_setup_intent_id: params.setupIntentId,
+          card_payment_method_id: params.paymentMethodId,
+          card_fingerprint: params.cardFingerprint,
+          card_funding: params.cardFunding,
+          decision: "allow",
+          // Defaults for fresh-row inserts (NOT NULL columns with CHECKs)
+          risk_score: 0,
+          risk_tier: "low",
+          raw_signals: { source: "card_on_file_webhook" },
+        },
+        { onConflict: "user_id" }
+      );
 
   if (error) {
     if (error.code === "23505") {
@@ -357,19 +404,46 @@ export async function attachSetupIntent(params: {
 
   const now = new Date().toISOString();
 
-  const { error } = await supabaseAdmin.from("signup_risk_assessments").upsert(
-    {
-      user_id: params.userId,
-      card_setup_intent_id: params.setupIntentId,
-      card_required_at: now,
-      // Defaults for fresh-row inserts
-      risk_score: 0,
-      risk_tier: "low",
-      decision: "require_card",
-      raw_signals: { source: "setup_intent_attach" },
-    },
-    { onConflict: "user_id", ignoreDuplicates: false }
-  );
+  // Never overwrite an existing block decision or wipe risk_score/raw_signals.
+  const { data: existingData, error: existingErr } = await supabaseAdmin
+    .from("signup_risk_assessments")
+    .select("decision")
+    .eq("user_id", params.userId)
+    .maybeSingle();
+  if (existingErr) {
+    log.warn("attachSetupIntent read failed", {
+      source: LOG_SOURCE,
+      failureType: "attach_setup_intent_failed",
+      userId: params.userId,
+      errorCode: existingErr.code,
+    });
+    return;
+  }
+  const existingDecision = (existingData as { decision?: string } | null)?.decision ?? null;
+  if (existingDecision === "block") return;
+
+  const { error } = existingData
+    ? await supabaseAdmin
+        .from("signup_risk_assessments")
+        .update({
+          card_setup_intent_id: params.setupIntentId,
+          card_required_at: now,
+        })
+        .eq("user_id", params.userId)
+        .neq("decision", "block")
+    : await supabaseAdmin.from("signup_risk_assessments").upsert(
+        {
+          user_id: params.userId,
+          card_setup_intent_id: params.setupIntentId,
+          card_required_at: now,
+          // Defaults for fresh-row inserts
+          risk_score: 0,
+          risk_tier: "low",
+          decision: "require_card",
+          raw_signals: { source: "setup_intent_attach" },
+        },
+        { onConflict: "user_id", ignoreDuplicates: false }
+      );
 
   if (error) {
     log.warn("attachSetupIntent failed", {

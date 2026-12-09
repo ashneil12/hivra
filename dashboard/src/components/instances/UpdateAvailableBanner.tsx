@@ -100,6 +100,20 @@ export function UpdateAvailableBanner({ instanceId, onUpdate, busy = false, refr
   const [result, setResult] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
   // When an update was last requested from here, and the digest the box ran then.
   const [requested, setRequested] = useState<{ at: number; from: string | null } | null>(null);
+  const [seenInstanceId, setSeenInstanceId] = useState(instanceId);
+  const postingRef = useRef(false);
+  const activeInstanceIdRef = useRef(instanceId);
+  if (seenInstanceId !== instanceId) {
+    setSeenInstanceId(instanceId);
+    setConfirming(false);
+    setPosting(false);
+    setResult(null);
+    setRequested(null);
+  }
+  if (activeInstanceIdRef.current !== instanceId) {
+    activeInstanceIdRef.current = instanceId;
+    postingRef.current = false;
+  }
   const digestRef = useRef<string | null>(null);
   digestRef.current = status?.currentDigest ?? null;
 
@@ -114,16 +128,20 @@ export function UpdateAvailableBanner({ instanceId, onUpdate, busy = false, refr
   }, [refreshKey, refresh]);
 
   const runUpdate = async () => {
+    if (postingRef.current) return;
+    postingRef.current = true;
+    const targetId = instanceId;
     setPosting(true);
     setResult(null);
     try {
-      const res = await fetch(`/api/instances/${instanceId}`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(targetId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'update' }),
       });
       resourceInventory.invalidate('hermes');
       const data = await res.json().catch(() => null);
+      if (activeInstanceIdRef.current !== targetId) return;
       if (res.ok && data?.success) {
         setConfirming(false);
         setResult({ tone: 'success', message: 'Update requested. Hermes is refreshing the agent now.' });
@@ -136,9 +154,14 @@ export function UpdateAvailableBanner({ instanceId, onUpdate, busy = false, refr
         });
       }
     } catch {
-      setResult({ tone: 'error', message: 'Network error starting the update.' });
+      if (activeInstanceIdRef.current === targetId) {
+        setResult({ tone: 'error', message: 'Network error starting the update.' });
+      }
     } finally {
-      setPosting(false);
+      if (activeInstanceIdRef.current === targetId) {
+        postingRef.current = false;
+        setPosting(false);
+      }
     }
   };
 

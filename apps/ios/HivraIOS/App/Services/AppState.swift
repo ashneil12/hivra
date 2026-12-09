@@ -55,6 +55,8 @@ final class AppState {
     var hasLoadedInitialData = false
     var isRefreshing = false
     var lastError: String?
+    var initialLoadError: String?
+    var personasLoadError: String?
 
     var pendingChatDestination: AgentInstanceSummary?
     var pendingInitialPrompt: String?
@@ -93,10 +95,6 @@ final class AppState {
         await push.refreshAuthorizationStatus()
         if auth.isSignedIn {
             await onSignedIn()
-            if let deferred = pendingDeepLink {
-                pendingDeepLink = nil
-                handleDeepLink(deferred)
-            }
         }
     }
 
@@ -108,60 +106,110 @@ final class AppState {
         if push.authorizationStatus == .authorized {
             UIApplication.shared.registerForRemoteNotifications()
         }
+        if let deferred = pendingDeepLink {
+            pendingDeepLink = nil
+            handleDeepLink(deferred)
+        }
+    }
+
+    private func resetSignedInState() {
+        storeKit.stopListening()
+        instances = []
+        hivraAgents = []
+        billing = nil
+        hasLoadedInitialData = false
+        initialLoadError = nil
+        personasLoadError = nil
+        pendingChatDestination = nil
+        pendingInitialPrompt = nil
+        pendingDeepLink = nil
+        showLaunchWizardSheet = false
+        lastError = nil
+        selectedTab = .team
     }
 
     /// Called whenever iOS returns the app to `.active` after backgrounding.
     func handleDidBecomeActive() async {
         await apiClient.handleAppDidBecomeActive()
+        let wasSignedIn = auth.isSignedIn
         auth.syncFromClerk()
+        if wasSignedIn && !auth.isSignedIn {
+            resetSignedInState()
+            return
+        }
+        await push.refreshAuthorizationStatus()
         if let err = lastError, err.localizedCaseInsensitiveContains("network connection was lost") {
             lastError = nil
         }
         guard auth.isSignedIn else { return }
+        if push.authorizationStatus == .authorized && !push.isRegisteredWithServer {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
         await refreshInstances()
     }
 
     func refreshAll() async {
         isRefreshing = true
         lastError = nil
+        initialLoadError = nil
         defer {
             isRefreshing = false
-            hasLoadedInitialData = true
         }
 
-        async let instancesTask: Void = refreshInstances()
+        async let instancesOk: Bool = refreshInstances()
         async let billingTask: Void = refreshBilling()
         async let personasTask: Void = loadPersonas()
-        _ = await (instancesTask, billingTask, personasTask)
+        let (loadedInstances, _, _) = await (instancesOk, billingTask, personasTask)
+
+        if loadedInstances {
+            hasLoadedInitialData = true
+            initialLoadError = nil
+        } else if !hasLoadedInitialData {
+            initialLoadError = lastError ?? "Could not load your specialists. Check your connection and try again."
+        }
 
         if powerUserMode {
             await refreshHivraAgents()
         }
     }
 
-    func refreshInstances() async {
+    @discardableResult
+    func refreshInstances() async -> Bool {
         do {
             instances = try await apiClient.fetchInstancesSummary()
+            return true
         } catch let err as HivraAPIError {
             if case .unauthorized = err {
                 await signOut()
             } else {
                 lastError = err.localizedDescription
             }
+            return false
         } catch {
             lastError = error.localizedDescription
+            return false
         }
     }
 
-    func refreshBilling() async {
-        if let snapshot = try? await apiClient.fetchBillingUsage() {
-            billing = snapshot
+    @discardableResult
+    func refreshBilling() async -> Bool {
+        do {
+            billing = try await apiClient.fetchBillingUsage()
+            return true
+        } catch {
+            return false
         }
     }
 
     func loadPersonas() async {
-        if let list = try? await apiClient.fetchPersonas(), !list.isEmpty {
-            personas = list
+        personasLoadError = nil
+        do {
+            let list = try await apiClient.fetchPersonas()
+            if !list.isEmpty {
+                personas = list
+            }
+        } catch {
+            personasLoadError = error.localizedDescription
         }
     }
 
@@ -183,18 +231,8 @@ final class AppState {
 
     func signOut() async {
         await push.unregisterFromServer(apiClient: apiClient, environment: environment)
-        storeKit.stopListening()
         await auth.signOut()
-        instances = []
-        hivraAgents = []
-        billing = nil
-        hasLoadedInitialData = false
-        pendingChatDestination = nil
-        pendingInitialPrompt = nil
-        pendingDeepLink = nil
-        showLaunchWizardSheet = false
-        lastError = nil
-        selectedTab = .team
+        resetSignedInState()
     }
 
     func handleDeepLink(_ link: HivraDeepLink) {

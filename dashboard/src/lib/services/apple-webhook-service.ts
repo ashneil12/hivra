@@ -218,20 +218,22 @@ export class AppleWebhookService {
     const db = requireDb();
 
     if (transaction.appAccountToken) {
-      const { data: tokenRow } = await db
+      const { data: tokenRow, error: tokenErr } = await db
         .from("apple_iap_account_tokens")
         .select("user_id")
         .eq("token", transaction.appAccountToken)
         .maybeSingle<{ user_id: string }>();
+      if (tokenErr) throw new Error(tokenErr.message || "Failed to look up Apple account token");
       if (tokenRow?.user_id) return tokenRow.user_id;
     }
 
     if (transaction.originalTransactionId) {
-      const { data: subRow } = await db
+      const { data: subRow, error: subErr } = await db
         .from("apple_iap_subscriptions")
         .select("user_id")
         .eq("apple_original_transaction_id", transaction.originalTransactionId)
         .maybeSingle<{ user_id: string }>();
+      if (subErr) throw new Error(subErr.message || "Failed to look up Apple subscription owner");
       if (subRow?.user_id) return subRow.user_id;
     }
 
@@ -540,11 +542,28 @@ export class AppleWebhookService {
     }
   }
 
+  private static async isStaleLapseNotification(
+    userId: string,
+    originalTransactionId: string | null | undefined,
+    expiresDateMs: number | undefined
+  ): Promise<boolean> {
+    if (typeof expiresDateMs !== "number" || !Number.isFinite(expiresDateMs)) return false;
+    const existing = await this.getRowForUser(userId);
+    if (!existing?.current_period_end) return false;
+    if (originalTransactionId && existing.apple_original_transaction_id !== originalTransactionId) return false;
+    const existingEnd = new Date(existing.current_period_end).getTime();
+    return Number.isFinite(existingEnd) && existingEnd > expiresDateMs;
+  }
+
   static async expireSubscription(
     userId: string,
     notificationType: string,
-    originalTransactionId?: string | null
+    originalTransactionId?: string | null,
+    expiresDateMs?: number
   ): Promise<AppleNotificationOutcome> {
+    if (await this.isStaleLapseNotification(userId, originalTransactionId, expiresDateMs)) {
+      return { action: "ignored", userId };
+    }
     const updated = await this.updateExistingRow(userId, { status: "expired" }, notificationType, originalTransactionId);
     if (originalTransactionId && !updated) {
       return { action: "ignored", userId };
@@ -571,7 +590,11 @@ export class AppleWebhookService {
     renewalInfo: JWSRenewalInfoDecodedPayload | null;
     notificationType: string;
     originalTransactionId?: string | null;
+    expiresDateMs?: number;
   }): Promise<AppleNotificationOutcome> {
+    if (await this.isStaleLapseNotification(params.userId, params.originalTransactionId, params.expiresDateMs)) {
+      return { action: "ignored", userId: params.userId };
+    }
     const gracePeriodEndsIso = msToIso(params.renewalInfo?.gracePeriodExpiresDate);
     const updated = await this.updateExistingRow(
       params.userId,
@@ -594,8 +617,12 @@ export class AppleWebhookService {
   static async markBillingRetry(
     userId: string,
     notificationType: string,
-    originalTransactionId?: string | null
+    originalTransactionId?: string | null,
+    expiresDateMs?: number
   ): Promise<AppleNotificationOutcome> {
+    if (await this.isStaleLapseNotification(userId, originalTransactionId, expiresDateMs)) {
+      return { action: "ignored", userId };
+    }
     const updated = await this.updateExistingRow(
       userId,
       { status: "past_due" },
@@ -712,13 +739,14 @@ export class AppleWebhookService {
             renewalInfo,
             notificationType,
             originalTransactionId: transaction.originalTransactionId ?? null,
+            expiresDateMs: transaction.expiresDate,
           });
         }
-        return this.markBillingRetry(userId, notificationType, transaction.originalTransactionId ?? null);
+        return this.markBillingRetry(userId, notificationType, transaction.originalTransactionId ?? null, transaction.expiresDate);
 
       case "EXPIRED":
       case "GRACE_PERIOD_EXPIRED":
-        return this.expireSubscription(userId, notificationType, transaction.originalTransactionId ?? null);
+        return this.expireSubscription(userId, notificationType, transaction.originalTransactionId ?? null, transaction.expiresDate);
 
       case "REFUND":
       case "REVOKE":

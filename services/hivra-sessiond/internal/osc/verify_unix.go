@@ -57,7 +57,10 @@ func DefaultProcessVerifier(pid int, expectedBase string) (bool, string) {
 		return true, ""
 	}
 	if runtime.GOOS == "darwin" {
-		if err := syscall.Kill(pid, 0); err != nil && err != syscall.EPERM {
+		if err := syscall.Kill(pid, 0); err != nil {
+			if err == syscall.EPERM {
+				return false, "pid_permission_denied"
+			}
 			return false, "pid_not_found"
 		}
 		out, err := exec.Command("/bin/ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
@@ -69,7 +72,10 @@ func DefaultProcessVerifier(pid int, expectedBase string) (bool, string) {
 			return false, "pid_not_found"
 		}
 		realTmp, _ := filepath.EvalSymlinks("/tmp")
-		if strings.HasPrefix(exe, "/tmp/") || strings.HasPrefix(exe, "/var/tmp/") || (realTmp != "" && strings.HasPrefix(exe, realTmp+"/")) {
+		realVarTmp, _ := filepath.EvalSymlinks("/var/tmp")
+		if strings.HasPrefix(exe, "/tmp/") || strings.HasPrefix(exe, "/var/tmp/") ||
+			(realTmp != "" && strings.HasPrefix(exe, realTmp+"/")) ||
+			(realVarTmp != "" && strings.HasPrefix(exe, realVarTmp+"/")) {
 			return false, "untrusted_binary_location"
 		}
 		exeBase := filepath.Base(exe)

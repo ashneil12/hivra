@@ -156,10 +156,9 @@ function thresholdsFor(
 function chooseEmail(user: ClerkUser): string | null {
   const addresses = user.email_addresses || [];
   const primary = addresses.find((a) => a.id === user.primary_email_address_id);
-  const verified = addresses.find((a) => a.verification?.status === "verified");
-  return (
-    primary?.email_address || verified?.email_address || addresses[0]?.email_address || null
-  );
+  if (primary?.verification?.status === "verified" && primary.email_address) return primary.email_address;
+  const verified = addresses.find((a) => a.verification?.status === "verified" && a.email_address);
+  return verified?.email_address || null;
 }
 
 function formatDeletionDate(deletionAt: Date): string {
@@ -340,7 +339,7 @@ export async function runStaleSuspendedSweep(
           // Email accepted. Now arm the deletion. Even if this update fails the
           // user got the warning — they'll just see their agent stick around
           // longer than promised, which is a soft failure (not data loss).
-          const { error: updateError } = await db
+          const armBase = db
             .from("hermes_instances")
             .update({
               status: "scheduled_for_deletion",
@@ -350,6 +349,8 @@ export async function runStaleSuspendedSweep(
             .eq("id", row.id)
             .eq("lifecycle_state", "suspended")
             .is("scheduled_deletion_at", null);
+          const armGuarded = typeof armBase.neq === "function" ? armBase.neq("entitlement_state", "ok").is("deleted_at", null) : armBase;
+          const { error: updateError } = await armGuarded;
 
           if (updateError) {
             errors += 1;

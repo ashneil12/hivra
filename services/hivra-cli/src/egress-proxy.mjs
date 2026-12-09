@@ -219,10 +219,12 @@ export function createEgressAllowlistProxy({
       "trailers",
       "upgrade",
     ]);
-    const forwardHeaders = { host: targetUrl.host };
+    const forwardHeaders = {};
     for (const [k, v] of Object.entries(req.headers || {})) {
-      if (!hopByHop.has(k.toLowerCase())) forwardHeaders[k] = v;
+      const lower = k.toLowerCase();
+      if (!hopByHop.has(lower) && lower !== "host") forwardHeaders[k] = v;
     }
+    forwardHeaders.host = targetUrl.host;
 
     const upstream = http.request(
       {
@@ -235,6 +237,9 @@ export function createEgressAllowlistProxy({
         timeout: socketTimeoutMs,
       },
       (upRes) => {
+        upRes.on("error", () => {
+          if (!res.destroyed) res.destroy();
+        });
         res.writeHead(upRes.statusCode || 502, upRes.headers);
         upRes.pipe(res);
       },
@@ -247,11 +252,12 @@ export function createEgressAllowlistProxy({
       if (!res.headersSent) {
         res.writeHead(502, { "Content-Type": "text/plain" });
         res.end(`Upstream error: ${err.message}`);
-      } else {
-        res.destroy(err);
+      } else if (!res.destroyed) {
+        res.destroy();
       }
     });
     req.on("aborted", () => upstream.destroy());
+    res.on("error", () => upstream.destroy());
     res.on("close", () => {
       if (!res.writableEnded) upstream.destroy();
     });

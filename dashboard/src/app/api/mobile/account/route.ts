@@ -56,7 +56,7 @@ interface InstanceIdRow {
   name: string | null;
 }
 
-export async function DELETE(request: NextRequest) {
+async function handleDELETE(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -192,7 +192,38 @@ export async function DELETE(request: NextRequest) {
         failureType: "account_delete_rd_sessions_revoke_failed",
       });
     }
-    for (const cleanupTable of ["user_api_keys", "user_memory", "apple_iap_account_tokens", "device_tokens"] as const) {
+    const cliRevokeRes = await supabaseAdmin
+      .from("hivra_cli_tokens")
+      .update({ revoked_at: cleanupNow })
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+    if (cliRevokeRes?.error) {
+      return apiError("Could not revoke CLI tokens during account deletion. Please retry.", 500, {
+        failureType: "account_delete_cli_tokens_revoke_failed",
+      });
+    }
+    const hostRevokeRes = await supabaseAdmin
+      .from("hivra_host_nodes")
+      .update({ status: "revoked", updated_at: cleanupNow })
+      .eq("user_id", userId)
+      .neq("status", "revoked");
+    if (hostRevokeRes?.error) {
+      return apiError("Could not revoke paired host nodes during account deletion. Please retry.", 500, {
+        failureType: "account_delete_host_nodes_revoke_failed",
+      });
+    }
+    for (const cleanupTable of [
+      "hivra_cli_auth_sessions",
+      "mcp_oauth_codes",
+      "hivra_fleet_secrets",
+      "external_secret_vaults",
+      "web_push_subscriptions",
+      "hivra_fleet_model_accounts",
+      "user_api_keys",
+      "user_memory",
+      "apple_iap_account_tokens",
+      "device_tokens",
+    ] as const) {
       const delRes = await supabaseAdmin
         .from(cleanupTable)
         .delete()
@@ -231,4 +262,10 @@ export async function DELETE(request: NextRequest) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function DELETE(request: NextRequest) {
+  const res = await handleDELETE(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }
