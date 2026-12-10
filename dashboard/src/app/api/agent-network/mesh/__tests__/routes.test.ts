@@ -5,8 +5,8 @@ jest.mock("@/lib/agent-network/brain-token", () => ({
   verifyBrainAccessToken: jest.fn(),
 }));
 jest.mock("@/lib/agent-network/mesh-store", () => ({
-  MESH_DEFAULT_TTL_SECONDS: 2_592_000,
-  MESH_MAX_TTL_SECONDS: 7_776_000,
+  MESH_DEFAULT_TTL_SECONDS: null,
+  MESH_MAX_TTL_SECONDS: 315_360_000,
   MESH_VALID_STATES: ["working", "idle", "blocked", "done", "offline"],
   MESH_VALID_KINDS: ["note", "question", "answer", "handoff", "status_ping"],
   MESH_VALID_DELIVERY_MODES: ["inbox", "wake_sync", "wake_async"],

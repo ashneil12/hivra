@@ -4781,3 +4781,86 @@ test("joinMeshLocally joins with zero clicks and removePeer removes locally and 
   const afterPeers = await listPeers({ socketPath: sockPath });
   assert.equal(afterPeers.some((p) => p.peer_id === joined.peer_id), false);
 });
+
+test("conversation-sync discovers and parses Antigravity, Claude Code, and Codex transcripts with secret scrubbing", async () => {
+  const { discoverAllLocalConversations, parseLocalConversationFile } = await import("../src/conversation-sync.mjs");
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-convo-sync-"));
+  try {
+    // Antigravity transcript
+    const agDir = path.join(tmpHome, ".gemini", "antigravity", "brain", "conv-ag-1", ".system_generated", "logs");
+    fs.mkdirSync(agDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(agDir, "transcript.jsonl"),
+      [
+        JSON.stringify({ type: "USER_INPUT", content: "Let us design the 50 GB video pipeline", created_at: "2026-12-09T10:00:00Z" }),
+        JSON.stringify({ type: "GENERIC", content: "ignored tool output" }),
+        JSON.stringify({ type: "PLANNER_RESPONSE", content: "Using TUS resumable uploads; never leak sk-ant-api03-secretvalue12345678901234567890", created_at: "2026-12-09T10:01:00Z" }),
+      ].join("\n"),
+    );
+
+    // Claude Code transcript
+    const claudeDir = path.join(tmpHome, ".claude", "projects", "-workspace-hivra");
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeDir, "sess-claude-1.jsonl"),
+      [
+        JSON.stringify({ type: "user", cwd: "/workspace/hivra", message: { role: "user", content: "Check mesh daemon" } }),
+        JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Fixed brain-link lookup." }] } }),
+      ].join("\n"),
+    );
+
+    // Codex transcript
+    const codexDir = path.join(tmpHome, ".codex", "sessions", "2026", "12", "09");
+    fs.mkdirSync(codexDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(codexDir, "rollout-codex-1.jsonl"),
+      [
+        JSON.stringify({ payload: { type: "message", role: "user", cwd: "/workspace/hivra", content: [{ type: "input_text", text: "Run CI check" }] } }),
+        JSON.stringify({ payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "All green." }] } }),
+      ].join("\n"),
+    );
+
+    const found = discoverAllLocalConversations({ homeDir: tmpHome });
+    assert.equal(found.length, 3);
+    const ag = parseLocalConversationFile(found.find((c) => c.runtime === "antigravity"));
+    assert.equal(ag.conversation_id, "antigravity--conv-ag-1");
+    assert.equal(ag.turns.length, 2);
+    assert.match(ag.title, /50 GB video pipeline/);
+    assert.doesNotMatch(ag.turns[1].body_md, /sk-ant-api03/);
+
+    const cl = parseLocalConversationFile(found.find((c) => c.runtime === "claude"));
+    assert.equal(cl.project_label, "hivra");
+    assert.equal(cl.turns.length, 2);
+
+    const cx = parseLocalConversationFile(found.find((c) => c.runtime === "codex"));
+    assert.equal(cx.project_label, "hivra");
+    assert.equal(cx.turns.length, 2);
+
+    // Live socket E2E check: listPeerConversations & readPeerConversation hit /v1/conversations* (not /v1/health)
+    const { listPeerConversations, readPeerConversation } = await import("../src/mesh-client.mjs");
+    const sockPath = path.join(tmpHome, "mesh-convo.sock");
+    const daemon = await startMeshDaemon({
+      socketPath: sockPath,
+      cliDir: path.join(tmpHome, ".hivra"),
+      homeDir: tmpHome,
+      enableCloudBridge: false,
+      enablePersistence: false,
+      autoWakeOnSend: false,
+    });
+    try {
+      const listed = await listPeerConversations({ query: "50 GB" }, { socketPath: sockPath });
+      assert.equal(listed.ok, true);
+      assert.ok(Array.isArray(listed.conversations));
+      assert.ok(listed.conversations.some((c) => c.conversation_id === "antigravity--conv-ag-1"));
+
+      const detail = await readPeerConversation("antigravity--conv-ag-1", {}, { socketPath: sockPath });
+      assert.equal(detail.ok, true);
+      assert.equal(detail.turns.length, 2);
+      assert.match(detail.turns[0].body_md, /50 GB video pipeline/);
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});

@@ -14,6 +14,8 @@ import {
   fetchPeerArtifact,
   getMeshChannel,
   getPeerHistory,
+  listPeerConversations,
+  readPeerConversation,
   getPeerMessageReceipt,
   getPeerThread,
   getPeerWake,
@@ -947,7 +949,7 @@ export const MCP_TOOLS = [
   {
     name: "hivra_peer_history",
     description:
-      "Query durable Hivra Mesh message history (30-day retention across local and cloud peers), optionally filtered by peer_id, thread_id, or search query.",
+      "Query permanent Hivra Mesh message history across local and cloud peers (no expiry), optionally filtered by peer_id, thread_id, or search query.",
     inputSchema: {
       type: "object",
       properties: {
@@ -960,15 +962,47 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_peer_conversations",
+    description:
+      "Search and list ALL past and live conversation threads across every connected agent (Antigravity, Claude Code, Codex, Cursor, OpenCode, Hermes, and cloud peers) so you can find and pick up any earlier conversation thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Full-text search across conversation titles, summaries, projects, and message turns." },
+        runtime: { type: "string", description: "Filter by agent runtime: antigravity, claude, codex, cursor, opencode, hermes, custom." },
+        project: { type: "string", description: "Filter by project/repo name." },
+        peer_id: { type: "string", description: "Filter by source peer_id." },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_conversation_read",
+    description:
+      "Read the full turn-by-turn transcript of any past or live agent conversation by conversation_id (from hivra_peer_conversations) so you can seamlessly pick up any earlier thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        conversation_id: { type: "string", description: "Conversation ID (e.g. 'antigravity:<uuid>', 'claude:<id>', 'codex:<id>')." },
+        offset: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 300 },
+        order: { type: "string", enum: ["asc", "desc"] },
+      },
+      required: ["conversation_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_peer_share",
     description:
-      "Share any file (including videos, images, audio, PDFs, archives up to 500 MB), git diff, text snippet, or JSON payload across local and cloud Hivra Mesh peers. Secret files are blocked. Optionally delivers a message with the artifact attached in one call.",
+      "Share any file (including multi-GB videos, images, audio, PDFs, archives up to 50 GB via resumable upload), git diff, text snippet, or JSON payload across local and cloud Hivra Mesh peers. Secret files are blocked. Optionally delivers a message with the artifact attached in one call.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string", description: "Display filename/label (e.g. 'demo.mp4', 'eval-summary.json', 'patch.diff')." },
         content: { type: "string", description: "Inline UTF-8 text/JSON/diff payload to share (up to 256 KB)." },
-        file_path: { type: "string", description: "Local file path to share (supports binary/video files up to 500 MB; secret files refused)." },
+        file_path: { type: "string", description: "Local file path to share (supports multi-GB binary/video files up to 50 GB; secret files refused)." },
         include_git_diff: { type: "boolean", description: "Share the current workspace git diff (unstaged or staged)." },
         kind: { type: "string", description: "Artifact kind: 'file', 'video', 'image', 'audio', 'archive', 'diff', or 'snippet'." },
         to_peer_id: { type: "string", description: "Optional peer_id or alias to immediately notify with this artifact attached." },
@@ -2603,6 +2637,37 @@ export async function callHubTool(
           limit: typeof args?.limit === "number" ? args.limit : 50,
           socketPath,
         });
+        return toolResult(res);
+      }
+      case "hivra_peer_conversations": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const res = await listPeerConversations(
+          {
+            query: typeof args?.query === "string" ? args.query : undefined,
+            runtime: typeof args?.runtime === "string" ? args.runtime : undefined,
+            project: typeof args?.project === "string" ? args.project : undefined,
+            peer: typeof args?.peer_id === "string" ? args.peer_id : undefined,
+            limit: typeof args?.limit === "number" ? args.limit : 50,
+          },
+          { socketPath },
+        );
+        return toolResult(res);
+      }
+      case "hivra_peer_conversation_read": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const convId = typeof args?.conversation_id === "string" ? args.conversation_id.trim() : "";
+        if (!convId) throw new Error("conversation_id is required");
+        const res = await readPeerConversation(
+          convId,
+          {
+            offset: typeof args?.offset === "number" ? args.offset : 0,
+            limit: typeof args?.limit === "number" ? args.limit : 100,
+            order: args?.order === "desc" ? "desc" : "asc",
+          },
+          { socketPath },
+        );
         return toolResult(res);
       }
       case "hivra_peer_share": {

@@ -130,7 +130,7 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
     expect(getJson.download.url).toContain("download/art_vid001");
   });
 
-  it("rejects secret filenames, oversized files (>500 MB), and lists artifacts", async () => {
+  it("rejects secret filenames, oversized files (>50 GB), and lists artifacts", async () => {
     const secretRes = await createArtifactRoute(
       new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts", {
         method: "POST",
@@ -142,7 +142,7 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
     const hugeRes = await createArtifactRoute(
       new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts", {
         method: "POST",
-        body: JSON.stringify({ name: "huge.mp4", content_type: "video/mp4", size_bytes: 600_000_000 }),
+        body: JSON.stringify({ name: "huge.mp4", content_type: "video/mp4", size_bytes: 55_000_000_000 }),
       }),
     );
     expect(hugeRes.status).toBe(422);

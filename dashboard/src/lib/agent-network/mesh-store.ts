@@ -7,9 +7,9 @@ import { AgentNetworkError, appendAudit } from "./store";
 
 export const MESH_MAX_HOP_DEPTH = 3;
 export const MESH_MAX_BODY_CHARS = 8192;
-export const MESH_DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60;
-export const MESH_MAX_TTL_SECONDS = 90 * 24 * 60 * 60;
-export const MESH_MAX_ARTIFACT_BYTES = 500 * 1024 * 1024;
+export const MESH_DEFAULT_TTL_SECONDS: number | null = null;
+export const MESH_MAX_TTL_SECONDS = 315_360_000;
+export const MESH_MAX_ARTIFACT_BYTES = 50 * 1024 * 1024 * 1024;
 export const MESH_MAX_INLINE_ARTIFACT_BYTES = 256 * 1024;
 export const MESH_VALID_STATES = ["working", "idle", "blocked", "done", "offline"] as const;
 export const MESH_VALID_KINDS = ["note", "question", "answer", "handoff", "status_ping"] as const;
@@ -97,7 +97,7 @@ export interface MeshMessageRow {
   artifacts: unknown;
   status: "queued" | "delivered" | "answered" | "expired" | "rejected";
   created_at: string;
-  expires_at: string;
+  expires_at: string | null;
   acked_at: string | null;
 }
 
@@ -118,7 +118,7 @@ export interface MeshMessageRecord {
   artifacts: unknown[];
   status: "queued" | "delivered" | "answered" | "expired" | "rejected";
   createdAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   ackedAt: string | null;
   untrustedFraming: true;
 }
@@ -139,7 +139,7 @@ export interface MeshArtifactRow {
   inline_content: string | null;
   status: "pending" | "ready" | "deleted";
   created_at: string;
-  expires_at: string;
+  expires_at: string | null;
 }
 
 export interface MeshArtifactRecord {
@@ -158,7 +158,7 @@ export interface MeshArtifactRecord {
   inlineContent?: string | null;
   status: "pending" | "ready" | "deleted";
   createdAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
 }
 
 function mapPresenceRow(row: MeshPresenceRow): MeshPresenceRecord {
@@ -176,7 +176,7 @@ function mapPresenceRow(row: MeshPresenceRow): MeshPresenceRecord {
     summary: row.summary ?? "",
     capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
     updatedAt: row.updated_at,
-    expiresAt: row.expires_at,
+    expiresAt: row.expires_at ?? null,
   };
 }
 
@@ -198,7 +198,7 @@ function mapMessageRow(row: MeshMessageRow): MeshMessageRecord {
     artifacts: Array.isArray(row.artifacts) ? row.artifacts : [],
     status: row.status,
     createdAt: row.created_at,
-    expiresAt: row.expires_at,
+    expiresAt: row.expires_at ?? null,
     ackedAt: row.acked_at ?? null,
     untrustedFraming: true,
   };
@@ -221,7 +221,7 @@ function mapArtifactRow(row: MeshArtifactRow, includeInlineContent = false): Mes
     ...(includeInlineContent && row.inline_content !== null ? { inlineContent: row.inline_content } : {}),
     status: row.status,
     createdAt: row.created_at,
-    expiresAt: row.expires_at,
+    expiresAt: row.expires_at ?? null,
   };
 }
 
@@ -345,7 +345,7 @@ export async function upsertMeshPresence(
     state: MeshPeerState;
     summary?: string;
     capabilities?: string[];
-    ttlSeconds?: number;
+    ttlSeconds?: number | null;
   },
 ): Promise<MeshPresenceRecord> {
   const { data, error } = await db.rpc("hivra_mesh_upsert_presence", {
@@ -396,7 +396,7 @@ export async function enqueueMeshMessage(
     traceId: string;
     bodyMd: string;
     artifacts?: unknown[];
-    ttlSeconds?: number;
+    ttlSeconds?: number | null;
     maxPerHour?: number;
   },
 ): Promise<MeshMessageRecord> {
@@ -416,15 +416,10 @@ export async function enqueueMeshMessage(
     );
   }
 
-  const ttlSeconds = Math.max(
-    60,
-    Math.min(
-      typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds)
-        ? Math.floor(input.ttlSeconds)
-        : MESH_DEFAULT_TTL_SECONDS,
-      MESH_MAX_TTL_SECONDS,
-    ),
-  );
+  const ttlSeconds =
+    typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds) && input.ttlSeconds > 0
+      ? Math.max(60, Math.min(Math.floor(input.ttlSeconds), MESH_MAX_TTL_SECONDS))
+      : MESH_DEFAULT_TTL_SECONDS;
 
   const { data, error } = await db.rpc("hivra_mesh_enqueue_message_v2", {
     p_org_id: input.orgId,
@@ -560,7 +555,7 @@ export async function createMeshArtifact(
     storageKey?: string | null;
     inlineContent?: string | null;
     status?: "pending" | "ready";
-    ttlSeconds?: number;
+    ttlSeconds?: number | null;
   },
 ): Promise<MeshArtifactRecord> {
   const cleanName = sanitizeArtifactFilename(input.name);
@@ -590,15 +585,10 @@ export async function createMeshArtifact(
     }
   }
 
-  const ttlSeconds = Math.max(
-    300,
-    Math.min(
-      typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds)
-        ? Math.floor(input.ttlSeconds)
-        : MESH_DEFAULT_TTL_SECONDS,
-      MESH_MAX_TTL_SECONDS,
-    ),
-  );
+  const ttlSeconds =
+    typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds) && input.ttlSeconds > 0
+      ? Math.max(300, Math.min(Math.floor(input.ttlSeconds), MESH_MAX_TTL_SECONDS))
+      : MESH_DEFAULT_TTL_SECONDS;
 
   const { data, error } = await db.rpc("hivra_mesh_create_artifact", {
     p_org_id: input.orgId,
@@ -620,6 +610,9 @@ export async function createMeshArtifact(
   if (error) throwRpcFailure("create mesh artifact", error);
 
   const mapped = mapArtifactRow(data as MeshArtifactRow, false);
+  if (mapped.ownerPrincipalId.toLowerCase() !== input.ownerPrincipalId.toLowerCase()) {
+    throw new AgentNetworkError("artifact_id already owned by another principal", 409, "HN409");
+  }
   await appendAudit(db, {
     orgId: input.orgId,
     action: "mesh.artifact.create",

@@ -4,17 +4,29 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { presignExportUrl, type ExportBucketConfig } from "@/lib/hivra/computer-export/r2";
 
 export const MESH_ARTIFACTS_BUCKET = "mesh-artifacts";
-export const MESH_UPLOAD_URL_TTL_SECONDS = 30 * 60;
+export const MESH_UPLOAD_URL_TTL_SECONDS = 60 * 60;
 export const MESH_DOWNLOAD_URL_TTL_SECONDS = 60 * 60;
+export const MESH_TUS_THRESHOLD_BYTES = 40 * 1024 * 1024;
+export const MESH_TUS_CHUNK_BYTES = 6 * 1024 * 1024;
 
 const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/;
 const BUCKET_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+
+export interface MeshArtifactTusGrant {
+  endpoint: string;
+  bucketName: string;
+  objectName: string;
+  token: string;
+  chunkSizeBytes: number;
+}
 
 export interface MeshArtifactUploadGrant {
   backend: "r2" | "supabase_storage";
   method: "PUT";
   url: string;
   token?: string;
+  recommendedProtocol: "put" | "tus";
+  tus?: MeshArtifactTusGrant;
   headers: Record<string, string>;
   expiresInSeconds: number;
 }
@@ -45,9 +57,18 @@ export function buildMeshArtifactStorageKey(orgId: string, artifactId: string, s
   return `${cleanOrg}/${cleanId}/${cleanName}`;
 }
 
+function deriveTusEndpoint(signedUrl: string): string | null {
+  try {
+    const parsed = new URL(signedUrl);
+    return `${parsed.origin}/storage/v1/upload/resumable`;
+  } catch {
+    return null;
+  }
+}
+
 export async function createMeshArtifactUploadUrl(
   db: SupabaseClient,
-  input: { storageKey: string; contentType: string },
+  input: { storageKey: string; contentType: string; sizeBytes?: number },
   env: Record<string, string | undefined> = process.env,
 ): Promise<MeshArtifactUploadGrant> {
   const r2 = readMeshArtifactR2Config(env);
@@ -61,6 +82,7 @@ export async function createMeshArtifactUploadUrl(
       backend: "r2",
       method: "PUT",
       url,
+      recommendedProtocol: "put",
       headers: { "Content-Type": input.contentType || "application/octet-stream" },
       expiresInSeconds: MESH_UPLOAD_URL_TTL_SECONDS,
     };
@@ -76,11 +98,29 @@ export async function createMeshArtifactUploadUrl(
   if (error || !data?.signedUrl) {
     throw new Error(`Could not sign mesh artifact upload URL: ${error?.message ?? "no url"}`);
   }
+  const tusEndpoint = data.token ? deriveTusEndpoint(data.signedUrl) : null;
+  const tus: MeshArtifactTusGrant | undefined =
+    tusEndpoint && data.token
+      ? {
+          endpoint: tusEndpoint,
+          bucketName: MESH_ARTIFACTS_BUCKET,
+          objectName: input.storageKey,
+          token: data.token,
+          chunkSizeBytes: MESH_TUS_CHUNK_BYTES,
+        }
+      : undefined;
+  const recommendedProtocol: "put" | "tus" =
+    tus && typeof input.sizeBytes === "number" && input.sizeBytes > MESH_TUS_THRESHOLD_BYTES
+      ? "tus"
+      : "put";
+
   return {
     backend: "supabase_storage",
     method: "PUT",
     url: data.signedUrl,
     ...(data.token ? { token: data.token } : {}),
+    recommendedProtocol,
+    ...(tus ? { tus } : {}),
     headers: { "Content-Type": input.contentType || "application/octet-stream" },
     expiresInSeconds: MESH_UPLOAD_URL_TTL_SECONDS,
   };

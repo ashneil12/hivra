@@ -1493,3 +1493,69 @@ it("Wave 20b: loadConfig returns null on corrupt JSON and joinWithNonce sets red
     fsMod.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+it("large-file-transfer uploads via chunked TUS protocol and downloads via stream with SHA-256 verification", async () => {
+  const { uploadFileToMeshGrant, downloadFileFromUrlStream, computeFileSha256Stream } = await import("../src/large-file-transfer.mjs");
+  const osMod = await import("node:os");
+  const fsMod = await import("node:fs");
+  const pathMod = await import("node:path");
+  const tmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-tus-test-"));
+  try {
+    const srcPath = pathMod.join(tmpDir, "big.mp4");
+    const dstPath = pathMod.join(tmpDir, "fetched.mp4");
+    const payload = Buffer.alloc(2 * 1024 * 1024 + 12345, 0x5a);
+    fsMod.writeFileSync(srcPath, payload);
+    const expectedHash = await computeFileSha256Stream(srcPath);
+
+    const chunks = [];
+    let createdHeaders = null;
+    const mockFetch = async (url, init = {}) => {
+      if (init.method === "POST" && String(url).includes("/upload/resumable")) {
+        createdHeaders = init.headers;
+        return new Response(null, { status: 201, headers: { Location: "/storage/v1/upload/resumable/session-1" } });
+      }
+      if (init.method === "PATCH" && String(url).includes("/session-1")) {
+        const buf = Buffer.from(init.body);
+        chunks.push(buf);
+        const nextOff = Number(init.headers["Upload-Offset"]) + buf.length;
+        return new Response(null, { status: 204, headers: { "Upload-Offset": String(nextOff) } });
+      }
+      if (String(url).includes("/download/big.mp4")) {
+        return new Response(Buffer.concat(chunks), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const up = await uploadFileToMeshGrant({
+      filePath: srcPath,
+      sizeBytes: payload.length,
+      contentType: "video/mp4",
+      uploadGrant: {
+        url: "https://proj.supabase.co/storage/v1/object/upload/sign/mesh-artifacts/org/art/big.mp4?token=tok123",
+        recommendedProtocol: "tus",
+        tus: {
+          endpoint: "https://proj.supabase.co/storage/v1/upload/resumable",
+          bucketName: "mesh-artifacts",
+          objectName: "org/art/big.mp4",
+          token: "tok123",
+          chunkSizeBytes: 1024 * 1024,
+        },
+      },
+      fetchImpl: mockFetch,
+    });
+    assert.equal(up.protocol, "tus");
+    assert.equal(up.bytesUploaded, payload.length);
+    assert.equal(createdHeaders["x-signature"], "tok123");
+    assert.equal(chunks.length, 3);
+
+    const dl = await downloadFileFromUrlStream({
+      url: "https://proj.supabase.co/download/big.mp4",
+      outPath: dstPath,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(dl.bytesWritten, payload.length);
+    assert.equal(dl.sha256, expectedHash);
+  } finally {
+    fsMod.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
       ? requestedId
       : `art_${randomBytes(8).toString("hex")}`;
     const ttlSeconds =
-      typeof body.ttl_seconds === "number" && Number.isFinite(body.ttl_seconds)
+      typeof body.ttl_seconds === "number" && Number.isFinite(body.ttl_seconds) && body.ttl_seconds > 0
         ? Math.max(300, Math.min(Math.floor(body.ttl_seconds), MESH_MAX_TTL_SECONDS))
         : MESH_DEFAULT_TTL_SECONDS;
 
@@ -177,6 +177,7 @@ export async function POST(req: NextRequest) {
     const upload = await createMeshArtifactUploadUrl(supabaseAdmin, {
       storageKey,
       contentType,
+      sizeBytes,
     });
     const artifact = await createMeshArtifact(supabaseAdmin, {
       orgId,
