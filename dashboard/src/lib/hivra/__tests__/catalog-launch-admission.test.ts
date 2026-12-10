@@ -80,14 +80,16 @@ it("keeps an unpinned predecessor pass when the current provisioner bumps, but p
   })).toBe(false);
 });
 
-it("offers certified apps only to customers and preserves the serial certifier's chooser", () => {
+it("offers all registered Verified and Community Catalog apps when enabled (Verified first) and hides them when disabled", () => {
   jest.replaceProperty(process, "env", { ...process.env, NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG: "1" });
-  const customer = offeredAgentTiles({ selfHosted: false }).map((tile) => tile.id);
-  expect(customer).toContain("it-tools");
-  expect(customer).not.toContain("dufs");
-  expect(offeredAgentTiles({ selfHosted: false, catalogCertifier: true }).map((tile) => tile.id))
+  const hosted = offeredAgentTiles({ selfHosted: false });
+  const hostedIds = hosted.map((tile) => tile.id);
+  expect(hostedIds).toEqual(expect.arrayContaining([...UNIVERSAL_CATALOG_IDS]));
+  expect(hosted.find((tile) => tile.id === "it-tools")?.catalogTier).toBe("verified");
+  expect(hosted.find((tile) => tile.id === "dufs")?.catalogTier).toBe("community");
+  expect(hostedIds.indexOf("it-tools")).toBeLessThan(hostedIds.indexOf("dufs"));
+  expect(offeredAgentTiles({ selfHosted: true }).map((tile) => tile.id))
     .toEqual(expect.arrayContaining([...UNIVERSAL_CATALOG_IDS]));
-  expect(offeredAgentTiles({ selfHosted: true, catalogCertifier: true }).map((tile) => tile.id)).not.toContain("dufs");
 });
 
 it("requires both exact Canary metadata and an authenticated, configured owner", () => {
@@ -102,12 +104,53 @@ it("requires both exact Canary metadata and an authenticated, configured owner",
   expect(canCertifyCatalog(OWNER, { ...process.env, ...CANARY, HIVRA_CATALOG_CERTIFIER_OWNER_ID: undefined })).toBe(false);
 });
 
-it("rejects a direct launch of an uncertified app before querying persistence, even when the request claims certification", async () => {
-  jest.replaceProperty(process, "env", { ...process.env, ...CANARY, NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG: "1" });
-  const response = await launchHivraAgentForUser("user_Other", {
-    type: "dufs", deployment: { mode: "hivra-managed" }, catalogCertifier: true,
+it("refuses catalog launches when the flag is off and admits both Verified and Community Catalog apps when enabled", async () => {
+  jest.replaceProperty(process, "env", { ...process.env, ...CANARY, NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG: "0" });
+  const blocked = await launchHivraAgentForUser("user_Other", {
+    type: "dufs", deployment: { mode: "hivra-managed" },
   });
-  expect(response.status).toBe(400);
-  expect(await response.text()).toContain("isn't certified");
+  expect(blocked.status).toBe(400);
+  expect(await blocked.text()).toContain("aren't enabled");
+  expect(mockFrom).not.toHaveBeenCalled();
+
+  jest.replaceProperty(process, "env", { ...process.env, ...CANARY, NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG: "1" });
+  mockFrom.mockImplementation(() => {
+    throw new Error("reached_persistence");
+  });
+  for (const appType of ["it-tools", "dufs"] as const) {
+    mockFrom.mockClear();
+    const res = await launchHivraAgentForUser("user_Other", {
+      type: appType,
+      deployment: { mode: "hivra-managed" },
+    });
+    expect(res.status).not.toBe(400);
+    expect(mockFrom).toHaveBeenCalled();
+  }
+
+  const selfManagedDeployment = {
+    mode: "self-managed",
+    connectionId: "11111111-1111-4111-8111-111111111111",
+    targetId: "22222222-2222-4222-8222-222222222222",
+    expectedConnectionRevision: 1,
+  };
+  mockFrom.mockClear();
+  const selfManagedCommunity = await launchHivraAgentForUser("user_Other", {
+    type: "dufs",
+    cpu: 2,
+    ram: 4,
+    deployment: selfManagedDeployment,
+  });
+  expect(selfManagedCommunity.status).not.toBe(400);
+  expect(selfManagedCommunity.status).not.toBe(409);
+  expect(mockFrom).toHaveBeenCalled();
+
+  mockFrom.mockClear();
+  const pinnedBlocked = await launchHivraAgentForUser("user_Other", {
+    type: "rustpad",
+    cpu: 2,
+    ram: 4,
+    deployment: selfManagedDeployment,
+  });
+  expect(pinnedBlocked.status).toBe(409);
   expect(mockFrom).not.toHaveBeenCalled();
 });

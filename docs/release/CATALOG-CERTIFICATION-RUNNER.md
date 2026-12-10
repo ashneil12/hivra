@@ -81,19 +81,21 @@ emails or secret-shaped strings into public git or GitHub output.
 
 ## Publishing launch certification
 
-The public chooser and launch endpoint use the reviewed snapshot in
+The public chooser's **Verified** tier and `/agents#verified-catalog` use the reviewed snapshot in
 `dashboard/src/lib/hivra/catalog-manifests/certification-allowlist.json`.
-The global `NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG=1` switch enables only entries
-whose current manifest hash matches a pass on a seal still admitted by the
-Canary launch policy. Unpinned entries may retain a pass on the admitted
+The global `NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG=1` switch unlocks all registered entries in two tiers:
+**Verified** (entries whose current manifest hash matches a pass on a seal still admitted by the
+Canary launch policy) and **Community Catalog** (the remaining locally-verified OSI open-source entries,
+offered click-to-try without per-app Canary live certification). Unpinned entries may retain a Verified pass on the admitted
 predecessor; digest-pinned entries require the exact pin-capable seal. Each
-certificate retains its original provisioner version. The switch does not
-grant new launch access to the rest of the registry.
+certificate retains its original provisioner version.
+
+The continuous certifier can continue launching uncertified Community Catalog entries to promote them into `certification-allowlist.json`.
 
 Configure `HIVRA_CATALOG_CERTIFIER_OWNER_ID` server-side in the Canary project
-with the Clerk user ID of the existing dedicated standing account before
-rolling out this gate. Only that signed-in account on canonical Git Canary
-can see and launch uncertified entries for certification. Do not set the
+with the Clerk user ID of the existing dedicated standing account for
+the live-verification certifier lane. Only that signed-in account on canonical Git Canary
+runs certification sweeps to promote uncertified Community Catalog entries into the Verified allowlist. Do not set the
 variable on production or commit the account ID.
 
 After passes or product regressions, generate a proposed snapshot from the

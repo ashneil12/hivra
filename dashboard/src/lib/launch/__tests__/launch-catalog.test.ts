@@ -134,12 +134,31 @@ describe("searching the catalog", () => {
     expect(filterCatalog(ITEMS, NO_CATALOG_FILTER)).toEqual(ITEMS);
   });
 
+  it("filters by Verified vs Community Catalog tier when the catalog is enabled", () => {
+    const saved = process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG;
+    process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = "1";
+    try {
+      const mixed: CatalogItem[] = [
+        ...ITEMS,
+        item("zeroclaw", "Personal agent"),
+        item("nanobot", "Ultra-lightweight personal agent"),
+      ];
+      expect(ids(filterCatalog(mixed, { ...NO_CATALOG_FILTER, tier: "verified" }))).toEqual(["zeroclaw"]);
+      expect(ids(filterCatalog(mixed, { ...NO_CATALOG_FILTER, tier: "community" }))).toEqual(["nanobot"]);
+    } finally {
+      if (saved === undefined) delete process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG;
+      else process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = saved;
+    }
+  });
+
   it("knows when a filter is narrowing the list", () => {
     expect(isCatalogFiltered(NO_CATALOG_FILTER)).toBe(false);
     expect(isCatalogFiltered({ ...NO_CATALOG_FILTER, query: " the " })).toBe(false);
     expect(isCatalogFiltered({ ...NO_CATALOG_FILTER, query: "code" })).toBe(true);
     expect(isCatalogFiltered({ ...NO_CATALOG_FILTER, kind: "agent" })).toBe(true);
     expect(isCatalogFiltered({ ...NO_CATALOG_FILTER, job: "coding" })).toBe(true);
+    expect(isCatalogFiltered({ ...NO_CATALOG_FILTER, tier: "verified" })).toBe(true);
+    expect(isCatalogFiltered({ ...NO_CATALOG_FILTER, tier: "community" })).toBe(true);
   });
 
   it("counts only the jobs that have something to show", () => {

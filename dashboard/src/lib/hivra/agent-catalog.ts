@@ -9,6 +9,7 @@ import { isNuphosAgentEnabled } from "./nuphos-flag";
 import { isOpenBotAgentEnabled } from "./openbot-flag";
 import { GITHUB_APP_HOST_PORT, isGithubDeployEnabled } from "./github-deploy";
 import type { UniversalCatalogAppId } from "./catalog-manifests/ids";
+import type { CatalogTier } from "./catalog-manifests/tier";
 import {
   buildClientCatalogAgentDefs,
   clientCatalogHostingDisclaimer,
@@ -38,6 +39,7 @@ export interface AgentDef {
   /** Accent color (brand) for the card. */
   accent: string;
   available: boolean;
+  catalogTier?: CatalogTier;
   /** Keeps operating-system profiles out of the agent picker while reusing the
    * accepted computer lifecycle and access contracts. */
   resourceKind?: "agent" | "computer";

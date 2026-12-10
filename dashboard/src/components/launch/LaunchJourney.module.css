@@ -193,6 +193,7 @@
 .letterIcon { color: var(--hg-text-2); }
 
 .tileText { min-width: 0; display: grid; gap: 0.3rem; }
+.tileTitleRow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 .tileText strong { font-size: 0.92rem; }
 .tileText small { color: var(--text-secondary); font-size: 0.82rem; line-height: 1.45; }
 .tileText .tileHint { font: 600 0.8rem var(--font-sans); letter-spacing: 0; text-transform: none; }
@@ -217,6 +218,7 @@
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
+.tile[data-selected="true"] .tileTitleRow { padding-right: 1.4rem; }
 
 .fitBadge {
   grid-column: 2;
