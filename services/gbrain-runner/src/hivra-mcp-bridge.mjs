@@ -148,6 +148,7 @@ function serializeHivraPageMarkdown(page) {
     "---",
     `title: ${yamlScalar(page.title)}`,
     `source: ${yamlScalar(page.source)}`,
+    `hivra_slug: ${yamlScalar(page.slug)}`,
     `slug: ${yamlScalar(page.slug)}`,
     `page_type: ${yamlScalar(page.pageType || "note")}`,
     `pinned: ${page.pinned ? "true" : "false"}`,
@@ -206,7 +207,12 @@ function parseHivraPageFromGbrainGet(rawPage, orgId) {
   const unwrapped = unwrapGbrainQuoted(rawPage);
   const fm = unwrapped.frontmatter && typeof unwrapped.frontmatter === "object" ? unwrapped.frontmatter : {};
   const source = typeof fm.source === "string" && fm.source ? fm.source : "org";
-  const slug = typeof fm.slug === "string" && fm.slug ? fm.slug : String(unwrapped.slug || "untitled");
+  const slug =
+    typeof fm.hivra_slug === "string" && fm.hivra_slug
+      ? fm.hivra_slug
+      : typeof fm.slug === "string" && fm.slug
+        ? fm.slug
+        : String(unwrapped.slug || "untitled");
   const title = typeof fm.title === "string" && fm.title ? fm.title : (typeof unwrapped.title === "string" ? unwrapped.title : slug);
   const pageType = typeof fm.page_type === "string" && fm.page_type ? fm.page_type : "note";
   const status = fm.status === "archived" || fm.status === "superseded" ? fm.status : "active";
