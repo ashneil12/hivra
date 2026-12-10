@@ -277,6 +277,25 @@ function extractTranscriptDigest(filePath, runtime) {
           if (assistantOutputs.length > 3) assistantOutputs.shift();
         }
       }
+    } else if (runtime === "antigravity") {
+      const rawRole = String(obj.role || obj.author || obj.type || "").toLowerCase();
+      const role =
+        rawRole === "user" || rawRole === "user_input"
+          ? "user"
+          : rawRole === "assistant" || rawRole === "model" || rawRole === "agent_response" || rawRole === "planner_response"
+            ? "assistant"
+            : null;
+      if (!role) continue;
+      const rawContent = obj.content ?? obj.text ?? obj.message?.content ?? obj.parts;
+      const text = extractMessageText(rawContent);
+      if (!text) continue;
+      const cleanText = scrubSecretsFromText(text);
+      if (role === "user" && userPrompts.length < 4) {
+        userPrompts.push(cleanText.slice(0, 400));
+      } else if (role === "assistant") {
+        assistantOutputs.push(cleanText.slice(0, 500));
+        if (assistantOutputs.length > 3) assistantOutputs.shift();
+      }
     }
   }
 
@@ -286,7 +305,9 @@ function extractTranscriptDigest(filePath, runtime) {
     ? path.basename(cwd)
     : runtime === "claude"
       ? humanizeProjectDirName(path.basename(path.dirname(filePath)))
-      : "codex-sessions";
+      : runtime === "antigravity"
+        ? path.basename(path.resolve(path.dirname(filePath), "..", "..")) || "antigravity-sessions"
+        : "codex-sessions";
 
   const dateIso = new Date(file.mtimeMs).toISOString().slice(0, 10);
   const sections = [];
@@ -579,6 +600,27 @@ function collectRawEntries({
 
     collectJsonl(path.join(homeDir, ".claude", "projects"), "claude", 3);
     collectJsonl(path.join(homeDir, ".codex", "sessions"), "codex", 4);
+    const agyBrainRoot = path.join(homeDir, ".gemini", "antigravity", "brain");
+    if (fs.existsSync(agyBrainRoot)) {
+      let convDirs = [];
+      try {
+        convDirs = fs.readdirSync(agyBrainRoot, { withFileTypes: true });
+      } catch {
+        convDirs = [];
+      }
+      for (const ent of convDirs) {
+        if (!ent.isDirectory()) continue;
+        const transcriptPath = path.join(agyBrainRoot, ent.name, ".system_generated", "logs", "transcript.jsonl");
+        try {
+          const st = fs.statSync(transcriptPath);
+          if (st.isFile() && st.mtimeMs >= cutoffMs && st.size > 100) {
+            candidates.push({ filePath: transcriptPath, runtime: "antigravity", mtimeMs: st.mtimeMs });
+          }
+        } catch {
+          // skip unreadable or missing transcript
+        }
+      }
+    }
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
     let extractedCount = 0;

@@ -621,4 +621,7 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261207001500", name: "provider_release_admission_2026_12_07_1" },
   { version: "20261207180000", name: "fleet_cloud_computer_previews" },
   { version: "20261208162000", name: "mesh_moves_quota_and_search_path_hardening" },
+  { version: "20261209230000", name: "mesh_durable_history_wakes_artifacts" },
+  { version: "20261209233000", name: "mesh_self_join_and_peer_removal" },
+  { version: "20261210080000", name: "mesh_permanent_history_conversations_large_files" },
 ];

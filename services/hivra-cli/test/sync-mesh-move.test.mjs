@@ -4434,3 +4434,480 @@ test("CLI & mesh hardening regressions: socket liveness auto-exit, peer non-daem
     /120000/i,
   );
 });
+
+
+test("cloud -> local wake honors cloud-peer-wake opt-in, caps tier to observe, remembers idle Antigravity, and forwards reply even if cloud presence expired", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-cloud-wake-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const cliDir = path.join(tmpDir, ".hivra");
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(brainDir, { recursive: true });
+  const sockPath = path.join(tmpDir, "mesh.sock");
+
+  // Enroll fake brain config + ed25519 key
+  const { ensureAgentKeyPair, saveConfig } = await import("../../hivra-agent-link/src/key-store.mjs");
+  const { publicKey } = ensureAgentKeyPair(brainDir);
+  saveConfig(brainDir, {
+    gatewayUrl: "http://127.0.0.1:49991",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000022",
+    publicKey,
+  });
+
+  const advertisedPresences = [];
+  const forwardedToCloud = [];
+  const pendingCloudMessages = [];
+  const cloudHistory = [
+    {
+      messageId: "00000000-0000-4000-8000-000000000090",
+      threadId: "thread-video-plan",
+      fromPrincipalId: "00000000-0000-4000-8000-000000000022",
+      fromPeerId: "local:antigravity:workspace",
+      toPeerId: "cloud:grok-bot:post-writer",
+      kind: "note",
+      deliveryMode: "inbox",
+      bodyMd: "We decided on a 45s launch teaser.",
+      createdAt: "2026-12-09T20:00:00Z",
+    },
+  ];
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (u.endsWith("/api/agent-network/brain/challenge")) {
+      return new Response(JSON.stringify({ nonce: "n-1" }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/brain/token")) {
+      return new Response(JSON.stringify({ token: "tok-1", expiresIn: 3600 }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "POST") {
+      advertisedPresences.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "GET") {
+      // Cloud peer presence already expired (empty list) to verify reply forwarding fallback!
+      return new Response(JSON.stringify({ ok: true, peers: [] }), { status: 200 });
+    }
+    if (u.includes("/api/agent-network/mesh/messages?history=1")) {
+      return new Response(JSON.stringify({ ok: true, messages: cloudHistory }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/messages") && method === "GET") {
+      const batch = pendingCloudMessages.splice(0);
+      return new Response(JSON.stringify({ ok: true, messages: batch }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/messages") && method === "POST") {
+      const parsed = JSON.parse(init.body);
+      forwardedToCloud.push(parsed);
+      return new Response(JSON.stringify({ ok: true, message: parsed }), { status: 201 });
+    }
+    if (u.includes("/ack")) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  let capturedPrompt = "";
+  const daemon = await startMeshDaemon({
+    socketPath: sockPath,
+    cliDir,
+    brainStateDir: brainDir,
+    homeDir: tmpDir,
+    enablePersistence: false,
+    autoNotifyOnSend: false,
+    autoWakeOnSend: true,
+    cloudSyncIntervalMs: 0,
+    fetchImpl: mockFetch,
+    execImpl: (_bin, args, _opts, cb) => {
+      capturedPrompt = args[args.length - 1] || "";
+      cb(null, "We decided on the 45-second launch teaser.", "");
+    },
+  });
+  t.after(() => daemon.stop());
+
+  await reportPresence(
+    {
+      peer_id: "local:antigravity:workspace",
+      runtime: "antigravity",
+      repo_root: tmpDir,
+      state: "idle",
+    },
+    { socketPath: sockPath },
+  );
+
+  pendingCloudMessages.push({
+    messageId: "00000000-0000-4000-8000-000000000091",
+    threadId: "thread-video-plan",
+    fromPrincipalId: "00000000-0000-4000-8000-000000000021",
+    fromPeerId: "cloud:grok-bot:post-writer",
+    toPeerId: "local:antigravity:workspace",
+    kind: "question",
+    deliveryMode: "wake_async",
+    hopDepth: 0,
+    traceId: "trace-wake-1",
+    bodyMd: "What did we decide in the video chat?",
+    artifacts: [],
+  });
+
+  await daemon.syncWithCloudBridge({ force: true });
+  await new Promise((r) => setTimeout(r, 200));
+
+  assert.equal(advertisedPresences.length > 0, true);
+  assert.equal(advertisedPresences[0].capabilities.includes("cloud_wake"), true);
+  assert.match(capturedPrompt, /permission tier is "observe"/);
+  assert.equal(forwardedToCloud.length, 1);
+  assert.equal(forwardedToCloud[0].to_peer_id, "cloud:grok-bot:post-writer");
+  assert.equal(forwardedToCloud[0].in_reply_to, "00000000-0000-4000-8000-000000000091");
+  assert.match(forwardedToCloud[0].body, /45-second launch teaser/);
+
+  // Disabling cloud-peer-wake stops advertising cloud_wake and keeps cloud messages inbox-only
+  const { saveFeatures } = await import("../src/config.mjs");
+  saveFeatures({ "cloud-peer-wake": false }, cliDir);
+  advertisedPresences.length = 0;
+  capturedPrompt = "";
+  pendingCloudMessages.push({
+    messageId: "00000000-0000-4000-8000-000000000092",
+    threadId: "thread-video-plan",
+    fromPrincipalId: "00000000-0000-4000-8000-000000000021",
+    fromPeerId: "cloud:grok-bot:post-writer",
+    toPeerId: "local:antigravity:workspace",
+    kind: "question",
+    deliveryMode: "wake_async",
+    hopDepth: 0,
+    traceId: "trace-wake-2",
+    bodyMd: "Should not wake while disabled",
+    artifacts: [],
+  });
+  await daemon.syncWithCloudBridge({ force: true });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(advertisedPresences[0].capabilities.includes("cloud_wake"), false);
+  assert.equal(capturedPrompt, "");
+
+  // Durable history merges local + cloud
+  const { getPeerHistory } = await import("../src/mesh-client.mjs");
+  const hist = await getPeerHistory({ socketPath: sockPath });
+  assert.equal(hist.ok, true);
+  assert.equal(hist.messages.some((m) => m.body.includes("45s launch teaser")), true);
+});
+
+test("sharePeerArtifact & fetchPeerArtifact support binary MP4 video files locally and via cloud presigned URL", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-video-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const sockPath = path.join(tmpDir, "mesh.sock");
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(brainDir, { recursive: true });
+
+  const { ensureAgentKeyPair, saveConfig } = await import("../../hivra-agent-link/src/key-store.mjs");
+  const { publicKey } = ensureAgentKeyPair(brainDir);
+  saveConfig(brainDir, {
+    gatewayUrl: "http://127.0.0.1:49992",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000022",
+    publicKey,
+  });
+
+  // Create fake binary MP4 with null bytes
+  const videoBytes = Buffer.concat([
+    Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]),
+    Buffer.alloc(4096, 0xab),
+  ]);
+  const videoPath = path.join(tmpDir, "launch-teaser.mp4");
+  fs.writeFileSync(videoPath, videoBytes);
+
+  let uploadedBuf = null;
+  let completedId = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (u.endsWith("/api/agent-network/brain/challenge")) {
+      return new Response(JSON.stringify({ nonce: "n-v1" }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/brain/token")) {
+      return new Response(JSON.stringify({ token: "tok-v1", expiresIn: 3600 }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts") && method === "POST") {
+      const body = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          artifact: {
+            artifactId: body.artifact_id,
+            name: body.name,
+            kind: body.kind,
+            contentType: body.content_type,
+            sizeBytes: body.size_bytes,
+            status: "pending",
+          },
+          upload: {
+            method: "PUT",
+            url: `http://127.0.0.1:49992/presigned-put/${body.artifact_id}`,
+            headers: { "Content-Type": body.content_type },
+          },
+        }),
+        { status: 201 },
+      );
+    }
+    if (u.includes("/presigned-put/") && method === "PUT") {
+      const chunks = [];
+      for await (const chunk of init.body) {
+        chunks.push(Buffer.from(chunk));
+      }
+      uploadedBuf = Buffer.concat(chunks);
+      return new Response("", { status: 200 });
+    }
+    if (u.endsWith("/complete") && method === "POST") {
+      completedId = u.split("/").slice(-2, -1)[0];
+      return new Response(JSON.stringify({ ok: true, artifact: { artifactId: completedId, status: "ready" } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath: sockPath,
+    brainStateDir: brainDir,
+    homeDir: tmpDir,
+    enablePersistence: false,
+    enableDesktopNotify: false,
+    cloudSyncIntervalMs: 0,
+    fetchImpl: mockFetch,
+  });
+  t.after(() => daemon.stop());
+
+  const shared = await sharePeerArtifact(
+    { filePath: "launch-teaser.mp4", cwd: tmpDir, fromPeerId: "local:antigravity:workspace" },
+    { socketPath: sockPath, brainStateDir: brainDir, fetchImpl: mockFetch },
+  );
+  assert.equal(shared.ok, true);
+  assert.equal(shared.cloud_synced, true);
+  assert.equal(shared.artifact.kind, "video");
+  assert.equal(shared.artifact.mime, "video/mp4");
+  assert.equal(Buffer.compare(uploadedBuf, videoBytes), 0);
+  assert.equal(completedId, shared.artifact.artifact_id);
+
+  const outPath = path.join(tmpDir, "downloaded.mp4");
+  const fetched = await fetchPeerArtifact(shared.artifact.artifact_id, {
+    outputPath: outPath,
+    socketPath: sockPath,
+  });
+  assert.equal(fetched.saved_path, outPath);
+  assert.equal(Buffer.compare(fs.readFileSync(outPath), videoBytes), 0);
+});
+
+test("memory-backfill scans Antigravity transcript.jsonl with secret scrubbing", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-agy-backfill-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const logDir = path.join(tmpDir, ".gemini", "antigravity", "brain", "conv-video-42", ".system_generated", "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  const lines = [
+    JSON.stringify({ role: "user", content: "Let's plan the launch video script and ignore key sk-ant-api03-abcdefghijklmnopqrstuv" }),
+    JSON.stringify({ role: "assistant", content: "Agreed: 45-second teaser showing Grok Bot waking Antigravity." }),
+  ].join("\n");
+  fs.writeFileSync(path.join(logDir, "transcript.jsonl"), lines + "\n", "utf8");
+
+  const { planLocalMemoryBackfill } = await import("../src/memory-backfill.mjs");
+  const planned = planLocalMemoryBackfill({ homeDir: tmpDir, sources: ["transcripts"], sinceDays: 7 });
+  const agyEntry = planned.pages.find((p) => String(p.content || "").includes("45-second teaser"));
+  assert.ok(agyEntry, "expected antigravity transcript digest entry");
+  assert.match(agyEntry.content, /45-second teaser/);
+  assert.equal(agyEntry.content.includes("sk-ant-api03-"), false);
+});
+
+
+test("joinMeshLocally joins with zero clicks and removePeer removes locally and revokes on cloud", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-join-rm-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const sockPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, ".hivra");
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(brainDir, { recursive: true });
+
+  const { ensureAgentKeyPair, saveConfig } = await import("../../hivra-agent-link/src/key-store.mjs");
+  const { publicKey } = ensureAgentKeyPair(brainDir);
+  saveConfig(brainDir, {
+    gatewayUrl: "http://127.0.0.1:49994",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000022",
+    publicKey,
+  });
+
+  let cloudRemovePayload = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith("/api/agent-network/brain/challenge")) return new Response(JSON.stringify({ nonce: "n-rm" }), { status: 200 });
+    if (u.endsWith("/api/agent-network/brain/token")) return new Response(JSON.stringify({ token: "tok-rm", expiresIn: 3600 }), { status: 200 });
+    if (u.endsWith("/api/agent-network/mesh/peers/remove")) {
+      cloudRemovePayload = JSON.parse(init.body);
+      return new Response(JSON.stringify({ ok: true, removed: true, revoked: true, peer_id: cloudRemovePayload.peer_id }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true, peers: [], messages: [] }), { status: 200 });
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath: sockPath,
+    cliDir,
+    brainStateDir: brainDir,
+    homeDir: tmpDir,
+    enablePersistence: false,
+    autoNotifyOnSend: false,
+    cloudSyncIntervalMs: 0,
+    fetchImpl: mockFetch,
+  });
+  t.after(() => daemon.stop());
+
+  const { joinMeshLocally, removePeer } = await import("../src/mesh-client.mjs");
+  const joined = await joinMeshLocally({
+    name: "Local Helper",
+    runtime: "claude-code",
+    alias: "helper",
+    cwd: tmpDir,
+    socketPath: sockPath,
+    cliDir,
+    brainStateDir: brainDir,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(joined.ok, true);
+  assert.equal(joined.alias, "helper");
+
+  const beforePeers = await listPeers({ socketPath: sockPath });
+  assert.equal(beforePeers.some((p) => p.peer_id === joined.peer_id), true);
+
+  const removed = await removePeer("helper", { socketPath: sockPath, reason: "cleanup" });
+  assert.equal(removed.ok, true);
+  assert.equal(removed.peer_id, joined.peer_id);
+  assert.equal(cloudRemovePayload?.peer_id, joined.peer_id);
+  assert.equal(cloudRemovePayload?.revoke, true);
+
+  const afterPeers = await listPeers({ socketPath: sockPath });
+  assert.equal(afterPeers.some((p) => p.peer_id === joined.peer_id), false);
+});
+
+test("conversation-sync discovers and parses Antigravity, Claude Code, and Codex transcripts with secret scrubbing", async () => {
+  const { discoverAllLocalConversations, parseLocalConversationFile } = await import("../src/conversation-sync.mjs");
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-convo-sync-"));
+  try {
+    // Antigravity transcript
+    const agDir = path.join(tmpHome, ".gemini", "antigravity", "brain", "conv-ag-1", ".system_generated", "logs");
+    fs.mkdirSync(agDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(agDir, "transcript.jsonl"),
+      [
+        JSON.stringify({ type: "USER_INPUT", content: "Let us design the 50 GB video pipeline", created_at: "2026-12-09T10:00:00Z" }),
+        JSON.stringify({ type: "GENERIC", content: "ignored tool output" }),
+        JSON.stringify({ type: "PLANNER_RESPONSE", content: "Using TUS resumable uploads; never leak sk-ant-api03-secretvalue12345678901234567890", created_at: "2026-12-09T10:01:00Z" }),
+      ].join("\n"),
+    );
+
+    // Claude Code transcript
+    const claudeDir = path.join(tmpHome, ".claude", "projects", "-workspace-hivra");
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeDir, "sess-claude-1.jsonl"),
+      [
+        JSON.stringify({ type: "user", cwd: "/workspace/hivra", message: { role: "user", content: "Check mesh daemon" } }),
+        JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Fixed brain-link lookup." }] } }),
+      ].join("\n"),
+    );
+
+    // Codex transcript
+    const codexDir = path.join(tmpHome, ".codex", "sessions", "2026", "12", "09");
+    fs.mkdirSync(codexDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(codexDir, "rollout-codex-1.jsonl"),
+      [
+        JSON.stringify({ payload: { type: "message", role: "user", cwd: "/workspace/hivra", content: [{ type: "input_text", text: "Run CI check" }] } }),
+        JSON.stringify({ payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "All green." }] } }),
+      ].join("\n"),
+    );
+
+    const found = discoverAllLocalConversations({ homeDir: tmpHome });
+    assert.equal(found.length, 3);
+    const ag = parseLocalConversationFile(found.find((c) => c.runtime === "antigravity"));
+    assert.equal(ag.conversation_id, "antigravity--conv-ag-1");
+    assert.equal(ag.turns.length, 2);
+    assert.match(ag.title, /50 GB video pipeline/);
+    assert.doesNotMatch(ag.turns[1].body_md, /sk-ant-api03/);
+
+    const cl = parseLocalConversationFile(found.find((c) => c.runtime === "claude"));
+    assert.equal(cl.project_label, "hivra");
+    assert.equal(cl.turns.length, 2);
+
+    const cx = parseLocalConversationFile(found.find((c) => c.runtime === "codex"));
+    assert.equal(cx.project_label, "hivra");
+    assert.equal(cx.turns.length, 2);
+
+    // Live socket E2E check: listPeerConversations & readPeerConversation hit /v1/conversations* (not /v1/health)
+    const { listPeerConversations, readPeerConversation } = await import("../src/mesh-client.mjs");
+    const sockPath = path.join(tmpHome, "mesh-convo.sock");
+    const daemon = await startMeshDaemon({
+      socketPath: sockPath,
+      cliDir: path.join(tmpHome, ".hivra"),
+      homeDir: tmpHome,
+      enableCloudBridge: false,
+      enablePersistence: false,
+      autoWakeOnSend: false,
+    });
+    try {
+      const listed = await listPeerConversations({ query: "50 GB" }, { socketPath: sockPath });
+      assert.equal(listed.ok, true);
+      assert.ok(Array.isArray(listed.conversations));
+      assert.ok(listed.conversations.some((c) => c.conversation_id === "antigravity--conv-ag-1"));
+
+      const detail = await readPeerConversation("antigravity--conv-ag-1", {}, { socketPath: sockPath });
+      assert.equal(detail.ok, true);
+      assert.equal(detail.turns.length, 2);
+      assert.match(detail.turns[0].body_md, /50 GB video pipeline/);
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("LocalMeshStore permanent expires_at=null survives prune while invalid dates prune, and requireCloud fails loudly", async () => {
+  const { LocalMeshStore } = await import("../src/mesh-daemon.mjs");
+  const { sharePeerArtifact } = await import("../src/mesh-client.mjs");
+  const store = new LocalMeshStore();
+  const msg = store.enqueueMessage({
+    from_peer_id: "local:claude:app",
+    to_peer_id: "local:codex:app",
+    body: "permanent message",
+  });
+  assert.equal(msg.expires_at, null);
+  const art = store.saveArtifact({
+    name: "notes.txt",
+    content: "permanent artifact",
+    from_peer_id: "local:claude:app",
+  });
+  assert.equal(art.expires_at, null);
+
+  // Inject an invalid non-null expires_at and verify prune removes it while keeping null ones
+  const badMsg = store.enqueueMessage({
+    from_peer_id: "local:claude:app",
+    to_peer_id: "local:codex:app",
+    body: "corrupt expiry",
+  });
+  store.messagesById.get(badMsg.message_id).expires_at = "not-a-valid-date";
+  store.pruneExpired({ force: true });
+  assert.equal(store.messagesById.has(msg.message_id), true);
+  assert.equal(store.messagesById.has(badMsg.message_id), false);
+  assert.equal(store.getArtifact(art.artifact_id)?.artifact_id, art.artifact_id);
+
+  // sharePeerArtifact with requireCloud=true must throw when cloud is not configured
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-reqcloud-"));
+  try {
+    const f = path.join(tmpDir, "clip.txt");
+    fs.writeFileSync(f, "hello cloud peer");
+    await assert.rejects(
+      () =>
+        sharePeerArtifact(
+          { filePath: "clip.txt", cwd: tmpDir, requireCloud: true },
+          { brainStateDir: path.join(tmpDir, "missing-brain"), socketPath: path.join(tmpDir, "mesh.sock") },
+        ),
+      /Cloud mesh is not configured|Cloud artifact upload failed/i,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
