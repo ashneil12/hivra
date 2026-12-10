@@ -22,8 +22,10 @@ import {
 import {
   buildHermesSetupPrompt,
   CUSTOM_SERVICE_PRESETS,
+  stripTrailingSlashes,
   type CustomServicePreset,
   type CustomServiceStarter,
+  type CustomServiceWorkspaceRoot,
   type PublicCustomService,
 } from '@/lib/custom-services';
 import styles from '../console.module.css';
@@ -183,9 +185,12 @@ function ClientSnippetBox({
 
 export function ConfigurationCustomServicesPanel({
   instanceId,
+  workspaceRoot: initialWorkspaceRoot = '/workspace',
 }: {
   instanceId: string;
+  workspaceRoot?: CustomServiceWorkspaceRoot;
 }) {
+  const [workspaceRoot, setWorkspaceRoot] = useState<CustomServiceWorkspaceRoot>(initialWorkspaceRoot);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -203,7 +208,7 @@ export function ConfigurationCustomServicesPanel({
   const [slugTouched, setSlugTouched] = useState(false);
   const [port, setPort] = useState('8100');
   const [startCommand, setStartCommand] = useState('python3 server.py');
-  const [workingDir, setWorkingDir] = useState('/workspace/services/my-service');
+  const [workingDir, setWorkingDir] = useState(`${initialWorkspaceRoot}/services/my-service`);
   const [workingDirTouched, setWorkingDirTouched] = useState(false);
   const [scaffoldStarter, setScaffoldStarter] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -213,7 +218,7 @@ export function ConfigurationCustomServicesPanel({
   const [editSlug, setEditSlug] = useState('');
   const [editPort, setEditPort] = useState('');
   const [editStartCommand, setEditStartCommand] = useState('');
-  const [editWorkingDir, setEditWorkingDir] = useState('/workspace');
+  const [editWorkingDir, setEditWorkingDir] = useState<string>(initialWorkspaceRoot);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
@@ -242,11 +247,11 @@ export function ConfigurationCustomServicesPanel({
       const effectivePort = Number(portOverride ?? port) || 8100;
       setSelectedPreset(preset.id);
       setStartCommand(preset.commandFor(effectivePort));
-      setWorkingDir(preset.workingDirFor(effectiveSlug));
+      setWorkingDir(preset.workingDirFor(effectiveSlug, workspaceRoot));
       setWorkingDirTouched(false);
       setScaffoldStarter(Boolean(preset.starter));
     },
-    [port, slug],
+    [port, slug, workspaceRoot],
   );
 
   const loadServices = useCallback(
@@ -276,6 +281,15 @@ export function ConfigurationCustomServicesPanel({
         const nextServices = data.services as CustomServiceView[];
         setEligible(data.eligible === true);
         setGatewayBaseUrl(typeof data.gatewayBaseUrl === 'string' ? data.gatewayBaseUrl : null);
+        if (data.workspaceRoot === '/home/bux' || data.workspaceRoot === '/workspace') {
+          const nextRoot = data.workspaceRoot;
+          setWorkspaceRoot(nextRoot);
+          setWorkingDir((prev) =>
+            !workingDirTouched && (prev.startsWith('/workspace/') || prev === '/workspace' || prev.startsWith('/home/bux/') || prev === '/home/bux')
+              ? `${nextRoot}/services/${slug.trim().toLowerCase() || 'my-service'}`
+              : prev,
+          );
+        }
         if (typeof data.maxServices === 'number') setMaxServices(data.maxServices);
         setServices(nextServices);
         setPort((prev) =>
@@ -364,7 +378,7 @@ export function ConfigurationCustomServicesPanel({
           slug: slug.trim().toLowerCase(),
           port: Number(port),
           startCommand: startCommand.trim() || undefined,
-          workingDir: workingDir.trim() || '/workspace',
+          workingDir: workingDir.trim() || workspaceRoot,
           ...(chosenStarter ? { scaffoldStarter: chosenStarter } : {}),
         }),
       });
@@ -411,7 +425,7 @@ export function ConfigurationCustomServicesPanel({
     setEditSlug(svc.slug);
     setEditPort(String(svc.port));
     setEditStartCommand(svc.startCommand ?? '');
-    setEditWorkingDir(svc.workingDir ?? '/workspace');
+    setEditWorkingDir(svc.workingDir ?? workspaceRoot);
     setConfirmAction(null);
     setFeedback(null);
   }
@@ -432,7 +446,7 @@ export function ConfigurationCustomServicesPanel({
             slug: editSlug.trim().toLowerCase(),
             port: Number(editPort),
             startCommand: editStartCommand.trim() || null,
-            workingDir: editWorkingDir.trim() || '/workspace',
+            workingDir: editWorkingDir.trim() || workspaceRoot,
           }),
         },
       );
@@ -673,7 +687,7 @@ export function ConfigurationCustomServicesPanel({
           <code>{gatewayBaseUrl ? `${gatewayBaseUrl}/services/<slug>` : '/services/<slug>'}</code>{' '}
           at no extra hosting cost. Each service gets its own{' '}
           <strong>service-only bearer token</strong> — it never grants access to your agent
-          dashboard or chat. Store SQLite or app data under <code>/workspace</code> (or{' '}
+          dashboard or chat. Store SQLite or app data under <code>{workspaceRoot}</code> (or{' '}
           <code>$HIVRA_SERVICE_DATA_DIR</code>) and provide a start command so both data and the background process survive restarts and updates.{' '}
           <Link href="/dashboard/settings/agents" style={{ textDecoration: 'underline', fontWeight: 600 }}>Connect an external agent →</Link>
         </p>
@@ -894,7 +908,7 @@ export function ConfigurationCustomServicesPanel({
                       const nextSlug = slugifyName(nextName);
                       setSlug(nextSlug);
                       if (!workingDirTouched && activePresetObj) {
-                        setWorkingDir(activePresetObj.workingDirFor(nextSlug));
+                        setWorkingDir(activePresetObj.workingDirFor(nextSlug, workspaceRoot));
                       }
                     }
                   }}
@@ -917,7 +931,7 @@ export function ConfigurationCustomServicesPanel({
                     setSlugTouched(true);
                     setSlug(nextSlug);
                     if (!workingDirTouched && activePresetObj) {
-                      setWorkingDir(activePresetObj.workingDirFor(nextSlug.trim().toLowerCase()));
+                      setWorkingDir(activePresetObj.workingDirFor(nextSlug.trim().toLowerCase(), workspaceRoot));
                     }
                   }}
                   className={styles.field}
@@ -972,7 +986,7 @@ export function ConfigurationCustomServicesPanel({
               <input
                 type="text"
                 value={workingDir}
-                placeholder="/workspace/services/task-sync"
+                placeholder={`${workspaceRoot}/services/task-sync`}
                 {...RAW_TEXT_INPUT_PROPS}
                 onChange={(e) => {
                   setWorkingDirTouched(true);
@@ -1091,6 +1105,7 @@ export function ConfigurationCustomServicesPanel({
                 workingDir: svc.workingDir,
                 startCommand: svc.startCommand,
                 endpointUrl: svc.endpointUrl,
+                workspaceRoot,
               });
 
               return (
@@ -1312,7 +1327,7 @@ export function ConfigurationCustomServicesPanel({
                     )}
                     <span style={{ opacity: 0.7 }}>
                       Port <code>{svc.port}</code> · Token <code>{svc.tokenPrefix}…</code> · Data{' '}
-                      <code>/workspace/services/{svc.slug}/data</code>
+                      <code>{stripTrailingSlashes(svc.workingDir || `${workspaceRoot}/services/${svc.slug}`)}/data</code>
                     </span>
                   </div>
 
@@ -1320,7 +1335,7 @@ export function ConfigurationCustomServicesPanel({
                     <div style={{ fontSize: 12, opacity: 0.8, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <Terminal size={13} />
                       <code>{svc.startCommand}</code>
-                      <span style={{ opacity: 0.7 }}>in {svc.workingDir || '/workspace'}</span>
+                      <span style={{ opacity: 0.7 }}>in {svc.workingDir || workspaceRoot}</span>
                     </div>
                   )}
 

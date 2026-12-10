@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8100"))
 SERVICE_SLUG = os.environ.get("HIVRA_SERVICE_SLUG", "service")
-DATA_DIR = Path(os.environ.get("HIVRA_SERVICE_DATA_DIR", "/workspace/services/" + SERVICE_SLUG + "/data"))
+DATA_DIR = Path(os.environ.get("HIVRA_SERVICE_DATA_DIR") or (Path(__file__).resolve().parent / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "data.db"
 
@@ -143,7 +143,7 @@ const crypto = require("node:crypto");
 const HOST = process.env.HOST || "0.0.0.0";
 const PORT = Number(process.env.PORT || 8100);
 const SERVICE_SLUG = process.env.HIVRA_SERVICE_SLUG || "service";
-const DATA_DIR = process.env.HIVRA_SERVICE_DATA_DIR || ("/workspace/services/" + SERVICE_SLUG + "/data");
+const DATA_DIR = process.env.HIVRA_SERVICE_DATA_DIR || path.join(__dirname, "data");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const STORE_PATH = path.join(DATA_DIR, "items.json");
 
