@@ -72,14 +72,30 @@ function translateAnthropicMessage(msg: Json): Json[] {
           function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) },
         });
         break;
-      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+        // Anthropic thinking blocks are wire-specific and cannot be sent to OpenAI-compatible upstreams.
+        break;
+      case "tool_result": {
         // user is returning a tool result → its own OpenAI `tool` message
+        const extracted = anthropicResultContentToParts(b.content);
+        const bodyText = extracted.text;
+        const contentText =
+          b.is_error === true
+            ? bodyText
+              ? `[Tool error]\n${bodyText}`
+              : "[Tool error]"
+            : bodyText;
         out.push({
           role: "tool",
           tool_call_id: b.tool_use_id,
-          content: anthropicResultContentToText(b.content),
+          content: contentText,
         });
+        if (extracted.images.length) {
+          textParts.push(...extracted.images);
+        }
         break;
+      }
       default:
         break;
     }
@@ -109,22 +125,48 @@ function translateAnthropicMessage(msg: Json): Json[] {
   return out;
 }
 
-function anthropicResultContentToText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((b) => {
-        if (b && typeof b === "object") {
-          const bb = b as Json;
-          if (bb.type === "text") return String(bb.text ?? "");
-          return JSON.stringify(bb);
-        }
-        return String(b);
-      })
-      .join("\n");
+function anthropicImageBlockToOpenAiPart(block: Json): Json | null {
+  const src = block.source || {};
+  if (src.type === "base64" && src.media_type && src.data) {
+    return {
+      type: "image_url",
+      image_url: { url: `data:${src.media_type};base64,${src.data}` },
+    };
   }
-  if (content == null) return "";
-  return JSON.stringify(content);
+  if (src.type === "url" && src.url) {
+    return { type: "image_url", image_url: { url: src.url } };
+  }
+  return null;
+}
+
+function anthropicResultContentToParts(content: unknown): { text: string; images: Json[] } {
+  if (typeof content === "string") return { text: content, images: [] };
+  if (Array.isArray(content)) {
+    const textLines: string[] = [];
+    const images: Json[] = [];
+    for (const b of content) {
+      if (b && typeof b === "object") {
+        const bb = b as Json;
+        if (bb.type === "text") {
+          textLines.push(String(bb.text ?? ""));
+        } else if (bb.type === "image") {
+          const imgPart = anthropicImageBlockToOpenAiPart(bb);
+          if (imgPart) {
+            images.push(imgPart);
+            const mediaType = typeof bb.source?.media_type === "string" ? bb.source.media_type : "image";
+            textLines.push(`[Image attached in tool result: ${mediaType}]`);
+          }
+        } else {
+          textLines.push(JSON.stringify(bb));
+        }
+      } else {
+        textLines.push(String(b));
+      }
+    }
+    return { text: textLines.join("\n"), images };
+  }
+  if (content == null) return { text: "", images: [] };
+  return { text: JSON.stringify(content), images: [] };
 }
 
 function translateAnthropicSystem(system: unknown): Json | null {
@@ -209,7 +251,7 @@ export function openAiFinishReasonToAnthropic(reason: unknown): string | null {
     case "function_call":
       return "tool_use";
     case "content_filter":
-      return "end_turn";
+      return "refusal";
     default:
       return reason == null ? null : "end_turn";
   }
@@ -240,6 +282,25 @@ export function openAiResponseToAnthropic(resp: Json, fallbackModel: string): Js
   }
 
   const usage = resp.usage || {};
+  const rawPrompt = nonNegNumberOr(usage.prompt_tokens, 0);
+  const cacheRead = extractCacheReadTokens(usage);
+  const cacheCreationTokens = extractCacheCreationTokens(usage);
+  const boundedCacheRead =
+    cacheRead !== null
+      ? cacheRead.includedInPrompt && rawPrompt > 0
+        ? Math.min(rawPrompt, cacheRead.tokens)
+        : cacheRead.tokens
+      : null;
+  const uncachedInput =
+    cacheRead !== null && cacheRead.includedInPrompt && boundedCacheRead !== null
+      ? Math.max(0, rawPrompt - boundedCacheRead)
+      : rawPrompt;
+  const anthropicUsage: Json = {
+    input_tokens: uncachedInput,
+    output_tokens: nonNegNumberOr(usage.completion_tokens, 0),
+  };
+  if (boundedCacheRead !== null) anthropicUsage.cache_read_input_tokens = boundedCacheRead;
+  if (cacheCreationTokens !== null) anthropicUsage.cache_creation_input_tokens = cacheCreationTokens;
   return {
     id: resp.id || `msg_${Math.abs(hashString(JSON.stringify(resp))).toString(36)}`,
     type: "message",
@@ -248,15 +309,40 @@ export function openAiResponseToAnthropic(resp: Json, fallbackModel: string): Js
     content,
     stop_reason: openAiFinishReasonToAnthropic(choice.finish_reason),
     stop_sequence: null,
-    usage: {
-      input_tokens: numberOr(usage.prompt_tokens, 0),
-      output_tokens: numberOr(usage.completion_tokens, 0),
-    },
+    usage: anthropicUsage,
   };
 }
 
 function numberOr(v: unknown, dflt: number): number {
   return typeof v === "number" && Number.isFinite(v) ? v : dflt;
+}
+
+function nonNegNumberOr(v: unknown, dflt: number): number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : dflt;
+}
+
+function optionalFiniteNumber(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+function extractCacheReadTokens(usage: Json): { tokens: number; includedInPrompt: boolean } | null {
+  const direct = optionalFiniteNumber(usage?.cache_read_input_tokens);
+  if (direct !== null) return { tokens: direct, includedInPrompt: false };
+  const venice =
+    optionalFiniteNumber(usage?.cache_read_tokens) ??
+    optionalFiniteNumber(usage?.prompt_tokens_details?.cached_tokens);
+  if (venice !== null) return { tokens: venice, includedInPrompt: true };
+  return null;
+}
+
+function extractCacheCreationTokens(usage: Json): number | null {
+  return (
+    optionalFiniteNumber(usage?.cache_creation_input_tokens) ??
+    optionalFiniteNumber(usage?.cache_write_tokens) ??
+    optionalFiniteNumber(usage?.prompt_tokens_details?.cache_creation_input_tokens) ??
+    optionalFiniteNumber(usage?.prompt_tokens_details?.cache_creation_tokens) ??
+    optionalFiniteNumber(usage?.completion_tokens_details?.cache_creation_input_tokens)
+  );
 }
 
 function hashString(s: string): number {
@@ -292,6 +378,8 @@ export class AnthropicStreamTranslator {
   private stopReason: string | null = null;
   private inputTokens = 0;
   private outputTokens = 0;
+  private cacheRead: { tokens: number; includedInPrompt: boolean } | null = null;
+  private cacheCreationInputTokens: number | null = null;
 
   constructor(model: string, messageId: string) {
     this.model = model;
@@ -325,8 +413,12 @@ export class AnthropicStreamTranslator {
     const delta = choice.delta || {};
 
     if (openAiChunk.usage) {
-      this.inputTokens = numberOr(openAiChunk.usage.prompt_tokens, this.inputTokens);
-      this.outputTokens = numberOr(openAiChunk.usage.completion_tokens, this.outputTokens);
+      this.inputTokens = nonNegNumberOr(openAiChunk.usage.prompt_tokens, this.inputTokens);
+      this.outputTokens = nonNegNumberOr(openAiChunk.usage.completion_tokens, this.outputTokens);
+      const cr = extractCacheReadTokens(openAiChunk.usage);
+      if (cr !== null) this.cacheRead = cr;
+      const cc = extractCacheCreationTokens(openAiChunk.usage);
+      if (cc !== null) this.cacheCreationInputTokens = cc;
     }
 
     // text delta
@@ -387,9 +479,23 @@ export class AnthropicStreamTranslator {
     for (const block of blocks) {
       out += AnthropicStreamTranslator.event("content_block_stop", { index: block.index });
     }
+    const boundedStreamCacheRead =
+      this.cacheRead !== null
+        ? this.cacheRead.includedInPrompt && this.inputTokens > 0
+          ? Math.min(this.inputTokens, this.cacheRead.tokens)
+          : this.cacheRead.tokens
+        : null;
+    const uncachedStreamInput =
+      this.cacheRead !== null && this.cacheRead.includedInPrompt && boundedStreamCacheRead !== null
+        ? Math.max(0, this.inputTokens - boundedStreamCacheRead)
+        : this.inputTokens;
+    const deltaUsage: Json = { output_tokens: this.outputTokens };
+    if (this.inputTokens > 0) deltaUsage.input_tokens = uncachedStreamInput;
+    if (boundedStreamCacheRead !== null) deltaUsage.cache_read_input_tokens = boundedStreamCacheRead;
+    if (this.cacheCreationInputTokens !== null) deltaUsage.cache_creation_input_tokens = this.cacheCreationInputTokens;
     out += AnthropicStreamTranslator.event("message_delta", {
       delta: { stop_reason: this.stopReason ?? "end_turn", stop_sequence: null },
-      usage: { output_tokens: this.outputTokens },
+      usage: deltaUsage,
     });
     out += AnthropicStreamTranslator.event("message_stop", {});
     return out;

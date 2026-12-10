@@ -17,7 +17,34 @@ async function main() {
   if (sub === "hook") {
     const event = argv[1];
     if (event === "session-start") {
-      await runSessionStartHook();
+      let stdinText = "";
+      if (!process.stdin.isTTY) {
+        stdinText = await new Promise((resolve) => {
+          let buf = "";
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            process.stdin.removeListener("data", onData);
+            process.stdin.removeListener("end", finish);
+            process.stdin.removeListener("error", finish);
+            process.stdin.pause();
+            resolve(buf);
+          };
+          const onData = (chunk) => {
+            if (buf.length < 64 * 1024) buf += String(chunk);
+          };
+          const timer = setTimeout(finish, 120);
+          timer.unref?.();
+          process.stdin.setEncoding("utf8");
+          process.stdin.on("data", onData);
+          process.stdin.on("end", finish);
+          process.stdin.on("error", finish);
+          process.stdin.resume();
+        });
+      }
+      await runSessionStartHook({ stdinText });
       return 0;
     }
     if (

@@ -12,15 +12,13 @@ from __future__ import annotations
 # (torch / audiocraft / ffmpeg), which is slower, lower quality and usually fails on managed boxes.
 MEDIA_GENERATION_GUIDANCE = (
     "# Media generation\n"
-    "To create images, video, music, audio, songs, jingles, ambient tracks, or "
-    "sound effects, you MUST use the dedicated cloud generation tools in your "
-    "toolset - image_generate, video_generate, and audio_generate. They are "
-    "hosted (no local setup) and return a ready media file. Do NOT write code, "
-    "run the terminal, install packages (torch, audiocraft, MusicGen, ffmpeg, "
-    "scipy, soundfile, …), or open the audiocraft / heartmula / songwriting "
-    "skills to synthesize media yourself - that path is slower, lower quality, "
-    "and usually fails here. Example: for \"generate some background music\" or "
-    "\"make a 10s track\", call audio_generate directly with the prompt."
+    "Use the hosted cloud generation tools (image_generate, video_generate, and "
+    "audio_generate) for images, video, music, audio, songs, jingles, ambient tracks, "
+    "and sound effects. They require no local setup and return ready media files. Avoid "
+    "local synthesis via terminal scripts, installing heavy packages (torch, audiocraft, "
+    "MusicGen, ffmpeg, scipy, soundfile), or local audiocraft / heartmula / songwriting "
+    "skills, because local synthesis is slower, lower quality, and usually fails on "
+    "managed boxes."
 )
 
 _MEDIA_TOOLS = ("image_generate", "video_generate", "audio_generate")

@@ -1913,6 +1913,8 @@ export async function runAgentHook({
   const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
   const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
   const stopSuppressed = event === "done" && (stopHookActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
+  const hookSource = typeof stdinPayload?.source === "string" ? stdinPayload.source.trim().toLowerCase() : "";
+  const isSessionResume = event === "session-start" && hookSource === "resume";
 
   const stateMap = {
     "session-start": "idle",
@@ -2007,7 +2009,7 @@ export async function runAgentHook({
           body: {
             presence: presencePayload,
             ack: wantsInbox,
-            include_peers: event === "session-start",
+            include_peers: event === "session-start" && !isSessionResume,
             include_delta: event === "prompt",
           },
           timeoutMs: 400,
@@ -2023,7 +2025,7 @@ export async function runAgentHook({
             return null;
           })
       : Promise.resolve(null),
-    memoryEnabled && event === "session-start"
+    memoryEnabled && event === "session-start" && !isSessionResume
       ? getMemoryBriefSafe({
           brainStateDir,
           localMemoryDir: resolvedLocalMemDir,
@@ -2038,7 +2040,7 @@ export async function runAgentHook({
       : Promise.resolve(null),
   ]);
 
-  if (fastHookMode && memoryEnabled && event === "session-start") {
+  if (fastHookMode && memoryEnabled && event === "session-start" && !isSessionResume) {
     try {
       const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
       if (memStatus.enrolled) {
@@ -2065,7 +2067,7 @@ export async function runAgentHook({
 
   const contextParts = [];
   if (brief) contextParts.push(brief);
-  if (event === "session-start") {
+  if (event === "session-start" && !isSessionResume) {
     const delegation = moveEnabled ? readDelegationBanner(homeDir) : null;
     if (delegation) contextParts.push(delegation);
     const siblings = meshEnabled && Array.isArray(tickRes?.siblings) ? tickRes.siblings : [];

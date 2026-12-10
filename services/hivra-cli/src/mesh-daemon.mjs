@@ -241,11 +241,15 @@ export function buildPeerWakeCommand(
     channelName = null,
     channelHistory = null,
     channelInstructions = null,
+    maxMs = 0,
   } = {},
 ) {
   const runtime = String(peer?.runtime || "").toLowerCase();
   const metaLines = [];
   if (channelName) metaLines.push(`Channel: #${channelName}`);
+  if (typeof maxMs === "number" && Number.isFinite(maxMs) && maxMs > 0) {
+    metaLines.push(`Time budget: ${Math.max(1, Math.round(maxMs / 1000))}s wall-clock ceiling (finish and reply before the limit)`);
+  }
   if (envelope?.from_peer_id) metaLines.push(`From peer: ${envelope.from_peer_id}`);
   if (envelope?.message_id) metaLines.push(`Message ID: ${envelope.message_id} | Thread: ${envelope.thread_id || ""}`);
   if (envelope?.context?.repo_label) {

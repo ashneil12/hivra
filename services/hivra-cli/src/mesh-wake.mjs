@@ -759,6 +759,7 @@ export class WakeManager {
       channelName: job.channel_name,
       channelHistory: job.channel_history,
       channelInstructions: job.channel_instructions,
+      maxMs: job.max_ms,
       ...(job.tier_override ? { tierOverride: job.tier_override } : {}),
     });
     if (!built) {
@@ -1025,7 +1026,7 @@ export class WakeManager {
         const totalElapsed = t - (job.started_at_ms || t);
         const silenceThresholdMs =
           job.bytes_received === 0 && job.silence_ms > 0
-            ? Math.min(3000, Math.max(1500, job.silence_ms))
+            ? Math.max(1500, job.silence_ms)
             : job.silence_ms;
         if (silenceThresholdMs > 0 && silentFor >= silenceThresholdMs) {
           terminateChild(

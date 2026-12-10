@@ -6218,3 +6218,126 @@ test("Goal-contract adversarial regressions: non-command QA --expect, strict rec
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+test("MCP tools/list filters disabled features, supports HIVRA_MCP_PROFILE=core & hivra_tool_search, and hivra_host_jobs wait polls internally", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-mcp-unhobble-"));
+  try {
+    const { saveFeatures, saveCliConfig } = await import("../src/config.mjs");
+    saveCliConfig({ url: "https://hub.example.test", token: "tok_test_123456" }, dir);
+
+    // 1. Default list includes all 81 tools; disabling agent-mesh hides hivra_peer_* from tools/list
+    const fullList = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, env: {} });
+    assert.equal(fullList.result.tools.length, 81);
+    assert.ok(fullList.result.tools.some((t) => t.name === "hivra_peer_list"));
+    assert.equal(fullList.result.tools.some((t) => t.name === "hivra_tool_search"), false);
+
+    saveFeatures({ "agent-mesh": false }, dir);
+    const meshDisabledList = await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { cliDir: dir, env: {} });
+    assert.equal(meshDisabledList.result.tools.some((t) => t.name.startsWith("hivra_peer_") || t.name === "hivra_agent_invite"), false);
+    assert.ok(meshDisabledList.result.tools.some((t) => t.name === "hivra_memory_brief"));
+    const inviteBlocked = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "hivra_agent_invite", arguments: {} } },
+      { cliDir: dir, env: {} },
+    );
+    assert.equal(inviteBlocked.result.isError, true);
+    saveFeatures({ "agent-mesh": true }, dir);
+
+    // 2. HIVRA_MCP_PROFILE=core shrinks tool catalog significantly and hivra_tool_search finds deferred tools
+    const coreList = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 3, method: "tools/list" },
+      { cliDir: dir, env: { HIVRA_MCP_PROFILE: "core" } },
+    );
+    assert.ok(coreList.result.tools.length <= 20, `expected <= 20 core tools, got ${coreList.result.tools.length}`);
+    assert.ok(coreList.result.tools.some((t) => t.name === "hivra_tool_search"));
+    assert.equal(coreList.result.tools.some((t) => t.name === "hivra_fleet_models"), false);
+
+    const searchRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "hivra_tool_search", arguments: { query: "fleet", includeSchema: true } },
+      },
+      { cliDir: dir, env: { HIVRA_MCP_PROFILE: "core" } },
+    );
+    const searchPayload = JSON.parse(searchRes.result.content[0].text);
+    assert.ok(searchPayload.tools.some((t) => t.name === "hivra_fleet_models" && t.inputSchema));
+    const accSearchRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 41, method: "tools/call", params: { name: "hivra_tool_search", arguments: { group: "accountability" } } },
+      { cliDir: dir, env: { HIVRA_MCP_PROFILE: "core" } },
+    );
+    const accSearchPayload = JSON.parse(accSearchRes.result.content[0].text);
+    assert.equal(accSearchPayload.tools.length, 4);
+    assert.ok(accSearchPayload.tools.some((t) => t.name === "hivra_contract"));
+
+    // 3. hivra_host_jobs action='wait' polls internally until job exits without burning caller turns
+    let pollCount = 0;
+    const hostId = "00000000-0000-4000-8000-000000000099";
+    const fetchImpl = async (url, init = {}) => {
+      const u = String(url);
+      if (u.includes("/api/infrastructure/lan-hosts") && !u.includes("/commands")) {
+        return new Response(
+          JSON.stringify({ data: { hosts: [{ id: hostId, name: "gpu-box", nodeId: "node-gpu" }] } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (u.includes("/commands") && init.method === "POST") {
+        pollCount += 1;
+        return new Response(
+          JSON.stringify({ data: { command: { id: `cmd-${pollCount}`, status: "queued" } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (u.includes("/commands?commandId=cmd-")) {
+        const isDone = pollCount >= 2;
+        return new Response(
+          JSON.stringify({
+            data: {
+              command: {
+                id: `cmd-${pollCount}`,
+                status: "completed",
+                stdout: isDone ? "BUILD_OK\n" : "compiling...\n",
+                stderr: "",
+                resultJson: {
+                  job: {
+                    id: "job-build-1",
+                    status: isDone ? "completed" : "running",
+                    exitCode: isDone ? 0 : null,
+                  },
+                  stdout: isDone ? "BUILD_OK\n" : "compiling...\n",
+                  stderr: "",
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const waitRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: {
+          name: "hivra_host_jobs",
+          arguments: { host: hostId, action: "wait", jobId: "job-build-1", waitMs: 3000, pollIntervalMs: 50 },
+        },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    assert.equal(waitRes.result.isError, undefined);
+    const waitPayload = JSON.parse(waitRes.result.content[0].text);
+    assert.equal(waitPayload.completed, true);
+    assert.equal(waitPayload.polls, 2);
+    assert.equal(waitPayload.job.exitCode, 0);
+    assert.ok(waitPayload.stdout.includes("BUILD_OK"));
+  } finally {
+    fsMod.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

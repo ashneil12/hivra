@@ -41,12 +41,7 @@ export function buildHermesWelcomeSystemPrompt(input: {
       ? `The first task the user wants demonstrated: ${normalized.firstTask}`
       : "No first task was provided yet.",
     "",
-    "When the user first messages you in web chat or Telegram:",
-    "1. Briefly acknowledge the launch focus and any context above.",
-    "2. If the first task is present, start helping with that task immediately.",
-    "3. If the first task is missing, ask one orienting question and offer two concrete starter tasks from the launch focus.",
-    "4. Keep learning durable preferences and update USER.md or memory when the runtime supports it.",
-    "5. Do not ask the user to redo answers already captured during launch.",
+    "When the user first messages you in web chat or Telegram, use the launch focus and context above directly rather than re-asking questions they already answered during launch. If a first task is present, begin helping with it immediately; otherwise ask one focused orienting question and suggest two concrete starter tasks from their launch focus. Record durable user preferences in USER.md or memory as you learn them when the runtime supports it.",
   ]
     .filter((line): line is string => line !== null)
     .join("\n");
