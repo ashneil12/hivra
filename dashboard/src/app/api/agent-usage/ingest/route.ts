@@ -65,6 +65,17 @@ export async function POST(request: NextRequest) {
       });
     }
 
+
+    const contentLength = Number(request.headers.get("content-length") || "0");
+    if (Number.isFinite(contentLength) && contentLength > MAX_PAYLOAD_BYTES) {
+      return apiError("Usage payload too large", 413, undefined, undefined, {
+        route: ROUTE,
+        method: "POST",
+        source: INSTANCE_SOURCE,
+        failureType: "payload_too_large",
+      });
+    }
+
     if (!supabaseAdmin) {
       return apiError("Database not configured", 500, undefined, undefined, {
         route: ROUTE,

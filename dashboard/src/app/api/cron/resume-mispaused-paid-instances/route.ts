@@ -39,7 +39,8 @@ export async function GET(req: NextRequest) {
   }
 
   const url = new URL(req.url);
-  const limitParam = Number(url.searchParams.get("limit"));
+  const rawLimit = url.searchParams.get("limit");
+  const limitParam = rawLimit ? Number(rawLimit) : Number.NaN;
   // Accept the common truthy spellings, not just "1". Previously ?dryRun=true
   // silently fell through to a REAL resume (wakes paid VMs) because only "1"
   // matched — a dangerous footgun for a destructive-adjacent endpoint.
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const summary = await runResumeMispausedPaidSweep({
-      limit: Number.isFinite(limitParam) ? limitParam : undefined,
+      limit: Number.isFinite(limitParam) && limitParam > 0 ? Math.trunc(limitParam) : undefined,
       dryRun,
     });
     log.info("resume-mispaused-paid sweep complete", {
@@ -63,10 +64,6 @@ export async function GET(req: NextRequest) {
       route: "/api/cron/resume-mispaused-paid-instances",
       failureType: "resume_mispaused_sweep_failed",
     });
-    // Surface the error message in the response (it's a bearer-gated operator
-    // endpoint, not public) so a manual remediation run is debuggable without
-    // grepping logs — matches the sibling crons.
-    const message = err instanceof Error ? err.message : "Resume sweep failed";
-    return apiError(message, 500);
+    return apiError("Resume sweep failed", 500);
   }
 }

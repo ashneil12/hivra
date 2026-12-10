@@ -155,4 +155,18 @@ describe("chat-crypto", () => {
       usage: { total_tokens: 42 },
     });
   });
+
+  it("encrypts plaintext starting with enc:v1: and rejects truncated GCM auth tags", async () => {
+    const { encryptStoredChatText, decryptStoredChatText } = await import("@/lib/chat-crypto");
+    const { decryptSecret } = await import("@/lib/crypto");
+
+    const spoofed = "enc:v1:user-typed-prefix";
+    const encrypted = encryptStoredChatText(spoofed);
+    expect(encrypted).not.toBe(spoofed);
+    expect(decryptStoredChatText(encrypted)).toBe(spoofed);
+
+    const truncated = Buffer.alloc(16).toString("base64");
+    expect(() => decryptStoredChatText(`enc:v1:${truncated}`)).toThrow();
+    expect(() => decryptSecret(truncated)).toThrow();
+  });
 });

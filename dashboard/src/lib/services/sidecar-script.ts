@@ -2467,10 +2467,7 @@ function writeEnvFile(targetEnvFile, envUpdates, prefixToRemove, keysToRemove) {
 
 function restartProfile(profile, isSubProfile) {
   if (isSubProfile) {
-        // Stop the gateway so the supervisor (installed by the start / SSH-CONNECT
-        // paths) respawns it with the new .env. No relaunch here: this sidecar is
-        // inlined into the size-capped userdata so it can't carry a supervisor of
-        // its own. See dashboard/src/lib/services/gateway-supervisor.ts.
+        // Stop gateway so supervisor respawns it with new .env.
         setTimeout(() => {
           const restartCommand =
             "docker exec agent-" + INSTANCE_ID +
@@ -3730,7 +3727,7 @@ async function handleGetTerminal(req, res, requestUrl, rawBody) {
 }
 
 async function handlePostTerminal(req, res, rawBody) {
-  const parsedBody = rawBody ? JSON.parse(rawBody) : {};
+  const parsedBody = (rawBody ? JSON.parse(rawBody) : null) || {};
   const action = typeof parsedBody.action === 'string' ? parsedBody.action.trim() : '';
 
   if (action === 'start') {
@@ -3848,7 +3845,7 @@ async function handleGetIntegrations(req, res, requestUrl) {
 }
 
 async function handlePostIntegrations(req, res, rawBody) {
-  const parsedBody = rawBody ? JSON.parse(rawBody) : {};
+  const parsedBody = (rawBody ? JSON.parse(rawBody) : null) || {};
   const profile = normalizeProfileName(parsedBody.profile);
   const isSubProfile = profile && profile !== 'default';
   const targetEnvFile = getTargetEnvFile(profile);
@@ -3923,7 +3920,7 @@ async function ensureTs() {
   };
 }
 async function handleTailscaleUp(req, res, rawBody) {
-  const b = rawBody ? JSON.parse(rawBody) : {};
+  const b = (rawBody ? JSON.parse(rawBody) : null) || {};
   const k = typeof b.authKey === 'string' ? b.authKey.trim() : '';
   if (!k) { sendJson(res, 400, { error: 'authKey is required' }); return; }
   const inst = await ensureTs();
@@ -3942,7 +3939,7 @@ async function handleTailscaleUp(req, res, rawBody) {
   sendJson(res, 200, { ok: true, statusJson: s.stdout });
 }
 async function handleTailscaleSet(req, res, rawBody) {
-  const b = rawBody ? JSON.parse(rawBody) : {};
+  const b = (rawBody ? JSON.parse(rawBody) : null) || {};
   const args = ['set'];
   if (typeof b.machineName === 'string' && b.machineName.trim()) args.push('--hostname=' + b.machineName.trim());
   if (b.enableSsh === true) args.push('--ssh');
@@ -4106,10 +4103,10 @@ const server = http.createServer(async (req, res) => {
     requireDashboardAccess(req, rawBody);
     await proxyToDashboard(req, res, requestUrl, rawBody);
   } catch (e) {
-    const statusCode = e && e.statusCode ? e.statusCode : 500;
+    const statusCode = e && e.statusCode ? e.statusCode : (e instanceof SyntaxError ? 400 : 500);
     const safeErrorMessage = statusCode >= 500
       ? 'Internal error'
-      : (e && e.message ? e.message : 'Internal error');
+      : (e instanceof SyntaxError ? 'Invalid JSON body' : (e && e.message ? e.message : 'Internal error'));
     console.error('Sidecar request failed:', {
       failureType: e && e.failureType ? e.failureType : 'sidecar_integrations_failed',
       errorName: e && e.name ? e.name : typeof e,
@@ -4319,21 +4316,14 @@ function pruneWebuiState(now) {
 
 function normalizeWebuiNextPath(rawPath) {
   const p = typeof rawPath === 'string' && rawPath.trim() ? rawPath.trim() : '/';
-  if (!p.startsWith('/') || p.startsWith('//') || p.includes('\\\\')) {
+  if (!p.startsWith('/') || p.startsWith('//') || p.includes('\\\\') || /[\\r\\n]/.test(p)) {
     throw createHttpError(400, 'WebUI iframe redirects must stay on the instance gateway');
   }
   return p;
 }
 
 function buildWebuiCookie(sessionId) {
-  // SameSite=None; Secure. Production traffic is HTTPS-only via the
-  // outer Caddy, so unconditional Secure is required by the browser
-  // when SameSite=None. Earlier attempts added Partitioned (CHIPS) for
-  // the inline iframe path, but that broke top-level navigation and
-  // wasn't reliable in iframe contexts either. The "Open in new tab"
-  // button is the supported path: top-level navigation, plain
-  // SameSite=None;Secure cookie, identical to the working
-  // dashboard-login flow.
+  // SameSite=None; Secure for top-level navigation behind HTTPS Caddy.
   return WEBUI_SESSION_COOKIE + '=' + sessionId +
     '; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=' +
     Math.floor(WEBUI_SESSION_TTL_MS / 1000);
@@ -4342,7 +4332,7 @@ function buildWebuiCookie(sessionId) {
 function createWebuiSession() {
   const sessionId = crypto.randomBytes(24).toString('hex');
   const expiresAt = Date.now() + WEBUI_SESSION_TTL_MS;
-  webuiSessions.set(sessionId, expiresAt);
+  if (webuiSessions.size >= 512) { const o = webuiSessions.keys().next().value; if (o !== undefined) webuiSessions.delete(o); } webuiSessions.set(sessionId, expiresAt);
   return { sessionId, expiresAt };
 }
 
@@ -4388,7 +4378,7 @@ async function handleWebuiLogin(req, res, u) {
   compareHexSignature(s, sig, 'Invalid WebUI login signature');
   pruneWebuiState(t);
   if (usedWebuiNonces.has(n)) throw createHttpError(403, 'WebUI login link already used');
-  usedWebuiNonces.set(n, e);
+  if (usedWebuiNonces.size >= 2048) { const o = usedWebuiNonces.keys().next().value; if (o !== undefined) usedWebuiNonces.delete(o); } usedWebuiNonces.set(n, e);
   res.writeHead(302, {
     'Location': p,
     'Set-Cookie': buildWebuiCookie(createWebuiSession().sessionId),

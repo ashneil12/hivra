@@ -382,4 +382,22 @@ describe("/api/instances/[id]/cron", () => {
     expect(data.error).toBe("Scheduled task request failed");
     expect(JSON.stringify(data)).not.toContain("cron-secret-leak");
   });
+
+  it("rejects dot-segment jobId traversal payloads with 400", async () => {
+    const res = await DELETE(
+      new Request("http://localhost/api/instances/inst-1/cron?jobId=..", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "inst-1" }) },
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects oversized cron create payloads with 413", async () => {
+    const huge = new NextRequest("http://localhost/api/instances/inst-123/cron", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": String(64 * 1024) },
+      body: JSON.stringify({ prompt: "x".repeat(20_000), schedule: "0 9 * * *" }),
+    });
+    const res = await POST(huge, { params: Promise.resolve({ id: "inst-123" }) });
+    expect(res.status).toBe(413);
+  });
 });

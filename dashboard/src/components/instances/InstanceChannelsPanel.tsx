@@ -80,7 +80,7 @@ export function InstanceChannelsPanel({
 
   const fetchStatuses = useCallback(async (): Promise<{ ok: true; statuses: StatusMap } | { ok: false }> => {
     try {
-      const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: "no-store" });
+      const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, { cache: "no-store" });
       const j = await readJson(r);
       const data = (j?.data ?? null) as { statuses?: StatusMap } | null;
       if (!r.ok || !data?.statuses) return { ok: false };

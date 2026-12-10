@@ -119,4 +119,9 @@ describe("TemplatesPage", () => {
 
     expect(pushMock).toHaveBeenCalledWith(`/dashboard/launch?start=1&template=${TEMPLATE.id}`);
   });
+
+  it("renders the page title as an h1", async () => {
+    render(<TemplatesPage />);
+    expect(await screen.findByRole("heading", { level: 1, name: /Agent templates/i })).toBeInTheDocument();
+  });
 });

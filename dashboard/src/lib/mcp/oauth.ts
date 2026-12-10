@@ -180,35 +180,64 @@ export async function exchangeOAuthAuthorizationCode(input: {
   redirectUri: string;
   codeVerifier: string;
 }): Promise<{ accessToken: string; tokenType: "Bearer"; scope: string; tokenId: string } | null> {
-  if (!supabaseAdmin) return null;
+  const db = supabaseAdmin;
+  if (!db) return null;
   if (!input.code.startsWith(GRANT_CODE_TAG)) return null;
   const codeHash = hashCliSecret(input.code);
 
-  const { data: row, error } = await supabaseAdmin
+  const { data: row, error } = await db
     .from("mcp_oauth_codes")
-    .select("code_hash, client_id, user_id, redirect_uri, code_challenge, scopes, expires_at, consumed_at")
+    .select("code_hash, client_id, user_id, redirect_uri, code_challenge, scopes, expires_at, consumed_at, issued_token_id")
     .eq("code_hash", codeHash)
     .maybeSingle();
 
-  if (error || !row || row.consumed_at) return null;
+  const revokeIssuedToken = async (tokenId: unknown) => {
+    if (typeof tokenId !== "string" || !tokenId) return;
+    await db
+      .from("hivra_cli_tokens")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("id", tokenId)
+      .is("revoked_at", null);
+  };
+
+  if (error || !row) return null;
+  if (row.consumed_at) {
+    // RFC 6749 §4.1.2: authorization code replay must revoke any previously issued token.
+    await revokeIssuedToken(row.issued_token_id);
+    return null;
+  }
   if (String(row.client_id) !== input.clientId || String(row.redirect_uri) !== input.redirectUri) {
     return null;
   }
-  if (Date.parse(String(row.expires_at)) <= Date.now()) {
+  const expiresMs = Date.parse(String(row.expires_at));
+  if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
     return null;
   }
   if (!verifyPkceS256(input.codeVerifier, String(row.code_challenge))) {
     return null;
   }
 
-  const { data: claimed } = await supabaseAdmin
+  const { data: claimed, error: claimError } = await db
     .from("mcp_oauth_codes")
     .update({ consumed_at: new Date().toISOString() })
     .eq("code_hash", codeHash)
     .is("consumed_at", null)
     .select("code_hash")
     .maybeSingle();
-  if (!claimed) return null;
+  if (claimError) {
+    return null;
+  }
+  if (!claimed) {
+    const { data: replayed, error: replayError } = await db
+      .from("mcp_oauth_codes")
+      .select("issued_token_id")
+      .eq("code_hash", codeHash)
+      .maybeSingle();
+    if (!replayError) {
+      await revokeIssuedToken(replayed?.issued_token_id);
+    }
+    return null;
+  }
 
   const client = await getOAuthClient(input.clientId);
   const oauthScopes = normalizeOAuthScopes(Array.isArray(row.scopes) ? row.scopes.map(String) : []);
@@ -219,7 +248,7 @@ export async function exchangeOAuthAuthorizationCode(input: {
     cliScopes,
   );
 
-  await supabaseAdmin
+  await db
     .from("mcp_oauth_codes")
     .update({ issued_token_id: issued.id })
     .eq("code_hash", codeHash);

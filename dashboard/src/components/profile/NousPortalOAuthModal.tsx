@@ -94,6 +94,8 @@ export function NousPortalOAuthModal({
   const finalizingRef = useRef(false);
   const oauthStartedAtRef = useRef<number | null>(null);
   const startAttemptRef = useRef(0);
+  const startAbortRef = useRef<AbortController | null>(null);
+  const startingRef = useRef(false);
   const reduceMotion = useReducedMotion();
   const overlayVariants = buildHermesOverlayVariants(Boolean(reduceMotion));
   const modalVariants = buildHermesSurfaceVariants(Boolean(reduceMotion), {
@@ -126,15 +128,25 @@ export function NousPortalOAuthModal({
   }, []);
 
   useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        clearSuccessTimer();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("keydown", onKey);
       // A start request still in flight must not arm timers after unmount.
       startAttemptRef.current += 1;
+      startingRef.current = false;
+      startAbortRef.current?.abort();
       clearPolling();
       clearExpiry();
       clearSuccessTimer();
       if (urlCopyResetTimerRef.current) clearTimeout(urlCopyResetTimerRef.current);
     };
-  }, [clearExpiry, clearPolling, clearSuccessTimer]);
+  }, [clearExpiry, clearPolling, clearSuccessTimer, onClose]);
 
   const handleClose = useCallback(() => {
     clearSuccessTimer();
@@ -155,8 +167,11 @@ export function NousPortalOAuthModal({
 
   const handleOpenInNewTab = useCallback(() => {
     if (!session?.verification_url) return;
+    let safeUrl: string | null = null;
+    try { const u = new URL(session.verification_url); if (u.protocol === "https:" || u.protocol === "http:") safeUrl = u.toString(); } catch {}
+    if (!safeUrl) { setOpenFallbackVisible(true); return; }
     const win = typeof window !== "undefined"
-      ? window.open(session.verification_url, "_blank", "noopener,noreferrer")
+      ? window.open(safeUrl, "_blank", "noopener,noreferrer")
       : null;
     // With noopener/noreferrer, some browsers return null even when they
     // successfully opened the tab. Treat null as "unknown" and show a neutral
@@ -167,9 +182,11 @@ export function NousPortalOAuthModal({
   const pollSession = useCallback(
     (sessionId: string, intervalSeconds: number) => {
       clearPolling();
+      const attempt = startAttemptRef.current;
       const pollStartedAt = Date.now();
+      let transientPollFailures = 0;
       pollRef.current = setInterval(pollWhenVisible(async () => {
-        if (pollRequestInFlightRef.current || finalizingRef.current) {
+        if (startAttemptRef.current !== attempt || pollRequestInFlightRef.current || finalizingRef.current) {
           return;
         }
 
@@ -193,39 +210,49 @@ export function NousPortalOAuthModal({
         }
 
         pollRequestInFlightRef.current = true;
-
         try {
           const response = await fetch(
-            `/api/instances/${instanceId}/oauth/providers/nous/poll/${encodeURIComponent(sessionId)}`
+            `/api/instances/${encodeURIComponent(instanceId)}/oauth/providers/nous/poll/${encodeURIComponent(sessionId)}`
           );
-          const payload = await response.json();
-          if (!response.ok || !payload.success) {
-            throw new Error(payload.error || "Failed to poll Nous Portal login");
+          const payload = (await response.json().catch(() => null)) as {
+            success?: boolean;
+            error?: string;
+            data?: { status?: string; error_message?: string | null };
+          } | null;
+          if (startAttemptRef.current !== attempt) return;
+          if (!response.ok || !payload?.success) {
+            if (response.status >= 500 && transientPollFailures < 3) {
+              transientPollFailures += 1;
+              return;
+            }
+            throw new Error(payload?.error || "Failed to poll Nous Portal login");
           }
+          transientPollFailures = 0;
 
-          const data = payload.data as { status?: string; error_message?: string | null };
+          const data = payload.data;
           if (data?.status === "approved") {
             finalizingRef.current = true;
             clearPolling();
             setConnectStep("finalizing");
             await verifyNousPortalConnection({
               readProviderCatalog: async () => {
-                const providerResponse = await fetch(`/api/instances/${instanceId}/oauth/providers`);
-                const providerPayload = await providerResponse.json();
+                const providerResponse = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/oauth/providers`);
+                const providerPayload = await providerResponse.json().catch(() => null);
                 return {
                   ok: providerResponse.ok,
                   payload: providerPayload,
                 };
               },
               readSavedSessionStatus: async () => {
-                const statusResponse = await fetch(`/api/instances/${instanceId}/oauth/providers/nous/status`);
-                const statusPayload = await statusResponse.json();
+                const statusResponse = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/oauth/providers/nous/status`);
+                const statusPayload = await statusResponse.json().catch(() => null);
                 return {
                   ok: statusResponse.ok,
                   payload: statusPayload,
                 };
               },
             });
+            if (startAttemptRef.current !== attempt) return;
             clearExpiry();
             finalizingRef.current = false;
             setConnectStep("success");
@@ -239,6 +266,7 @@ export function NousPortalOAuthModal({
             clearSuccessTimer();
             successTimerRef.current = window.setTimeout(() => {
               successTimerRef.current = null;
+              if (startAttemptRef.current !== attempt) return;
               if (onSuccess) onSuccess();
               onClose();
             }, 2500);
@@ -259,6 +287,7 @@ export function NousPortalOAuthModal({
             });
           }
         } catch (error) {
+          if (startAttemptRef.current !== attempt) return;
           const wasFinalizing = finalizingRef.current;
           clearPolling();
           clearExpiry();
@@ -282,6 +311,11 @@ export function NousPortalOAuthModal({
   );
 
   const handleStart = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    startAbortRef.current?.abort();
+    const controller = new AbortController();
+    startAbortRef.current = controller;
     startAttemptRef.current += 1;
     const attempt = startAttemptRef.current;
     clearPolling();
@@ -302,13 +336,14 @@ export function NousPortalOAuthModal({
     });
 
     try {
-      const response = await fetch(`/api/instances/${instanceId}/oauth/providers/nous/start`, {
+      const response = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/oauth/providers/nous/start`, {
         method: "POST",
+        signal: controller.signal,
       });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       if (startAttemptRef.current !== attempt) return;
-      if (!response.ok || !payload.success) {
-        throw new Error(payload.error || "Failed to start Nous Portal login");
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error || "Failed to start Nous Portal login");
       }
 
       const data = payload.data as DeviceCodeSession;
@@ -320,6 +355,7 @@ export function NousPortalOAuthModal({
       setConnectStep("waiting");
       if (data.expires_in && data.expires_in > 0) {
         expiryRef.current = window.setTimeout(() => {
+          if (startAttemptRef.current !== attempt || finalizingRef.current) return;
           clearPolling();
           clearExpiry();
           setSession(null);
@@ -336,6 +372,7 @@ export function NousPortalOAuthModal({
       }
       pollSession(data.session_id, data.poll_interval || 5);
     } catch (error) {
+      if (startAttemptRef.current !== attempt || controller.signal.aborted) return;
       clearExpiry();
       setConnectStep("error");
       setSession(null);
@@ -347,6 +384,8 @@ export function NousPortalOAuthModal({
         failure_category: "app_error",
         retryable: true,
       });
+    } finally {
+      if (startAttemptRef.current === attempt) startingRef.current = false;
     }
   }, [clearExpiry, clearPolling, instanceId, pollSession]);
 
@@ -362,6 +401,8 @@ export function NousPortalOAuthModal({
       animate="visible"
       exit="exit"
       variants={overlayVariants}
+      onClick={(event) => { if (event.target === event.currentTarget) handleClose(); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); handleClose(); } }}
       style={{
         position: "fixed",
         top: 0,
@@ -383,6 +424,10 @@ export function NousPortalOAuthModal({
         animate="visible"
         exit="exit"
         variants={modalVariants}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Connect Nous Portal"
+        tabIndex={-1}
         style={{
           width: "100%",
           maxWidth: 560,

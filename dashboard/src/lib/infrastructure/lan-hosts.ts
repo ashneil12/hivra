@@ -4,286 +4,61 @@ import { createHash, randomBytes } from "node:crypto";
 import dgram from "node:dgram";
 import { z } from "zod";
 
+import { log } from "@/lib/logger";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import { supabaseAdmin } from "@/lib/supabase";
+import {
+  assertCliTokenMonotonicHardening,
+  DEFAULT_LAN_HOST_SETTINGS,
+  FAIL_CLOSED_LAN_HOST_SETTINGS,
+  LanHostConcurrencyError,
+  LanHostSettingsPatchSchema,
+  LanHostSettingsSchema,
+  type LanHostSettings,
+  parseStoredLanHostSettings,
+} from "./lan-host-policy";
+
+export {
+  DEFAULT_LAN_HOST_SETTINGS,
+  FAIL_CLOSED_LAN_HOST_SETTINGS,
+  LanHostSettingsPatchSchema,
+  LanHostSettingsSchema,
+  type LanHostSettings,
+  parseStoredLanHostSettings,
+};
 
 const HIVRA_LAN_PROTOCOL = "hivra-lan-v1";
 const HIVRA_MULTICAST_ADDR = "224.0.0.251";
 const DEFAULT_DISCOVERY_PORT = 41234;
 const ONLINE_WINDOW_MS = 90_000;
 
-export const LanHostCapabilitiesSchema = z
-  .object({
-    cpuCores: z.number().int().min(1).max(1024).optional(),
-    memoryGb: z.number().min(0.5).max(16384).optional(),
-    diskFreeGb: z.number().min(0).max(1_000_000).optional(),
-    dockerAvailable: z.boolean().optional(),
-    wslAvailable: z.boolean().optional(),
-    lidClosedAwake: z.boolean().optional(),
-    sunshineAvailable: z.boolean().optional(),
-    sunshinePort: z.number().int().min(1).max(65535).optional(),
-    screenCaptureAvailable: z.boolean().optional(),
-    installedTools: z.array(z.string().trim().min(1).max(40)).max(32).optional(),
-    daemonVersion: z.string().trim().min(1).max(64).optional(),
-    supportedCommands: z.array(z.string().trim().min(1).max(48)).max(64).optional(),
-    gpu: z.object({
-      vendor: z.string().trim().min(1).max(32),
-      name: z.string().trim().min(1).max(120),
-      vramGb: z.number().min(0).max(4096).nullable().optional(),
-    }).optional(),
-    localLlmRuntimes: z.array(z.object({
-      name: z.string().trim().min(1).max(32),
-      port: z.number().int().min(1).max(65535),
-      models: z.array(z.string().trim().min(1).max(120)).max(25).default([]),
-    })).max(8).optional(),
-    tailnet: z.object({
-      active: z.boolean(),
-      ipv4: z.string().trim().max(64).nullable().optional(),
-      dnsName: z.string().trim().max(255).nullable().optional(),
-      tailnetName: z.string().trim().max(120).nullable().optional(),
-    }).optional(),
-    nasMounts: z.array(z.object({
-      filesystem: z.string().trim().min(1).max(256),
-      mountPoint: z.string().trim().min(1).max(256),
-      sizeGb: z.number().min(0).max(1_000_000),
-      availGb: z.number().min(0).max(1_000_000),
-    })).max(16).optional(),
-  });
-
-const RFC1918_SUBNET_24_REGEX = /^(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|172\.(?:1[6-9]|2\d|3[0-1])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\.0\/24$/;
-
-const LanHostSettingsFields = {
-  lidClosedAwake: z.boolean(),
-  allowRemoteCommands: z.boolean(),
-  allowScreenStream: z.boolean(),
-  allowAgents: z.boolean(),
-  lanDiscoverable: z.boolean(),
-  agentIsolationMode: z.enum(["host", "docker-subnet"]),
-  agentSubnetCidr: z.string().regex(RFC1918_SUBNET_24_REGEX, "Use an RFC1918 /24 subnet CIDR like 10.240.42.0/24."),
-  agentEgressPolicy: z.enum(["internet-no-lan", "offline", "lan-allowed"]),
-  workspaceRoot: z.string().max(512).refine((v) => !v.includes("\0"), "Workspace path cannot contain NUL."),
-  maxAgentCpu: z.number().min(0.5).max(64),
-  maxAgentMemoryGb: z.number().min(0.5).max(256),
-  machineRole: z.enum(["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"]),
-  roleTags: z.array(z.string().trim().min(1).max(32)).max(12),
-  nasMountPoint: z.string().max(512).refine((v) => !v.includes("\0"), "NAS mount path cannot contain NUL."),
-};
-
-export const LanHostSettingsSchema = z
-  .object({
-    lidClosedAwake: LanHostSettingsFields.lidClosedAwake.default(true),
-    allowRemoteCommands: LanHostSettingsFields.allowRemoteCommands.default(true),
-    allowScreenStream: LanHostSettingsFields.allowScreenStream.default(true),
-    allowAgents: LanHostSettingsFields.allowAgents.default(true),
-    lanDiscoverable: LanHostSettingsFields.lanDiscoverable.default(true),
-    agentIsolationMode: LanHostSettingsFields.agentIsolationMode.default("host"),
-    agentSubnetCidr: LanHostSettingsFields.agentSubnetCidr.default("10.240.42.0/24"),
-    agentEgressPolicy: LanHostSettingsFields.agentEgressPolicy.default("internet-no-lan"),
-    workspaceRoot: LanHostSettingsFields.workspaceRoot.default(""),
-    maxAgentCpu: LanHostSettingsFields.maxAgentCpu.default(2),
-    maxAgentMemoryGb: LanHostSettingsFields.maxAgentMemoryGb.default(4),
-    machineRole: LanHostSettingsFields.machineRole.default("general"),
-    roleTags: LanHostSettingsFields.roleTags.default([]),
-    nasMountPoint: LanHostSettingsFields.nasMountPoint.default(""),
-  });
-
-// Built from default-free fields so Zod v4 .partial() never injects default values into omitted keys.
-export const LanHostSettingsPatchSchema = z.object(LanHostSettingsFields).partial();
-
-export type LanHostSettings = z.infer<typeof LanHostSettingsSchema>;
-
-export const DEFAULT_LAN_HOST_SETTINGS: LanHostSettings = {
-  lidClosedAwake: true,
-  allowRemoteCommands: true,
-  allowScreenStream: true,
-  allowAgents: true,
-  lanDiscoverable: true,
-  agentIsolationMode: "host",
-  agentSubnetCidr: "10.240.42.0/24",
-  agentEgressPolicy: "internet-no-lan",
-  workspaceRoot: "",
-  maxAgentCpu: 2,
-  maxAgentMemoryGb: 4,
-  machineRole: "general",
-  roleTags: [],
-  nasMountPoint: "",
-};
-
-export const FAIL_CLOSED_LAN_HOST_SETTINGS: LanHostSettings = {
-  lidClosedAwake: false,
-  allowRemoteCommands: false,
-  allowScreenStream: false,
-  allowAgents: false,
-  lanDiscoverable: false,
-  agentIsolationMode: "docker-subnet",
-  agentSubnetCidr: "10.240.42.0/24",
-  agentEgressPolicy: "offline",
-  workspaceRoot: "",
-  maxAgentCpu: 2,
-  maxAgentMemoryGb: 4,
-  machineRole: "general",
-  roleTags: [],
-  nasMountPoint: "",
-};
-
-export function parseStoredLanHostSettings(raw: unknown): LanHostSettings {
-  if (raw === null || raw === undefined) {
-    return { ...DEFAULT_LAN_HOST_SETTINGS };
-  }
-  if (typeof raw !== "object" || Array.isArray(raw)) {
-    return { ...FAIL_CLOSED_LAN_HOST_SETTINGS };
-  }
-  const direct = LanHostSettingsSchema.safeParse(raw);
-  if (direct.success) {
-    return direct.data;
-  }
-  // Fail closed for corrupted or unrecognized settings payloads while salvaging valid fields.
-  const record = raw as Record<string, unknown>;
-  const salvaged: Record<string, unknown> = { ...FAIL_CLOSED_LAN_HOST_SETTINGS };
-  for (const [key, schema] of Object.entries(LanHostSettingsFields)) {
-    if (Object.prototype.hasOwnProperty.call(record, key)) {
-      const fieldResult = schema.safeParse(record[key]);
-      if (fieldResult.success) {
-        salvaged[key] = fieldResult.data;
-      }
-    }
-  }
-  return salvaged as LanHostSettings;
-}
-
-export const LanHostCommandKindSchema = z.enum([
-  "shell",
-  "screenshot",
-  "input",
-  "desktop_stream_info",
-  "power",
-  "file_read",
-  "file_write",
-  "job_start",
-  "job_status",
-  "job_logs",
-  "job_kill",
-  "service_list",
-  "sync_apply",
-  "sync_status",
-  "sync_pause",
-  "sync_resume",
-  "sync_terminate",
-  "http_proxy",
-  "nas_mount",
-  "nas_status",
-]);
-
-export type LanHostCommandKind = z.infer<typeof LanHostCommandKindSchema>;
-
-export const LanHostCommandCreateSchema = z
-  .object({
-    kind: LanHostCommandKindSchema.default("shell"),
-    command: z.string().max(393_216).default(""),
-    cwd: z.string().trim().max(512).optional(),
-    timeoutSeconds: z.number().int().min(5).max(300).default(60),
-    secretsEnv: z.string().trim().max(40).optional(),
-    projectSlug: z.string().trim().toLowerCase().max(48).optional(),
-  })
-  .refine(
-    (v) => v.kind === "file_write" || v.command.length <= 16_384,
-    "Command payload exceeds 16 KB limit (only file_write allows up to 384 KB).",
-  );
-
-export const LanHostCommandResultSchema = z
-  .object({
-    status: z.enum(["completed", "failed", "timed_out"]),
-    exitCode: z.number().int().min(-255).max(65535).nullable().optional(),
-    stdout: z.string().max(65536).default(""),
-    stderr: z.string().max(65536).default(""),
-    resultJson: z.record(z.string(), z.unknown()).nullable().optional(),
-  });
-
-export interface LanHostCommandSummary {
-  id: string;
-  hostNodeId: string;
-  kind: LanHostCommandKind;
-  command: string;
-  cwd: string | null;
-  timeoutSeconds: number;
-  status: "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled";
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-  resultJson: Record<string, unknown> | null;
-  createdAt: string;
-  startedAt: string | null;
-  completedAt: string | null;
-}
-
-export const LanHostRegisterSchema = z
-  .object({
-    nodeId: z.string().trim().min(3).max(80).regex(/^[a-zA-Z0-9._-]+$/),
-    name: z.string().trim().min(1).max(80),
-    hostname: z.string().trim().min(1).max(255),
-    platform: z.enum(["windows", "darwin", "linux"]),
-    arch: z.string().trim().min(1).max(32).default("x64"),
-    lanAddresses: z.array(z.string().trim().min(7).max(45)).max(16).default([]),
-    daemonPort: z.number().int().min(1).max(65535).default(41235),
-    sshPort: z.number().int().min(1).max(65535).default(22),
-    sshHostFingerprintSha256: z.string().trim().max(128).nullable().optional(),
-    daemonVersion: z.string().trim().min(1).max(64).optional(),
-    supportedCommands: z.array(z.string().trim().min(1).max(48)).max(64).optional(),
-    capabilities: LanHostCapabilitiesSchema.default({}),
-    settings: LanHostSettingsPatchSchema.optional(),
-  });
-
-export const LanHostHeartbeatSchema = z
-  .object({
-    nodeId: z.string().trim().min(3).max(80),
-    daemonVersion: z.string().trim().min(1).max(64).optional(),
-    supportedCommands: z.array(z.string().trim().min(1).max(48)).max(64).optional(),
-    lanAddresses: z.array(z.string().trim().min(7).max(45)).max(16).optional(),
-    daemonPort: z.number().int().min(1).max(65535).optional(),
-    capabilities: LanHostCapabilitiesSchema.optional(),
-  });
-
-export const LanHostPairRequestSchema = z
-  .object({
-    address: z.string().trim().min(7).max(45),
-    port: z.number().int().min(1).max(65535).default(41235),
-    pairingCode: z.string().trim().min(4).max(32),
-    name: z.string().trim().min(1).max(80).optional(),
-  });
-
-export type LanHostCapabilities = z.infer<typeof LanHostCapabilitiesSchema>;
-
-export interface LanHostNodeSummary {
-  id: string;
-  nodeId: string;
-  name: string;
-  hostname: string;
-  platform: "windows" | "darwin" | "linux";
-  arch: string;
-  lanAddresses: string[];
-  daemonPort: number;
-  sshPort: number;
-  sshHostFingerprintSha256: string | null;
-  capabilities: LanHostCapabilities;
-  settings: LanHostSettings;
-  status: "online" | "offline" | "revoked";
-  lastSeenAt: string;
-  createdAt: string;
-}
-
-export interface DiscoveredLanHost {
-  nodeId: string;
-  name: string;
-  hostname: string;
-  platform: string;
-  arch: string;
-  address: string;
-  lanAddresses: string[];
-  daemonPort: number;
-  sshPort: number;
-  pairingHint: string;
-  capabilities: LanHostCapabilities;
-}
+export {
+  LanHostCapabilitiesSchema,
+  LanHostCommandKindSchema,
+  LanHostCommandCreateSchema,
+  LanHostCommandResultSchema,
+  LanHostRegisterSchema,
+  LanHostHeartbeatSchema,
+  LanHostPairRequestSchema,
+  type LanHostCommandKind,
+  type LanHostCommandSummary,
+  type LanHostCapabilities,
+  type LanHostNodeSummary,
+  type DiscoveredLanHost,
+} from "./lan-hosts-schemas";
+import {
+  LanHostCommandKindSchema,
+  LanHostCommandCreateSchema,
+  LanHostCommandResultSchema,
+  LanHostRegisterSchema,
+  LanHostHeartbeatSchema,
+  LanHostPairRequestSchema,
+  type LanHostCommandKind,
+  type LanHostCommandSummary,
+  type LanHostCapabilities,
+  type LanHostNodeSummary,
+  type DiscoveredLanHost,
+} from "./lan-hosts-schemas";
 
 export function hashHostHeartbeatToken(token: string): string {
   return createHash("sha256").update(`hivra-host-node|v1|${token}`).digest("hex");
@@ -421,13 +196,61 @@ export async function registerLanHostNode(
     upsertRow.settings = mergedSettings;
   }
 
-  const { data, error } = await supabaseAdmin
-    .from("hivra_host_nodes")
-    .upsert(upsertRow, { onConflict: "user_id,node_id" })
-    .select(
-      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
-    )
-    .single();
+  const selectCols =
+    "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at";
+  const hostTable = supabaseAdmin.from("hivra_host_nodes");
+  let data: Record<string, unknown> | null = null;
+  let error: { code?: string; message?: string } | null = null;
+
+  if (existing && typeof hostTable.update === "function") {
+    const updateRes = await hostTable
+      .update(upsertRow)
+      .eq("user_id", userId)
+      .eq("node_id", input.nodeId)
+      .neq("status", "revoked")
+      .select(selectCols)
+      .maybeSingle();
+    if (updateRes.error) {
+      error = updateRes.error;
+    } else if (!updateRes.data) {
+      throw new Error("Host node is revoked and cannot be re-registered.");
+    } else {
+      data = updateRes.data as Record<string, unknown>;
+    }
+  } else if (!existing && typeof hostTable.insert === "function") {
+    const insertRes = await hostTable.insert(upsertRow).select(selectCols).single();
+    if (!insertRes.error && insertRes.data) {
+      data = insertRes.data as Record<string, unknown>;
+    } else if ((insertRes.error as { code?: string } | null)?.code === "23505") {
+      if (options.allowOverwriteExisting === false) {
+        throw new Error("Host node is already registered; remove it from the dashboard before re-registering via CLI token.");
+      }
+      const updateRes = await supabaseAdmin
+        .from("hivra_host_nodes")
+        .update(upsertRow)
+        .eq("user_id", userId)
+        .eq("node_id", input.nodeId)
+        .neq("status", "revoked")
+        .select(selectCols)
+        .maybeSingle();
+      if (updateRes.error) {
+        error = updateRes.error;
+      } else if (!updateRes.data) {
+        throw new Error("Host node is revoked and cannot be re-registered.");
+      } else {
+        data = updateRes.data as Record<string, unknown>;
+      }
+    } else {
+      error = insertRes.error;
+    }
+  } else {
+    const upsertRes = await hostTable
+      .upsert(upsertRow, { onConflict: "user_id,node_id" })
+      .select(selectCols)
+      .single();
+    data = upsertRes.data as Record<string, unknown> | null;
+    error = upsertRes.error;
+  }
 
   if (error || !data) {
     throw new Error(`Failed to register home host: ${error?.message ?? "unknown error"}`);
@@ -518,8 +341,11 @@ export async function probeLanHostsFromControlPlane({
       try {
         const parsed = JSON.parse(msg.toString("utf8")) as Record<string, unknown>;
         if (parsed?.protocol !== HIVRA_LAN_PROTOCOL || parsed?.type !== "host-beacon") return;
-        if (typeof parsed.nonce === "string" && parsed.nonce && parsed.nonce !== nonce) return;
+        if (typeof parsed.nonce !== "string" || parsed.nonce !== nonce) return;
         if (typeof parsed.nodeId !== "string" || typeof parsed.name !== "string") return;
+        if (!found.has(parsed.nodeId) && found.size >= 64) return;
+        const validPort = (v: unknown, fallback: number) =>
+          typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 65535 ? v : fallback;
         found.set(parsed.nodeId, {
           nodeId: parsed.nodeId,
           name: parsed.name,
@@ -528,10 +354,10 @@ export async function probeLanHostsFromControlPlane({
           arch: typeof parsed.arch === "string" ? parsed.arch : "x64",
           address: rinfo.address,
           lanAddresses: Array.isArray(parsed.lanAddresses)
-            ? parsed.lanAddresses.filter((v): v is string => typeof v === "string")
+            ? parsed.lanAddresses.filter((v): v is string => typeof v === "string").slice(0, 16)
             : [rinfo.address],
-          daemonPort: typeof parsed.daemonPort === "number" ? parsed.daemonPort : 41235,
-          sshPort: typeof parsed.sshPort === "number" ? parsed.sshPort : 22,
+          daemonPort: validPort(parsed.daemonPort, 41235),
+          sshPort: validPort(parsed.sshPort, 22),
           pairingHint: typeof parsed.pairingHint === "string" ? parsed.pairingHint : "****-****",
           capabilities:
             parsed.capabilities && typeof parsed.capabilities === "object" && !Array.isArray(parsed.capabilities)
@@ -569,6 +395,7 @@ export async function pairLanHostFromControlPlane(
   input: z.infer<typeof LanHostPairRequestSchema>,
   hubUrl: string,
   fetchImpl: typeof fetch = fetch,
+  options: { allowOverwriteExisting?: boolean } = {},
 ): Promise<{ host: LanHostNodeSummary }> {
   if (!isLocalAuthMode()) {
     throw new Error("LAN pairing is only available in self-hosted local mode.");
@@ -580,6 +407,7 @@ export async function pairLanHostFromControlPlane(
   const heartbeatToken = issueHostHeartbeatToken();
   const response = await fetchImpl(`http://${input.address}:${input.port}/v1/pair`, {
     method: "POST",
+    redirect: "error",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       pairingCode: input.pairingCode.trim().toUpperCase(),
@@ -626,36 +454,87 @@ export async function pairLanHostFromControlPlane(
   if (existingPairError) {
     throw new Error(`Host paired, but verifying existing node failed: ${existingPairError.message}`);
   }
-  if (existingPairNode?.status === "revoked") {
-    throw new Error("Host node is revoked and cannot be re-paired.");
+  if (existingPairNode) {
+    if (existingPairNode.status === "revoked") {
+      throw new Error("Host node is revoked and cannot be re-paired.");
+    }
+    if (options.allowOverwriteExisting === false) {
+      throw new Error("Host node is already registered; remove it from the dashboard before re-pairing via CLI token.");
+    }
   }
   const nowIso = new Date().toISOString();
-  const { data, error } = await supabaseAdmin
-    .from("hivra_host_nodes")
-    .upsert(
-      {
-        user_id: userId,
-        node_id: parsedManifest.nodeId,
-        name: parsedManifest.name,
-        hostname: parsedManifest.hostname,
-        platform: parsedManifest.platform,
-        arch: parsedManifest.arch,
-        lan_addresses: parsedManifest.lanAddresses,
-        daemon_port: parsedManifest.daemonPort,
-        ssh_port: parsedManifest.sshPort,
-        ssh_host_fingerprint_sha256: parsedManifest.sshHostFingerprintSha256 ?? null,
-        capabilities: parsedManifest.capabilities,
-        heartbeat_token_hash: hashHostHeartbeatToken(heartbeatToken),
-        status: "online",
-        last_seen_at: nowIso,
-        updated_at: nowIso,
-      },
-      { onConflict: "user_id,node_id" },
-    )
-    .select(
-      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
-    )
-    .single();
+  const pairRow = {
+    user_id: userId,
+    node_id: parsedManifest.nodeId,
+    name: parsedManifest.name,
+    hostname: parsedManifest.hostname,
+    platform: parsedManifest.platform,
+    arch: parsedManifest.arch,
+    lan_addresses: parsedManifest.lanAddresses,
+    daemon_port: parsedManifest.daemonPort,
+    ssh_port: parsedManifest.sshPort,
+    ssh_host_fingerprint_sha256: parsedManifest.sshHostFingerprintSha256 ?? null,
+    capabilities: parsedManifest.capabilities,
+    heartbeat_token_hash: hashHostHeartbeatToken(heartbeatToken),
+    status: "online",
+    last_seen_at: nowIso,
+    updated_at: nowIso,
+  };
+  const selectCols =
+    "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at";
+  const hostTable = supabaseAdmin.from("hivra_host_nodes");
+  let data: Record<string, unknown> | null = null;
+  let error: { code?: string; message?: string } | null = null;
+
+  if (existingPairNode && typeof hostTable.update === "function") {
+    const updateRes = await hostTable
+      .update(pairRow)
+      .eq("user_id", userId)
+      .eq("node_id", parsedManifest.nodeId)
+      .neq("status", "revoked")
+      .select(selectCols)
+      .maybeSingle();
+    if (updateRes.error) {
+      error = updateRes.error;
+    } else if (!updateRes.data) {
+      throw new Error("Host node is revoked and cannot be re-paired.");
+    } else {
+      data = updateRes.data as Record<string, unknown>;
+    }
+  } else if (!existingPairNode && typeof hostTable.insert === "function") {
+    const insertRes = await hostTable.insert(pairRow).select(selectCols).single();
+    if (!insertRes.error && insertRes.data) {
+      data = insertRes.data as Record<string, unknown>;
+    } else if ((insertRes.error as { code?: string } | null)?.code === "23505") {
+      if (options.allowOverwriteExisting === false) {
+        throw new Error("Host node is already registered; remove it from the dashboard before re-pairing via CLI token.");
+      }
+      const updateRes = await supabaseAdmin
+        .from("hivra_host_nodes")
+        .update(pairRow)
+        .eq("user_id", userId)
+        .eq("node_id", parsedManifest.nodeId)
+        .neq("status", "revoked")
+        .select(selectCols)
+        .maybeSingle();
+      if (updateRes.error) {
+        error = updateRes.error;
+      } else if (!updateRes.data) {
+        throw new Error("Host node is revoked and cannot be re-paired.");
+      } else {
+        data = updateRes.data as Record<string, unknown>;
+      }
+    } else {
+      error = insertRes.error;
+    }
+  } else {
+    const upsertRes = await hostTable
+      .upsert(pairRow, { onConflict: "user_id,node_id" })
+      .select(selectCols)
+      .single();
+    data = (upsertRes.data as Record<string, unknown> | null) ?? null;
+    error = upsertRes.error;
+  }
 
   if (error || !data) {
     throw new Error(`Host paired, but saving registration failed: ${error?.message ?? "unknown error"}`);
@@ -756,10 +635,15 @@ export async function claimLanHostWithToken(
       ? consumed.host_name.trim()
       : registrationInput.name;
 
-  return registerLanHostNode(ownerUserId, {
-    ...registrationInput,
-    name: effectiveName,
-  });
+  return registerLanHostNode(
+    ownerUserId,
+    {
+      ...registrationInput,
+      name: effectiveName,
+      settings: undefined,
+    },
+    { allowOverwriteExisting: false },
+  );
 }
 
 
@@ -829,6 +713,7 @@ export async function updateLanHostSettings(
   userId: string,
   hostId: string,
   patch: z.infer<typeof LanHostSettingsPatchSchema>,
+  options: { enforceCliHardeningOnly?: boolean } = {},
 ): Promise<LanHostNodeSummary | null> {
   if (!supabaseAdmin) throw new Error("Database unavailable.");
 
@@ -844,24 +729,37 @@ export async function updateLanHostSettings(
   if (!existing) return null;
 
   const currentSettings = parseStoredLanHostSettings(existing.settings);
+  if (options.enforceCliHardeningOnly) {
+    assertCliTokenMonotonicHardening(currentSettings, patch);
+  }
   const nextSettings: LanHostSettings = {
     ...currentSettings,
     ...patch,
   };
 
-  const { data: updated, error: updateError } = await supabaseAdmin
+  let updateQuery = supabaseAdmin
     .from("hivra_host_nodes")
     .update({
       settings: nextSettings,
       updated_at: new Date().toISOString(),
     })
     .eq("id", hostId)
-    .eq("user_id", userId)
+    .eq("user_id", userId);
+  if (typeof (updateQuery as { neq?: unknown }).neq === "function") {
+    updateQuery = updateQuery.neq("status", "revoked");
+  }
+  if (typeof existing.updated_at === "string" && existing.updated_at.length > 0) {
+    updateQuery = updateQuery.eq("updated_at", existing.updated_at);
+  }
+  const { data: updated, error: updateError } = await updateQuery
     .select("*")
-    .single();
+    .maybeSingle();
 
-  if (updateError || !updated) {
-    throw new Error(`Failed to save host settings: ${updateError?.message ?? "unknown"}`);
+  if (updateError) {
+    throw new Error(`Failed to save host settings: ${updateError.message}`);
+  }
+  if (!updated) {
+    throw new LanHostConcurrencyError();
   }
   return mapRow(updated as Record<string, unknown>);
 }
@@ -916,24 +814,33 @@ export async function queueLanHostCommand(
   if (options?.isAgentCaller && !settings.allowAgents) {
     throw new Error("Coding-agent access is paused on this host (enable allowAgents in Host Settings).");
   }
-  if (
-    (input.kind === "shell" ||
-      input.kind === "file_read" ||
-      input.kind === "file_write" ||
-      input.kind === "job_start" ||
-      input.kind === "job_kill" ||
-      input.kind === "service_list" ||
-      input.kind === "sync_apply" ||
-      input.kind === "sync_pause" ||
-      input.kind === "sync_resume" ||
-      input.kind === "sync_terminate" ||
-      input.kind === "http_proxy" ||
-      input.kind === "nas_mount") &&
-    !settings.allowRemoteCommands
-  ) {
+  const COMMAND_POLICY: Record<LanHostCommandKind, "remote" | "screen"> = {
+    shell: "remote",
+    power: "remote",
+    file_read: "remote",
+    file_write: "remote",
+    job_start: "remote",
+    job_status: "remote",
+    job_logs: "remote",
+    job_kill: "remote",
+    service_list: "remote",
+    sync_apply: "remote",
+    sync_status: "remote",
+    sync_pause: "remote",
+    sync_resume: "remote",
+    sync_terminate: "remote",
+    http_proxy: "remote",
+    nas_mount: "remote",
+    nas_status: "remote",
+    screenshot: "screen",
+    input: "screen",
+    desktop_stream_info: "screen",
+  };
+  const policyGate = COMMAND_POLICY[input.kind];
+  if (policyGate === "remote" && !settings.allowRemoteCommands) {
     throw new Error("Remote terminal commands are disabled in this host's Customize settings.");
   }
-  if ((input.kind === "screenshot" || input.kind === "input") && !settings.allowScreenStream) {
+  if (policyGate === "screen" && !settings.allowScreenStream) {
     throw new Error("Remote desktop screen control is disabled in this host's Customize settings.");
   }
 
@@ -1000,13 +907,40 @@ export async function cancelQueuedLanHostCommand(
   commandId: string,
 ): Promise<void> {
   if (!supabaseAdmin) return;
-  await supabaseAdmin
+  const { data: existingCmd, error: existingCmdError } = await supabaseAdmin
     .from("hivra_host_commands")
-    .update({ status: "cancelled", completed_at: new Date().toISOString() })
+    .select("kind, command")
+    .eq("id", commandId)
+    .eq("user_id", userId)
+    .eq("host_node_id", hostId)
+    .eq("status", "queued")
+    .maybeSingle();
+  if (existingCmdError) {
+    throw new Error(`Failed to inspect queued command before cancel: ${existingCmdError.message}`);
+  }
+  const updatePayload: Record<string, unknown> = {
+    status: "cancelled",
+    completed_at: new Date().toISOString(),
+  };
+  if (existingCmd) {
+    const scrubbed = redactHostCommandPayload(
+      String(existingCmd.kind ?? ""),
+      String(existingCmd.command ?? ""),
+    );
+    if (scrubbed.redacted) {
+      updatePayload.command = scrubbed.command;
+    }
+  }
+  const { error } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .update(updatePayload)
     .eq("id", commandId)
     .eq("user_id", userId)
     .eq("host_node_id", hostId)
     .eq("status", "queued");
+  if (error) {
+    throw new Error(`Failed to cancel queued command: ${error.message}`);
+  }
 }
 
 export async function pollLanHostCommand(
@@ -1083,12 +1017,15 @@ export async function pollLanHostCommand(
   const scrubbed = redactHostCommandPayload(String(claimedRow.kind ?? ""), String(claimedRow.command ?? ""));
   if (scrubbed.redacted) {
     try {
-      await supabaseAdmin
+      const { error: scrubError } = await supabaseAdmin
         .from("hivra_host_commands")
         .update({ command: scrubbed.command })
         .eq("id", nextId);
-    } catch {
-      // Best-effort scrub; command is still redacted on all read paths.
+      if (scrubError) {
+        log.warn("Failed to scrub secret payload after command claim", { source: "lan-hosts", errorMessage: scrubError.message });
+      }
+    } catch (scrubErr) {
+      log.warn("Failed to scrub secret payload after command claim", { source: "lan-hosts", errorMessage: scrubErr instanceof Error ? scrubErr.message : String(scrubErr) });
     }
   }
 
@@ -1132,12 +1069,28 @@ export async function completeLanHostCommand(
     })
     .eq("id", commandId)
     .eq("host_node_id", String(hostRow.id))
-    .in("status", ["queued", "running"])
+    .eq("status", "running")
     .select("*")
     .maybeSingle();
 
   if (error) throw new Error(`Failed to save command result: ${error.message}`);
   if (!data) return null;
+
+  const completedRow = data as Record<string, unknown>;
+  const scrubbedOnComplete = redactHostCommandPayload(
+    String(completedRow.kind ?? ""),
+    String(completedRow.command ?? ""),
+  );
+  if (scrubbedOnComplete.redacted) {
+    try {
+      await supabaseAdmin
+        .from("hivra_host_commands")
+        .update({ command: scrubbedOnComplete.command })
+        .eq("id", commandId);
+    } catch {
+      // Best-effort scrub; mapCommandRow redacts on reads.
+    }
+  }
 
   await supabaseAdmin
     .from("hivra_host_nodes")

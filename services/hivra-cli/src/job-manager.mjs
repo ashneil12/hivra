@@ -14,16 +14,19 @@ import {
 
 const MAX_LOG_BYTES = 256 * 1024;
 const MAX_JOBS_RETAINED = 50;
+const DEFAULT_MAX_CONCURRENT_JOBS = 32;
 
 function appendRing(current, chunk, maxBytes = MAX_LOG_BYTES) {
   const next = current + chunk;
-  if (next.length <= maxBytes) return { text: next, truncated: false };
-  return { text: next.slice(next.length - maxBytes), truncated: true };
+  const buf = Buffer.from(next, "utf8");
+  if (buf.length <= maxBytes) return { text: next, truncated: false };
+  return { text: buf.subarray(buf.length - maxBytes).toString("utf8"), truncated: true };
 }
 
 export class HostJobManager {
-  constructor() {
+  constructor({ maxConcurrentJobs = DEFAULT_MAX_CONCURRENT_JOBS } = {}) {
     this.jobs = new Map();
+    this.maxConcurrentJobs = maxConcurrentJobs;
   }
 
   _pruneOld() {
@@ -40,6 +43,13 @@ export class HostJobManager {
   start({ command, cwd, envVars = {}, hostSettings = {} }) {
     const cleanCmd = String(command || "").trim();
     if (!cleanCmd) throw new Error("Job command cannot be empty.");
+    let runningCount = 0;
+    for (const j of this.jobs.values()) {
+      if (j.status === "running") runningCount += 1;
+    }
+    if (runningCount >= this.maxConcurrentJobs) {
+      throw new Error(`Maximum concurrent jobs (${this.maxConcurrentJobs}) reached; kill or wait for existing jobs to finish.`);
+    }
 
     const id = `job-${randomUUID().slice(0, 12)}`;
     const workspaceRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
@@ -50,6 +60,8 @@ export class HostJobManager {
     let containerName = null;
 
     if (hostSettings.agentIsolationMode === "docker-subnet") {
+      const effectiveWsRoot = workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces");
+      spawnCwd = cwd ? assertWithinWorkspace(effectiveWsRoot, cwd) : effectiveWsRoot;
       containerName = `hivra-${id}`;
       tempEnvFile = writeEphemeralEnvFile(envVars, os.tmpdir());
       try {
@@ -126,7 +138,8 @@ export class HostJobManager {
     };
     job.cleanupEnvFile = cleanupEnvFile;
 
-    const markExited = () => {
+    const markClosed = () => {
+      job.closed = true;
       job.exited = true;
       if (job.sigkillTimer) {
         clearTimeout(job.sigkillTimer);
@@ -136,11 +149,11 @@ export class HostJobManager {
     };
 
     child.on("exit", () => {
-      markExited();
+      job.exited = true;
     });
 
     child.on("error", (err) => {
-      markExited();
+      markClosed();
       if (job.status === "running") {
         job.status = "failed";
         job.exitCode = 1;
@@ -150,7 +163,7 @@ export class HostJobManager {
     });
 
     child.on("close", (code) => {
-      markExited();
+      markClosed();
       if (job.status === "running") {
         const exitCode = typeof code === "number" ? code : 1;
         job.exitCode = exitCode;
@@ -210,16 +223,17 @@ export class HostJobManager {
         if (process.platform !== "win32") {
           process.kill(-job.pid, "SIGTERM");
         } else {
+          execFile("taskkill", ["/PID", String(job.pid), "/T", "/F"], { timeout: 5_000 }, () => {});
           job.child.kill("SIGTERM");
         }
       } catch {
         try { job.child.kill("SIGTERM"); } catch {}
       }
       job.sigkillTimer = setTimeout(() => {
-        if (!job.exited && job.pid) {
+        if (!job.closed && job.pid) {
           try {
             if (process.platform !== "win32") process.kill(-job.pid, "SIGKILL");
-            else job.child.kill("SIGKILL");
+            else execFile("taskkill", ["/PID", String(job.pid), "/T", "/F"], { timeout: 5_000 }, () => {});
           } catch {
             try { job.child.kill("SIGKILL"); } catch {}
           }

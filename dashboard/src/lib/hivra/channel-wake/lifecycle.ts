@@ -212,10 +212,16 @@ export interface PreSleepArm {
  * first checks nothing is left over from an earlier arm. All or nothing: on
  * any failure the arms already made are undone and the agent stays awake.
  */
+const DOORBELL_BACKED_CHANNELS = new Set<ChannelWakeChannel>(["email", "discord"]);
+
 export async function armChannelsBeforeSleep(
   coverage: ChannelCoverage,
   target: ChannelWakeTargetRef,
 ): Promise<{ ok: true; arms: PreSleepArm[] } | { ok: false; reason: string }> {
+  const doorbellChannels = coverage.generic.filter(({ adapter }) => DOORBELL_BACKED_CHANNELS.has(adapter.channel));
+  if (doorbellChannels.length > 1) {
+    return { ok: false, reason: "doorbell_multi_channel_conflict" };
+  }
   const arms: PreSleepArm[] = [];
   for (const { adapter, row } of coverage.generic) {
     const armId = randomUUID();

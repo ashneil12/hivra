@@ -87,15 +87,29 @@ function normalizeCountry(raw: unknown): string | null {
 
 async function clerkGet(path: string, key: string, tries = 4): Promise<unknown> {
   for (let t = 0; t < tries; t++) {
-    const res = await fetch(`${CLERK_API}${path}`, {
-      headers: { Authorization: `Bearer ${key}` },
-    });
-    if (res.status === 429) {
-      await new Promise((r) => setTimeout(r, 1000 * (t + 1)));
-      continue;
+    try {
+      const res = await fetch(`${CLERK_API}${path}`, {
+        headers: { Authorization: `Bearer ${key}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.status === 429) {
+        await res.body?.cancel?.().catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 1000 * (t + 1)));
+        continue;
+      }
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => undefined);
+        return null;
+      }
+      return await res.json();
+    } catch {
+      if (t + 1 < tries) {
+        await new Promise((r) => setTimeout(r, 500 * (t + 1)));
+        continue;
+      }
+      return null;
     }
-    if (!res.ok) return null;
-    return res.json();
   }
   return null;
 }
@@ -141,8 +155,11 @@ export async function GET(req: NextRequest) {
       if (!u?.id) continue;
       userIds.push(u.id);
       if (typeof u.created_at === "number" && Number.isFinite(u.created_at)) {
-        const day = new Date(u.created_at).toISOString().slice(0, 10);
-        signupsByDay[day] = (signupsByDay[day] ?? 0) + 1;
+        const createdDate = new Date(u.created_at);
+        if (Number.isFinite(createdDate.getTime())) {
+          const day = createdDate.toISOString().slice(0, 10);
+          signupsByDay[day] = (signupsByDay[day] ?? 0) + 1;
+        }
       }
     }
     if (batch.length < PAGE) break;

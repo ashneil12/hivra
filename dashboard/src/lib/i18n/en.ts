@@ -257,7 +257,7 @@ export const EN_MARKETING_COPY = {
           copied: "Copied",
           copy: "Copy",
           warningPrefix: "Always verify the contract address on",
-          warningLink: "hermesos.cloud/token",
+          warningLink: "hivra.cloud/token",
           warningSuffix: "before sending funds. Ignore addresses copied from DMs, replies, or screenshots.",
         },
         verification: {

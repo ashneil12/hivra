@@ -1,22 +1,49 @@
+import path from "node:path";
 import readline from "node:readline";
 import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
+import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
+import { discoverLocalSessions } from "./mesh-sessions.mjs";
 import {
   askPeer,
+  cancelPeerWake,
+  deriveLocalPeerId,
+  detectGitBranchSafe,
   ensureMeshDaemon,
+  fetchPeerArtifact,
+  getMeshChannel,
+  getPeerMessageReceipt,
+  getPeerThread,
+  getPeerWake,
   isMeshDaemonHealthy,
+  listMeshChannels,
   listPeerAliases,
   listPeers,
+  listPeersWithMeta,
+  listPeerWakes,
+  postMeshChannel,
+  readPeerInbox,
   removePeerAlias,
+  replyToPeerMessage,
+  reportPresence,
   resolveMeshSocketPath,
   sendPeerMessage,
   setPeerAlias,
+  setPeerWakeQueuePaused,
+  sharePeerArtifact,
+  updateMeshChannelMembers,
+  upsertMeshChannel,
+  waitForPeerReply,
 } from "./mesh-client.mjs";
+import fs from "node:fs";
+import { getBrowserSuperpowerStatus, QA_AND_BROWSER_MCP_TOOLS, runIsolatedBrowser } from "./browser.mjs";
+import { CUA_MCP_TOOLS, formatCuaMcpContent, handleCuaTool, stopAllCuaBackends } from "./cua/index.mjs";
+import { clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
 import { buildUniversalAgentJoinPack } from "./agent-invite.mjs";
-import { loadCliConfig, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
+import { isFeatureEnabled, loadCliConfig, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
 import { runDoctor } from "./doctor.mjs";
 import {
   callSessionApi,
@@ -27,6 +54,7 @@ import {
   readAgentPolicy,
 } from "./session-bridge.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
+import { bootstrapHostNode } from "./host-bootstrap.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
 import { planPowerPolicy } from "./power-policy.mjs";
@@ -42,13 +70,15 @@ export const MCP_INSTRUCTIONS = [
   "You are connected to Hivra — one unified toolset for Shared Memory (cloud <-> local), Unified Local + Cloud Agent Mesh, Local <-> Cloud session lift-and-shift, persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
   "",
   "Quick guide (call hivra_guide anytime to see what is connected right now):",
-  "- Shared Memory (cloud <-> local, works with or without MCP): hivra_mem_brief, hivra_mem_recall, hivra_mem_remember (CLI: hivra mem brief|recall|remember|handoff|claim).",
-  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_list (grouped into [LOCAL] vs [CLOUD]), hivra_peer_send / hivra_peer_ask (auto-attach repo, branch, HEAD commit, modified files, and mentioned workspace files by default with secret filtering; auto-spill oversized messages to Shared Memory), and hivra_agent_invite (generate a ready-to-paste join prompt for Grok Bot, Devin, Manus, OpenHands, or any agent). Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
+  "- Shared Memory & Anti-Delusion Checkpoints (Local ON by default, 1-click free encrypted Cloud Sync, optional managed local gbrain): hivra_memory_brief, hivra_memory_recall, hivra_memory_remember, hivra_memory_checkpoint, hivra_memory_gbrain, hivra_memory_sync_cloud (CLI: hivra mem brief|recall|remember|checkpoint|gbrain|sync-cloud).",
+  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Antigravity, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_checkin (register/update your identity, alias, summary, and state), hivra_peer_list (grouped into [LOCAL] vs [CLOUD] plus offline aliases with unread counts), hivra_peer_inbox (zero-shell read-my-inbox with automatic read receipts), hivra_peer_reply (durable in_reply_to reply + replied receipt), hivra_peer_thread (full chronological Q&A thread), hivra_peer_receipt (check or wait_for_reply_ms on queued/read/replied receipts), hivra_peer_share / hivra_peer_fetch_artifact (share & fetch files, git diffs, JSON, or snippets across sandboxed repos with secret scrubbing), hivra_peer_send / hivra_peer_ask, and hivra_agent_invite.",
   "- Local <-> Cloud Move (move this session to the cloud or pull back to local): hivra_move_cloud, hivra_move_local, hivra_move_status (mode: 'transfer' moves session + workspace; mode: 'delegate' keeps you in the local app while offloading heavy runs).",
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
   "- On-demand cloud sandboxes (isolated Linux containers for tests/builds/subagents): hivra_launch_computer, hivra_exec_on_computer, hivra_computer_lifecycle.",
-  "- Paired home / GPU laptops: hivra_list_hosts, hivra_exec_on_host, hivra_start_host_job, hivra_host_jobs, hivra_read_host_file, hivra_write_host_file.",
+  "- Local Desktop Computer Use (macOS, Windows, and Linux — pruned @eN accessibility tree, window screenshots, background actions, batched JS runner, with built-in OS-auth & password-manager safety blocks): hivra_cua_setup, hivra_cua_windows, hivra_cua_see, hivra_cua_action, hivra_cua_run (CLI: hivra cua setup|windows|see|action|run).",
+  "- Tamper-Evident Multi-Surface QA Harness & Isolated Browsers (real CLI/HTTP/browser/desktop runs, domain-scoped cookie profiles, SHA-256/HMAC receipts, automatic [VERIFIED] checkpointing): hivra_qa_run, hivra_qa_verify_receipt, hivra_qa_cookies, hivra_browser_run (CLI: hivra qa init|run|verify|cookies, hivra browser status|goto|screenshot). Respect Aside for personal signed-in local browsing and coexist with existing memory systems.",
+  "- Paired home / GPU laptops (Drawer Laptop -> Private AI Cluster): `hivra discover` / `hivra_discover_lan_hosts`, `hivra_pair_lan_host`, `hivra_bootstrap_host` (one-call remote setup: Docker Agent Subnet, Workspace Jail, monotonic safety policy, GPU/Ollama Fleet registration, and sandbox smoke verification), `hivra_list_hosts`, `hivra_exec_on_host`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_read_host_file`, `hivra_write_host_file`.",
   "- Fleet OS (synced repos, private preview links, pooled models, encrypted secrets, workload dispatch): hivra_manage_project_sync, hivra_manage_preview_links, hivra_fleet_models, hivra_manage_fleet_secrets, hivra_dispatch_fleet_task.",
   "",
   "Rules for working with the user:",
@@ -177,9 +207,11 @@ export const MCP_TOOLS = [
         name: { type: "string", description: "Friendly name for the sandbox/computer (1-60 chars)." },
         type: {
           type: "string",
-          enum: ["linux-terminal", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
+          enum: ["linux-terminal", "linux-desktop", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
           description: "Computer or agent type (default: linux-terminal gVisor sandbox).",
         },
+        computerProfile: { type: "string", enum: ["ubuntu-desktop", "ubuntu-server"] },
+        browser: { type: "boolean" },
         cpu: { type: "number", description: "vCPU count (0.5-32, default 2)." },
         ram: { type: "number", description: "RAM in GB (1-128, default 4)." },
         targetId: { type: "string", description: "Optional self-managed gVisor target UUID." },
@@ -313,6 +345,7 @@ export const MCP_TOOLS = [
         host: { type: "string", description: "Paired host name, nodeId, or UUID" },
       },
       required: ["host"],
+      additionalProperties: false,
     },
   },
   {
@@ -345,12 +378,38 @@ export const MCP_TOOLS = [
         agentIsolationMode: { type: "string", enum: ["host", "docker-subnet"] },
         agentSubnetCidr: { type: "string", description: "RFC1918 /24 subnet CIDR (e.g. 10.240.42.0/24)." },
         agentEgressPolicy: { type: "string", enum: ["internet-no-lan", "offline", "lan-allowed"] },
-        workspaceRoot: { type: "string", description: "Optional workspace jail directory path (empty string clears)." },
+        workspaceRoot: { type: "string", description: "Optional isolated workspace jail directory path (typically ~/.hivra/workspaces)." },
         maxAgentCpu: { type: "number" },
         maxAgentMemoryGb: { type: "number" },
         machineRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"] },
         roleTags: { type: "array", items: { type: "string" } },
         nasMountPoint: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_bootstrap_host",
+    description:
+      "Remotely configure a freshly enabled spare laptop (optionally pairing by LAN address + pairingCode first): probes GPU/Docker/Ollama/services, creates a non-colliding Docker Agent Subnet + ~/.hivra/workspaces jail, applies hardened monotonic host policy, registers local Ollama/vLLM models in the Fleet Model Gateway for $0 local AI, and verifies isolated execution.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        host: { type: "string", description: "Already-paired host name, nodeId, or UUID." },
+        address: { type: "string", description: "Optional LAN IPv4 address from hivra_discover_lan_hosts to pair before bootstrapping." },
+        pairingCode: { type: "string", description: "Optional single-use LAN pairing code shown on the spare laptop." },
+        port: { type: "number", description: "Optional host daemon TCP port (default 41235)." },
+        name: { type: "string", description: "Optional friendly display name when pairing." },
+        isolationMode: { type: "string", enum: ["docker-subnet", "host"], description: "Target isolation mode (default docker-subnet when Docker is running)." },
+        egressPolicy: { type: "string", enum: ["internet-no-lan", "offline"], description: "Docker agent subnet egress policy (default internet-no-lan)." },
+        workspaceRoot: { type: "string", description: "Optional isolated .hivra/workspaces jail path (defaults to <remoteHome>/.hivra/workspaces)." },
+        machineRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"], description: "Fleet role tag (default cloud-overflow)." },
+        roleTags: { type: "array", items: { type: "string" }, description: "Extra role tags (auto-merges gpu/ollama/docker when detected)." },
+        maxAgentCpu: { type: "number", description: "Optional lower CPU limit (0.5-64; monotonic cli_token only allows tightening)." },
+        maxAgentMemoryGb: { type: "number", description: "Optional lower memory limit in GB (0.5-256; monotonic cli_token only allows tightening)." },
+        registerLocalModels: { type: "boolean", description: "Auto-register detected Ollama/vLLM models into Fleet Model Gateway (default true)." },
+        verify: { type: "boolean", description: "Run post-hardening smoke command inside the isolated environment (default true)." },
+        dryRun: { type: "boolean", description: "Probe and compute the bootstrap plan without mutating the spare laptop." },
       },
       additionalProperties: false,
     },
@@ -408,6 +467,7 @@ export const MCP_TOOLS = [
       properties: {
         action: { type: "string", enum: ["tailnet_status", "list", "create", "delete"] },
         host: { type: "string" },
+        computer: { type: "string" },
         label: { type: "string" },
         slug: { type: "string" },
         targetPort: { type: "number" },
@@ -496,7 +556,13 @@ export const MCP_TOOLS = [
     name: "hivra_guide",
     description:
       "Get a live, plain-English overview of everything connected in Hivra right now: Hub sign-in, active permission tier, connected coding agents, persistent local terminals, attention inbox, and which tool to use for each task.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        cwd: { type: "string", description: "Optional repository directory for active checkpoint status." },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "hivra_session_list",
@@ -624,7 +690,11 @@ export const MCP_TOOLS = [
   {
     name: "hivra_memory_brief",
     description: "Read the compact Shared Memory wake-up index (pinned core facts, active handoffs, connected apps, recent pages).",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { cwd: { type: "string", description: "Optional repo directory for active checkpoint status." } },
+      additionalProperties: false,
+    },
   },
   {
     name: "hivra_memory_recall",
@@ -651,6 +721,69 @@ export const MCP_TOOLS = [
         body: { type: "string" },
         mode: { type: "string", enum: ["replace", "append"] },
         pinned: { type: "boolean" },
+        verified: { type: "boolean", description: "Mark page as [VERIFIED] ground truth (default: [NOTE])." },
+        tags: { type: "array", items: { type: "string" } },
+        source: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_memory_checkpoint",
+    description: "Save a [VERIFIED] anti-delusion checkpoint for the current repo (records exact git HEAD SHA, branch, dirty file hash, verified checks, constraints, and next steps) so fresh chats inherit only real ground truth.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: { type: "string", description: "Current concrete goal." },
+        verified: { type: "array", items: { type: "string" }, description: "Real observed checks/commands that passed." },
+        run: { type: "array", items: { type: "string" }, description: "Commands to execute locally and record real exit status/output as [VERIFIED]." },
+        constraints: { type: "array", items: { type: "string" }, description: "Pinned constraints not to break." },
+        next: { type: "array", items: { type: "string" }, description: "Next concrete steps for a fresh chat." },
+        cwd: { type: "string", description: "Optional repo directory (defaults to current working directory)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_memory_gbrain",
+    description: "Manage Hivra's optional local gbrain engine (status, install with embedded PGLite or Postgres, enable, disable, sync local Markdown pages, or run doctor).",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["status", "install", "enable", "disable", "sync", "doctor"] },
+        postgres: { type: "boolean", description: "Use Postgres-first ladder instead of embedded PGLite during install." },
+        allow_docker: { type: "boolean", description: "Allow provisioning local Postgres via Docker during install." },
+        dry_run: { type: "boolean", description: "Preview install steps without mutating." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_memory_sync_cloud",
+    description: "Sync local Shared Memory Markdown pages into encrypted Hivra Cloud Shared Memory (content-hash deduplicated).",
+    inputSchema: {
+      type: "object",
+      properties: { dry_run: { type: "boolean", description: "Preview pending uploads without mutating cloud state." } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_memory_backfill",
+    description: "Scan and retrospectively import existing local memories (Claude Code, Codex, Antigravity, gbrain, Cursor, custom Markdown, or recent transcripts) into Hivra Shared Memory with secret scrubbing and deduplication. Defaults to dry_run=true for safe preview.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sources: {
+          type: "string",
+          description: "Comma-separated sources (all, claude, codex, antigravity, gbrain, cursor, markdown, transcripts).",
+        },
+        include_transcripts: { type: "boolean", description: "Also summarize recent local Claude/Codex transcripts." },
+        custom_path: { type: "string", description: "Optional local Markdown file or folder path to include." },
+        max_pages: { type: "number", description: "Maximum consolidated pages to plan/import (default 150)." },
+        since_days: { type: "number", description: "Lookback window in days for transcripts (default 30)." },
+        dry_run: { type: "boolean", description: "Preview scan without uploading (default true)." },
+        force: { type: "boolean", description: "Re-upload unchanged pages (default false)." },
       },
       additionalProperties: false,
     },
@@ -677,9 +810,14 @@ export const MCP_TOOLS = [
         body: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
         thread_id: { type: "string" },
+        in_reply_to: { type: "string", description: "Optional message_id this message is answering (records a durable reply-to link and replied receipt)." },
         files: { type: "array", items: { type: "string" } },
         memory_slugs: { type: "array", items: { type: "string" } },
         with_git: { type: "boolean" },
+        no_ping: { type: "boolean", description: "Queue silently to inbox without pinging/waking the peer." },
+        silence_timeout_ms: { type: "number", description: "Inactivity/silence wake timeout in ms (default 300000 = 5 min; 0 = unlimited; resets on streaming output or mesh activity)." },
+        max_duration_ms: { type: "number", description: "Optional hard wall-clock ceiling in ms (default 0 = unlimited while actively making progress)." },
+        wait_for_reply_ms: { type: "number", description: "Optional push-wait duration in milliseconds (100..300000) to wait immediately for a reply before returning." },
         cwd: { type: "string" },
       },
       additionalProperties: false,
@@ -696,6 +834,8 @@ export const MCP_TOOLS = [
         question: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
         wake: { type: "boolean" },
+        silence_timeout_ms: { type: "number", description: "Inactivity/silence wake timeout in ms (default 300000 = 5 min; 0 = unlimited)." },
+        max_duration_ms: { type: "number", description: "Optional hard wall-clock ceiling in ms (default 0 = unlimited while actively making progress)." },
         thread_id: { type: "string" },
         files: { type: "array", items: { type: "string" } },
         memory_slugs: { type: "array", items: { type: "string" } },
@@ -720,6 +860,121 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_peer_inbox",
+    description:
+      "Read this agent's Hivra Mesh inbox directly via MCP (no shell/terminal permission required). Automatically records durable 'read' receipts on queued messages unless mark_read is false.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        peer_id: { type: "string", description: "Optional explicit peer_id or alias to check; defaults to this workspace's local peer IDs." },
+        mark_read: { type: "boolean", description: "Mark fetched queued messages as read (default: true). Set false to peek without updating receipts." },
+        include_read: { type: "boolean", description: "Include already-read and replied messages (default: false)." },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_reply",
+    description:
+      "Reply to a specific Hivra Mesh message by message_id directly via MCP (no shell permission required). Preserves durable in_reply_to correlation, routes back to the original sender on the same thread, marks the original message as replied, and pings the sender.",
+    inputSchema: {
+      type: "object",
+      required: ["message_id", "body"],
+      properties: {
+        message_id: { type: "string", description: "The exact message_id from hivra_peer_inbox being answered." },
+        body: { type: "string", description: "Your reply text." },
+        from_peer_id: { type: "string", description: "Optional sender peer_id override; defaults to the original recipient peer_id." },
+        files: { type: "array", items: { type: "string" } },
+        memory_slugs: { type: "array", items: { type: "string" } },
+        with_git: { type: "boolean" },
+        no_ping: { type: "boolean", description: "Deliver silently without pinging the original sender." },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_receipt",
+    description:
+      "Check (or push-wait with wait_for_reply_ms) the durable delivery lifecycle receipt (queued, read, replied, expired) and linked reply messages for a sent Hivra Mesh message_id.",
+    inputSchema: {
+      type: "object",
+      required: ["message_id"],
+      properties: {
+        message_id: { type: "string", description: "The message_id returned by hivra_peer_send, hivra_peer_ask, or hivra_peer_reply." },
+        wait_for_reply_ms: { type: "number", description: "Optional push-wait timeout in ms (100..300000) to block until a reply arrives." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_checkin",
+    description:
+      "Check this agent into the local Hivra Agent Mesh via MCP (no shell required) so other agents see your live presence, workspace, summary, and optional friendly alias.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        peer_id: { type: "string", description: "Optional explicit peer_id; defaults to runtime + workspace folder." },
+        alias: { type: "string", description: "Optional short alias to persist (e.g. 'dot', 'miropersona', 'selah')." },
+        runtime: { type: "string", description: "Agent runtime name (e.g. 'antigravity', 'claude-code', 'codex', 'cursor', 'dot')." },
+        state: { type: "string", enum: ["working", "idle", "blocked", "done"] },
+        summary: { type: "string", description: "One-line status of what you are working on." },
+        session_ref: { type: "string", description: "Optional resumable session/conversation ID for headless wake." },
+        ttl_seconds: { type: "number", description: "Presence TTL in seconds (default 300)." },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_thread",
+    description:
+      "Read the complete chronological conversation for a Hivra Mesh thread_id (both sides' messages, in_reply_to links, shared artifacts, and queued/read/replied receipts).",
+    inputSchema: {
+      type: "object",
+      required: ["thread_id"],
+      properties: {
+        thread_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_share",
+    description:
+      "Share a file, git diff, text snippet, or JSON payload into the local Hivra Mesh artifact drop (secret-scrubbed, zero cloud dependency) so sandboxed agents in other repos can fetch it via hivra_peer_fetch_artifact. Optionally delivers a message with the artifact attached in one call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Display filename/label (e.g. 'eval-summary.json', 'patch.diff')." },
+        content: { type: "string", description: "Inline UTF-8 text/JSON/diff payload to share (up to 256 KB)." },
+        file_path: { type: "string", description: "Local file path to read and share (up to 240 KB; secret files refused)." },
+        include_git_diff: { type: "boolean", description: "Share the current workspace git diff (unstaged or staged)." },
+        kind: { type: "string", description: "Artifact kind: 'file', 'diff', 'json', 'log', or 'snippet'." },
+        to_peer_id: { type: "string", description: "Optional peer_id or alias to immediately notify with this artifact attached." },
+        message: { type: "string", description: "Optional message body when to_peer_id is provided." },
+        thread_id: { type: "string" },
+        no_ping: { type: "boolean" },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_fetch_artifact",
+    description:
+      "Fetch the content of a shared Hivra Mesh artifact by artifact_id directly via MCP (allows sandboxed agents to read files, diffs, and JSON shared from another workspace).",
+    inputSchema: {
+      type: "object",
+      required: ["artifact_id"],
+      properties: {
+        artifact_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_peer_alias",
     description: "List, set, or remove friendly aliases (e.g. 'frontend', 'reviewer', 'gpu-box') for local or cloud peers.",
     inputSchema: {
@@ -730,6 +985,62 @@ export const MCP_TOOLS = [
         alias: { type: "string" },
         peer_id: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_wakes",
+    description: "Inspect and control durable per-peer FIFO wake queues and running headless wakes (list active/queued/recent wakes with live elapsed & silence timers, check one wake, cancel a stuck wake, or pause/resume a peer's queue).",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "status", "cancel", "pause", "resume"] },
+        wake_id: { type: "string", description: "Wake ID for action='status' or 'cancel'." },
+        peer_id: { type: "string", description: "Peer ID or alias to filter ('list') or target ('pause'/'resume')." },
+        state: { type: "string", enum: ["queued", "running", "completed", "failed", "timed_out", "cancelled", "coalesced"] },
+        reason: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_channel",
+    description: "Shared multi-agent coordination channels (#channel) with persistent transcript, @mention routing, and Chief/Lead-first routing so @everyone wakes the coordinator instead of fanning out to every idle agent.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "create", "read", "post", "join", "leave"] },
+        name: { type: "string", description: "Channel name (e.g. 'release', 'qa', 'swarm')." },
+        title: { type: "string" },
+        instructions: { type: "string" },
+        members: { type: "array", items: { type: "string" } },
+        lead_peer_id: { type: "string", description: "Optional coordinator/chief peer_id or alias for lead_first routing." },
+        routing_mode: { type: "string", enum: ["lead_first", "mentions", "broadcast"] },
+        peer_id: { type: "string", description: "Member peer_id or alias for join/leave." },
+        body: { type: "string", description: "Message text for action='post' (supports @alias mentions)." },
+        mentions: { type: "array", items: { type: "string" } },
+        files: { type: "array", items: { type: "string" } },
+        no_ping: { type: "boolean" },
+        silence_timeout_ms: { type: "number" },
+        max_duration_ms: { type: "number" },
+        limit: { type: "number" },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_sessions",
+    description: "Discover existing resumable local conversations from Claude Code (~/.claude/projects), Codex (~/.codex/sessions), and Antigravity (agy conversations list) so you can continue an existing conversation on the Hivra Mesh via hivra_peer_checkin(session_ref=...).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runtime: { type: "string", enum: ["all", "claude-code", "codex", "antigravity"] },
+        cwd: { type: "string", description: "Optional workspace path filter." },
+        limit: { type: "number", description: "Maximum sessions to return (default 20, max 100)." },
       },
       additionalProperties: false,
     },
@@ -750,6 +1061,16 @@ export const MCP_TOOLS = [
         cwd: { type: "string" },
         auto_launch: { type: "boolean" },
         dry_run: { type: "boolean" },
+        runtime: { type: "string" },
+        remote_cwd: { type: "string" },
+        session_id: { type: "string" },
+        cpu: { type: "number" },
+        ram: { type: "number" },
+        port: { type: "number" },
+        dev_cmd: { type: "string" },
+        preview_slug: { type: "string" },
+        prompt: { type: "string" },
+        no_start_session: { type: "boolean" },
       },
       additionalProperties: false,
     },
@@ -762,12 +1083,16 @@ export const MCP_TOOLS = [
       properties: {
         computer_id: { type: "string" },
         move_id: { type: "string" },
+        remote_cwd: { type: "string" },
+        runtime: { type: "string" },
         mode: { type: "string", enum: ["transfer", "delegate"] },
         cwd: { type: "string" },
       },
       additionalProperties: false,
     },
   },
+  ...CUA_MCP_TOOLS,
+  ...QA_AND_BROWSER_MCP_TOOLS,
 ];
 
 function filterLinesLocally(text, needle, contextLines) {
@@ -819,12 +1144,80 @@ export async function callHubTool(
     fetchImpl = globalThis.fetch,
     discoverImpl = discoverLanHosts,
     sessionBridge = DEFAULT_SESSION_BRIDGE,
+    mcpSession = null,
+    cuaBackend = null,
   } = {},
 ) {
   const client = new HubClient({ cliDir, fetchImpl });
   const bridgeOpts = { homeDir, env };
 
+  const isMutatingOrExecTool = (toolName, toolArgs) => {
+    const alwaysMutating = new Set([
+      "hivra_pair_lan_host",
+      "hivra_exec_on_host",
+      "hivra_write_host_file",
+      "hivra_start_host_job",
+      "hivra_launch_computer",
+      "hivra_exec_on_computer",
+      "hivra_update_host_policy",
+      "hivra_bootstrap_host",
+      "hivra_connect_hetzner",
+      "hivra_move_cloud",
+      "hivra_move_local",
+      "hivra_qa_run",
+      "hivra_browser_run",
+      "hivra_cua_action",
+      "hivra_cua_run",
+      "hivra_memory_remember",
+      "hivra_memory_sync_cloud",
+      "hivra_peer_send",
+      "hivra_peer_reply",
+      "hivra_peer_share",
+    ]);
+    if (alwaysMutating.has(toolName)) return true;
+    const act = String(toolArgs?.action || "").trim().toLowerCase();
+    if (toolName === "hivra_computer_lifecycle") return act !== "inspect";
+    if (toolName === "hivra_memory_backfill") return toolArgs?.dry_run === false;
+    if (toolName === "hivra_fleet_models") return act !== "list" && act !== "";
+    if (toolName === "hivra_host_jobs") return act === "kill";
+    if (toolName === "hivra_list_cli_keys") return Boolean(typeof toolArgs?.revokeId === "string" && toolArgs.revokeId.trim());
+    if (toolName === "hivra_manage_custom_services") return !["list", "probe", ""].includes(act);
+    if (toolName === "hivra_manage_project_sync") return !["list", "status", ""].includes(act);
+    if (toolName === "hivra_manage_preview_links") return !["list", "tailnet_status", ""].includes(act);
+    if (toolName === "hivra_manage_fleet_secrets") return act === "delete" || act === "set";
+    if (toolName === "hivra_dispatch_fleet_task") return !["list_services", "check_service"].includes(act);
+    if (toolName === "hivra_memory_gbrain") return ["install", "enable", "disable", "sync"].includes(act);
+    if (toolName === "hivra_qa_cookies") return act === "import" || act === "clear";
+    if (toolName === "hivra_peer_ask") return Boolean(toolArgs?.wake);
+    if (toolName === "hivra_peer_channel") return !["list", "read", ""].includes(act);
+    if (toolName === "hivra_peer_alias") return act !== "list" && act !== "";
+    if (toolName === "hivra_peer_wakes") return !["list", "status", ""].includes(act);
+    return false;
+  };
+
   try {
+    if (isMutatingOrExecTool(name, args)) {
+      const policy = sessionBridge.readAgentPolicy(bridgeOpts);
+      if (policy?.exists && policy.tier === "observe") {
+        return toolResult(
+          {
+            error: `Permission denied: machine is set to read-only ("observe") mode, so "${name}" is blocked. Upgrade with: hivra setup --tier workspace-coop`,
+            code: "permission_denied",
+            tier: policy.tier,
+          },
+          true,
+        );
+      }
+    }
+    if (typeof name === "string" && name.startsWith("hivra_peer_") && !isFeatureEnabled("agent-mesh", cliDir)) {
+      return toolResult(
+        {
+          error: "Hivra Agent Mesh is disabled. Re-enable with `hivra features enable agent-mesh`.",
+          disabled: "agent-mesh",
+        },
+        true,
+      );
+    }
     switch (name) {
       case "hivra_status": {
         const cfg = loadCliConfig(cliDir);
@@ -953,7 +1346,7 @@ export async function callHubTool(
           secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
           projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
         });
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_launch_computer": {
@@ -966,6 +1359,8 @@ export async function callHubTool(
           ram: typeof args?.ram === "number" ? args.ram : 4,
           targetId: typeof args?.targetId === "string" ? args.targetId : undefined,
           launchRequestId: typeof args?.launchRequestId === "string" ? args.launchRequestId : undefined,
+          computerProfile: typeof args?.computerProfile === "string" ? args.computerProfile : undefined,
+          browser: typeof args?.browser === "boolean" ? args.browser : undefined,
         });
         return toolResult(res);
       }
@@ -1000,35 +1395,38 @@ export async function callHubTool(
 
       case "hivra_read_host_file": {
         const res = await client.readHostFile(String(args?.host || ""), String(args?.path || ""));
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_write_host_file": {
+        if (typeof args?.content !== "string" && typeof args?.contentBase64 !== "string") {
+          return toolResult({ error: "Provide either content (string) or contentBase64 (string)." }, true);
+        }
         const b64 = typeof args?.contentBase64 === "string"
           ? args.contentBase64
-          : Buffer.from(String(args?.content ?? ""), "utf8").toString("base64");
+          : Buffer.from(args.content, "utf8").toString("base64");
         const res = await client.writeHostFile(String(args?.host || ""), String(args?.path || ""), b64);
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_start_host_job": {
-        const env = {};
+        const jobEnv = {};
         if (Array.isArray(args?.envVarNames)) {
           for (const rawName of args.envVarNames) {
-            const name = String(rawName || "").trim();
-            if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && process.env[name] !== undefined) {
-              env[name] = process.env[name];
+            const varName = String(rawName || "").trim();
+            if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(varName) && env?.[varName] !== undefined) {
+              jobEnv[varName] = env[varName];
             }
           }
         }
         const res = await client.startHostJob(String(args?.host || ""), {
           command: String(args?.command || ""),
           cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
-          env,
+          env: jobEnv,
           secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
           projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
         });
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_host_jobs": {
@@ -1036,17 +1434,21 @@ export async function callHubTool(
         const action = String(args?.action || "list");
         if (action === "list") {
           const res = await client.listHostJobs(host);
-          return toolResult(res, res.command?.status === "failed");
+          return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
         }
         if (action === "logs") {
-          const res = await client.getHostJobLogs(host, String(args?.jobId || ""), {
+          const jobId = String(args?.jobId || "").trim();
+          if (!jobId) return toolResult({ error: "jobId is required for action=logs." }, true);
+          const res = await client.getHostJobLogs(host, jobId, {
             tailLines: typeof args?.tailLines === "number" ? args.tailLines : 200,
           });
-          return toolResult(res, res.command?.status === "failed");
+          return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
         }
         if (action === "kill") {
-          const res = await client.killHostJob(host, String(args?.jobId || ""));
-          return toolResult(res, res.command?.status === "failed");
+          const jobId = String(args?.jobId || "").trim();
+          if (!jobId) return toolResult({ error: "jobId is required for action=kill." }, true);
+          const res = await client.killHostJob(host, jobId);
+          return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
         }
         return toolResult({ error: "Action must be list, logs, or kill." }, true);
       }
@@ -1063,7 +1465,7 @@ export async function callHubTool(
           kind: "screenshot",
           timeoutSeconds: 20,
         });
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_host_isolation_plan": {
@@ -1106,8 +1508,58 @@ export async function callHubTool(
         return toolResult(updated);
       }
 
+      case "hivra_bootstrap_host": {
+        let hostRef = typeof args?.host === "string" ? args.host.trim() : "";
+        const hasPairFields = Boolean(
+          (typeof args?.address === "string" && args.address.trim()) ||
+            (typeof args?.pairingCode === "string" && args.pairingCode.trim()),
+        );
+        if (hostRef && hasPairFields) {
+          return toolResult({ error: "Provide either `host` OR `address` + `pairingCode`, not both." }, true);
+        }
+        let pairedInfo = null;
+        if (!hostRef && typeof args?.address === "string" && args.address.trim() && typeof args?.pairingCode === "string" && args.pairingCode.trim()) {
+          const paired = await client.pairLanHost({
+            address: args.address.trim(),
+            port: Number(args?.port || 41235),
+            pairingCode: args.pairingCode.trim(),
+            ...(typeof args?.name === "string" && args.name.trim() ? { name: args.name.trim() } : {}),
+          });
+          hostRef = paired?.host?.id || paired?.nodeId || "";
+          pairedInfo = {
+            nodeId: paired?.nodeId || null,
+            name: paired?.name || null,
+            hostId: paired?.host?.id || null,
+          };
+        }
+        if (!hostRef) {
+          return toolResult({ error: "Provide `host` (name/nodeId/UUID) OR `address` + `pairingCode`." }, true);
+        }
+        const report = await bootstrapHostNode({
+          client,
+          host: hostRef,
+          ...(typeof args?.egressPolicy === "string" ? { egressPolicy: args.egressPolicy } : {}),
+          ...(typeof args?.isolationMode === "string" ? { isolationMode: args.isolationMode } : {}),
+          ...(typeof args?.workspaceRoot === "string" ? { workspaceRoot: args.workspaceRoot } : {}),
+          ...(typeof args?.machineRole === "string" ? { machineRole: args.machineRole } : {}),
+          ...(Array.isArray(args?.roleTags) ? { roleTags: args.roleTags.map(String) } : {}),
+          ...(args?.maxAgentCpu !== undefined ? { maxAgentCpu: Number(args.maxAgentCpu) } : {}),
+          ...(args?.maxAgentMemoryGb !== undefined ? { maxAgentMemoryGb: Number(args.maxAgentMemoryGb) } : {}),
+          registerLocalModels: args?.registerLocalModels !== false,
+          verify: args?.verify !== false,
+          dryRun: Boolean(args?.dryRun),
+        });
+        return toolResult(
+          {
+            ...(pairedInfo ? { paired: pairedInfo } : {}),
+            ...report,
+          },
+          Boolean(report.verification && !report.verification.skipped && !report.verification.passed),
+        );
+      }
+
       case "hivra_doctor": {
-        const report = await runDoctor({ cliDir, fetchImpl });
+        const report = await runDoctor({ cliDir, homeDir, env, fetchImpl });
         return toolResult(report);
       }
 
@@ -1115,7 +1567,7 @@ export async function callHubTool(
         const hostName = String(args?.host || "").trim();
         if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
         const res = await client.listHostServices(hostName);
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_manage_project_sync": {
@@ -1151,16 +1603,31 @@ export async function callHubTool(
         if (action === "tailnet_status") return toolResult(detectTailnetStatus());
         if (action === "list") return toolResult({ previews: await client.listFleetPreviews() });
         if (action === "create") {
-          const host = await client.resolveHostId(String(args?.host || ""));
+          let target;
+          if (args?.computer) {
+            const comp = await client.resolveCloudComputer(String(args.computer));
+            target = { computerId: comp.id };
+          } else {
+            const host = await client.resolveHostId(String(args?.host || ""));
+            target = { hostId: host.id };
+          }
+          const targetPort = Number(args?.targetPort);
+          if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+            return toolResult({ error: "targetPort must be an integer between 1 and 65535." }, true);
+          }
           return toolResult(await client.createFleetPreview({
-            hostId: host.id,
+            ...target,
             label: String(args?.label || args?.slug || "Preview"),
             slug: String(args?.slug || ""),
-            targetPort: Number(args?.targetPort),
+            targetPort,
             accessMode: String(args?.accessMode || "owner-only"),
           }));
         }
-        if (action === "delete") return toolResult(await client.deleteFleetPreview(String(args?.previewId || "")));
+        if (action === "delete") {
+          const previewId = String(args?.previewId || "").trim();
+          if (!previewId) return toolResult({ error: "previewId is required for action=delete." }, true);
+          return toolResult(await client.deleteFleetPreview(previewId));
+        }
         return toolResult({ error: `Unsupported preview action: ${action}` }, true);
       }
 
@@ -1188,15 +1655,27 @@ export async function callHubTool(
       case "hivra_manage_fleet_secrets": {
         const action = String(args?.action || "list");
         if (action === "list") return toolResult({ secrets: await client.listFleetSecrets() });
-        if (action === "delete") return toolResult(await client.deleteFleetSecret(String(args?.secretId || "")));
+        if (action === "delete") {
+          const secretId = String(args?.secretId || "").trim();
+          if (!secretId) return toolResult({ error: "secretId is required for action=delete." }, true);
+          return toolResult(await client.deleteFleetSecret(secretId));
+        }
         return toolResult({ error: `Unsupported secret action: ${action}` }, true);
       }
 
       case "hivra_dispatch_fleet_task": {
         const action = String(args?.action || "dispatch");
         if (action === "list_services") return toolResult({ services: await client.listFleetServices() });
-        if (action === "check_service") return toolResult(await client.checkFleetServiceHealth(String(args?.serviceId || "")));
-        if (action === "delete_service") return toolResult(await client.deleteFleetService(String(args?.serviceId || "")));
+        if (action === "check_service") {
+          const serviceId = String(args?.serviceId || "").trim();
+          if (!serviceId) return toolResult({ error: "serviceId is required for action=check_service." }, true);
+          return toolResult(await client.checkFleetServiceHealth(serviceId));
+        }
+        if (action === "delete_service") {
+          const serviceId = String(args?.serviceId || "").trim();
+          if (!serviceId) return toolResult({ error: "serviceId is required for action=delete_service." }, true);
+          return toolResult(await client.deleteFleetService(serviceId));
+        }
         if (action === "pin_service") {
           const host = await client.resolveHostId(String(args?.host || ""));
           return toolResult(await client.createFleetService({
@@ -1208,6 +1687,9 @@ export async function callHubTool(
             ...(typeof args?.shareUri === "string" && args.shareUri.trim() ? { shareUri: args.shareUri.trim() } : {}),
             ...(typeof args?.mountPoint === "string" && args.mountPoint.trim() ? { mountPoint: args.mountPoint.trim() } : {}),
           }));
+        }
+        if (action !== "dispatch") {
+          return toolResult({ error: `Unsupported fleet task action: ${action}` }, true);
         }
         return toolResult(await client.dispatchFleetWorkload({
           command: String(args?.command || ""),
@@ -1226,7 +1708,7 @@ export async function callHubTool(
         if (!/^[A-Z_][A-Z0-9_]*$/.test(envVar)) {
           return toolResult({ error: "tokenEnvVar must be a valid uppercase environment variable name." }, true);
         }
-        const apiToken = process.env[envVar]?.trim();
+        const apiToken = env?.[envVar]?.trim();
         if (!apiToken) {
           return toolResult({ error: `Environment variable ${envVar} is not set.` }, true);
         }
@@ -1257,9 +1739,12 @@ export async function callHubTool(
             // Keep guide responsive even if daemon is restarting.
           }
         }
+        const memStatus = getSharedMemoryLocalStatus({ cliDir, homeDir, env });
+        const browserStatus = getBrowserSuperpowerStatus({ env });
+        const cookieProfiles = listQaCookieProfiles({ homeDir });
         return toolResult({
           summary:
-            "Hivra gives you one unified set of tools for persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
+            "Hivra gives you one unified toolbox for local-first Shared Memory, Anti-Delusion Checkpoints, Unified Agent Mesh, Tamper-Evident QA, Isolated Browsers, Desktop CUA, persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
           hub: {
             signedIn: Boolean(cfg.url && cfg.token),
             url: cfg.url || null,
@@ -1282,7 +1767,51 @@ export async function callHubTool(
             inbox: inbox.slice(0, 10),
             humanAttachCommand: "hivra attach",
           },
-          sharedMemory: getSharedMemoryLocalStatus(),
+          sharedMemory: (() => {
+            const cp = inspectActiveRepoCheckpoint({ cwd: typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd(), homeDir, env });
+            return {
+              ...memStatus,
+              activeCheckpoint: cp.exists
+                ? { slug: cp.slug, status: cp.status, statusLabel: cp.statusLabel, headSha: cp.page?.headSha || null }
+                : null,
+            };
+          })(),
+          memory: {
+            localEnabled: memStatus.localEnabled,
+            effectiveMemoryMode: memStatus.effectiveMemoryMode,
+            externalMemorySystems: memStatus.externalMemorySystems || [],
+            localEngine: memStatus.localEngine,
+            pageCount: memStatus.local?.pageCount ?? 0,
+            verifiedCount: memStatus.local?.verifiedCount ?? 0,
+            checkpointCount: memStatus.local?.checkpointCount ?? 0,
+            cloudEnrolled: memStatus.cloudEnrolled,
+          },
+          qa: {
+            cookieProfileCount: cookieProfiles.length,
+            cookieProfiles: cookieProfiles.map((p) => ({
+              profile: p.profile,
+              cookieCount: p.cookieCount,
+              allowDomains: p.allowDomains,
+            })),
+          },
+          browser: browserStatus,
+          routing: {
+            preferHivraFor: [
+              ...(memStatus.effectiveMemoryMode === "primary" ? ["shared-memory"] : []),
+              "anti-delusion-checkpoints",
+              "agent-mesh",
+              "tamper-evident-qa",
+              "isolated-cloud-browser",
+              "persistent-terminals",
+              "cloud-sandboxes",
+              "background-cua",
+            ],
+            coexistWithUserTools:
+              memStatus.effectiveMemoryMode === "coexist"
+                ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id)
+                : [],
+            deferToUserPreferenceFor: ["personal-signed-in-browser (e.g. Aside)"],
+          },
           features: loadFeatures(cliDir),
           agentMesh: await (async () => {
             const socketPath = resolveMeshSocketPath({ homeDir, env });
@@ -1318,7 +1847,10 @@ export async function callHubTool(
             connected: agents.filter((a) => a.configured).map((a) => a.name),
           },
           whenToUseWhat: {
-            sharedMemory: "hivra_mem_brief / hivra_mem_recall / hivra_mem_remember (CLI: hivra mem)",
+            sharedMemory: "hivra_memory_brief / hivra_memory_recall / hivra_memory_remember / hivra_memory_checkpoint / hivra_memory_gbrain / hivra_memory_sync_cloud (CLI: hivra mem)",
+            qaHarness: "hivra_qa_run / hivra_qa_verify_receipt / hivra_qa_cookies (CLI: hivra qa init|run|verify|cookies)",
+            isolatedBrowser: "hivra_browser_run (CLI: hivra browser status|goto|screenshot — defer to Aside for personal signed-in browsing)",
+            desktopCua: "hivra_cua_setup / hivra_cua_windows / hivra_cua_see / hivra_cua_action / hivra_cua_run (CLI: hivra cua)",
             agentMesh: "hivra_peer_list / hivra_peer_send / hivra_peer_ask (distinguish [LOCAL] vs [CLOUD] with exact peer_id or location)",
             cloudMove: "hivra_move_cloud / hivra_move_local / hivra_move_status (transfer or delegate mode)",
             featureToggles: "hivra features [list|enable|disable]",
@@ -1610,19 +2142,29 @@ export async function callHubTool(
       }
 
       case "hivra_memory_brief": {
-        const res = await runMemoryCommand("brief", [], {}, { fetchImpl });
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled. Ask user to run: hivra features enable shared-memory' }, true);
+        }
+        const cwdArg = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
+        const res = await runMemoryCommand("brief", [], {}, { cliDir, cwd: cwdArg, homeDir, env, fetchImpl });
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_recall": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
         const res = await runMemoryCommand(
           "recall",
           [String(args?.query || "")],
           { ...(args?.limit !== undefined ? { limit: args.limit } : {}) },
-          { fetchImpl },
+          { cliDir, homeDir, env, fetchImpl },
         );
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_remember": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
         const res = await runMemoryCommand(
           "remember",
           [String(args?.title || "")],
@@ -1631,15 +2173,81 @@ export async function callHubTool(
             body: String(args?.body || ""),
             mode: args?.mode === "append" ? "append" : "replace",
             pinned: Boolean(args?.pinned),
+            ...(args?.verified ? { verified: true } : {}),
+            ...(Array.isArray(args?.tags) && args.tags.length > 0 ? { tags: args.tags.join(",") } : {}),
+            ...(typeof args?.source === "string" && args.source.trim() ? { source: args.source.trim() } : {}),
           },
-          { fetchImpl },
+          { cliDir, homeDir, env, fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_checkpoint": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
+        if (Array.isArray(args?.run) && args.run.length > 0 && sessionBridge.readAgentPolicy(bridgeOpts).tier === "observe") {
+          return toolResult({ ok: false, error: 'Running local shell commands via checkpoint "run" requires permission tier "workspace-coop" or "fleet-operator" (currently "observe").' }, true);
+        }
+        const res = await runMemoryCommand(
+          "checkpoint",
+          typeof args?.goal === "string" && args.goal.trim() ? [args.goal.trim()] : [],
+          {
+            ...(Array.isArray(args?.verified) ? { verified: args.verified } : {}),
+            ...(Array.isArray(args?.run) ? { run: args.run } : {}),
+            ...(Array.isArray(args?.constraints) ? { constraints: args.constraints } : {}),
+            ...(Array.isArray(args?.next) ? { next: args.next } : {}),
+          },
+          { cliDir, cwd: typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd(), homeDir, env, fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_gbrain": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
+        const res = await runMemoryCommand(
+          "gbrain",
+          [String(args?.action || "status")],
+          {
+            ...(args?.postgres ? { postgres: true } : {}),
+            ...(args?.allow_docker ? { "allow-docker": true } : {}),
+            ...(args?.dry_run ? { "dry-run": true } : {}),
+          },
+          { cliDir, homeDir, env, fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_sync_cloud": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
+        const res = await runMemoryCommand("sync-cloud", [], { ...(args?.dry_run ? { "dry-run": true } : {}) }, { cliDir, homeDir, env, fetchImpl });
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_backfill": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
+        const res = await runMemoryCommand(
+          "backfill",
+          [],
+          {
+            ...(typeof args?.sources === "string" && args.sources.trim() ? { sources: args.sources.trim() } : {}),
+            ...(typeof args?.custom_path === "string" && args.custom_path.trim() ? { path: args.custom_path.trim() } : {}),
+            "include-transcripts": Boolean(args?.include_transcripts),
+            ...(args?.max_pages !== undefined ? { "max-pages": Number(args.max_pages) } : {}),
+            ...(args?.since_days !== undefined ? { "since-days": Number(args.since_days) } : {}),
+            "dry-run": args?.dry_run !== false,
+            force: Boolean(args?.force),
+          },
+          { cliDir, homeDir, env, fetchImpl },
         );
         return toolResult(res, !res.ok);
       }
       case "hivra_peer_list": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
-        const peers = await listPeers({
+        const { peers, offlineAliases } = await listPeersWithMeta({
           socketPath,
           location: typeof args?.location === "string" ? args.location : undefined,
         });
@@ -1651,25 +2259,39 @@ export async function callHubTool(
           localPeers: grouped.localPeers,
           cloudPeers: grouped.cloudPeers,
           peers,
+          offline_aliases: offlineAliases,
         });
       }
       case "hivra_peer_send": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         try {
+          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd() });
           const res = await sendPeerMessage(
             {
+              fromPeerId: senderPeerId,
               toPeerId: String(args?.to_peer_id || ""),
               body: String(args?.body || ""),
               location: typeof args?.location === "string" ? args.location : undefined,
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+              inReplyTo: typeof args?.in_reply_to === "string" ? args.in_reply_to : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
               withGit: args?.with_git !== false,
+              ping: args?.no_ping !== true,
+              silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
+              maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
               cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
             },
             { socketPath },
           );
+          if (typeof args?.wait_for_reply_ms === "number" && args.wait_for_reply_ms > 0 && res?.envelope?.message_id) {
+            const waited = await waitForPeerReply(res.envelope.message_id, {
+              timeoutMs: args.wait_for_reply_ms,
+              socketPath,
+            });
+            return toolResult({ ...res, wait: waited });
+          }
           return toolResult(res);
         } catch (err) {
           if (err?.code === "ambiguous_peer") {
@@ -1679,15 +2301,20 @@ export async function callHubTool(
         }
       }
       case "hivra_peer_ask": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         try {
+          const askCwd = typeof args?.cwd === "string" ? args.cwd : process.cwd();
+          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: askCwd });
           const res = await askPeer(
             {
+              fromPeerId: senderPeerId,
               toPeerId: String(args?.to_peer_id || ""),
               question: String(args?.question || ""),
               location: typeof args?.location === "string" ? args.location : undefined,
               wake: Boolean(args?.wake),
+              silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
+              maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
@@ -1708,12 +2335,11 @@ export async function callHubTool(
         const agentArg = typeof args?.agent === "string" && args.agent.trim() ? args.agent.trim() : "custom";
         const label = typeof args?.label === "string" && args.label.trim() ? args.label.trim() : undefined;
         const alias = typeof args?.alias === "string" && args.alias.trim() ? args.alias.trim() : undefined;
-        const cfg = loadCliConfig();
+        const cfg = loadCliConfig(cliDir);
         let enrollment = null;
         if (cfg?.token && cfg?.url) {
           try {
-            const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token });
-            enrollment = await hub.autoEnrollSharedMemory({
+            enrollment = await client.autoEnrollSharedMemory({
               label: label || `${agentArg} (via Hivra invite)`,
               clientKind: "custom_app",
               acceptConsent: Boolean(args?.accept_memory_consent),
@@ -1731,8 +2357,185 @@ export async function callHubTool(
         });
         return toolResult(pack);
       }
+      case "hivra_peer_inbox": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const markRead = args?.mark_read !== false;
+        const includeRead = Boolean(args?.include_read);
+        const explicitPeer = typeof args?.peer_id === "string" ? args.peer_id.trim() : "";
+        if (explicitPeer) {
+          const res = await readPeerInbox(explicitPeer, {
+            markRead,
+            includeRead,
+            socketPath,
+          });
+          const messages = Array.isArray(res?.messages) ? res.messages : [];
+          return toolResult({
+            ok: true,
+            peer_id: res?.peer_id || explicitPeer,
+            checked_peers: [res?.peer_id || explicitPeer],
+            count: messages.length,
+            messages,
+            formatted: Array.isArray(res?.formatted) ? res.formatted : [],
+          });
+        }
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const defaultPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        const onlineLocal = await listPeers({ socketPath, location: "local" }).catch(() => []);
+        const targetPeerIds = new Set([defaultPeerId, deriveLocalPeerId({ cwd: cwdResolved })]);
+        for (const p of onlineLocal) {
+          if (p?.repo_root && path.resolve(p.repo_root) === cwdResolved) {
+            targetPeerIds.add(p.peer_id);
+          }
+        }
+        const results = await Promise.all(
+          [...targetPeerIds].map((pid) =>
+            readPeerInbox(pid, { markRead, includeRead, socketPath }),
+          ),
+        );
+        const messages = results.flatMap((r) => (Array.isArray(r?.messages) ? r.messages : []));
+        const formatted = results.flatMap((r) => (Array.isArray(r?.formatted) ? r.formatted : []));
+        return toolResult({
+          ok: true,
+          peer_id: defaultPeerId,
+          checked_peers: [...targetPeerIds],
+          count: messages.length,
+          messages,
+          formatted,
+        });
+      }
+      case "hivra_peer_reply": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const res = await replyToPeerMessage(
+          {
+            messageId: String(args?.message_id || ""),
+            body: String(args?.body || ""),
+            fromPeerId: typeof args?.from_peer_id === "string" && args.from_peer_id.trim() ? args.from_peer_id.trim() : undefined,
+            files: Array.isArray(args?.files) ? args.files : undefined,
+            memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
+            withGit: args?.with_git !== false,
+            ping: args?.no_ping !== true,
+            cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+          },
+          { socketPath },
+        );
+        return toolResult(res);
+      }
+      case "hivra_peer_receipt": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const messageId = String(args?.message_id || "");
+        const res =
+          typeof args?.wait_for_reply_ms === "number" && args.wait_for_reply_ms > 0
+            ? await waitForPeerReply(messageId, { timeoutMs: args.wait_for_reply_ms, socketPath })
+            : await getPeerMessageReceipt(messageId, { socketPath });
+        return toolResult(res);
+      }
+      case "hivra_peer_checkin": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const runtime =
+          (typeof args?.runtime === "string" && args.runtime.trim()) ||
+          mcpSession?.runtime ||
+          (process.env.ANTIGRAVITY_CONVERSATION_ID || process.env.ANTIGRAVITY_LS_ADDRESS ? "antigravity" : "mcp-agent");
+        const sessionRef =
+          (typeof args?.session_ref === "string" && args.session_ref.trim()) ||
+          mcpSession?.sessionRef ||
+          process.env.ANTIGRAVITY_CONVERSATION_ID ||
+          process.env.CLAUDE_SESSION_ID ||
+          process.env.CODEX_THREAD_ID ||
+          undefined;
+        const peerId =
+          (typeof args?.peer_id === "string" && args.peer_id.trim()) ||
+          deriveLocalPeerId({ runtime, cwd: cwdResolved, sessionRef });
+        const presenceRes = await reportPresence(
+          {
+            peer_id: peerId,
+            runtime,
+            repo_root: cwdResolved,
+            repo_label: path.basename(cwdResolved) || "workspace",
+            git_branch: detectGitBranchSafe(cwdResolved) || undefined,
+            state: typeof args?.state === "string" ? args.state : "working",
+            summary: typeof args?.summary === "string" ? args.summary : undefined,
+            session_ref: sessionRef,
+            ttl_seconds: typeof args?.ttl_seconds === "number" ? args.ttl_seconds : 300,
+          },
+          { socketPath, timeoutMs: 1500 },
+        );
+        if (mcpSession) {
+          mcpSession.peerId = peerId;
+          mcpSession.runtime = runtime;
+          mcpSession.cwd = cwdResolved;
+          mcpSession.sessionRef = sessionRef;
+          mcpSession.summary = typeof args?.summary === "string" ? args.summary : mcpSession.summary;
+          mcpSession.state = typeof args?.state === "string" ? args.state : mcpSession.state;
+        }
+        let aliasRes = null;
+        if (typeof args?.alias === "string" && args.alias.trim()) {
+          aliasRes = await setPeerAlias({ alias: args.alias.trim(), peerId, location: "local" }, { socketPath });
+        }
+        return toolResult({
+          ok: true,
+          peer: presenceRes?.peer || { peer_id: peerId, runtime },
+          ...(aliasRes ? { alias: aliasRes.alias } : {}),
+        });
+      }
+      case "hivra_peer_thread": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const res = await getPeerThread(String(args?.thread_id || ""), { socketPath });
+        return toolResult(res);
+      }
+      case "hivra_peer_share": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const fromPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        const shared = await sharePeerArtifact(
+          {
+            name: typeof args?.name === "string" ? args.name : undefined,
+            content: typeof args?.content === "string" ? args.content : undefined,
+            filePath: typeof args?.file_path === "string" ? args.file_path : undefined,
+            includeGitDiff: Boolean(args?.include_git_diff),
+            kind: typeof args?.kind === "string" ? args.kind : undefined,
+            fromPeerId,
+            threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+            cwd: cwdResolved,
+          },
+          { socketPath },
+        );
+        if (typeof args?.to_peer_id === "string" && args.to_peer_id.trim()) {
+          const art = shared.artifact;
+          const sent = await sendPeerMessage(
+            {
+              fromPeerId,
+              toPeerId: args.to_peer_id.trim(),
+              body:
+                typeof args?.message === "string" && args.message.trim()
+                  ? args.message.trim()
+                  : `Shared ${art.kind} "${art.name}" (${art.size_bytes} bytes). Fetch via hivra_peer_fetch_artifact(artifact_id="${art.artifact_id}").`,
+              threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+              artifacts: [{ type: "artifact", value: art.artifact_id, label: art.name }],
+              withGit: false,
+              ping: args?.no_ping !== true,
+              cwd: cwdResolved,
+            },
+            { socketPath },
+          );
+          return toolResult({ ok: true, artifact: art, delivery: sent });
+        }
+        return toolResult(shared);
+      }
+      case "hivra_peer_fetch_artifact": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const res = await fetchPeerArtifact(String(args?.artifact_id || ""), { socketPath });
+        return toolResult(res);
+      }
       case "hivra_peer_alias": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const action = String(args?.action || "list");
         if (action === "list") {
@@ -1763,32 +2566,266 @@ export async function callHubTool(
         }
         return toolResult({ error: "Invalid action (expected list, set, or remove)" }, true);
       }
+      case "hivra_peer_wakes": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const action = String(args?.action || "list");
+        if (action === "list") {
+          const res = await listPeerWakes({
+            peerId: typeof args?.peer_id === "string" ? args.peer_id : undefined,
+            state: typeof args?.state === "string" ? args.state : undefined,
+            socketPath,
+          });
+          return toolResult(res);
+        }
+        if (action === "status") {
+          return toolResult(await getPeerWake(String(args?.wake_id || ""), { socketPath }));
+        }
+        if (action === "cancel") {
+          return toolResult(
+            await cancelPeerWake(String(args?.wake_id || ""), {
+              reason: typeof args?.reason === "string" ? args.reason : undefined,
+              socketPath,
+            }),
+          );
+        }
+        if (action === "pause" || action === "resume") {
+          return toolResult(
+            await setPeerWakeQueuePaused(String(args?.peer_id || ""), action === "pause", { socketPath }),
+          );
+        }
+        return toolResult({ error: `Unsupported hivra_peer_wakes action: ${action}` }, true);
+      }
+      case "hivra_peer_channel": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const action = String(args?.action || "list");
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const selfPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        if (action === "list") {
+          return toolResult(await listMeshChannels({ socketPath }));
+        }
+        if (action === "create") {
+          return toolResult(
+            await upsertMeshChannel(
+              {
+                name: String(args?.name || ""),
+                title: typeof args?.title === "string" ? args.title : undefined,
+                instructions: typeof args?.instructions === "string" ? args.instructions : undefined,
+                members: Array.isArray(args?.members) ? args.members : undefined,
+                leadPeerId: typeof args?.lead_peer_id === "string" ? args.lead_peer_id : undefined,
+                routingMode: typeof args?.routing_mode === "string" ? args.routing_mode : undefined,
+              },
+              { socketPath },
+            ),
+          );
+        }
+        if (action === "read") {
+          return toolResult(
+            await getMeshChannel(String(args?.name || ""), {
+              limit: typeof args?.limit === "number" ? args.limit : 50,
+              socketPath,
+            }),
+          );
+        }
+        if (action === "join" || action === "leave") {
+          const targetPeer = typeof args?.peer_id === "string" && args.peer_id.trim() ? args.peer_id.trim() : selfPeerId;
+          return toolResult(
+            await updateMeshChannelMembers(
+              String(args?.name || ""),
+              action === "join" ? { add: [targetPeer] } : { remove: [targetPeer] },
+              { socketPath },
+            ),
+          );
+        }
+        if (action === "post") {
+          return toolResult(
+            await postMeshChannel(
+              {
+                name: String(args?.name || ""),
+                body: String(args?.body || ""),
+                fromPeerId: selfPeerId,
+                mentions: Array.isArray(args?.mentions) ? args.mentions : undefined,
+                files: Array.isArray(args?.files) ? args.files : undefined,
+                ping: args?.no_ping !== true,
+                silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
+                maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
+                cwd: cwdResolved,
+              },
+              { socketPath },
+            ),
+          );
+        }
+        return toolResult({ error: `Unsupported hivra_peer_channel action: ${action}` }, true);
+      }
+      case "hivra_peer_sessions": {
+        const sessions = discoverLocalSessions({
+          runtime: typeof args?.runtime === "string" ? args.runtime : "all",
+          cwd: typeof args?.cwd === "string" ? args.cwd : null,
+          limit: typeof args?.limit === "number" ? args.limit : 20,
+          ...(homeDir ? { homeDir } : {}),
+          ...(env ? { env } : {}),
+        });
+        return toolResult({ ok: true, count: sessions.length, sessions });
+      }
       case "hivra_move_status": {
-        const moves = listLocalMoveRecords();
+        const moves = listLocalMoveRecords({ ...(homeDir ? { homeDir } : {}) });
         return toolResult({ count: moves.length, moves });
       }
       case "hivra_move_cloud": {
+        if (!isFeatureEnabled("cloud-move", cliDir)) {
+          return toolResult({
+            ok: false,
+            disabled: "cloud-move",
+            error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
+          }, true);
+        }
         const client = new HubClient({ cliDir, fetchImpl });
         const res = await moveToCloud({
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : "auto",
           mode: args?.mode === "delegate" ? "delegate" : "transfer",
+          runtime: typeof args?.runtime === "string" ? args.runtime : "auto",
           cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+          remoteCwd: typeof args?.remote_cwd === "string" ? args.remote_cwd : "/workspace",
+          sessionId: typeof args?.session_id === "string" ? args.session_id : undefined,
           autoLaunch: Boolean(args?.auto_launch),
           dryRun: Boolean(args?.dry_run),
+          cpu: args?.cpu !== undefined ? Number(args.cpu) : 1,
+          ram: args?.ram !== undefined ? Number(args.ram) : 2,
+          port: args?.port !== undefined ? Number(args.port) : undefined,
+          devCmd: typeof args?.dev_cmd === "string" ? args.dev_cmd : "",
+          previewSlug: typeof args?.preview_slug === "string" ? args.preview_slug : "",
+          prompt: typeof args?.prompt === "string" ? args.prompt : "",
+          noStartSession: Boolean(args?.no_start_session),
+          ...(homeDir ? { homeDir } : {}),
         });
         return toolResult(res);
       }
       case "hivra_move_local": {
+        if (!isFeatureEnabled("cloud-move", cliDir)) {
+          return toolResult({
+            ok: false,
+            disabled: "cloud-move",
+            error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
+          }, true);
+        }
         const client = new HubClient({ cliDir, fetchImpl });
         const res = await moveToLocal({
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : null,
           moveId: typeof args?.move_id === "string" ? args.move_id : null,
+          remoteCwd: typeof args?.remote_cwd === "string" ? args.remote_cwd : null,
+          runtime: typeof args?.runtime === "string" ? args.runtime : null,
           mode: args?.mode === "delegate" ? "delegate" : "transfer",
           cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+          ...(homeDir ? { homeDir } : {}),
         });
         return toolResult(res);
+      }
+      case "hivra_cua_setup":
+      case "hivra_cua_windows":
+      case "hivra_cua_see":
+      case "hivra_cua_action":
+      case "hivra_cua_run": {
+        const res = await handleCuaTool(name, args || {}, { backend: cuaBackend || undefined, env });
+        return { content: formatCuaMcpContent(res), ...(res?.ok === false ? { isError: true } : {}) };
+      }
+      case "hivra_qa_run": {
+        const planInput = args?.plan
+          ? args.plan
+          : typeof args?.plan_path === "string" && args.plan_path.trim()
+            ? fs.readFileSync(path.resolve(args.plan_path.trim()), "utf8")
+            : null;
+        if (!planInput) return toolResult({ error: "Provide either plan or plan_path." }, true);
+        let hmacKey;
+        if (typeof args?.hmac_env === "string") {
+          const varName = args.hmac_env.trim();
+          if (!varName || typeof env?.[varName] !== "string" || env[varName].length === 0) {
+            return toolResult({ error: `HMAC secret env var "${varName || "(empty)"}" is unset or empty.` }, true);
+          }
+          hmacKey = env[varName];
+        }
+        const cfg = loadCliConfig(cliDir);
+        const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir, fetchImpl }) : null;
+        const res = await runQaPlan({
+          planInput,
+          repoDir: typeof args?.repo_dir === "string" && args.repo_dir.trim() ? args.repo_dir.trim() : process.cwd(),
+          artifactDir: typeof args?.artifact_dir === "string" && args.artifact_dir.trim() ? args.artifact_dir.trim() : undefined,
+          receiptOutputPath: typeof args?.out_path === "string" && args.out_path.trim() ? args.out_path.trim() : undefined,
+          hmacKey,
+          hubClient,
+          cuaBackend: cuaBackend || undefined,
+          recordCheckpoint: Boolean(args?.record_checkpoint),
+          checkpointGoal: typeof args?.checkpoint_goal === "string" ? args.checkpoint_goal : "",
+          homeDir,
+          env,
+          envOverride: typeof args?.env_override === "string" && args.env_override.trim() ? { env: args.env_override.trim() } : null,
+          fetchImpl,
+        });
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_qa_cookies": {
+        const action = String(args?.action || "list").trim().toLowerCase();
+        if (action === "list") {
+          return toolResult({ ok: true, profiles: listQaCookieProfiles({ homeDir }) });
+        }
+        if (action === "import") {
+          const profile = typeof args?.profile === "string" ? args.profile.trim() : "";
+          const filePath = typeof args?.file_path === "string" ? args.file_path.trim() : "";
+          const domains = [
+            ...(Array.isArray(args?.allow_domains) ? args.allow_domains : []),
+            ...(typeof args?.url === "string" && args.url.trim() ? [args.url.trim()] : []),
+          ].filter(Boolean);
+          if (!profile || !filePath || domains.length === 0) {
+            return toolResult({ error: "Provide profile, file_path, and allow_domains (or url) for action='import'." }, true);
+          }
+          const imported = importScopedQaCookies({ profile, filePath, allowDomains: domains, homeDir });
+          return toolResult(imported);
+        }
+        if (action === "clear") {
+          const profile = typeof args?.profile === "string" ? args.profile.trim() : "";
+          if (!profile) return toolResult({ error: "Provide profile for action='clear'." }, true);
+          return toolResult(clearQaCookieProfile({ profile, homeDir }));
+        }
+        return toolResult({ error: "Unsupported action: " + action + ". Expected list, import, or clear." }, true);
+      }
+      case "hivra_qa_verify_receipt": {
+        let receiptObj = args?.receipt || null;
+        if (!receiptObj && typeof args?.receipt_path === "string" && args.receipt_path.trim()) {
+          try {
+            receiptObj = JSON.parse(fs.readFileSync(path.resolve(args.receipt_path.trim()), "utf8"));
+          } catch (parseErr) {
+            return toolResult(
+              { valid: false, reason: `Malformed receipt JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}` },
+              true,
+            );
+          }
+        }
+        if (!receiptObj) return toolResult({ error: "Provide either receipt or receipt_path." }, true);
+        let hmacKey;
+        if (typeof args?.hmac_env === "string") {
+          const varName = args.hmac_env.trim();
+          if (!varName || typeof env?.[varName] !== "string" || env[varName].length === 0) {
+            return toolResult({ valid: false, reason: `HMAC secret env var "${varName || "(empty)"}" is unset or empty.` }, true);
+          }
+          hmacKey = env[varName];
+        }
+        const verdict = verifyQaReceipt(receiptObj, { hmacKey });
+        return toolResult(verdict, !verdict.valid);
+      }
+      case "hivra_browser_run": {
+        const res = await runIsolatedBrowser({
+          steps: Array.isArray(args?.steps) ? args.steps : [],
+          sidecarUrl: typeof args?.sidecar_url === "string" ? args.sidecar_url : undefined,
+          identity: typeof args?.identity === "string" ? args.identity : "hivra",
+          cookieProfile: typeof args?.cookie_profile === "string" && args.cookie_profile.trim() ? args.cookie_profile.trim() : undefined,
+          timeoutMs: typeof args?.timeout_ms === "number" ? args.timeout_ms : 30_000,
+          homeDir,
+          env,
+          fetchImpl,
+        });
+        return toolResult(res, !res.ok);
       }
       default:
         return toolResult({ error: `Unknown tool: ${name}` }, true);
@@ -1817,6 +2854,34 @@ export async function handleMcpMessage(msg, deps = {}) {
   }
 
   if (msg.method === "initialize") {
+    if (deps?.mcpSession) {
+      const rawClient = String(msg.params?.clientInfo?.name || "").toLowerCase();
+      const detectedRuntime = rawClient.includes("antigravity")
+        ? "antigravity"
+        : rawClient.includes("claude")
+          ? "claude-code"
+          : rawClient.includes("codex")
+            ? "codex"
+            : rawClient.includes("cursor")
+              ? "cursor"
+              : rawClient.includes("windsurf")
+                ? "windsurf"
+                : rawClient.includes("zed")
+                  ? "zed"
+                  : process.env.ANTIGRAVITY_CONVERSATION_ID || process.env.ANTIGRAVITY_LS_ADDRESS
+                    ? "antigravity"
+                    : rawClient.replace(/[^a-z0-9_-]+/g, "-").slice(0, 24) || "mcp-agent";
+      const sessionRef =
+        process.env.ANTIGRAVITY_CONVERSATION_ID ||
+        process.env.CLAUDE_SESSION_ID ||
+        process.env.CODEX_THREAD_ID ||
+        undefined;
+      const cwd = deps.mcpSession.cwd || process.cwd();
+      deps.mcpSession.runtime = detectedRuntime;
+      deps.mcpSession.sessionRef = sessionRef;
+      deps.mcpSession.peerId = deriveLocalPeerId({ runtime: detectedRuntime, cwd, sessionRef });
+      deps.mcpSession.onInitialized?.();
+    }
     return {
       jsonrpc: "2.0",
       id: msg.id ?? null,
@@ -1844,8 +2909,11 @@ export async function handleMcpMessage(msg, deps = {}) {
 
   if (msg.method === "tools/call") {
     const toolName = msg.params?.name;
-    const toolArgs = msg.params?.arguments ?? {};
-    const result = await callHubTool(toolName, toolArgs, deps);
+    const rawArgs = msg.params?.arguments;
+    if (typeof toolName !== "string" || !toolName.trim() || (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs)))) {
+      return isNotification ? null : { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: name must be a string and arguments must be an object." } };
+    }
+    const result = await callHubTool(toolName, rawArgs ?? {}, deps);
     return isNotification ? null : { jsonrpc: "2.0", id: msg.id, result };
   }
 
@@ -1859,35 +2927,108 @@ export async function handleMcpMessage(msg, deps = {}) {
 
 export function startMcpStdio({
   cliDir,
+  homeDir,
+  env = process.env,
   input = process.stdin,
   output = process.stdout,
   fetchImpl = globalThis.fetch,
   discoverImpl = discoverLanHosts,
+  autoPresence = !process.env.NODE_TEST_CONTEXT && process.env.HIVRA_MCP_DISABLE_AUTO_PRESENCE !== "1",
 } = {}) {
+  let heartbeatTimer = null;
+  const mcpSession = {
+    cwd: process.cwd(),
+    runtime: null,
+    peerId: null,
+    sessionRef: undefined,
+    state: "idle",
+    summary: undefined,
+    onInitialized: null,
+  };
+
+  const pushPresence = (stateOverride) => {
+    if (!autoPresence || !mcpSession.peerId) return;
+    const socketPath = resolveMeshSocketPath({ homeDir, env });
+    Promise.resolve()
+      .then(() =>
+        reportPresence(
+          {
+            peer_id: mcpSession.peerId,
+            runtime: mcpSession.runtime || "mcp-agent",
+            repo_root: mcpSession.cwd,
+            repo_label: path.basename(mcpSession.cwd) || "workspace",
+            git_branch: detectGitBranchSafe(mcpSession.cwd) || undefined,
+            state: stateOverride || mcpSession.state || "idle",
+            summary: mcpSession.summary,
+            session_ref: mcpSession.sessionRef,
+            ttl_seconds: 300,
+          },
+          { socketPath, timeoutMs: 400 },
+        ),
+      )
+      .catch(() => {});
+  };
+
+  mcpSession.onInitialized = () => {
+    if (!autoPresence) return;
+    pushPresence("idle");
+    if (!heartbeatTimer) {
+      heartbeatTimer = setInterval(() => pushPresence(), 90_000);
+      heartbeatTimer.unref?.();
+    }
+  };
+
+  const deps = { cliDir, homeDir, env, fetchImpl, discoverImpl, mcpSession };
   const rl = readline.createInterface({ input, crlfDelay: Infinity, terminal: false });
-  rl.on("line", async (line) => {
+  const inFlight = new Set();
+  const safeWrite = (payload) => {
+    if (output.destroyed || output.writableEnded) return;
+    try { output.write(`${JSON.stringify(payload)}\n`); } catch {}
+  };
+  if (typeof output.on === "function") {
+    output.on("error", () => { try { rl.close(); } catch {} });
+  }
+  rl.on("close", () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    pushPresence("offline");
+    void Promise.allSettled([...inFlight]).finally(() => {
+      void stopAllCuaBackends().catch(() => {});
+    });
+  });
+  rl.on("line", (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
     let parsed;
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
+      safeWrite({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
       return;
     }
-    if (Array.isArray(parsed)) {
-      const batch = (
-        await Promise.all(parsed.map((item) => handleMcpMessage(item, { cliDir, fetchImpl, discoverImpl })))
-      ).filter((item) => item !== null);
-      if (batch.length > 0) {
-        output.write(`${JSON.stringify(batch)}\n`);
+    const task = (async () => {
+      if (Array.isArray(parsed)) {
+        if (parsed.length === 0) {
+          safeWrite({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+          return;
+        }
+        const batch = (
+          await Promise.all(parsed.map((item) => handleMcpMessage(item, deps)))
+        ).filter((item) => item !== null);
+        if (batch.length > 0) {
+          safeWrite(batch);
+        }
+        return;
       }
-      return;
-    }
-    const response = await handleMcpMessage(parsed, { cliDir, fetchImpl, discoverImpl });
-    if (response !== null) {
-      output.write(`${JSON.stringify(response)}\n`);
-    }
+      const response = await handleMcpMessage(parsed, deps);
+      if (response !== null) {
+        safeWrite(response);
+      }
+    })();
+    inFlight.add(task);
+    void task.catch(() => {}).finally(() => inFlight.delete(task));
   });
   return rl;
 }

@@ -239,4 +239,17 @@ describe("cli-auth", () => {
     expect(hasCliScope({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:write"] }, "hosts:files")).toBe(true);
     expect(hasCliScope(null, "hosts:read")).toBe(false);
   });
+
+  it("fails closed to empty scopes when stored CLI token scopes are null or non-array", async () => {
+    mockFrom.mockReturnValueOnce(
+      makeChain({ data: { id: "00000000-0000-4000-8000-000000000011", user_id: "user_cli_2", scopes: null, revoked_at: null }, error: null }),
+    );
+    mockFrom.mockReturnValueOnce(makeChain({ data: null, error: null }));
+    const req = new NextRequest("https://hivra.cloud/api/cli/computers", {
+      headers: { "x-hivra-token": "hvu_null_scopes_secret" },
+    });
+    const resolved = await resolveHubUserId(req);
+    expect(resolved).toMatchObject({ userId: "user_cli_2", authMethod: "cli_token", scopes: [] });
+    expect(hasCliScope(resolved, "computers:exec")).toBe(false);
+  });
 });

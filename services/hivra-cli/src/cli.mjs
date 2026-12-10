@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,10 +6,13 @@ import { fileURLToPath } from "node:url";
 import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
 import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
+import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
+import { buildStarterQaPlan, clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
   detectCodingAgents,
+  formatCodexTomlBlock,
   installHivraForAgents,
   uninstallAgentHooks,
   uninstallHivraForAgents,
@@ -40,6 +44,7 @@ import {
   applyFeatureToggle,
   inspectFeaturesStatus,
 } from "./features.mjs";
+import { bootstrapHostNode, formatGpuLabel } from "./host-bootstrap.mjs";
 import { startHostDaemon } from "./host-daemon.mjs";
 import {
   exchangeOneTimeCode,
@@ -47,32 +52,60 @@ import {
   loginSelfHost,
   loginWithBrowser,
 } from "./hub-client.mjs";
-import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, discoverLanHosts } from "./lan-discovery.mjs";
+import {
+  collectLocalCapabilities,
+  collectLocalCapabilitiesAsync,
+  DEFAULT_DAEMON_PORT,
+  DEFAULT_DISCOVERY_PORT,
+  discoverLanHosts,
+  listLanIpv4Addresses,
+} from "./lan-discovery.mjs";
 import { startMcpStdio } from "./mcp-server.mjs";
+import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import {
   disableMeshAutostart,
   enableMeshAutostart,
   getMeshAutostartStatus,
 } from "./mesh-autostart.mjs";
+import { discoverLocalSessions } from "./mesh-sessions.mjs";
 import {
   askPeer,
   broadcastPeerMessage,
+  cancelPeerWake,
   deriveLocalPeerId,
+  detectGitBranchSafe,
   ensureMeshDaemon,
+  fetchPeerArtifact,
+  getMeshChannel,
+  getPeerMessageReceipt,
+  getPeerThread,
+  getPeerWake,
   isMeshDaemonHealthy,
+  listMeshChannels,
   listPeerAliases,
   listPeers,
+  listPeersWithMeta,
+  listPeerWakes,
+  postMeshChannel,
   readPeerInbox,
   removePeerAlias,
+  replyToPeerMessage,
+  reportPresence,
   resolveMeshSocketPath,
+  setPeerWakeQueuePaused,
+  updateMeshChannelMembers,
+  upsertMeshChannel,
   runAgentHook,
   sendPeerMessage,
   setPeerAlias,
+  sharePeerArtifact,
+  waitForPeerReply,
   stopMeshDaemon,
   streamMeshEvents,
 } from "./mesh-client.mjs";
 import { startMeshDaemon } from "./mesh-daemon.mjs";
+import { handleCuaTool, stopAllCuaBackends } from "./cua/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal, rollbackLocalMove } from "./move-engine.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
@@ -126,6 +159,7 @@ const BOOLEAN_FLAGS = new Set([
   "gpu",
   "no-overflow",
   "lid-closed",
+  "no-lid-closed",
   "lan",
   "enabled",
   "disabled",
@@ -143,13 +177,91 @@ const BOOLEAN_FLAGS = new Set([
   "stdin-json",
   "launch",
   "no-hooks",
+  "screenshot",
+  "base64",
+  "window-relative",
+  "clear-first",
+  "no-clear",
+  "no-static-text",
+  "include-static-text",
+  "force-pointer",
+  "require-screen",
+  "onscreen-only",
+  "observe-after",
+  "screenshot-after",
   "no-mesh",
   "no-memory",
   "keep-auth",
   "with-git",
+  "no-start-session",
   "no-git",
   "no-autostart",
+  "no-ping",
+  "mark-read",
+  "peek",
+  "diff",
+  "include-transcripts",
+  "force",
+  "bg",
+  "no-verify",
+  "no-models",
+  "no-auto-claim",
+  "postgres",
+  "prefer-postgres",
+  "allow-docker",
+  "refresh-cache-only",
+  "checkpoint",
+  "no-lan",
 ]);
+const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
+const STRING_VALUE_FLAGS = new Set([
+  "body",
+  "slug",
+  "tags",
+  "note",
+  "reason",
+  "verified",
+  "run",
+  "constraint",
+  "constraints",
+  "next",
+  "title",
+  "message",
+]);
+const DAEMON_BACKED_PEER_SUBCOMMANDS = new Set([
+  "",
+  "ls",
+  "list",
+  "checkin",
+  "status",
+  "send",
+  "ask",
+  "reply",
+  "receipt",
+  "thread",
+  "share",
+  "fetch",
+  "inbox",
+  "broadcast",
+  "alias",
+  "watch",
+  "wakes",
+  "wake",
+  "channel",
+  "channels",
+]);
+
+function parsePositiveIntFlag(raw, fallback, label, { min = 1, max = 65535 } = {}) {
+  if (raw === undefined) return fallback;
+  if (typeof raw === "boolean") {
+    throw new Error(`--${label} requires a numeric value.`);
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`Invalid --${label}: must be an integer between ${min} and ${max}.`);
+  }
+  return value;
+}
 
 function remoteCommandStartIndex(positionals, flags) {
   const cmd = positionals[0];
@@ -195,14 +307,35 @@ export function parseFlags(argv) {
     if (token.startsWith("--")) {
       const body = token.slice(2);
       const eqIdx = body.indexOf("=");
+      const isMemNonCheckpoint = positionals[0] === "mem" && positionals[1] !== "checkpoint";
       if (eqIdx !== -1) {
         const key = body.slice(0, eqIdx);
-        flags[key] = body.slice(eqIdx + 1);
+        const val = body.slice(eqIdx + 1);
+        if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
+          if (Array.isArray(flags[key])) flags[key].push(val);
+          else if (typeof flags[key] === "string") flags[key] = [flags[key], val];
+          else flags[key] = val;
+        } else {
+          flags[key] = val;
+        }
       } else {
         const key = body;
         const next = argv[i + 1];
-        if (BOOLEAN_FLAGS.has(key) || next === undefined || next.startsWith("--")) {
+        const isContextualBoolean = key === "verified" && isMemNonCheckpoint;
+        if (BOOLEAN_FLAGS.has(key) || isContextualBoolean) {
+          if (next === "true" || next === "false") {
+            flags[key] = next;
+            i += 1;
+          } else {
+            flags[key] = true;
+          }
+        } else if (next === undefined || (next.startsWith("--") && !STRING_VALUE_FLAGS.has(key))) {
           flags[key] = true;
+        } else if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
+          if (Array.isArray(flags[key])) flags[key].push(next);
+          else if (typeof flags[key] === "string") flags[key] = [flags[key], next];
+          else flags[key] = next;
+          i += 1;
         } else {
           flags[key] = next;
           i += 1;
@@ -216,6 +349,15 @@ export function parseFlags(argv) {
     }
   }
   return { positionals, flags };
+}
+
+export function flagBool(value, defaultValue = false) {
+  if (value === undefined || value === null) return defaultValue;
+  if (typeof value === "boolean") return value;
+  const s = String(value).trim().toLowerCase();
+  if (s === "false" || s === "0" || s === "no" || s === "off" || s === "") return false;
+  if (s === "true" || s === "1" || s === "yes" || s === "on") return true;
+  return Boolean(value);
 }
 
 function emit(payload, { json = false, lines = null, stdout = process.stdout } = {}) {
@@ -240,9 +382,13 @@ function helpText() {
     "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
-    "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|status>   Zero-MCP Shared Memory",
-    "  hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch|invite>        Unified Local + Cloud Agent Mesh",
+    "  hivra mem <brief|recall|remember|read|forget|list|checkpoint|mode|gbrain|sync-cloud|handoff|claim|backfill|scan|status>",
+    "  hivra checkpoint \"<goal>\" (--verified \"<check>\" | --run \"<cmd>\") [--constraint \"...\"] [--next \"...\"] [--json]",
+    "  hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|wakes|channel|sessions|alias|watch|invite>",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
+    "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
+    "  hivra qa <init|run|verify|cookies> [plan.json] [--checkpoint] [--json]    Tamper-Evident Multi-Surface QA Harness",
+    "  hivra browser <status|goto|screenshot> [url] [--json]                     Isolated / Cloud Browser automation",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
     "  hivra doctor [--json]                 End-to-end health check",
@@ -267,8 +413,10 @@ function helpText() {
     "  hivra import <bundle.zip> [--dir <target-dir>] [--json]",
     "  hivra egress-proxy [--port <port>] [--allow <csv-domains>] [--connect-ports <csv>] [--json]",
     "  hivra discover [--timeout <ms>] [--json]",
-    "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
-    "  hivra host disable [--restore-power] [--dry-run] [--json]",
+    "  hivra host up [--name <name>] [--lid-closed] [--bg] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (aliases: host enable, join)",
+    "  hivra host down [--restore-power] [--dry-run] [--json]   (alias: host disable)",
+    "  hivra host bootstrap <host-name-or-id> [--egress internet-no-lan|offline] [--isolation docker-subnet|host] [--workspace <path>] [--cpu <n>] [--ram <gb>] [--tags <a,b>] [--no-verify] [--dry-run] [--json]",
+    "  hivra host bootstrap --address <lan-ip> --code <CODE> [--name <name>] [flags] [--json]",
     "  hivra host status [--json]",
     "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
     "  hivra hosts list [--json]",
@@ -296,10 +444,140 @@ function helpText() {
     "  hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>] [--json]",
     "  hivra computers inspect <name-or-id> [--json]",
     "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+    "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
+    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--json]",
+    "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
+    "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
+    "  hivra browser <status|goto|screenshot> [url] [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
     "  hivra mcp",
-    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity]",
+    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity|opencode|grok]",
   ].join("\n");
 }
+
+const SCOPED_HELP = {
+  qa: [
+    "hivra qa — Tamper-evident multi-surface QA harness",
+    "",
+    "Usage:",
+    "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
+    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--checkpoint] [--json]",
+    "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
+    "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
+  ].join("\n"),
+  browser: [
+    "hivra browser — Isolated local CDP & Cloud Sidecar browser automation",
+    "",
+    "Usage:",
+    "  hivra browser status [--json]",
+    "  hivra browser goto <url> [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
+    "  hivra browser screenshot <url> [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
+  ].join("\n"),
+  mem: [
+    "hivra mem — Local-first Shared Memory, verified checkpoints & encrypted Cloud Sync",
+    "",
+    "Usage:",
+    "  hivra mem brief [--limit <n>] [--json]",
+    "  hivra mem recall <query> [--limit <n>] [--json]",
+    "  hivra mem remember <title> --slug <slug> --body <markdown> [--mode replace|append] [--tags <a,b>] [--pinned] [--verified] [--json]",
+    "  hivra mem read <slug> [--json]",
+    "  hivra mem forget <slug> [--reason <text>] [--json]",
+    "  hivra mem list [--tag <tag>] [--pinned] [--verified] [--limit <n>] [--json]",
+    "  hivra mem checkpoint <goal> (--verified <check> | --run <cmd>) [--constraint <text>] [--next <step>] [--json]",
+    "  hivra mem handoff <title> --slug <slug> [--status open|in_progress|blocked|done] [--assigned-to <peer>] [--body <md>] [--json]",
+    "  hivra mem claim <slug> [--expected-revision <n>] [--status in_progress|done|blocked] [--note <text>] [--json]",
+    "  hivra mem mode <auto|primary|coexist|off> [--json]",
+    "  hivra mem gbrain <status|install|enable|disable|sync|doctor> [--json]",
+    "  hivra mem backfill|scan [--sources <list>] [--dry-run] [--json]",
+    "  hivra mem sync-cloud [--dry-run] [--json] | status [--json]",
+  ].join("\n"),
+  peer: [
+    "hivra peer — Unified Local + Cloud Agent Mesh",
+    "",
+    "Usage:",
+    "  hivra peer ls [--local|--cloud] [--json]",
+    "  hivra peer checkin [--peer <id>] [--runtime <rt>] [--cwd <dir>] [--state <state>] [--alias <name>] [--json]",
+    "  hivra peer status <state> [--summary <text>] [--json]",
+    "  hivra peer send <peer> <message> [--wake] [--with-git] [--no-ping] [--json]",
+    "  hivra peer ask <peer> <question> [--wake] [--timeout <ms>] [--json]",
+    "  hivra peer reply <message-id> <reply> [--json]",
+    "  hivra peer receipt <message-id> [--wait <ms>] [--json]",
+    "  hivra peer thread <message-id|thread-id> [--json]",
+    "  hivra peer share <peer> --file <path>|--diff|--text <str> [--json]",
+    "  hivra peer fetch <artifact-id> [--json]",
+    "  hivra peer inbox [--ack] [--json]",
+    "  hivra peer broadcast <message> [--json]",
+    "  hivra peer alias <ls|set|rm> [args...] [--json]",
+    "  hivra peer wakes [status|pause|resume|cancel] [--json]",
+    "  hivra peer channel <ls|create|post|read|members> [args...] [--json]",
+    "  hivra peer sessions [--runtime <all|claude-code|codex|antigravity>] [--json]",
+    "  hivra peer invite [agent] [--name <label>] [--alias <alias>] [--json]",
+  ].join("\n"),
+  move: [
+    "hivra move — Local <-> Cloud Lift-and-Shift",
+    "",
+    "Usage:",
+    "  hivra move cloud [--mode transfer|delegate] [--computer <id>] [--cwd <dir>] [--json]",
+    "  hivra move local [--move-id <id>] [--computer <id>] [--apply-mode branch|current] [--cwd <dir>] [--json]",
+    "  hivra move status [--json]",
+    "  hivra move rollback <move-id> [--json]",
+  ].join("\n"),
+  cua: [
+    "hivra cua — Cross-OS Computer Use (macOS / Windows / Linux)",
+    "",
+    "Usage:",
+    "  hivra cua setup [--require-screen] [--json]",
+    "  hivra cua windows [--app <name>] [--title <text>] [--onscreen-only] [--json]",
+    "  hivra cua see [--window-id <id>|--app <name>] [--screenshot] [--out <path>|--screenshot-path <path>] [--base64] [--json]",
+    "  hivra cua action <click|double_click|right_click|click_text|fill|type|key|scroll|drag|stop> [flags...] [--json]",
+    "  hivra cua run --code <js> [--window-id <id>|--app <name>] [--timeout-ms <ms>] [--json]",
+  ].join("\n"),
+  host: [
+    "hivra host — Spare-laptop Host Mode & subnet isolation",
+    "",
+    "Usage:",
+    "  hivra host up [--name <name>] [--lid-closed] [--bg] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]",
+    "  hivra host down [--restore-power] [--dry-run] [--json]",
+    "  hivra host status [--json]",
+    "  hivra host bootstrap <host-name-or-id> [--egress internet-no-lan|offline] [--isolation docker-subnet|host] [--dry-run] [--json]",
+    "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
+  ].join("\n"),
+  features: [
+    "hivra features — Enable, disable, or inspect local Hivra feature toggles",
+    "",
+    "Usage:",
+    "  hivra features list [--json]",
+    "  hivra features enable <feature|all> [--dry-run] [--json]",
+    "  hivra features disable <feature|all> [--dry-run] [--json]",
+    "  hivra features reset [--dry-run] [--json]",
+  ].join("\n"),
+  setup: [
+    "hivra setup — Unified local agent setup (MCP, hooks, Shared Memory, Agent Mesh)",
+    "",
+    "Usage:",
+    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--no-autostart] [--tier observe|workspace-coop|fleet-operator] [--agents <csv>] [--accept-memory-consent] [--dry-run] [--json]",
+  ].join("\n"),
+  term: [
+    "hivra term — Persistent local terminals (via hivra-sessiond)",
+    "",
+    "Usage:",
+    "  hivra attach [session]               Attach to a persistent terminal (Ctrl+] to detach)",
+    "  hivra term new [command...]          Create a new persistent terminal session",
+    "  hivra term ls                        List active persistent terminal sessions",
+    "  hivra term run <session> <cmd...>    Execute command in a persistent terminal",
+    "  hivra term capture <session>         Capture terminal output",
+    "  hivra term send <session> <input>    Send input to a terminal",
+    "  hivra term close <session>           Close a persistent terminal",
+  ].join("\n"),
+  computers: [
+    "hivra computers — Cloud Computers / Sandboxes lifecycle",
+    "",
+    "Usage:",
+    "  hivra computers list [--json]",
+    "  hivra computers launch --name <name> [--type linux-terminal] [--cpu <n>] [--ram <gb>] [--target <id>] [--json]",
+    "  hivra computers inspect <name-or-id> [--json]",
+    "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+  ].join("\n"),
+};
 
 function parseAgentList(flagValue) {
   if (typeof flagValue !== "string" || !flagValue.trim()) return null;
@@ -311,16 +589,35 @@ function parseAgentList(flagValue) {
 
 export async function runCli(
   argv,
-  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch } = {},
+  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch, cuaBackend } = {},
 ) {
   const { positionals, flags } = parseFlags(argv);
-  const json = Boolean(flags.json);
-  const stateDir = typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir;
+  const json = flagBool(flags.json);
+  const stateDir = resolveCliDir(typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir);
   const cmd = positionals[0];
   const sub = positionals[1];
 
+  if (cmd === "term" && (flags.help || sub === "help")) {
+    stdout.write(`${SCOPED_HELP.term}\n`);
+    return 0;
+  }
+
+  if (argv.length > 0 && SESSION_PASSTHROUGH_COMMANDS.has(argv[0])) {
+    return runSessionCliPassthrough(argv, { homeDir, stderr });
+  }
+
   if (cmd === "version" || flags.version) {
     emit({ version: CLI_VERSION, node: process.version }, { json, stdout, lines: [`hivra v${CLI_VERSION}`] });
+    return 0;
+  }
+
+  if (cmd === "help" && sub && SCOPED_HELP[sub]) {
+    stdout.write(`${SCOPED_HELP[sub]}\n`);
+    return 0;
+  }
+
+  if (flags.help && cmd && SCOPED_HELP[cmd]) {
+    stdout.write(`${SCOPED_HELP[cmd]}\n`);
     return 0;
   }
 
@@ -329,15 +626,11 @@ export async function runCli(
     return 0;
   }
 
-  if (SESSION_PASSTHROUGH_COMMANDS.has(cmd)) {
-    return runSessionCliPassthrough(argv, { homeDir, stderr });
-  }
-
   if (cmd === "features") {
     const action = (sub || "list").toLowerCase();
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
     const brainStateDir = typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined;
-    const dryRun = Boolean(flags["dry-run"]);
+    const dryRun = flagBool(flags["dry-run"]);
 
     if (action === "list" || action === "status") {
       const report = await inspectFeaturesStatus({ cliDir: stateDir, homeDir, socketPath, brainStateDir });
@@ -369,7 +662,7 @@ export async function runCli(
           socketPath,
           brainStateDir,
           tier: typeof flags.tier === "string" ? flags.tier : "workspace-coop",
-          acceptMemoryConsent: Boolean(flags["accept-memory-consent"]),
+          acceptMemoryConsent: flagBool(flags["accept-memory-consent"]),
           dryRun,
           fetchImpl,
         });
@@ -412,7 +705,7 @@ export async function runCli(
 
   if (cmd === "cli") {
     const action = (sub || "status").toLowerCase();
-    const dryRun = Boolean(flags["dry-run"]);
+    const dryRun = flagBool(flags["dry-run"]);
     const targetDir = typeof flags.dir === "string" && flags.dir.trim() ? flags.dir.trim() : undefined;
 
     if (action === "status") {
@@ -463,8 +756,8 @@ export async function runCli(
   }
 
   if (cmd === "uninstall") {
-    const dryRun = Boolean(flags["dry-run"]);
-    const keepAuth = Boolean(flags["keep-auth"]);
+    const dryRun = flagBool(flags["dry-run"]);
+    const keepAuth = flagBool(flags["keep-auth"]);
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
 
     const mesh = dryRun ? { dryRun: true, socketPath } : await stopMeshDaemon({ socketPath });
@@ -505,67 +798,32 @@ export async function runCli(
 
   if (cmd === "hook") {
     const runtime = sub || "claude";
-    const event = positionals[2] || "working";
-    let stdinPayload = {};
-    if (flags["stdin-json"] && !process.stdin.isTTY) {
-      stdinPayload = await new Promise((resolve) => {
-        const chunks = [];
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          process.stdin.off("data", onData);
-          process.stdin.off("end", onEnd);
-          process.stdin.off("error", onEnd);
-          process.stdin.pause();
-          const raw = Buffer.concat(chunks).toString("utf8").trim();
-          try {
-            resolve(raw ? JSON.parse(raw) : {});
-          } catch {
-            resolve({});
-          }
-        };
-        const onData = (chunk) => {
-          chunks.push(chunk);
-          if (Buffer.concat(chunks).length > 512 * 1024) finish();
-        };
-        const onEnd = () => finish();
-        const timer = setTimeout(finish, 30);
-        process.stdin.on("data", onData);
-        process.stdin.once("end", onEnd);
-        process.stdin.once("error", onEnd);
-        process.stdin.resume();
-      });
+    if (runtime === "osc7501" || runtime === "osc7577") {
+      return runSessionCliPassthrough(argv, { homeDir, stderr });
     }
-    const result = await runAgentHook({
-      runtime,
-      event,
-      stdinPayload,
-      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
-      homeDir,
-      cliDir: stateDir,
-      socketPath: typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir }),
-      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
-      fetchImpl,
-    });
-    if (result?.emitted && result.hookOutput) {
-      stdout.write(`${JSON.stringify(result.hookOutput)}\n`);
-    }
-    return 0;
+    const { runHookCli } = await import("./mesh-client.mjs");
+    return runHookCli(
+      ["hook", runtime, positionals[2] || "working", ...(flags["stdin-json"] ? ["--stdin-json"] : []), ...(typeof flags.cwd === "string" ? ["--cwd", flags.cwd] : []), "--state-dir", stateDir, ...(typeof flags.socket === "string" ? ["--socket", flags.socket] : []), ...(typeof flags["brain-state-dir"] === "string" ? ["--brain-state-dir", flags["brain-state-dir"]] : [])],
+      { stdout, homeDir, env: process.env, fetchImpl },
+    );
   }
 
   if (cmd === "setup") {
     const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
-    const includeMcp = flags["no-mcp"] ? false : true;
-    const enableHooks = flags["no-hooks"] ? false : true;
-    const enableMesh = flags["no-mesh"] ? false : true;
-    const enableMemory = flags["no-memory"] ? false : true;
-    const dryRun = Boolean(flags["dry-run"]);
-    const requestedAgents =
-      typeof flags.agents === "string" && flags.agents.trim()
-        ? flags.agents.split(",").map((a) => a.trim()).filter(Boolean)
-        : null;
+    const includeMcp = flagBool(flags["no-mcp"]) ? false : true;
+    const enableHooks = flagBool(flags["no-hooks"]) ? false : true;
+    const enableMesh = flagBool(flags["no-mesh"]) ? false : true;
+    const enableMemory = flagBool(flags["no-memory"]) ? false : true;
+    const dryRun = flagBool(flags["dry-run"]);
+    const rawAgentFlag =
+      typeof flags.agent === "string" && flags.agent.trim()
+        ? flags.agent
+        : typeof flags.agents === "string" && flags.agents.trim()
+          ? flags.agents
+          : "";
+    const requestedAgents = rawAgentFlag
+      ? rawAgentFlag.split(",").map((a) => a.trim()).filter(Boolean)
+      : null;
 
     if (!dryRun) {
       saveFeatures(
@@ -601,14 +859,15 @@ export async function runCli(
           brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
           label: typeof flags.label === "string" ? flags.label : undefined,
           clientKind: "local_cli",
-          acceptConsent: Boolean(flags["accept-memory-consent"]),
+          acceptConsent: flagBool(flags["accept-memory-consent"]),
+          homeDir,
           fetchImpl,
         });
       } catch (err) {
         memory = { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     } else if (dryRun) {
-      memory = { ok: true, dryRun: true, enrolled: getSharedMemoryLocalStatus().enrolled };
+      memory = { ok: true, dryRun: true, enrolled: getSharedMemoryLocalStatus({ cliDir: stateDir, homeDir }).enrolled };
     }
 
     const meshSocket = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
@@ -616,7 +875,7 @@ export async function runCli(
       ? { disabled: true, socketPath: meshSocket, started: false }
       : dryRun
         ? { dryRun: true, socketPath: meshSocket, healthy: await isMeshDaemonHealthy({ socketPath: meshSocket }) }
-        : await ensureMeshDaemon({ socketPath: meshSocket });
+        : await ensureMeshDaemon({ socketPath: meshSocket, cliDir: stateDir, homeDir });
 
     let autostart = { enabled: false, skipped: true };
     if (enableMesh && !dryRun && !flags["no-autostart"]) {
@@ -644,11 +903,38 @@ export async function runCli(
       lines: [
         `READY  Hivra unified setup (${dryRun ? "dry-run" : "applied"}, tier: ${agentInstall.tier}, MCP: ${includeMcp ? "enabled" : "off / zero-MCP"})`,
         `Agents : ${agentInstall.installed.map((a) => a.name).join(", ") || "none detected"} (hooks wired: ${agentInstall.hooks?.wired?.length ?? 0})`,
-        `Memory : ${memory.ok ? "enrolled & ready" : memory.consentRequired ? "consent required (re-run with --accept-memory-consent)" : memory.reason || memory.error || "not enrolled"}`,
+        `Memory : Local Shared Memory ON · Cloud Sync: ${memory.ok && !memory.skipped && !memory.dryRun ? "ON (encrypted)" : memory.consentRequired ? "OFF (1-click free encrypted sync: re-run with --accept-memory-consent)" : "local only (sign in & opt in anytime)"}`,
         `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})${autostart?.ok ? ` · boot autostart (${autostart.kind})` : ""}`,
       ],
     });
-    return 0;
+    return summary.ok ? 0 : 1;
+  }
+
+  if (cmd === "checkpoint") {
+    const memEnabled = isFeatureEnabled("shared-memory", stateDir);
+    if (!memEnabled) {
+      emit(
+        { ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled. Enable it with: hivra features enable shared-memory' },
+        { json, stdout, lines: ['DISABLED  Feature "shared-memory" is off. Run `hivra features enable shared-memory` to re-enable.'] },
+      );
+      return 1;
+    }
+    const result = await runMemoryCommand("checkpoint", positionals.slice(1), flags, {
+      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      cliDir: stateDir,
+      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+      homeDir,
+      env: process.env,
+      fetchImpl,
+    });
+    if (json) {
+      emit(result, { json: true, stdout });
+    } else if (result.text) {
+      stdout.write(`${result.text}\n`);
+    } else {
+      emit(result, { json: false, stdout });
+    }
+    return result.ok ? 0 : 1;
   }
 
   if (cmd === "mem") {
@@ -663,10 +949,17 @@ export async function runCli(
     }
     const result = await runMemoryCommand(memAction, positionals.slice(2), flags, {
       brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      cliDir: stateDir,
+      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+      homeDir,
+      env: process.env,
       fetchImpl,
     });
     if (memAction === "status" && result?.data) {
       result.data.featureEnabled = memEnabled;
+      if (!memEnabled && typeof result.text === "string") {
+        result.text = `Feature Toggle      : DISABLED (run \`hivra features enable shared-memory\` to re-enable)\n${result.text}`;
+      }
     }
     if (json) {
       emit(result, { json: true, stdout });
@@ -705,7 +998,7 @@ export async function runCli(
       if (!isFeatureEnabled("agent-mesh", stateDir)) {
         saveFeatures({ "agent-mesh": true }, stateDir);
       }
-      const res = await ensureMeshDaemon({ socketPath });
+      const res = await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
       emit(
         { ok: !res.warning, ...res },
         {
@@ -732,7 +1025,7 @@ export async function runCli(
 
     if (action === "restart") {
       await stopMeshDaemon({ socketPath });
-      const res = await ensureMeshDaemon({ socketPath });
+      const res = await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
       emit(
         { ok: !res.warning, restarted: true, ...res },
         { json, stdout, lines: [`RESTARTED  Hivra local agent mesh (${res.socketPath})`] },
@@ -753,19 +1046,30 @@ export async function runCli(
         { json, stdout, lines: [`READY  Hivra local agent mesh listening on ${daemon.socketPath}`] },
       );
       await new Promise((resolve) => {
-        const stop = async () => {
-          await daemon.stop();
+        let done = false;
+        const cleanup = () => {
+          process.off("SIGINT", onSignal);
+          process.off("SIGTERM", onSignal);
+        };
+        const finish = () => {
+          if (done) return;
+          done = true;
+          cleanup();
           resolve();
         };
-        process.once("SIGINT", stop);
-        process.once("SIGTERM", stop);
+        const onSignal = () => {
+          daemon.stop().then(finish, finish);
+        };
+        daemon.server.once("close", finish);
+        process.once("SIGINT", onSignal);
+        process.once("SIGTERM", onSignal);
       });
       return 0;
     }
 
     if (action === "autostart") {
       const subAction = (positionals[2] || "status").toLowerCase();
-      const dryRun = Boolean(flags["dry-run"]);
+      const dryRun = flagBool(flags["dry-run"]);
       if (subAction === "status") {
         const res = getMeshAutostartStatus({ homeDir });
         emit(res, {
@@ -811,13 +1115,22 @@ export async function runCli(
       return 1;
     }
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
-    await ensureMeshDaemon({ socketPath });
+    if (DAEMON_BACKED_PEER_SUBCOMMANDS.has(sub || "")) {
+      await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+    }
 
     const location = flags.local ? "local" : flags.cloud ? "cloud" : undefined;
 
     if (!sub || sub === "ls" || sub === "list") {
-      const peers = await listPeers({ socketPath, location });
+      const { peers, offlineAliases } = await listPeersWithMeta({ socketPath, location });
       const grouped = partitionPeersByLocation(peers);
+      const rosterLines = formatGroupedPeerRoster(peers);
+      if (offlineAliases.length > 0) {
+        rosterLines.push("Offline aliased peers:");
+        for (const a of offlineAliases) {
+          rosterLines.push(`  - ${a.alias} -> ${a.peer_id} (offline${a.unread_count ? `, ${a.unread_count} unread` : ""})`);
+        }
+      }
       emit(
         {
           count: peers.length,
@@ -826,11 +1139,49 @@ export async function runCli(
           localPeers: grouped.localPeers,
           cloudPeers: grouped.cloudPeers,
           peers,
+          offline_aliases: offlineAliases,
         },
         {
           json,
           stdout,
-          lines: formatGroupedPeerRoster(peers),
+          lines: rosterLines,
+        },
+      );
+      return 0;
+    }
+
+    if (sub === "checkin") {
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
+      const runtime = typeof flags.runtime === "string" && flags.runtime.trim() ? flags.runtime.trim() : undefined;
+      const sessionRef = typeof flags.session === "string" && flags.session.trim() ? flags.session.trim() : undefined;
+      const peerId =
+        (typeof flags.peer === "string" && flags.peer.trim()) ||
+        (positionals[2] && !positionals[2].startsWith("-") ? positionals[2] : "") ||
+        deriveLocalPeerId({ runtime, cwd: cwdResolved, sessionRef });
+      const presenceRes = await reportPresence(
+        {
+          peer_id: peerId,
+          runtime: runtime || "local-cli",
+          repo_root: cwdResolved,
+          repo_label: path.basename(cwdResolved) || "workspace",
+          git_branch: detectGitBranchSafe(cwdResolved) || undefined,
+          state: typeof flags.state === "string" ? flags.state : "idle",
+          summary: typeof flags.summary === "string" ? flags.summary : undefined,
+          session_ref: sessionRef,
+          ttl_seconds: flags.ttl !== undefined ? Number(flags.ttl) : 300,
+        },
+        { socketPath, timeoutMs: 1500 },
+      );
+      let aliasRes = null;
+      if (typeof flags.alias === "string" && flags.alias.trim()) {
+        aliasRes = await setPeerAlias({ alias: flags.alias.trim(), peerId, location: "local" }, { socketPath });
+      }
+      emit(
+        { ok: true, peer: presenceRes?.peer || { peer_id: peerId }, ...(aliasRes ? { alias: aliasRes.alias } : {}) },
+        {
+          json,
+          stdout,
+          lines: [`CHECKED IN  ${peerId}${aliasRes ? ` (alias: ${aliasRes.alias})` : ""}`],
         },
       );
       return 0;
@@ -868,20 +1219,39 @@ export async function runCli(
             toPeerId,
             body,
             location,
-            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
+            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd() }),
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+            inReplyTo: typeof flags["reply-to"] === "string" ? flags["reply-to"] : undefined,
             kind: typeof flags.kind === "string" ? flags.kind : "note",
             cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
             files: parseAgentList(flags.files) || undefined,
             memorySlugs: parseAgentList(flags.memory) || undefined,
             withGit: flags["no-git"] ? false : true,
+            ping: flags["no-ping"] ? false : true,
+            silenceTimeoutMs: flags["silence-timeout"] !== undefined ? Number(flags["silence-timeout"]) : undefined,
+            maxDurationMs: flags["max-duration"] !== undefined ? Number(flags["max-duration"]) : undefined,
           },
           { socketPath, fetchImpl },
         );
-        emit(res, {
+        let waitRes = null;
+        if (flags.wait !== undefined && res?.envelope?.message_id) {
+          const waitMs = typeof flags.wait === "string" && Number.isFinite(Number(flags.wait)) ? Number(flags.wait) : 30_000;
+          waitRes = await waitForPeerReply(res.envelope.message_id, { timeoutMs: waitMs, socketPath });
+        }
+        const pingTag =
+          Array.isArray(res?.ping?.channels) && res.ping.channels.length > 0
+            ? ` · pinged: ${res.ping.channels.join(", ")}`
+            : "";
+        const payload = waitRes ? { ...res, wait: waitRes } : res;
+        emit(payload, {
           json,
           stdout,
-          lines: [`SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (thread: ${res.envelope?.thread_id})`],
+          lines: waitRes?.replied && waitRes.replies?.[0]
+            ? [
+                `SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (message_id: ${res.envelope?.message_id})${pingTag}`,
+                `REPLY from ${waitRes.replies[0].from_peer_id}: ${waitRes.replies[0].body}`,
+              ]
+            : [`SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (message_id: ${res.envelope?.message_id}, thread: ${res.envelope?.thread_id})${pingTag}`],
         });
         return 0;
       } catch (err) {
@@ -908,10 +1278,12 @@ export async function runCli(
             toPeerId,
             question,
             location,
-            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
+            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd() }),
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
-            wake: Boolean(flags.wake),
-            timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 45_000,
+            wake: flagBool(flags.wake),
+            timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 300_000,
+            silenceTimeoutMs: flags["silence-timeout"] !== undefined ? Number(flags["silence-timeout"]) : undefined,
+            maxDurationMs: flags["max-duration"] !== undefined ? Number(flags["max-duration"]) : undefined,
             cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
             files: parseAgentList(flags.files) || undefined,
             memorySlugs: parseAgentList(flags.memory) || undefined,
@@ -939,11 +1311,145 @@ export async function runCli(
       }
     }
 
+    if (sub === "reply") {
+      const messageId = positionals[2];
+      const body = positionals.slice(3).join(" ").trim();
+      if (!messageId || !body) {
+        throw new Error('Usage: hivra peer reply <message-id> "<reply>" [--from <peer>] [--no-ping] [--files a,b] [--memory slug] [--no-git]');
+      }
+      const res = await replyToPeerMessage(
+        {
+          messageId,
+          body,
+          fromPeerId: typeof flags.from === "string" ? flags.from : undefined,
+          cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+          files: parseAgentList(flags.files) || undefined,
+          memorySlugs: parseAgentList(flags.memory) || undefined,
+          withGit: flags["no-git"] ? false : true,
+          ping: flags["no-ping"] ? false : true,
+        },
+        { socketPath, fetchImpl },
+      );
+      const pingTag =
+        Array.isArray(res?.ping?.channels) && res.ping.channels.length > 0
+          ? ` · pinged: ${res.ping.channels.join(", ")}`
+          : "";
+      emit(res, {
+        json,
+        stdout,
+        lines: [`REPLIED  -> ${res.envelope?.to_peer_id} (in_reply_to: ${res.in_reply_to}, thread: ${res.envelope?.thread_id})${pingTag}`],
+      });
+      return 0;
+    }
+
+    if (sub === "receipt") {
+      const messageId = positionals[2];
+      if (!messageId) {
+        throw new Error("Usage: hivra peer receipt <message-id> [--wait <ms>] [--json]");
+      }
+      const waitMs = typeof flags.wait === "string" && Number.isFinite(Number(flags.wait)) ? Number(flags.wait) : 30_000;
+      const res =
+        flags.wait !== undefined
+          ? await waitForPeerReply(messageId, { timeoutMs: waitMs, socketPath })
+          : await getPeerMessageReceipt(messageId, { socketPath });
+      const r = res.receipt || {};
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `RECEIPT  ${messageId} · state=${r.state || "unknown"} · queued=${r.queued_at || "-"} · read=${r.read_at || "-"} · replied=${r.replied_at || "-"}${r.replied_by_message_id ? ` (by ${r.replied_by_message_id})` : ""}`,
+        ],
+      });
+      return 0;
+    }
+
+    if (sub === "thread") {
+      const threadId = positionals[2];
+      if (!threadId) throw new Error("Usage: hivra peer thread <thread-id> [--json]");
+      const res = await getPeerThread(threadId, { socketPath });
+      emit(res, {
+        json,
+        stdout,
+        lines:
+          res.messages?.length > 0
+            ? res.messages.map(
+                (m) =>
+                  `[${m.created_at}] ${m.from_peer_id} -> ${m.to_peer_id} (${m.receipt?.state || m.status}${m.in_reply_to ? `, reply_to=${m.in_reply_to.slice(0, 8)}` : ""}): ${m.body}`,
+              )
+            : [`No messages found for thread ${threadId}.`],
+      });
+      return 0;
+    }
+
+    if (sub === "share") {
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
+      const targetArg = positionals[2];
+      const includeGitDiff = Boolean(flags.diff);
+      const isExistingFile = targetArg && fs.existsSync(path.resolve(cwdResolved, targetArg));
+      const fromPeerId = typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: cwdResolved });
+      const shared = await sharePeerArtifact(
+        {
+          name: typeof flags.name === "string" ? flags.name : undefined,
+          filePath: isExistingFile ? targetArg : undefined,
+          content: !includeGitDiff && !isExistingFile && targetArg ? positionals.slice(2).join(" ") : undefined,
+          includeGitDiff,
+          fromPeerId,
+          threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+          cwd: cwdResolved,
+        },
+        { socketPath },
+      );
+      if (typeof flags.to === "string" && flags.to.trim()) {
+        const art = shared.artifact;
+        const sent = await sendPeerMessage(
+          {
+            fromPeerId,
+            toPeerId: flags.to.trim(),
+            body:
+              typeof flags.message === "string" && flags.message.trim()
+                ? flags.message.trim()
+                : `Shared ${art.kind} "${art.name}" (${art.size_bytes} bytes). Fetch via: hivra peer fetch ${art.artifact_id}`,
+            threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+            artifacts: [{ type: "artifact", value: art.artifact_id, label: art.name }],
+            withGit: false,
+            ping: flags["no-ping"] ? false : true,
+            cwd: cwdResolved,
+          },
+          { socketPath, fetchImpl },
+        );
+        emit({ ok: true, artifact: art, delivery: sent }, {
+          json,
+          stdout,
+          lines: [`SHARED  ${art.artifact_id} (${art.name}, ${art.size_bytes} bytes) -> ${sent.envelope?.to_peer_id}`],
+        });
+        return 0;
+      }
+      emit(shared, {
+        json,
+        stdout,
+        lines: [`SHARED  ${shared.artifact.artifact_id} (${shared.artifact.name}, ${shared.artifact.size_bytes} bytes)`],
+      });
+      return 0;
+    }
+
+    if (sub === "fetch") {
+      const artifactId = positionals[2];
+      if (!artifactId) throw new Error("Usage: hivra peer fetch <artifact-id> [--json]");
+      const res = await fetchPeerArtifact(artifactId, { socketPath });
+      emit(res, {
+        json,
+        stdout,
+        lines: [res.artifact?.content || ""],
+      });
+      return 0;
+    }
+
     if (sub === "inbox") {
+      const shouldAck = flags.peek ? false : Boolean(flags.ack || flags["mark-read"]);
       const explicitPeer = typeof flags.peer === "string" ? flags.peer : positionals[2] || "";
       if (explicitPeer) {
         const res = await readPeerInbox(explicitPeer, {
-          ack: Boolean(flags.ack),
+          ack: shouldAck,
           includeDelivered: Boolean(flags.all),
           socketPath,
         });
@@ -957,7 +1463,7 @@ export async function runCli(
         });
         return 0;
       }
-      const cwdResolved = path.resolve(process.cwd());
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" && flags.cwd.trim() ? flags.cwd : process.cwd());
       const defaultPeerId = deriveLocalPeerId({ cwd: cwdResolved });
       const onlineLocal = await listPeers({ socketPath, location: "local" }).catch(() => []);
       const targetPeerIds = new Set([defaultPeerId]);
@@ -968,7 +1474,7 @@ export async function runCli(
       }
       const results = await Promise.all(
         [...targetPeerIds].map((pid) =>
-          readPeerInbox(pid, { ack: Boolean(flags.ack), includeDelivered: Boolean(flags.all), socketPath }),
+          readPeerInbox(pid, { ack: shouldAck, includeDelivered: Boolean(flags.all), socketPath }),
         ),
       );
       const messages = results.flatMap((r) => (Array.isArray(r?.messages) ? r.messages : []));
@@ -1102,6 +1608,10 @@ export async function runCli(
               stdout.write(`[BROADCAST] ${data.from_peer_id} -> ${data.delivered_count} peer(s)\n`);
             } else if (event === "peer_alias") {
               stdout.write(`[ALIAS] ${data.action} ${data.alias}${data.peer_id ? ` -> ${data.peer_id}` : ""}\n`);
+            } else if (event.startsWith("peer_wake_")) {
+              stdout.write(`[WAKE] ${event.replace("peer_wake_", "")} ${data.wake_id || ""} ${data.peer_id || data.from_peer_id || ""}${data.error ? ` — ${data.error}` : ""}\n`);
+            } else if (event === "channel_message") {
+              stdout.write(`[CHANNEL] #${data.channel_name || ""} ${data.message?.from_peer_id || ""}: ${String(data.message?.body || "").slice(0, 120)}\n`);
             }
           },
         });
@@ -1120,11 +1630,11 @@ export async function runCli(
       let enrollment = null;
       if (cfg?.token && cfg?.url) {
         try {
-          const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token, fetchImpl });
+          const hub = new HubClient({ url: cfg.url, token: cfg.token, cliDir: stateDir, fetchImpl });
           enrollment = await hub.autoEnrollSharedMemory({
             label: label || `${agentArg} (via Hivra invite)`,
             clientKind: "custom_app",
-            acceptConsent: Boolean(flags["accept-memory-consent"]),
+            acceptConsent: flagBool(flags["accept-memory-consent"]),
           });
         } catch {
           enrollment = null;
@@ -1142,7 +1652,7 @@ export async function runCli(
         stdout,
         lines: [
           `INVITE  ${pack.displayName} (${pack.surface}) -> peer_id: ${pack.peerId}`,
-          pack.hasNonce
+          pack.hasSingleUseNonce
             ? "NONCE   Single-use join nonce embedded (ready to paste)."
             : "NONCE   Not signed in or memory consent not yet granted — sign in with 'hivra login' to auto-embed a join nonce.",
           "",
@@ -1152,7 +1662,198 @@ export async function runCli(
       return 0;
     }
 
-    throw new Error("Usage: hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch|invite>");
+    if (sub === "wakes" || sub === "wake") {
+      const action = positionals[2] || "ls";
+      if (action === "ls" || action === "list") {
+        const res = await listPeerWakes({
+          peerId: typeof flags.peer === "string" ? flags.peer : undefined,
+          state: typeof flags.state === "string" ? flags.state : undefined,
+          socketPath,
+        });
+        const wakes = res.wakes || [];
+        emit(res, {
+          json,
+          stdout,
+          lines:
+            wakes.length === 0
+              ? ["No active or recent peer wakes."]
+              : wakes.map(
+                  (w) =>
+                    `${w.wake_id}  ${w.state.padEnd(10)}  ${w.peer_id}  phase=${w.phase}  elapsed=${Math.round((w.elapsed_ms || 0) / 1000)}s  silent=${Math.round((w.silent_ms || 0) / 1000)}s/${w.silence_timeout_ms > 0 ? `${Math.round(w.silence_timeout_ms / 1000)}s` : "off"}${w.max_duration_ms > 0 ? `  max=${Math.round(w.max_duration_ms / 1000)}s` : "  max=unlimited"}${w.queue_position ? `  pos=#${w.queue_position}` : ""}`,
+                ),
+        });
+        return 0;
+      }
+      if (action === "status" || action === "show") {
+        const wakeId = positionals[3];
+        if (!wakeId) throw new Error("Usage: hivra peer wakes status <wake-id>");
+        const res = await getPeerWake(wakeId, { socketPath });
+        emit(res, {
+          json,
+          stdout,
+          lines: [
+            `WAKE ${res.wake.wake_id} · state=${res.wake.state} · peer=${res.wake.peer_id} · phase=${res.wake.phase} · elapsed=${Math.round((res.wake.elapsed_ms || 0) / 1000)}s · silent=${Math.round((res.wake.silent_ms || 0) / 1000)}s/${res.wake.silence_timeout_ms > 0 ? `${Math.round(res.wake.silence_timeout_ms / 1000)}s` : "off"} · max=${res.wake.max_duration_ms > 0 ? `${Math.round(res.wake.max_duration_ms / 1000)}s` : "unlimited"}`,
+          ],
+        });
+        return 0;
+      }
+      if (action === "cancel") {
+        const wakeId = positionals[3];
+        if (!wakeId) throw new Error("Usage: hivra peer wakes cancel <wake-id>");
+        const res = await cancelPeerWake(wakeId, { socketPath });
+        emit(res, {
+          json,
+          stdout,
+          lines: [res.cancelled ? `CANCELLED wake ${wakeId}` : `Wake ${wakeId} is already ${res.wake?.state || "finished"}.`],
+        });
+        return 0;
+      }
+      if (action === "pause" || action === "resume") {
+        const peerTarget = positionals[3];
+        if (!peerTarget) throw new Error(`Usage: hivra peer wakes ${action} <peer>`);
+        const res = await setPeerWakeQueuePaused(peerTarget, action === "pause", { socketPath });
+        emit(res, {
+          json,
+          stdout,
+          lines: [`${action.toUpperCase()}D wake queue for ${res.peer_id} (queued=${res.queued_count})`],
+        });
+        return 0;
+      }
+      throw new Error("Usage: hivra peer wakes <ls|status <id>|cancel <id>|pause <peer>|resume <peer>>");
+    }
+
+    if (sub === "channel" || sub === "channels") {
+      const action = positionals[2] || "ls";
+      if (action === "ls" || action === "list") {
+        const res = await listMeshChannels({ socketPath });
+        const channels = res.channels || [];
+        emit(res, {
+          json,
+          stdout,
+          lines:
+            channels.length === 0
+              ? ["No mesh channels yet. Create one with: hivra peer channel create <name> [--lead <peer>] [--members a,b]"]
+              : channels.map(
+                  (c) =>
+                    `#${c.name.padEnd(18)}  mode=${c.routing_mode}  members=${c.member_count}  msgs=${c.message_count}${c.lead_peer_id ? `  lead=${c.lead_peer_id}` : ""}`,
+                ),
+        });
+        return 0;
+      }
+      if (action === "create") {
+        const name = positionals[3];
+        if (!name) throw new Error("Usage: hivra peer channel create <name> [--title ...] [--members a,b] [--lead <peer>] [--mode lead_first|mentions|broadcast]");
+        const res = await upsertMeshChannel(
+          {
+            name,
+            title: typeof flags.title === "string" ? flags.title : undefined,
+            instructions: typeof flags.instructions === "string" ? flags.instructions : undefined,
+            members: parseAgentList(flags.members) || undefined,
+            leadPeerId: typeof flags.lead === "string" ? flags.lead : undefined,
+            routingMode: typeof flags.mode === "string" ? flags.mode : undefined,
+          },
+          { socketPath },
+        );
+        emit(res, {
+          json,
+          stdout,
+          lines: [`CHANNEL  #${res.channel.name} · mode=${res.channel.routing_mode} · members=${res.channel.member_count}${res.channel.lead_peer_id ? ` · lead=${res.channel.lead_peer_id}` : ""}`],
+        });
+        return 0;
+      }
+      if (action === "show" || action === "read") {
+        const name = positionals[3];
+        if (!name) throw new Error("Usage: hivra peer channel show <name> [--limit 50]");
+        const res = await getMeshChannel(name, {
+          limit: flags.limit !== undefined ? Number(flags.limit) : 50,
+          socketPath,
+        });
+        const ch = res.channel;
+        emit(res, {
+          json,
+          stdout,
+          lines: [
+            `CHANNEL  #${ch.name} (${ch.title}) · mode=${ch.routing_mode} · members=${ch.members.join(", ") || "(none)"}`,
+            ...(ch.messages || []).map((m) => `  [${m.created_at}] ${m.from_peer_id}: ${m.body}`),
+          ],
+        });
+        return 0;
+      }
+      if (action === "join" || action === "leave") {
+        const name = positionals[3];
+        const peerTarget = positionals[4] || (typeof flags.peer === "string" ? flags.peer : deriveLocalPeerId());
+        if (!name) throw new Error(`Usage: hivra peer channel ${action} <name> [peer]`);
+        const res = await updateMeshChannelMembers(
+          name,
+          action === "join" ? { add: [peerTarget] } : { remove: [peerTarget] },
+          { socketPath },
+        );
+        emit(res, {
+          json,
+          stdout,
+          lines: [`UPDATED  #${res.channel.name} members (${res.channel.member_count}): ${res.channel.members.join(", ")}`],
+        });
+        return 0;
+      }
+      if (action === "post" || action === "send") {
+        const name = positionals[3];
+        const body = positionals.slice(4).join(" ").trim();
+        if (!name || !body) {
+          throw new Error('Usage: hivra peer channel post <name> "<message>" [--from <peer>] [--no-ping] [--files a,b]');
+        }
+        const res = await postMeshChannel(
+          {
+            name,
+            body,
+            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd() }),
+            files: parseAgentList(flags.files) || undefined,
+            memorySlugs: parseAgentList(flags.memory) || undefined,
+            withGit: Boolean(flags["with-git"]),
+            ping: flags["no-ping"] ? false : true,
+            silenceTimeoutMs: flags["silence-timeout"] !== undefined ? Number(flags["silence-timeout"]) : undefined,
+            maxDurationMs: flags["max-duration"] !== undefined ? Number(flags["max-duration"]) : undefined,
+            cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+          },
+          { socketPath },
+        );
+        emit(res, {
+          json,
+          stdout,
+          lines: [
+            `POSTED   #${res.channel.name} (${res.routing_reason}) -> routed to ${res.deliveries.length} peer(s)`,
+            ...res.deliveries.map((d) => `  -> ${d.peer_id} (msg: ${d.message_id}, mode: ${d.ping?.mode || "inbox"})`),
+          ],
+        });
+        return 0;
+      }
+      throw new Error("Usage: hivra peer channel <ls|create|show|join|leave|post> ...");
+    }
+
+    if (sub === "sessions") {
+      const sessions = discoverLocalSessions({
+        runtime: typeof flags.runtime === "string" ? flags.runtime : "all",
+        cwd: typeof flags.cwd === "string" ? flags.cwd : null,
+        limit: flags.limit !== undefined ? Number(flags.limit) : 20,
+        homeDir,
+      });
+      emit(
+        { ok: true, count: sessions.length, sessions },
+        {
+          json,
+          stdout,
+          lines:
+            sessions.length === 0
+              ? ["No resumable local Claude Code, Codex, or Antigravity sessions found."]
+              : sessions.map(
+                  (s) =>
+                    `[${s.runtime.padEnd(11)}] ${s.session_id}  ${(s.updated_at || "").slice(0, 16)}  ${s.repo_label ? `(${s.repo_label}) ` : ""}${s.title}`,
+                ),
+        },
+      );
+      return 0;
+    }
+
+    throw new Error("Usage: hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|wakes|channel|sessions|alias|watch|invite>");
   }
 
   if (cmd === "move") {
@@ -1178,8 +1879,15 @@ export async function runCli(
         homeDir,
         sessionId: typeof flags["session-id"] === "string" ? flags["session-id"] : undefined,
         summary: typeof flags.summary === "string" ? flags.summary : "",
-        dryRun: Boolean(flags["dry-run"]),
+        dryRun: flagBool(flags["dry-run"]),
         autoLaunch: Boolean(flags.launch),
+        cpu: flags.cpu !== undefined ? Number(flags.cpu) : 1,
+        ram: flags.ram !== undefined ? Number(flags.ram) : 2,
+        prompt: typeof flags.prompt === "string" ? flags.prompt : "",
+        port: flags.port !== undefined ? Number(flags.port) : undefined,
+        devCmd: typeof flags["dev-cmd"] === "string" ? flags["dev-cmd"] : "",
+        previewSlug: typeof flags["preview-slug"] === "string" ? flags["preview-slug"] : "",
+        noStartSession: Boolean(flags["no-start-session"]),
         brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
       });
       emit(res, {
@@ -1187,12 +1895,15 @@ export async function runCli(
         stdout,
         lines: res.dryRun
           ? [
-              `DRY RUN  Move to cloud (${res.mode}) — runtime: ${res.manifest.runtime}, strategy: ${res.manifest.session_strategy}`,
-              `Excluded secret files: ${res.manifest.excluded_secret_paths.length} | Redacted secrets: ${res.manifest.redacted_secret_matches}`,
+              "DRY RUN  Move to cloud (" + res.mode + ") — runtime: " + res.manifest.runtime + ", strategy: " + res.manifest.session_strategy,
+              "Excluded secret files: " + res.manifest.excluded_secret_paths.length + " | Redacted secrets: " + res.manifest.redacted_secret_matches,
             ]
           : [
-              `READY  Move ${res.operation.move_id} (${res.operation.mode}) -> ${res.operation.target_computer_id}`,
-              ...(res.operation.resume_command ? [`Resume: ${res.operation.resume_command}`] : []),
+              "READY  Move " + res.operation.move_id + " (" + res.operation.mode + ") -> " + res.operation.target_computer_id,
+              ...(res.operation.remote_workspace_path ? ["Workspace: " + res.operation.remote_workspace_path] : []),
+              ...(res.dashboardUrl ? ["Open anywhere: " + res.dashboardUrl] : []),
+              ...(res.preview?.previewUrl ? ["Private Preview: " + res.preview.previewUrl] : []),
+              ...(res.operation.resume_command ? ["Resume: " + res.operation.resume_command] : []),
             ],
       });
       return 0;
@@ -1203,14 +1914,24 @@ export async function runCli(
         hubClient,
         moveId: typeof flags["move-id"] === "string" ? flags["move-id"] : positionals[2] || null,
         computerId: typeof flags.computer === "string" ? flags.computer : null,
-        remoteCwd: typeof flags["remote-cwd"] === "string" ? flags["remote-cwd"] : "/workspace",
-        runtime: typeof flags.runtime === "string" ? flags.runtime : "claude-code",
+        remoteCwd: typeof flags["remote-cwd"] === "string" ? flags["remote-cwd"] : null,
+        runtime: typeof flags.runtime === "string" ? flags.runtime : null,
         mode: flags.mode === "delegate" ? "delegate" : "transfer",
         cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
         homeDir,
         applyMode: typeof flags.apply === "string" ? flags.apply : "branch",
       });
-      emit(res, { json, stdout });
+      emit(res, {
+        json,
+        stdout,
+        lines: res.operation?.applied_branch
+          ? [
+              "READY  Pulled cloud changes onto branch " + res.operation.applied_branch + " (rollback ref: " + (res.operation.rollback_ref || "none") + ")",
+              ...(res.operation.resume_command ? ["Resume: " + res.operation.resume_command] : []),
+              "Undo anytime: hivra move rollback " + res.operation.move_id,
+            ]
+          : undefined,
+      });
       return 0;
     }
 
@@ -1333,6 +2054,12 @@ export async function runCli(
     const cfg = loadCliConfig(stateDir);
     const policy = readAgentPolicy({ homeDir });
     const agents = detectCodingAgents({ homeDir });
+    const memStatus = getSharedMemoryLocalStatus({ cliDir: stateDir, homeDir, env: process.env });
+    const activeCheckpoint = inspectActiveRepoCheckpoint({
+      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+      homeDir,
+      env: process.env,
+    });
     const daemonInstalled = Boolean(findCompanionBinary("hivra-sessiond", { homeDir }));
     const daemonHealth = await checkSessionDaemonHealth({ homeDir });
     let sessions = [];
@@ -1357,6 +2084,48 @@ export async function runCli(
     const payload = {
       hub: { signedIn: Boolean(cfg.url && cfg.token), url: cfg.url || null },
       permissionTier: policy.tier,
+      memory: {
+        localEnabled: memStatus.localEnabled,
+        effectiveMemoryMode: memStatus.effectiveMemoryMode,
+        externalMemorySystems: memStatus.externalMemorySystems || [],
+        localEngine: memStatus.localEngine,
+        mode: memStatus.memoryMode,
+        effectiveMode: memStatus.effectiveMemoryMode,
+        coexistingWith: (memStatus.externalMemorySystems || []).map((s) => s.label),
+        pageCount: memStatus.local?.pageCount ?? 0,
+        verifiedCount: memStatus.local?.verifiedCount ?? 0,
+        checkpointCount: memStatus.local?.checkpointCount ?? 0,
+        activeCheckpoint: activeCheckpoint.exists
+          ? {
+              slug: activeCheckpoint.slug,
+              status: activeCheckpoint.status,
+              statusLabel: activeCheckpoint.statusLabel,
+              headSha: activeCheckpoint.page?.headSha || null,
+            }
+          : null,
+        cloudEnrolled: memStatus.cloudEnrolled,
+      },
+      qa: {
+        cookieProfileCount: listQaCookieProfiles({ homeDir }).length,
+      },
+      browser: getBrowserSuperpowerStatus({ env: process.env }),
+      routing: {
+        preferHivraFor: [
+          ...(memStatus.effectiveMemoryMode === "primary" ? ["shared-memory"] : []),
+          "anti-delusion-checkpoints",
+          "agent-mesh",
+          "tamper-evident-qa",
+          "isolated-cloud-browser",
+          "persistent-terminals",
+          "cloud-sandboxes",
+          "background-cua",
+        ],
+        coexistWithUserTools:
+          memStatus.effectiveMemoryMode === "coexist"
+            ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id)
+            : [],
+        deferToUserPreferenceFor: ["personal-signed-in-browser (e.g. Aside)"],
+      },
       persistentTerminals: {
         installed: daemonInstalled,
         running: daemonHealth.running,
@@ -1391,6 +2160,10 @@ export async function runCli(
         `  Account    : ${cfg.url && cfg.token ? `signed in (${cfg.url})` : "not signed in yet (run: hivra login)"}`,
         `  Agents     : ${connectedNames.length > 0 ? connectedNames.join(", ") : "none connected yet (run: hivra setup)"}`,
         `  Permission : ${policy.tier} (change anytime with: hivra setup --tier observe|workspace-coop|fleet-operator)`,
+        `  Memory     : Local ${memStatus.localEnabled ? "ON" : "OFF"} (mode=${memStatus.effectiveMemoryMode || "primary"}${(memStatus.externalMemorySystems || []).length > 0 ? `, respecting ${memStatus.externalMemorySystems.map((s) => s.label).join(", ")}` : ""}, ${memStatus.local?.pageCount ?? 0} page(s), ${memStatus.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${memStatus.localEngine}) · Cloud Sync: ${memStatus.cloudEnrolled ? "ON (encrypted)" : "OFF (1-click free sync available)"}`,
+        `  Checkpoint : ${activeCheckpoint.exists ? `${activeCheckpoint.repoName} -> ${activeCheckpoint.statusLabel}` : `none for ${activeCheckpoint.repoName} yet (save before switching chats: hivra checkpoint "<goal>" --run "<test-cmd>")`}`,
+        `  Anti-Rot   : Run 'hivra checkpoint "<goal>" --run "<test-cmd>"' or '--verified "<check>"' before starting a fresh chat`,
+        `  Local Brain: Optional managed gbrain via 'hivra mem gbrain install' (embedded PGLite, no Docker required)`,
         `  Terminals  : ${terminalSummary} — run 'hivra attach' or 'hivra inbox'`,
         ...extraLines,
       ],
@@ -1419,7 +2192,7 @@ export async function runCli(
       homeDir,
       stateDir,
       tier,
-      dryRun: Boolean(flags["dry-run"]),
+      dryRun: flagBool(flags["dry-run"]),
     });
     const payload = { ...result, ...(authResult ? { auth: authResult } : {}) };
     emit(payload, {
@@ -1428,7 +2201,7 @@ export async function runCli(
       lines: [
         ...(authResult ? [`READY  Authenticated with ${authResult.url}`] : []),
         ...(result.installed.length > 0
-          ? result.installed.map((item) => `READY  Connected ${item.name} to Hivra -> ${item.configPath}`)
+          ? result.installed.map((item) => `READY  Connected ${item.name} to Hivra -> ${item.configPath || item.skillPath || "(skills/hooks only)"}`)
           : ["No installed coding agents detected. Pass --agent claude-code,codex,cursor or --config <path>."]),
         `Permission  ${result.tier}`,
         `Skill       ${result.universalSkillPath}`,
@@ -1460,11 +2233,11 @@ export async function runCli(
       let enrollment = null;
       if (cfg?.token && cfg?.url) {
         try {
-          const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token, fetchImpl });
+          const hub = new HubClient({ url: cfg.url, token: cfg.token, cliDir: stateDir, fetchImpl });
           enrollment = await hub.autoEnrollSharedMemory({
             label: label || `${agentArg} (via Hivra invite)`,
             clientKind: "custom_app",
-            acceptConsent: Boolean(flags["accept-memory-consent"]),
+            acceptConsent: flagBool(flags["accept-memory-consent"]),
           });
         } catch {
           enrollment = null;
@@ -1490,19 +2263,25 @@ export async function runCli(
     }
 
     if (action === "uninstall") {
+      const dryRun = flagBool(flags["dry-run"]);
       const result = uninstallHivraForAgents({
         agents: parseAgentList(flags.agent),
         customConfigPath: typeof flags.config === "string" ? flags.config : null,
         homeDir,
-        dryRun: Boolean(flags["dry-run"]),
+        dryRun,
       });
-      emit(result, {
+      const hooks = uninstallAgentHooks({ homeDir, dryRun });
+      const payload = { ...result, hooks };
+      const lines = [
+        ...(result.removed.length > 0
+          ? result.removed.map((item) => `REMOVED  ${item.name} (${item.configPath})`)
+          : ["No Hivra MCP entries found to remove."]),
+        `Hooks removed: ${hooks.removed.length} file(s)${dryRun ? " (dry-run)" : ""}`,
+      ];
+      emit(payload, {
         json,
         stdout,
-        lines:
-          result.removed.length > 0
-            ? result.removed.map((item) => `REMOVED  ${item.name} (${item.configPath})`)
-            : ["No Hivra MCP entries found to remove."],
+        lines,
       });
       return 0;
     }
@@ -1525,6 +2304,8 @@ export async function runCli(
     const features = loadFeatures(stateDir);
     const sharedMemory = getSharedMemoryLocalStatus({
       brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      cliDir: stateDir,
+      homeDir,
     });
     const meshSocket = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
     const meshRunning = await isMeshDaemonHealthy({ socketPath: meshSocket, timeoutMs: 120 }).catch(() => false);
@@ -1542,8 +2323,12 @@ export async function runCli(
       features,
       sharedMemory: {
         enabled: Boolean(features["shared-memory"]),
+        localEnabled: Boolean(sharedMemory.localEnabled),
+        effectiveMode: sharedMemory.effectiveMemoryMode,
         enrolled: Boolean(sharedMemory.enrolled),
         gatewayUrl: sharedMemory.gatewayUrl || null,
+        pageCount: sharedMemory.local?.pageCount ?? 0,
+        checkpointCount: sharedMemory.local?.checkpointCount ?? 0,
       },
       agentMesh: {
         enabled: Boolean(features["agent-mesh"]),
@@ -1559,7 +2344,7 @@ export async function runCli(
         `Hub      : ${cfg.url || "(not logged in)"} (${health?.status || "unconfigured"})`,
         `Host node: ${identity.name} [${identity.nodeId}]`,
         `Paired   : ${identity.pairedHubUrl || "not paired"}`,
-        `Memory   : ${!features["shared-memory"] ? "disabled" : sharedMemory.enrolled ? "enrolled" : "not enrolled"}`,
+        `Memory   : ${!features["shared-memory"] ? "disabled" : `local ${sharedMemory.localEnabled ? "ON" : "OFF"} (${sharedMemory.effectiveMemoryMode}) · cloud ${sharedMemory.enrolled ? "encrypted ON" : "off (opt-in)"}`}`,
         `Mesh     : ${!features["agent-mesh"] ? "disabled" : meshRunning ? `running (${meshGrouped.localCount} local, ${meshGrouped.cloudCount} cloud)` : "stopped (starts on demand)"}`,
         `Features : ${enabledFeatureCount}/${Object.keys(features).length} enabled (run 'hivra features' to manage)`,
       ],
@@ -1568,8 +2353,8 @@ export async function runCli(
   }
 
   if (cmd === "discover") {
-    const timeoutMs = Number(flags.timeout || 2000);
-    const port = Number(flags.port || DEFAULT_DISCOVERY_PORT);
+    const timeoutMs = parsePositiveIntFlag(flags.timeout, 2000, "timeout", { min: 100, max: 60_000 });
+    const port = parsePositiveIntFlag(flags.port, DEFAULT_DISCOVERY_PORT, "port", { min: 1, max: 65535 });
     const hosts = await discoverLanHosts({ timeoutMs, port });
     emit({ count: hosts.length, hosts }, {
       json,
@@ -1585,9 +2370,39 @@ export async function runCli(
     return 0;
   }
 
-  if (cmd === "join" || (cmd === "host" && sub === "enable")) {
-    const lidClosed = flags["lid-closed"] !== "false";
-    const dryRun = Boolean(flags["dry-run"]);
+  const probeLocalHostDaemon = async (identity) => {
+    const pidFile = path.join(stateDir, "host-daemon.pid");
+    let pidMeta = null;
+    if (fs.existsSync(pidFile)) {
+      try {
+        pidMeta = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+      } catch {
+        pidMeta = null;
+      }
+    }
+    const probePort = Number(pidMeta?.daemonPort || flags["daemon-port"] || DEFAULT_DAEMON_PORT);
+    let liveHealth = null;
+    let running = false;
+    try {
+      const res = await fetchImpl(`http://127.0.0.1:${probePort}/v1/health`, {
+        signal: AbortSignal.timeout(2500),
+      });
+      if (res.ok) {
+        liveHealth = await res.json();
+        if (liveHealth?.ok && liveHealth?.nodeId === identity.nodeId) {
+          running = true;
+        }
+      }
+    } catch {
+    }
+    const pidNum = Number(pidMeta?.pid);
+    const verifiedPid = running && Number.isInteger(pidNum) && pidNum > 1 ? pidNum : null;
+    return { pidFile, pidMeta, probePort, liveHealth, running, pid: verifiedPid };
+  };
+
+  if (cmd === "join" || (cmd === "host" && (sub === "enable" || sub === "up"))) {
+    const lidClosed = flags["no-lid-closed"] !== true && flags["lid-closed"] !== false && flags["lid-closed"] !== "false";
+    const dryRun = flagBool(flags["dry-run"]);
     const powerPlan = planPowerPolicy({ lidClosed, keepAwake: true });
     if (dryRun) {
       const identity = loadOrCreateHostIdentity({ cliDir: stateDir, name: typeof flags.name === "string" ? flags.name : undefined });
@@ -1603,74 +2418,357 @@ export async function runCli(
       return 0;
     }
 
-    const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : (process.env.HIVRA_HUB_URL || "").trim();
-    const claimToken =
+    if (flagBool(flags.bg) && process.env.HIVRA_HOST_BG_CHILD !== "1") {
+      const identity = loadOrCreateHostIdentity({
+        cliDir: stateDir,
+        name: typeof flags.name === "string" ? flags.name : undefined,
+      });
+      const existingStatus = await probeLocalHostDaemon(identity);
+      if (existingStatus.running) {
+        throw new Error(
+          `Host Mode daemon is already running on "${identity.name}" (pid ${existingStatus.pid ?? "?"}, port ${existingStatus.probePort}). Stop it first with: hivra host down`,
+        );
+      }
+
+      fs.mkdirSync(stateDir, { recursive: true });
+      const logPath = path.join(stateDir, "host-daemon.log");
+      const readyFile = path.join(stateDir, `host-daemon.ready.${process.pid}.${Date.now()}.json`);
+      const binPath = path.resolve(fileURLToPath(new URL("../bin/hivra.mjs", import.meta.url)));
+      const childArgs = ["host", "up", "--state-dir", stateDir];
+      if (!lidClosed) childArgs.push("--lid-closed=false");
+      if (flags["no-power"]) childArgs.push("--no-power");
+      if (flags["no-commands"]) childArgs.push("--no-commands");
+      if (flags["no-screen"]) childArgs.push("--no-screen");
+      if (flags["no-auto-claim"]) childArgs.push("--no-auto-claim");
+      if (flags["no-lan"] === true || flags.lan === false || flags.lan === "false") childArgs.push("--no-lan");
+      for (const key of ["name", "discovery-port", "daemon-port", "hub", "isolation", "subnet", "egress", "workspace"]) {
+        if (typeof flags[key] === "string" && flags[key]) {
+          childArgs.push(`--${key}`, flags[key]);
+        }
+      }
+
+      const logFd = fs.openSync(logPath, "a", 0o600);
+      let childExitedCode = null;
+      const child = spawn(process.execPath, [binPath, ...childArgs], {
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+        env: {
+          ...process.env,
+          HIVRA_HOST_BG_CHILD: "1",
+          HIVRA_HOST_READY_FILE: readyFile,
+          ...(typeof flags["claim-token"] === "string" && flags["claim-token"] ? { HIVRA_CLAIM_TOKEN: flags["claim-token"] } : {}),
+          ...(homeDir ? { HOME: homeDir } : {}),
+          ...(stateDir ? { HIVRA_CLI_DIR: stateDir } : {}),
+        },
+      });
+      child.once("error", () => { childExitedCode = 1; });
+      child.once("exit", (code) => {
+        childExitedCode = typeof code === "number" ? code : 1;
+      });
+      child.unref();
+      fs.closeSync(logFd);
+
+      let readyPayload = null;
+      const deadline = Date.now() + 25_000;
+      try {
+        while (Date.now() < deadline) {
+          if (fs.existsSync(readyFile)) {
+            readyPayload = JSON.parse(fs.readFileSync(readyFile, "utf8"));
+            break;
+          }
+          if (childExitedCode !== null) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      } finally {
+        fs.rmSync(readyFile, { force: true });
+      }
+      if (!readyPayload) {
+        if (childExitedCode === null && child.pid) {
+          try {
+            process.kill(child.pid, "SIGTERM");
+          } catch {}
+        }
+        const tail = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").slice(-800).trim() : "";
+        throw new Error(
+          `Background host daemon failed to start.${tail ? `\n${tail}` : ""}`,
+        );
+      }
+
+      const lanIps = Array.isArray(readyPayload.lanAddresses) && readyPayload.lanAddresses.length > 0
+        ? readyPayload.lanAddresses
+        : ["127.0.0.1"];
+      const gpuText = formatGpuLabel(readyPayload.capabilities?.gpu);
+      const aiRuntimes = Array.isArray(readyPayload.capabilities?.localLlmRuntimes)
+        ? readyPayload.capabilities.localLlmRuntimes
+        : [];
+      const aiText = aiRuntimes.length > 0
+        ? aiRuntimes.map((r) => `${r.name}(${(r.models || []).length})`).join(", ")
+        : "none detected";
+      emit(
+        { ...readyPayload, background: true, pid: child.pid, logPath },
+        {
+          json,
+          stdout,
+          lines: [
+            `READY  Hivra Host Mode active in background (pid ${child.pid}) on "${readyPayload.name}" (${readyPayload.nodeId})`,
+            `Pairing code : ${readyPayload.pairingCode}`,
+            `LAN endpoint : ${lanIps[0]}:${readyPayload.daemonPort}  (udp/${readyPayload.discoveryPort} beacon)`,
+            `Hardware     : ${readyPayload.capabilities?.cpuCores ?? "?"} cores · ${readyPayload.capabilities?.memoryGb ?? "?"} GB RAM · Docker=${readyPayload.capabilities?.dockerAvailable ? "ready" : "off"} · ${gpuText} · Local AI: ${aiText}`,
+            `Power policy : ${readyPayload.powerApplied ? readyPayload.powerMode : "unchanged"}`,
+            ...(readyPayload.initialClaimResult
+              ? [`Paired hub   : ${readyPayload.initialClaimResult.hubUrl} (outbound HTTPS heartbeats active)`]
+              : []),
+            `Main agent   : "Discover and bootstrap my spare laptop on the LAN (code ${readyPayload.pairingCode})"`,
+            `Logs         : ${logPath}  (stop with: hivra host down)`,
+          ],
+        },
+      );
+      return 0;
+    }
+
+    let hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : (process.env.HIVRA_HUB_URL || "").trim();
+    let claimToken =
       typeof flags["claim-token"] === "string"
         ? flags["claim-token"].trim()
         : (process.env.HIVRA_CLAIM_TOKEN || "").trim();
+    if (!hubUrl && !claimToken && !flags["no-auto-claim"]) {
+      const existingIdentity = loadOrCreateHostIdentity({
+        cliDir: stateDir,
+        name: typeof flags.name === "string" ? flags.name : undefined,
+      });
+      const cfg = loadCliConfig(stateDir);
+      const hubMismatch =
+        Boolean(cfg?.url) &&
+        stripTrailingSlashes(existingIdentity.pairedHubUrl || "") !== stripTrailingSlashes(cfg.url);
+      if ((!existingIdentity.heartbeatToken || hubMismatch) && cfg?.token && cfg?.url) {
+        try {
+          const client = new HubClient({ cliDir: stateDir, fetchImpl });
+          const issued = await client.createClaimToken({ name: existingIdentity.name });
+          if (issued?.claimToken) {
+            hubUrl = issued.hubUrl || cfg.url;
+            claimToken = issued.claimToken;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/unauthorized|401/i.test(msg) && !json && !process.env.HIVRA_HOST_READY_FILE) {
+            stderr.write(`WARN: Hub auto-claim skipped (${msg}); continuing with LAN pairing.\n`);
+          }
+        }
+      }
+    }
+
+    try {
+      await applyFeatureToggle("host-mode", true, { homeDir, cliDir: stateDir });
+    } catch {
+    }
+
     const daemon = await startHostDaemon({
       cliDir: stateDir,
       name: typeof flags.name === "string" ? flags.name : undefined,
-      discoveryPort: Number(flags["discovery-port"] || DEFAULT_DISCOVERY_PORT),
-      daemonPort: Number(flags["daemon-port"] || DEFAULT_DAEMON_PORT),
+      discoveryPort: parsePositiveIntFlag(flags["discovery-port"], DEFAULT_DISCOVERY_PORT, "discovery-port", { min: 0, max: 65535 }),
+      daemonPort: parsePositiveIntFlag(flags["daemon-port"], DEFAULT_DAEMON_PORT, "daemon-port", { min: 0, max: 65535 }),
       lidClosed,
       keepAwake: true,
       applyPower: flags["no-power"] !== true,
       allowRemoteCommands: flags["no-commands"] !== true,
       allowScreenStream: flags["no-screen"] !== true,
-      lanDiscoverable: flags["lan"] !== "false",
+      lanDiscoverable: flags["no-lan"] !== true && flags["lan"] !== false && flags["lan"] !== "false",
       agentIsolationMode: flags.isolation === "docker-subnet" ? "docker-subnet" : "host",
       ...(typeof flags.subnet === "string" ? { agentSubnetCidr: flags.subnet } : {}),
       ...(typeof flags.egress === "string" ? { agentEgressPolicy: flags.egress } : {}),
       ...(typeof flags.workspace === "string" ? { workspaceRoot: flags.workspace } : {}),
       hubUrl,
       claimToken,
+      fetchImpl,
     });
 
-    emit(
-      {
-        running: true,
-        nodeId: daemon.nodeId,
-        name: daemon.name,
-        pairingCode: daemon.getPairingCode(),
-        discoveryPort: daemon.discoveryPort,
-        daemonPort: daemon.daemonPort,
-        capabilities: daemon.capabilities,
-      },
-      {
+    const lanAddresses = listLanIpv4Addresses();
+    const readyData = {
+      running: true,
+      nodeId: daemon.nodeId,
+      name: daemon.name,
+      pairingCode: daemon.getPairingCode(),
+      discoveryPort: daemon.discoveryPort,
+      daemonPort: daemon.daemonPort,
+      lanAddresses,
+      initialClaimResult: daemon.initialClaimResult,
+      powerApplied: Boolean(daemon.powerResult.applied),
+      powerMode: daemon.powerResult.plan?.mode || null,
+      capabilities: daemon.capabilities,
+    };
+
+    if (process.env.HIVRA_HOST_READY_FILE) {
+      const readyPath = process.env.HIVRA_HOST_READY_FILE;
+      const tmpReadyPath = `${readyPath}.tmp`;
+      fs.writeFileSync(tmpReadyPath, JSON.stringify(readyData), { mode: 0o600 });
+      fs.renameSync(tmpReadyPath, readyPath);
+    } else {
+      const lanPrimary = lanAddresses[0] || "127.0.0.1";
+      const aiRuntimes = Array.isArray(daemon.capabilities?.localLlmRuntimes)
+        ? daemon.capabilities.localLlmRuntimes
+        : [];
+      const aiText = aiRuntimes.length > 0
+        ? aiRuntimes.map((r) => `${r.name}(${(r.models || []).length})`).join(", ")
+        : "none detected";
+      emit(readyData, {
         json,
         stdout,
         lines: [
           `READY  Hivra Host Mode active on "${daemon.name}" (${daemon.nodeId})`,
           `Pairing code : ${daemon.getPairingCode()}`,
-          `LAN beacon   : udp/${daemon.discoveryPort}  |  Pair HTTP: tcp/${daemon.daemonPort}`,
+          `LAN endpoint : ${lanPrimary}:${daemon.daemonPort}  |  UDP beacon: udp/${daemon.discoveryPort}`,
+          `Hardware     : ${daemon.capabilities?.cpuCores ?? "?"} cores · ${daemon.capabilities?.memoryGb ?? "?"} GB RAM · Docker=${daemon.capabilities?.dockerAvailable ? "ready" : "off"} · ${formatGpuLabel(daemon.capabilities?.gpu)} · Local AI: ${aiText}`,
           `Power policy : ${daemon.powerResult.applied ? daemon.powerResult.plan?.mode : "unchanged"}`,
           ...(daemon.initialClaimResult
             ? [`Paired hub   : ${daemon.initialClaimResult.hubUrl} (outbound HTTPS heartbeats active)`]
             : []),
+          `Main agent   : "Discover and bootstrap my spare laptop on the LAN (code ${daemon.getPairingCode()})"`,
           "Keep this laptop plugged in — you can close the lid. Press Ctrl-C to stop.",
         ],
-      },
-    );
+      });
+    }
 
     await new Promise((resolve) => {
+      let stopping = false;
       const shutdown = async () => {
+        if (stopping) return;
+        stopping = true;
+        process.off("SIGINT", shutdown);
+        process.off("SIGTERM", shutdown);
         await daemon.stop({ restorePower: false });
         resolve();
       };
-      process.once("SIGINT", shutdown);
-      process.once("SIGTERM", shutdown);
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
     });
     return 0;
   }
 
-  if (cmd === "host" && sub === "disable") {
-    const restored = restorePowerPolicy({ cliDir: stateDir, dryRun: Boolean(flags["dry-run"]) });
-    emit({ ok: true, ...restored }, {
+  if (cmd === "host" && (sub === "disable" || sub === "down")) {
+    const dryRun = flagBool(flags["dry-run"]);
+    const identity = loadOrCreateHostIdentity({ cliDir: stateDir });
+    let daemonStopped = false;
+    let stoppedPid = null;
+    if (!dryRun) {
+      const status = await probeLocalHostDaemon(identity);
+      if (status.running && status.pid && status.pid !== process.pid) {
+        try {
+          process.kill(status.pid, "SIGTERM");
+          stoppedPid = status.pid;
+          const deadline = Date.now() + 5000;
+          let exited = false;
+          while (Date.now() < deadline) {
+            try {
+              process.kill(status.pid, 0);
+              await new Promise((r) => setTimeout(r, 80));
+            } catch {
+              exited = true;
+              break;
+            }
+          }
+          if (!exited) {
+            throw new Error(`Timed out waiting for Hivra host daemon pid ${status.pid} to exit.`);
+          }
+          daemonStopped = true;
+          fs.rmSync(status.pidFile, { force: true });
+        } catch (err) {
+          if (err?.code !== "ESRCH") {
+            throw err;
+          }
+        }
+      } else if (!status.running && fs.existsSync(status.pidFile)) {
+        fs.rmSync(status.pidFile, { force: true });
+      }
+    }
+    const restored = restorePowerPolicy({ cliDir: stateDir, dryRun });
+    if (!dryRun) {
+      try {
+        await applyFeatureToggle("host-mode", false, { homeDir, cliDir: stateDir });
+      } catch {
+      }
+    }
+    emit({ ok: true, daemonStopped, stoppedPid, ...restored }, {
       json,
       stdout,
-      lines: [restored.dryRun ? "DRY RUN  Would restore power settings." : "READY  Host Mode power settings restored."],
+      lines: [
+        restored.dryRun
+          ? "DRY RUN  Would stop Host Mode daemon and restore power settings."
+          : `READY  Host Mode disabled${daemonStopped ? ` (stopped daemon pid ${stoppedPid})` : ""} and power settings restored.`,
+      ],
     });
+    return 0;
+  }
+
+  if (cmd === "host" && sub === "bootstrap") {
+    let hostTarget = positionals[2] || (typeof flags.host === "string" ? flags.host.trim() : "");
+    const lanAddress = typeof flags.address === "string" ? flags.address.trim() : "";
+    const pairingCode = typeof flags.code === "string" ? flags.code.trim() : "";
+    if (hostTarget && (lanAddress || pairingCode)) {
+      throw new Error("Provide either <host-name-or-id> OR --address <lan-ip> --code <CODE>, not both.");
+    }
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!hostTarget && lanAddress && pairingCode) {
+      const paired = await client.pairLanHost({
+        address: lanAddress,
+        port: Number(flags.port || DEFAULT_DAEMON_PORT),
+        pairingCode,
+        ...(typeof flags.name === "string" && flags.name.trim() ? { name: flags.name.trim() } : {}),
+      });
+      hostTarget = paired?.host?.id || paired?.nodeId || "";
+    }
+    if (!hostTarget) {
+      throw new Error(
+        "Usage: hivra host bootstrap <host-name-or-id> [--egress internet-no-lan|offline] [--isolation docker-subnet|host] [--workspace <path>] [--cpu <n>] [--ram <gb>] [--tags <a,b>] [--no-verify] [--dry-run] [--json]",
+      );
+    }
+    const extraTags = parseAgentList(flags.tags);
+    const report = await bootstrapHostNode({
+      client,
+      host: hostTarget,
+      ...(typeof flags.egress === "string" ? { egressPolicy: flags.egress } : {}),
+      ...(typeof flags.isolation === "string" ? { isolationMode: flags.isolation } : {}),
+      ...(typeof flags.workspace === "string" ? { workspaceRoot: flags.workspace } : {}),
+      ...(typeof flags.role === "string" ? { machineRole: flags.role } : {}),
+      ...(extraTags ? { roleTags: extraTags } : {}),
+      ...(typeof flags.cpu === "string" ? { maxAgentCpu: Number(flags.cpu) } : {}),
+      ...(typeof flags.ram === "string" ? { maxAgentMemoryGb: Number(flags.ram) } : {}),
+      registerLocalModels: flags["no-models"] !== true,
+      verify: flags["no-verify"] !== true,
+      dryRun: flagBool(flags["dry-run"]),
+    });
+    const hostName = report.host?.name || hostTarget;
+    const isolationSummary = report.dryRun ? report.plan : report.isolation;
+    emit(report, {
+      json,
+      stdout,
+      lines: report.dryRun
+        ? [
+            `DRY RUN  Bootstrap plan for "${hostName}"`,
+            `Isolation  : ${report.plan.isolationMode} (${report.plan.subnetCidr}, egress=${report.plan.egressPolicy})`,
+            `Jail       : ${report.plan.workspaceRoot}`,
+            `GPU        : ${formatGpuLabel(report.plan.gpu)}`,
+            `Ollama     : ${(report.plan.ollamaModels || []).join(", ") || "none"}`,
+            ...report.warnings.map((w) => `WARN       : ${w}`),
+          ]
+        : [
+            `READY  Bootstrapped spare host "${hostName}"`,
+            `Isolation  : ${isolationSummary.mode} (${isolationSummary.subnetCidr}, egress=${isolationSummary.egressPolicy})`,
+            `Jail       : ${isolationSummary.workspaceRoot}`,
+            `Hardware   : ${report.hardware.cpuCores ?? "?"} cores · ${report.hardware.memoryGb ?? "?"} GB RAM · Docker=${report.hardware.dockerAvailable ? "ready" : "off"} · ${formatGpuLabel(report.hardware.gpu)}`,
+            `Local AI   : Ollama=[${(report.localAi.ollamaModels || []).join(", ") || "none"}] · Fleet registered=${(report.localAi.registeredFleetModels || []).length}`,
+            ...(report.verification && !report.verification.skipped
+              ? [
+                  `Verify     : ${report.verification.passed ? "PASS" : "FAIL"}${report.verification.insideContainerWorkspace ? " (running inside isolated /workspace container)" : ""}`,
+                ]
+              : []),
+            ...report.warnings.map((w) => `WARN       : ${w}`),
+          ],
+    });
+    if (report.verification && !report.verification.skipped && !report.verification.passed) {
+      return 1;
+    }
     return 0;
   }
 
@@ -1699,8 +2797,22 @@ export async function runCli(
 
   if (cmd === "host" && sub === "status") {
     const identity = loadOrCreateHostIdentity({ cliDir: stateDir });
-    const capabilities = collectLocalCapabilities();
-    emit({ nodeId: identity.nodeId, name: identity.name, pairedHubUrl: identity.pairedHubUrl, capabilities }, { json, stdout });
+    const capabilities = await collectLocalCapabilitiesAsync().catch(() => collectLocalCapabilities());
+    const subnet = inspectAgentSubnet();
+    const daemonStatus = await probeLocalHostDaemon(identity);
+    emit(
+      {
+        nodeId: identity.nodeId,
+        name: identity.name,
+        running: daemonStatus.running,
+        pid: daemonStatus.pid,
+        pairedHubUrl: daemonStatus.liveHealth?.pairedHubUrl || identity.pairedHubUrl || null,
+        subnet,
+        liveHealth: daemonStatus.liveHealth,
+        capabilities,
+      },
+      { json, stdout },
+    );
     return 0;
   }
 
@@ -1742,11 +2854,16 @@ export async function runCli(
   if (cmd === "exec") {
     const client = new HubClient({ cliDir: stateDir, fetchImpl });
     if (typeof flags.computer === "string" && flags.computer.trim()) {
-      const command = positionals.slice(1).join(" ").trim();
-      if (!command) {
+      const tokens = positionals.slice(1);
+      const command = tokens.join(" ").trim();
+      if (tokens.length === 0 || !command) {
         throw new Error("Usage: hivra exec --computer <cloud-computer-name-or-id> <command...> [--json]");
       }
-      const res = await client.execOnCloudComputer(flags.computer.trim(), { command });
+      const needsArgv = tokens.length > 1 && tokens.some((t) => /[\s'"\\`$()|&;<>!*?{}\[\]\n]/.test(t));
+      const res = await client.execOnCloudComputer(
+        flags.computer.trim(),
+        needsArgv ? { argv: tokens } : { command },
+      );
       if (json) {
         emit(res, { json: true, stdout });
       } else {
@@ -1759,7 +2876,7 @@ export async function runCli(
     const targetHost = positionals[1];
     const command = positionals.slice(2).join(" ").trim();
     if (!targetHost || !command) {
-      throw new Error("Usage: hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]");
+      throw new Error("Usage: hivra exec <host-name-or-id> [--cwd <dir>] [--json] [--] <command...>");
     }
     const res = await client.execOnHost(targetHost, {
       kind: "shell",
@@ -1821,7 +2938,7 @@ export async function runCli(
       const targetHost = positionals[2];
       const command = positionals.slice(3).join(" ").trim();
       if (!targetHost || !command) {
-        throw new Error("Usage: hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2]");
+        throw new Error("Usage: hivra jobs start <host-name-or-id> [--cwd <dir>] [--env-from VAR1,VAR2] [--] <command...>");
       }
       const env = {};
       if (typeof flags["env-from"] === "string") {
@@ -1874,7 +2991,7 @@ export async function runCli(
     const report = await runDoctor({ cliDir: stateDir, homeDir, fetchImpl });
     if (flags.bundle) {
       const bundlePath = typeof flags.bundle === "string" ? flags.bundle : undefined;
-      const bundle = writeDoctorSupportBundle(report, { outputPath: bundlePath, cliDir: stateDir });
+      const bundle = writeDoctorSupportBundle(report, { outputPath: bundlePath, cliDir: stateDir, homeDir });
       report.bundle = bundle;
     }
     if (json) {
@@ -2003,6 +3120,10 @@ export async function runCli(
   }
 
   if (cmd === "tailnet") {
+    const tailnetAction = (sub || "status").toLowerCase();
+    if (tailnetAction !== "status") {
+      throw new Error("Usage: hivra tailnet [status] [--json]");
+    }
     const status = detectTailnetStatus();
     emit(status, { json, stdout });
     return 0;
@@ -2069,16 +3190,30 @@ export async function runCli(
       return 0;
     }
     if (sub === "create") {
-      const hostName = typeof flags.host === "string" ? flags.host : positionals[2];
-      const port = Number(flags.port ?? positionals[3]);
-      const slug = typeof flags.slug === "string" ? flags.slug : `app-${port}`;
-      const label = typeof flags.label === "string" ? flags.label : slug;
-      if (!hostName || !Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new Error("Usage: hivra previews create --host <host> --port <port> [--slug <slug>] [--label <name>]");
+      const computerFlag = typeof flags.computer === "string" ? flags.computer.trim() : null;
+      const hostFlag = typeof flags.host === "string" ? flags.host.trim() : null;
+      if (computerFlag && hostFlag) {
+        throw new Error("Pass either --host or --computer (not both).");
       }
-      const host = await client.resolveHostId(hostName);
+      const computerName = computerFlag;
+      const hostName = computerName ? null : (hostFlag || positionals[2]);
+      const positionalPort = computerFlag || hostFlag ? positionals[2] : positionals[3];
+      const port = Number(flags.port ?? positionalPort);
+      const slug = typeof flags.slug === "string" ? flags.slug : "app-" + port;
+      const label = typeof flags.label === "string" ? flags.label : slug;
+      if ((!hostName && !computerName) || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error("Usage: hivra previews create (--host <host> | --computer <computer>) --port <port> [--slug <slug>] [--label <name>]");
+      }
+      let targetPayload;
+      if (computerName) {
+        const comp = await client.resolveCloudComputer(computerName);
+        targetPayload = { computerId: comp.id };
+      } else {
+        const host = await client.resolveHostId(hostName);
+        targetPayload = { hostId: host.id };
+      }
       const preview = await client.createFleetPreview({
-        hostId: host.id,
+        ...targetPayload,
         label,
         slug,
         targetPort: port,
@@ -2226,7 +3361,7 @@ export async function runCli(
     if (sub === "dispatch") {
       const command = positionals.slice(2).join(" ").trim();
       if (!command) {
-        throw new Error("Usage: hivra fleet dispatch <command...> [--role main-hub|cloud-overflow] [--gpu] [--min-ram 16] [--secrets-env default] [--project slug]");
+        throw new Error("Usage: hivra fleet dispatch [--role main-hub|cloud-overflow] [--gpu] [--min-ram 16] [--secrets-env default] [--project slug] [--] <command...>");
       }
       const res = await client.dispatchFleetWorkload({
         command,
@@ -2286,10 +3421,12 @@ export async function runCli(
     }
     if (sub === "launch" || sub === "create") {
       const name = typeof flags.name === "string" ? flags.name.trim() : positionals[2] || "";
-      if (!name) throw new Error("Usage: hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>]");
+      if (!name) throw new Error("Usage: hivra computers launch --name <name> [--type linux-terminal] [--profile ubuntu-desktop|ubuntu-server] [--cpu 2] [--ram 4] [--target <id>]");
       const res = await client.launchCloudComputer({
         name,
         type: typeof flags.type === "string" ? flags.type : "linux-terminal",
+        computerProfile: typeof flags.profile === "string" ? flags.profile : undefined,
+        browser: flags["no-browser"] ? false : undefined,
         cpu: flags.cpu !== undefined ? Number(flags.cpu) : 2,
         ram: flags.ram !== undefined ? Number(flags.ram) : 4,
         targetId: typeof flags.target === "string" ? flags.target : undefined,
@@ -2348,14 +3485,22 @@ export async function runCli(
 
   if (cmd === "egress-proxy") {
     const port = flags.port !== undefined ? Number(flags.port) : 8118;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`Invalid --port "${flags.port}" (expected integer 0..65535).`);
+    }
     const allowedDomains =
       typeof flags.allow === "string" && flags.allow.trim()
         ? flags.allow.split(",").map((s) => s.trim()).filter(Boolean)
         : DEFAULT_AGENT_EGRESS_ALLOWLIST;
-    const allowedConnectPorts =
-      typeof flags["connect-ports"] === "string" && flags["connect-ports"].trim()
-        ? flags["connect-ports"].split(",").map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535)
-        : [443];
+    let allowedConnectPorts = [443];
+    if (typeof flags["connect-ports"] === "string" && flags["connect-ports"].trim()) {
+      const rawPorts = flags["connect-ports"].split(",").map((s) => s.trim()).filter(Boolean);
+      const parsedPorts = rawPorts.map((s) => Number(s));
+      if (parsedPorts.length === 0 || parsedPorts.some((n) => !Number.isInteger(n) || n < 1 || n > 65535)) {
+        throw new Error(`Invalid --connect-ports "${flags["connect-ports"]}" (expected CSV of integers 1..65535).`);
+      }
+      allowedConnectPorts = parsedPorts;
+    }
     const proxy = createEgressAllowlistProxy({
       allowedDomains,
       allowedConnectPorts,
@@ -2379,27 +3524,532 @@ export async function runCli(
     return 0;
   }
 
+  if (cmd === "qa") {
+    const qaAction = String(sub || "help").trim().toLowerCase();
+    const resolveRequiredHmacKey = () => {
+      if (flags["hmac-env"] === undefined) return undefined;
+      const varName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
+      if (!varName) {
+        throw new Error("--hmac-env requires an environment variable name.");
+      }
+      const val = process.env[varName];
+      if (typeof val !== "string" || val.length === 0) {
+        throw new Error(`HMAC secret environment variable "${varName}" is unset or empty.`);
+      }
+      return val;
+    };
+
+    if (qaAction === "init") {
+      try {
+        const initCwd = typeof flags.cwd === "string" ? path.resolve(flags.cwd) : process.cwd();
+        const rawOut = positionals[2] || (typeof flags.out === "string" ? flags.out : "hivra-qa.json");
+        const targetPath = path.resolve(initCwd, rawOut);
+        const starter = buildStarterQaPlan({
+          cwd: initCwd,
+          env: typeof flags.env === "string" ? flags.env.trim() : "local",
+          targetId: typeof flags.target === "string" ? flags.target.trim() : undefined,
+          url: typeof flags.url === "string" ? flags.url.trim() : undefined,
+          cookieProfile: typeof flags["cookie-profile"] === "string" ? flags["cookie-profile"].trim() : undefined,
+        });
+        if (!flags["dry-run"]) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, `${JSON.stringify(starter, null, 2)}\n`, "utf8");
+        }
+        let relPlan = targetPath;
+        try {
+          relPlan = path.relative(fs.realpathSync(process.cwd()), fs.realpathSync(targetPath)) || path.basename(targetPath);
+        } catch {
+          relPlan = path.relative(process.cwd(), targetPath) || targetPath;
+        }
+        emit(
+          { ok: true, dryRun: flagBool(flags["dry-run"]), path: targetPath, plan: starter },
+          {
+            json,
+            stdout,
+            lines: [
+              `READY  Wrote QA plan -> ${targetPath}`,
+              `  Env      : ${starter.environment.env} (${starter.scenarios.length} scenario${starter.scenarios.length === 1 ? "" : "s"})`,
+              `  Run      : hivra qa run ${relPlan} --out qa-receipt.json`,
+            ],
+          },
+        );
+        return 0;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+        return 1;
+      }
+    }
+    if (qaAction === "run") {
+      try {
+        const planFile = positionals[2] || (typeof flags.plan === "string" ? flags.plan : "hivra-qa.json");
+        const resolvedPlan = path.resolve(planFile);
+        if (!fs.existsSync(resolvedPlan)) {
+          emit(
+            { ok: false, error: `QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' to create one.` },
+            { json, stdout, lines: [`ERROR  QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' first.`] },
+          );
+          return 1;
+        }
+        const planText = fs.readFileSync(resolvedPlan, "utf8");
+        const hmacKey = resolveRequiredHmacKey();
+        const cfg = loadCliConfig(stateDir);
+        const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir: stateDir, fetchImpl }) : null;
+        const envOverride = {
+          ...(typeof flags.env === "string" && flags.env.trim() ? { env: flags.env.trim() } : {}),
+          ...(typeof flags.target === "string" && flags.target.trim() ? { targetId: flags.target.trim() } : {}),
+          ...(typeof flags["sidecar-url"] === "string" && flags["sidecar-url"].trim()
+            ? { sidecarUrl: flags["sidecar-url"].trim() }
+            : {}),
+        };
+        const res = await runQaPlan({
+          planInput: planText,
+          repoDir: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+          artifactDir: typeof flags.artifacts === "string" ? path.resolve(flags.artifacts) : undefined,
+          receiptOutputPath: typeof flags.out === "string" ? flags.out : undefined,
+          hmacKey,
+          hubClient,
+          sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
+          recordCheckpoint: Boolean(flags.checkpoint),
+          checkpointGoal: typeof flags.goal === "string" ? flags.goal : "",
+          homeDir,
+          env: process.env,
+          envOverride: Object.keys(envOverride).length > 0 ? envOverride : null,
+          fetchImpl,
+        });
+      const payload = res.receipt?.payload || {};
+      const sum = payload.summary || {};
+      const scenarios = Array.isArray(payload.scenarios) ? payload.scenarios : [];
+      const firstTarget = scenarios[0]?.targetLabel || (res.blockedEnv ? "blocked" : "unknown");
+      const firstEnv = scenarios[0]?.env || "local";
+      const scenarioLines = [];
+      for (const s of scenarios) {
+        const tag = s.status === "pass" ? "PASS" : s.status === "blocked_env" ? "BLOCKED" : "FAIL";
+        scenarioLines.push(`    [${tag}] ${s.scenarioId} (${s.driver} -> ${s.executedAgainst}, ${s.durationMs}ms) — ${s.detail}`);
+        if (s.evidence?.cookieScope) {
+          const cs = s.evidence.cookieScope;
+          const names = Array.isArray(cs.cookieNames) && cs.cookieNames.length > 0 ? cs.cookieNames.join(", ") : "none";
+          scenarioLines.push(`           Cookies    : profile=${cs.profile} · injected=${cs.injectedCount ?? cs.matchedCount} [${names}]`);
+        }
+        if (Array.isArray(s.evidence?.consoleErrors) && s.evidence.consoleErrors.length > 0) {
+          scenarioLines.push(`           ConsoleErr : ${s.evidence.consoleErrors.length}`);
+          for (const ce of s.evidence.consoleErrors.slice(0, 3)) {
+            scenarioLines.push(`             - ${ce}`);
+          }
+        }
+        if (Array.isArray(s.evidence?.network5xx) && s.evidence.network5xx.length > 0) {
+          scenarioLines.push(`           Network5xx : ${s.evidence.network5xx.length}`);
+          for (const n of s.evidence.network5xx.slice(0, 3)) {
+            scenarioLines.push(`             - ${n.status} ${n.url}`);
+          }
+        }
+        if (Array.isArray(s.artifacts) && s.artifacts.length > 0) {
+          for (const a of s.artifacts) {
+            scenarioLines.push(`           Screenshot : ${a}`);
+          }
+        }
+      }
+      const statusBadge = res.ok ? "PASS   " : res.blockedEnv ? "BLOCKED" : "FAIL   ";
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `${statusBadge} QA run ${payload.runId || ""} (${sum.passed ?? 0}/${sum.total ?? 0} passed, ${sum.failed ?? 0} failed, ${sum.blockedEnv ?? 0} blocked) · ${payload.totalDurationMs ?? 0}ms`,
+          `  Env     : ${firstEnv} (${firstTarget})`,
+          `  Build   : ${payload.build?.headSha?.slice(0, 12) || "unknown"}${payload.build?.dirty ? " (dirty)" : " (clean)"}`,
+          `  Parity  : ${payload.targetParity?.checked ? (payload.targetParity.passed ? "PASS" : "FAIL") : "SKIP"}  ${payload.targetParity?.detail || "-"}`,
+          `  Hygiene : ${payload.hygiene?.checked ? (payload.hygiene.passed ? "PASS" : "FAIL") : "SKIP"}  ${payload.hygiene?.detail || "-"}`,
+          `  Scenarios:`,
+          ...scenarioLines,
+          `  Digest  : ${res.receipt?.integrity?.alg}:${res.receipt?.integrity?.digest}`,
+          ...(res.receiptPath ? [`  Receipt : ${res.receiptPath}`] : []),
+          ...(res.checkpoint ? [`  Checkpt : [VERIFIED] ${res.checkpoint.slug} (${res.checkpoint.path})`] : []),
+        ],
+      });
+      return res.ok ? 0 : 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+        return 1;
+      }
+    }
+    if (qaAction === "cookies") {
+      const cAction = String(positionals[2] || "list").trim().toLowerCase();
+      if (cAction === "list") {
+        const profiles = listQaCookieProfiles({ homeDir });
+        emit(
+          { ok: true, profiles },
+          {
+            json,
+            stdout,
+            lines:
+              profiles.length === 0
+                ? ["No local QA cookie profiles saved. Import only the domains you need with: hivra qa cookies import <profile> --file cookies.json --allow-domains app.example.com"]
+                : profiles.map(
+                    (p) => `- ${p.profile}: ${p.cookieCount} cookie(s) [${(p.cookieNames || []).join(", ") || "none"}] scoped strictly to [${p.allowDomains.join(", ")}]`,
+                  ),
+          },
+        );
+        return 0;
+      }
+      if (cAction === "import") {
+        const profile = positionals[3] || (typeof flags.profile === "string" ? flags.profile : "");
+        const filePath = typeof flags.file === "string" ? flags.file : "";
+        const rawDomains = typeof flags["allow-domains"] === "string" ? flags["allow-domains"] : typeof flags.domain === "string" ? flags.domain : "";
+        const urlFlag = typeof flags.url === "string" ? flags.url.trim() : "";
+        const allowDomains = [
+          ...rawDomains.split(",").map((s) => s.trim()).filter(Boolean),
+          ...(urlFlag ? [urlFlag] : []),
+        ];
+        if (!profile || !filePath || allowDomains.length === 0) {
+          emit(
+            { ok: false, error: "Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2> | --url <https://...>" },
+            { json, stdout, lines: ["Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2> | --url <https://...>"] },
+          );
+          return 1;
+        }
+        let res;
+        try {
+          res = importScopedQaCookies({ profile, filePath, allowDomains, homeDir });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+          return 1;
+        }
+        const keptDesc =
+          res.cookieNames.length > 0 ? res.cookieNames.map((c) => `${c.name}@${c.domain}`).join(", ") : "none";
+        const droppedDesc =
+          Array.isArray(res.droppedDomains) && res.droppedDomains.length > 0
+            ? res.droppedDomains.map((d) => `${d.domain} (${d.count})`).join(", ")
+            : "none";
+        emit(res, {
+          json,
+          stdout,
+          lines: [
+            `IMPORTED  Profile "${res.profile}" (mode ${res.fileMode || "0600"}) -> ${res.profilePath}`,
+            `  Allowed domains : ${res.allowDomains.join(", ")}`,
+            `  Kept (${res.importedCount})        : ${keptDesc}`,
+            `  Dropped (${res.droppedUnrelatedCount})     : ${droppedDesc}  [0 raw values saved/printed]`,
+            `  Use in plan     : "cookieProfile": "${res.profile}"`,
+          ],
+        });
+        return 0;
+      }
+      if (cAction === "clear" || cAction === "delete") {
+        const profile = positionals[3] || (typeof flags.profile === "string" ? flags.profile : "");
+        if (!profile) {
+          emit(
+            { ok: false, error: "Usage: hivra qa cookies clear <profile>" },
+            { json, stdout, lines: ["Usage: hivra qa cookies clear <profile>"] },
+          );
+          return 1;
+        }
+        const res = clearQaCookieProfile({ profile, homeDir });
+        emit(res, {
+          json,
+          stdout,
+          lines: [res.deleted ? `CLEARED  Removed local QA cookie profile "${profile}".` : `Profile "${profile}" not found.`],
+        });
+        return 0;
+      }
+      const isHelp = cAction === "help";
+      emit(
+        { ok: isHelp, ...(isHelp ? {} : { error: `Unknown qa cookies action: ${cAction}` }), usage: "hivra qa cookies <list|import|clear>" },
+        { json, stdout, lines: [isHelp ? "Usage: hivra qa cookies <list|import|clear>" : `ERROR  Unknown qa cookies action: ${cAction}`] },
+      );
+      return isHelp ? 0 : 1;
+    }
+
+    if (qaAction === "verify") {
+      const receiptFile = positionals[2] || (typeof flags.receipt === "string" ? flags.receipt : "");
+      if (!receiptFile || !fs.existsSync(path.resolve(receiptFile))) {
+        emit(
+          { ok: false, error: "Usage: hivra qa verify <receipt.json> [--hmac-env VAR]" },
+          { json, stdout, lines: ["Usage: hivra qa verify <receipt.json> [--hmac-env VAR]"] },
+        );
+        return 1;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(fs.readFileSync(path.resolve(receiptFile), "utf8"));
+      } catch (err) {
+        const reason = `Corrupted or invalid JSON in receipt file: ${err instanceof Error ? err.message : String(err)}`;
+        emit({ valid: false, ok: false, reason }, { json, stdout, lines: [`INVALID  TAMPER DETECTED — ${reason}`] });
+        return 1;
+      }
+      let hmacKey;
+      try {
+        hmacKey = resolveRequiredHmacKey();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ valid: false, ok: false, reason: msg }, { json, stdout, lines: [`INVALID  ${msg}`] });
+        return 1;
+      }
+      const verdict = verifyQaReceipt(parsed, { hmacKey });
+      emit(verdict, {
+        json,
+        stdout,
+        lines: verdict.valid
+          ? [
+              `VALID    Signature verified (${verdict.alg}) · QA Verdict: ${verdict.passed ? "PASS" : "FAIL"}`,
+              `  Run ID : ${verdict.runId || "unknown"}`,
+              `  Plan   : ${verdict.planTitle || "unknown"}`,
+              `  Build  : ${verdict.build?.headSha ? `${verdict.build.headSha.slice(0, 12)}${verdict.build.dirty ? " (dirty)" : " (clean)"}` : "unknown"}`,
+              `  Checks : ${verdict.coverage?.summary?.passed ?? 0}/${verdict.coverage?.summary?.total ?? 0} passed`,
+              `  Digest : ${verdict.alg}:${verdict.digest}`,
+            ]
+          : [`INVALID  TAMPER DETECTED — ${verdict.reason}`],
+      });
+      return verdict.valid && verdict.passed ? 0 : 1;
+    }
+    const isQaHelp = qaAction === "help";
+    emit(
+      { ok: isQaHelp, ...(isQaHelp ? {} : { error: `Unknown qa action: ${qaAction}` }), usage: "hivra qa <init|run|verify|cookies> [plan.json|receipt.json] [--env local|cloud_computer|ephemeral_vm] [--out receipt.json] [--hmac-env VAR]" },
+      { json, stdout, lines: ["Usage: hivra qa <init|run|verify|cookies> [plan.json|receipt.json] [--env local|cloud_computer|ephemeral_vm] [--out receipt.json] [--hmac-env VAR]"] },
+    );
+    return isQaHelp ? 0 : 1;
+  }
+
+  if (cmd === "browser") {
+    const bAction = String(sub || "status").trim().toLowerCase();
+    if (bAction === "status") {
+      const status = getBrowserSuperpowerStatus({ env: process.env });
+      emit(status, {
+        json,
+        stdout,
+        lines: [
+          `Hivra Isolated/Cloud Browser : ${status.preferredMode}`,
+          `  Cloud Sidecar : ${status.sidecarConfigured ? status.sidecarUrl : "not set (pass --sidecar-url or set HIVRA_BROWSER_SIDECAR_URL)"}`,
+          `  Local Chrome  : ${status.localChromeAvailable ? status.localChromePath : "not found"}`,
+          `  Note          : ${status.coexistenceNote}`,
+        ],
+      });
+      return status.ok ? 0 : 1;
+    }
+    if (bAction === "goto" || bAction === "screenshot") {
+      const url = positionals[2] || (typeof flags.url === "string" ? flags.url : "");
+      if (!url) {
+        const usage = `Usage: hivra browser ${bAction} <url> [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]`;
+        emit({ ok: false, error: usage }, { json, stdout, lines: [usage] });
+        return 1;
+      }
+      if (flags.out === true) {
+        const msg = "--out requires a file path (e.g. --out ./shot.png).";
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+        return 1;
+      }
+      const explicitOut = typeof flags.out === "string" && flags.out.trim() ? flags.out.trim() : undefined;
+      const steps = [{ action: "goto", url }];
+      if (bAction === "screenshot" || explicitOut) {
+        steps.push({ action: "screenshot", ...(explicitOut ? { outPath: explicitOut } : {}) });
+      }
+      try {
+        const res = await runIsolatedBrowser({
+          steps,
+          artifactDir: explicitOut ? path.dirname(path.resolve(explicitOut)) : undefined,
+          cookieProfile: typeof flags["cookie-profile"] === "string" ? flags["cookie-profile"] : undefined,
+          homeDir,
+          sidecarUrl: typeof flags["sidecar-url"] === "string" ? flags["sidecar-url"] : undefined,
+          sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
+          fetchImpl,
+        });
+        const lines = [
+          `${res.ok ? "OK" : "BLOCKED"}  ${res.title || res.url || url} (${res.backend || "browser"})`,
+          ...(res.reason ? [`  Reason         : ${res.reason}`] : []),
+          `  URL            : ${res.url || url}`,
+          `  Console errors : ${res.consoleErrors?.length ?? 0}`,
+          ...(res.consoleErrors || []).slice(0, 5).map((e) => `    - ${e}`),
+          `  Network 5xx    : ${res.network5xx?.length ?? 0}`,
+          ...(res.network5xx || []).slice(0, 5).map((n) => `    - ${n.status} ${n.url}`),
+          ...(res.screenshotPath ? [`  Screenshot     : ${res.screenshotPath}`] : []),
+        ];
+        emit(res, { json, stdout, lines });
+        return res.ok ? 0 : 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+        return 1;
+      }
+    }
+    const isBrowserHelp = bAction === "help";
+    emit(
+      { ok: isBrowserHelp, ...(isBrowserHelp ? {} : { error: `Unknown browser action: ${bAction}` }), usage: "hivra browser <status|goto|screenshot> [url] [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]" },
+      { json, stdout, lines: ["Usage: hivra browser <status|goto|screenshot> [url] [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]"] },
+    );
+    return isBrowserHelp ? 0 : 1;
+  }
+
+  if (cmd === "cua") {
+    const sub = positionals[1] || "setup";
+    const numFlag = (k) => {
+      const raw = flags[k];
+      if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+      if (typeof raw !== "string") return undefined;
+      const trimmed = raw.trim();
+      if (!trimmed) return undefined;
+      const n = Number(trimmed);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const parseBoolFlag = (val) => {
+      if (val === undefined) return undefined;
+      if (typeof val === "boolean") return val;
+      const norm = String(val).trim().toLowerCase();
+      if (norm === "false" || norm === "0" || norm === "no") return false;
+      if (norm === "true" || norm === "1" || norm === "yes" || norm === "") return true;
+      return Boolean(val);
+    };
+    const selArgs = {
+      windowId: numFlag("window-id") ?? numFlag("windowId"),
+      pid: numFlag("pid"),
+      bundleId: typeof flags["bundle-id"] === "string" ? flags["bundle-id"] : undefined,
+      appName: typeof flags.app === "string" ? flags.app : typeof flags["app-name"] === "string" ? flags["app-name"] : undefined,
+      titleContains: typeof flags.title === "string" ? flags.title : undefined,
+    };
+    let toolName;
+    let toolArgs;
+    if (sub === "setup") {
+      toolName = "hivra_cua_setup";
+      toolArgs = { requireScreenRecording: Boolean(flags["require-screen"] || flags.screenshot) };
+    } else if (sub === "windows" || sub === "ls") {
+      toolName = "hivra_cua_windows";
+      toolArgs = {
+        includeOffscreen: flags["onscreen-only"] !== true,
+        appName: selArgs.appName,
+        titleContains: selArgs.titleContains,
+      };
+    } else if (sub === "see") {
+      toolName = "hivra_cua_see";
+      const seeOutPath =
+        typeof flags["screenshot-path"] === "string"
+          ? flags["screenshot-path"]
+          : typeof flags.out === "string"
+            ? flags.out
+            : undefined;
+      toolArgs = {
+        ...selArgs,
+        screenshot: Boolean(flags.screenshot || seeOutPath || flags.base64),
+        screenshotPath: seeOutPath,
+        screenshotBase64: Boolean(flags.base64),
+        maxElements: numFlag("max-elements"),
+        includeStaticText:
+          flags["no-static-text"] !== undefined
+            ? !parseBoolFlag(flags["no-static-text"])
+            : parseBoolFlag(flags["include-static-text"]),
+        maxWidth: numFlag("max-width"),
+        maxHeight: numFlag("max-height"),
+      };
+    } else if (sub === "action") {
+      toolName = "hivra_cua_action";
+      const act = typeof flags.action === "string" ? flags.action : positionals[2];
+      const posBase = typeof flags.action === "string" ? 2 : 3;
+      const normAct = String(act || "").trim().toLowerCase();
+      const modifiers =
+        typeof flags.modifiers === "string" && flags.modifiers.trim()
+          ? flags.modifiers.split(",").map((s) => s.trim()).filter(Boolean)
+          : undefined;
+      let clearFirst;
+      if (flags["no-clear"] !== undefined) clearFirst = !parseBoolFlag(flags["no-clear"]);
+      else if (flags["clear-first"] !== undefined) clearFirst = parseBoolFlag(flags["clear-first"]);
+      toolArgs = {
+        ...selArgs,
+        action: act,
+        ref: typeof flags.ref === "string" ? flags.ref : undefined,
+        query:
+          typeof flags.query === "string"
+            ? flags.query
+            : (normAct === "click_text" || normAct === "fill") && positionals[posBase]
+              ? positionals[posBase]
+              : undefined,
+        role: typeof flags.role === "string" ? flags.role : undefined,
+        x: numFlag("x"),
+        y: numFlag("y"),
+        windowRelative: Boolean(flags["window-relative"]),
+        text:
+          typeof flags.text === "string"
+            ? flags.text
+            : normAct === "type" && positionals[posBase]
+              ? positionals[posBase]
+              : normAct === "fill" && positionals[posBase + 1]
+                ? positionals[posBase + 1]
+                : undefined,
+        ...(clearFirst !== undefined ? { clearFirst } : {}),
+        combo:
+          typeof flags.combo === "string"
+            ? flags.combo
+            : normAct === "key" && positionals[posBase]
+              ? positionals[posBase]
+              : undefined,
+        ...(modifiers ? { modifiers } : {}),
+        deltaY: numFlag("delta-y"),
+        deltaX: numFlag("delta-x"),
+        fromX: numFlag("from-x"),
+        fromY: numFlag("from-y"),
+        toX: numFlag("to-x"),
+        toY: numFlag("to-y"),
+        delivery: flags.delivery === "foreground" ? "foreground" : "background",
+        forcePointer: Boolean(flags["force-pointer"]),
+        observeAfter: Boolean(flags["observe-after"]),
+        screenshotAfter: Boolean(flags["screenshot-after"]),
+        maxWidth: numFlag("max-width"),
+        maxHeight: numFlag("max-height"),
+      };
+    } else if (sub === "run") {
+      toolName = "hivra_cua_run";
+      toolArgs = {
+        ...selArgs,
+        code: typeof flags.code === "string" ? flags.code : positionals.slice(2).join(" "),
+        delivery: flags.delivery === "foreground" ? "foreground" : "background",
+        timeoutMs: numFlag("timeout-ms"),
+        maxSteps: numFlag("max-steps"),
+        proofScreenshotPath: typeof flags["proof-screenshot"] === "string" ? flags["proof-screenshot"] : undefined,
+      };
+    } else {
+      throw new Error("Usage: hivra cua <setup|windows|see|action|run> [--app <name>] [--json]");
+    }
+    try {
+      const res = await handleCuaTool(toolName, toolArgs, { backend: cuaBackend || undefined });
+      emit(res, { json: true, stdout });
+      return res && res.ok === false ? 1 : 0;
+    } finally {
+      if (!cuaBackend) await stopAllCuaBackends().catch(() => {});
+    }
+  }
+
   if (cmd === "mcp") {
-    startMcpStdio({ cliDir: stateDir, fetchImpl });
+    startMcpStdio({ cliDir: stateDir, homeDir, fetchImpl });
     return 0;
   }
 
   if (cmd === "mcp-config") {
-    const clientName = typeof flags.client === "string" ? flags.client : "t3-code";
+    const clientName = String(typeof flags.client === "string" ? flags.client : "t3-code").trim().toLowerCase();
     const entry = defaultMcpServerEntry({ stateDir });
-    const snippet =
-      clientName === "codex"
-        ? `[mcp_servers.hivra]\ncommand = "${entry.command}"\nargs = [${entry.args.map((a) => `"${a}"`).join(", ")}]\n`
-        : `${JSON.stringify({ mcpServers: { hivra: entry } }, null, 2)}\n`;
+    const escToml = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    let snippet;
+    if (clientName === "codex" || clientName === "grok" || clientName === "grok-cli") {
+      snippet = `[mcp_servers.hivra]\ncommand = "${escToml(entry.command)}"\nargs = [${entry.args.map((a) => `"${escToml(a)}"`).join(", ")}]\n`;
+    } else if (clientName === "opencode") {
+      snippet = `${JSON.stringify({
+        mcp: {
+          hivra: {
+            type: "local",
+            command: [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])],
+            enabled: true,
+          },
+        },
+      }, null, 2)}\n`;
+    } else {
+      snippet = `${JSON.stringify({ mcpServers: { hivra: entry } }, null, 2)}\n`;
+    }
     stdout.write(snippet);
     return 0;
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "peer", "move",
+    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua", "qa", "browser",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
-    "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "mcp", "help",
+    "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",
+    "export", "import", "egress-proxy", "discover", "mcp", "mcp-config", "help",
   ];
   const levenshtein = (a, b) => {
     const m = a.length;

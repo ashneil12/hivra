@@ -42,6 +42,7 @@ import {
 } from "@/lib/services/workspace-cloud-billing-service";
 
 const LOG_SOURCE = "stripe-webhook-service";
+const unixSecondsToIso = (ts: number | null | undefined): string | null => { if (typeof ts !== "number" || !Number.isFinite(ts)) return null; const d = new Date(ts * 1000); return Number.isFinite(d.getTime()) ? d.toISOString() : null; };
 
 type InvoiceBoundSubscriptionRow = {
   plan: string | null;
@@ -119,7 +120,7 @@ export class StripeWebhookService {
           $insert_id: `checkout_payment_completed_${session.id}`,
         },
       });
-      await posthogClient.flush();
+      await posthogClient.flush().catch(() => undefined);
     } catch (error) {
       log.error("failed to capture checkout conversion", error, {
         source: LOG_SOURCE,
@@ -381,7 +382,7 @@ export class StripeWebhookService {
         amount: amountTotalCents / 100,
       },
     });
-    await posthogClient.flush();
+    await posthogClient.flush().catch(() => undefined);
   }
 
   static async handleManagedVeniceCardTopUpPurchased(session: Stripe.Checkout.Session) {
@@ -461,11 +462,11 @@ export class StripeWebhookService {
         amount: amountTotalCents / 100,
       },
     });
-    await posthogClient.flush();
+    await posthogClient.flush().catch(() => undefined);
   }
 
   static async handleStorageAddonPurchased(session: Stripe.Checkout.Session) {
-    if (!supabaseAdmin) return;
+    if (!supabaseAdmin || (session.payment_status && session.payment_status !== "paid")) return;
 
     const instanceId = session.metadata?.instance_id;
     const userId = session.metadata?.user_id;
@@ -530,7 +531,8 @@ export class StripeWebhookService {
       return;
     }
 
-    const diskGbAdded = parseInt(diskGbStr || "20", 10);
+    const diskGbAdded = Number.parseInt(diskGbStr || "20", 10);
+    if (!Number.isFinite(diskGbAdded) || diskGbAdded <= 0 || diskGbAdded > 2000) return;
     const newDiskSize = (instance.disk_size_gb || 40) + diskGbAdded;
 
     // ORDER MATTERS: resize Hetzner FIRST, then mark `disk_upgraded=true`.
@@ -639,7 +641,7 @@ export class StripeWebhookService {
         amount: session.amount_total ? session.amount_total / 100 : undefined
       }
     });
-    await posthogClient.flush();
+    await posthogClient.flush().catch(() => undefined);
   }
 
   /**
@@ -772,7 +774,9 @@ export class StripeWebhookService {
     }
 
     if (subscription.status === "canceled" && subscription.metadata[CARD_TRIAL_METADATA_KEY]) {
-      return "trial_rejected" as const;
+      const { data: existingTrial, error: existingTrialError } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("stripe_subscription_id", subscription.id).maybeSingle();
+      if (existingTrialError) throw existingTrialError;
+      if (!existingTrial) return "trial_rejected" as const;
     }
 
     const userId = subscription.metadata.user_id;
@@ -1204,19 +1208,12 @@ export class StripeWebhookService {
           // Clear the trial marker on payment, including a new paid subscription.
           ...(releasedTrialSleep || subscription.metadata?.[CARD_TRIAL_METADATA_KEY]
             ? {
-                trial_ends_at:
-                  cardTrial && subscription.trial_end
-                    ? new Date(subscription.trial_end * 1000).toISOString()
-                    : null,
+                trial_ends_at: cardTrial ? unixSecondsToIso(subscription.trial_end) : null,
               }
             : {}),
           excess_resources: false,
-          current_period_start: periodStart
-            ? new Date(periodStart * 1000).toISOString()
-            : null,
-          current_period_end: periodEnd
-            ? new Date(periodEnd * 1000).toISOString()
-            : null,
+          current_period_start: unixSecondsToIso(periodStart),
+          current_period_end: unixSecondsToIso(periodEnd),
           updated_at: new Date().toISOString(),
         },
         { onConflict: "user_id" }
@@ -1311,11 +1308,8 @@ export class StripeWebhookService {
 
     const userId = subscription.metadata.user_id;
 
-    const { data: currentSub } = await supabaseAdmin
-      .from("hermes_subscriptions")
-      .select("stripe_subscription_id")
-      .eq("user_id", userId)
-      .maybeSingle();
+    const { data: currentSub, error: currentSubError } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("user_id", userId).maybeSingle();
+    if (currentSubError) throw new Error(currentSubError.message || "failed to read hermes_subscriptions for subscription.deleted");
 
     if (currentSub && currentSub.stripe_subscription_id !== subscription.id) {
       log.warn("ignoring outdated subscription.deleted event", {
@@ -1345,7 +1339,7 @@ export class StripeWebhookService {
       // Throw so the webhook answers 500 and Stripe redelivers the deletion.
       throw new Error(cancelError.message || "failed to cancel hermes_subscriptions for subscription.deleted");
     }
-    if (currentSub && (cancelled?.length ?? 0) === 0) {
+    if ((cancelled?.length ?? 0) === 0) {
       // The row was rebound between the read and this write. Whatever wrote it
       // owns it now: nothing is cancelled, suspended or downgraded here.
       log.warn("subscription.deleted row changed between read and write; not cancelling", {
@@ -1565,7 +1559,7 @@ export class StripeWebhookService {
         userId,
         reason,
       });
-      return;
+      throw new Error(error.message || "failed to suspend instances for billing");
     }
 
     log.info("suspended instances for billing (no deletion fuse armed)", {
@@ -1867,12 +1861,8 @@ export class StripeWebhookService {
         .update({
           status: "active",
           grace_period_ends_at: null,
-          ...(periodStart
-            ? { current_period_start: new Date(periodStart * 1000).toISOString() }
-            : {}),
-          ...(periodEnd
-            ? { current_period_end: new Date(periodEnd * 1000).toISOString() }
-            : {}),
+          ...(unixSecondsToIso(periodStart) ? { current_period_start: unixSecondsToIso(periodStart) } : {}),
+          ...(unixSecondsToIso(periodEnd) ? { current_period_end: unixSecondsToIso(periodEnd) } : {}),
           updated_at: new Date().toISOString(),
         })
         .eq("user_id", userId)

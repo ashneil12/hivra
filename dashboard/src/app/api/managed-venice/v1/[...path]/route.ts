@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { readBoundedArrayBuffer } from "@/lib/mcp/bounded-body";
 
 import { apiError } from "@/lib/api-response";
 import { log } from "@/lib/logger";
@@ -16,6 +17,7 @@ import {
 } from "@/lib/venice/media-spend-gate";
 import { verifyManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { resolveManagedVeniceUpstreamKey } from "@/lib/venice/upstream-keys";
+import { supabaseAdmin } from "@/lib/supabase";
 import { readBearerKey } from "@/lib/venice/proxy-bearer";
 
 // SCRIPTURE_ANCHOR: venice-passthrough | John 14:6 | Verse: I am the way, the truth, and the life.
@@ -298,9 +300,85 @@ async function handle(req: NextRequest, segments: string[]) {
   // GET has no body. Free POSTs forward their raw bytes and type; paid ones
   // forward the body rebuilt from what was priced.
   const reqContentType = req.headers.get("content-type") || "";
-  const bodyBuf = method === "POST" ? await req.arrayBuffer() : undefined;
+  const reqMediaType = reqContentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  const MAX_PASSTHROUGH_BODY_BYTES = 25 * 1024 * 1024;
+  let bodyBuf: ArrayBuffer | undefined;
+  if (method === "POST") {
+    const bounded = await readBoundedArrayBuffer(req, MAX_PASSTHROUGH_BODY_BYTES);
+    if (!bounded.ok) {
+      return apiError(bounded.status === 413 ? "Request body exceeds 25 MB limit." : bounded.error, bounded.status);
+    }
+    bodyBuf = bounded.buffer;
+  }
   let forwardBody: ArrayBuffer | string | FormData | undefined = bodyBuf;
   let forwardContentType: string | null = reqContentType || null;
+  if (method === "POST" && (subPath === "video/retrieve" || subPath === "audio/retrieve")) {
+    const rawRetrieveText = new TextDecoder().decode(bodyBuf ?? new ArrayBuffer(0));
+    let queueId = "";
+    const rebuiltPayload: Record<string, unknown> = {};
+    if (reqMediaType === "application/x-www-form-urlencoded") {
+      const formParams = new URLSearchParams(rawRetrieveText);
+      const allQueueIds = formParams.getAll("queue_id").map((v) => v.trim()).filter(Boolean);
+      if (allQueueIds.length !== 1) {
+        return apiError("Exactly one queue_id is required.", 400);
+      }
+      queueId = allQueueIds[0];
+      rebuiltPayload.queue_id = queueId;
+      const modelVal = formParams.get("model")?.trim();
+      if (modelVal) rebuiltPayload.model = modelVal;
+      const delVal = formParams.get("delete_media_on_completion")?.trim().toLowerCase();
+      if (delVal === "true" || delVal === "false") rebuiltPayload.delete_media_on_completion = delVal === "true";
+    } else if (!reqMediaType || reqMediaType === "application/json") {
+      let parsedRetrieve: unknown = null;
+      try {
+        parsedRetrieve = JSON.parse(rawRetrieveText);
+      } catch {
+        return apiError("Invalid JSON body.", 400);
+      }
+      if (!parsedRetrieve || typeof parsedRetrieve !== "object" || Array.isArray(parsedRetrieve)) {
+        return apiError("Request body must be a JSON object.", 400);
+      }
+      const rec = parsedRetrieve as Record<string, unknown>;
+      if (typeof rec.queue_id === "string") queueId = rec.queue_id.trim();
+      rebuiltPayload.queue_id = queueId;
+      if (typeof rec.model === "string" && rec.model.trim()) rebuiltPayload.model = rec.model.trim();
+      if (typeof rec.delete_media_on_completion === "boolean") {
+        rebuiltPayload.delete_media_on_completion = rec.delete_media_on_completion;
+      }
+    } else {
+      return apiError("Unsupported Content-Type for media retrieval.", 415);
+    }
+    if (!queueId) {
+      return apiError("queue_id is required.", 400);
+    }
+    if (!supabaseAdmin) {
+      return apiError("Database not configured.", 503);
+    }
+    const { data: ownedRetrieve, error: ownedRetrieveErr } = await supabaseAdmin
+      .from("managed_venice_usage_events")
+      .select("id")
+      .eq("user_id", verifiedKey.userId)
+      .eq("upstream_request_id", queueId)
+      .limit(1)
+      .maybeSingle();
+    if (ownedRetrieveErr) {
+      return apiError("Could not verify media job ownership.", 503);
+    }
+    if (!ownedRetrieve) {
+      return apiError("Media job not found.", 404);
+    }
+    // Always rebuild the forwarded payload from verified fields to prevent parser/duplicate-key smuggling.
+    if (reqMediaType === "application/x-www-form-urlencoded") {
+      const cleanParams = new URLSearchParams();
+      for (const [k, v] of Object.entries(rebuiltPayload)) cleanParams.set(k, String(v));
+      const encoded = new TextEncoder().encode(cleanParams.toString());
+      forwardBody = encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength);
+      forwardContentType = "application/x-www-form-urlencoded";
+    } else {
+      forwardBody = JSON.stringify(rebuiltPayload);
+      forwardContentType = "application/json";
+    }
+  }
 
   let operation: { model: string; metadata: Record<string, unknown> } | null = null;
   if (rule.kind === "metered") {
@@ -355,7 +433,13 @@ async function handle(req: NextRequest, segments: string[]) {
   };
   if (forwardContentType) headers["Content-Type"] = forwardContentType;
   const send = () =>
-    fetch(upstreamUrl, { method, headers, body: forwardBody, redirect: "error" });
+    fetch(upstreamUrl, {
+      method,
+      headers,
+      body: forwardBody,
+      redirect: "error",
+      signal: AbortSignal.timeout(90_000),
+    });
 
   let upstream: Response;
   let upstreamBuf: ArrayBuffer;
@@ -405,7 +489,10 @@ async function handle(req: NextRequest, segments: string[]) {
 
   return new Response(upstreamBuf, {
     status: upstream.status,
-    headers: { "Content-Type": upstream.headers.get("content-type") || "application/json" },
+    headers: {
+      "Content-Type": upstream.headers.get("content-type") || "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 }
 

@@ -268,24 +268,19 @@ function HivraManageContent({
   }, [askFirst?.available, agent.id]);
 
   const revokeAllowRule = useCallback(async (ruleId: string) => {
-    if (acting) return;
-    const prev = allowRules;
-    setActing("allow-rule"); setErr(null);
+    if (acting || runBusyRef.current) return;
+    runBusyRef.current = true; const prev = allowRules; setActing("allow-rule"); setErr(null);
     setAllowRules((rules) => rules.filter((rule) => rule.id !== ruleId));
     try {
       const res = await fetch(`/api/hivra/agents/${encodeURIComponent(agent.id)}/inbox-allow-rules?rule=${encodeURIComponent(ruleId)}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Couldn't remove that rule");
-    } catch (e) {
-      setAllowRules(prev);
-      setErr({ slot: "permissions", message: (e as Error).message });
-    }
-    finally { setActing(null); }
+    } catch (e) { setAllowRules(prev); setErr({ slot: "permissions", message: (e as Error).message }); }
+    finally { runBusyRef.current = false; setActing(null); }
   }, [agent.id, acting, allowRules]);
 
   const applyAskFirst = useCallback(async (next: boolean) => {
-    if (acting) return;
-    const prev = askFirst;
-    setActing("ask-first"); setErr(null);
+    if (acting || runBusyRef.current) return;
+    runBusyRef.current = true; const prev = askFirst; setActing("ask-first"); setErr(null);
     setAskFirst((current) => (current ? { ...current, enabled: next } : { available: true, enabled: next }));
     try {
       const res = await fetch(`/api/hivra/agents/${encodeURIComponent(agent.id)}/ask-first`, {
@@ -294,11 +289,8 @@ function HivraManageContent({
       const body = (await res.json().catch(() => null)) as { data?: { available?: boolean; enabled?: boolean }; error?: string; message?: string } | null;
       if (!res.ok) throw new Error(body?.error || body?.message || "Couldn't change Ask me first");
       setAskFirst({ available: true, enabled: Boolean(body?.data?.enabled) });
-    } catch (e) {
-      setAskFirst(prev);
-      setErr({ slot: "permissions", message: (e as Error).message });
-    }
-    finally { setActing(null); }
+    } catch (e) { setAskFirst(prev); setErr({ slot: "permissions", message: (e as Error).message }); }
+    finally { runBusyRef.current = false; setActing(null); }
   }, [agent.id, acting, askFirst]);
 
   // MCP servers — list + add form state. Tools (curated bundles) install MCP
@@ -409,23 +401,18 @@ function HivraManageContent({
   const restorePointsListed = manage
     ? capShown(manage.restorePoints)
     : agent.computer_substrate === "proxmox-kvm";
+  const snapshotGenRef = useRef(0);
   const refreshSnapshots = useCallback(async () => {
-    if (!restorePointsListed) {
-      setSnapshots([]);
-      setSnapshotsError(null);
-      return;
-    }
-    setSnapshotsLoading(true);
-    setSnapshotsError(null);
+    const gen = ++snapshotGenRef.current; const targetId = agent.id;
+    if (!restorePointsListed) { setSnapshots([]); setSnapshotsError(null); return; }
+    setSnapshotsLoading(true); setSnapshotsError(null);
     try {
-      const result = await listAgentSnapshots(agent.id);
-      setSnapshots(result.snapshots);
-      setSnapshotMaximum(result.maximum);
+      const result = await listAgentSnapshots(targetId);
+      if (snapshotGenRef.current !== gen || currentAgentIdRef.current !== targetId) return;
+      setSnapshots(result.snapshots); setSnapshotMaximum(result.maximum);
     } catch (error) {
-      setSnapshotsError(error instanceof Error ? error.message : "Could not load restore points");
-    } finally {
-      setSnapshotsLoading(false);
-    }
+      if (snapshotGenRef.current === gen && currentAgentIdRef.current === targetId) setSnapshotsError(error instanceof Error ? error.message : "Could not load restore points");
+    } finally { if (snapshotGenRef.current === gen) setSnapshotsLoading(false); }
   }, [agent.id, restorePointsListed]);
 
   useEffect(() => {
@@ -433,17 +420,17 @@ function HivraManageContent({
     void refreshSnapshots();
   }, [refreshSnapshots]);
 
+  const runBusyRef = useRef(false); const currentAgentIdRef = useRef(agent.id); currentAgentIdRef.current = agent.id;
   const run = useCallback(async (key: string, fn: () => Promise<void>) => {
-    setActing(key); setErr(null);
+    if (runBusyRef.current) return;
+    runBusyRef.current = true; setActing(key); setErr(null);
     try { await fn(); onChanged(); }
     catch (e) {
       const message = (e as Error).message;
       setErr({ slot: errorSlot(key), message });
-      // A resource-gate "browser on Free" 403 deserves the upgrade path, not
-      // just a raw error banner.
       if (PAID_PLAN_DENIAL_RE.test(message)) setPaywallFeature("browser");
     }
-    finally { setActing(null); }
+    finally { runBusyRef.current = false; setActing(null); }
   }, [onChanged]);
 
   // Only a running Claude Code / Codex computer writes chat replies.
@@ -482,22 +469,15 @@ function HivraManageContent({
   // busy lock and progress, answering the card with the route's outcome and
   // code so it can say what happened in its own words.
   const updateAgentSoftware = useCallback(async (): Promise<AgentSoftwareUpdateOutcome> => {
-    setRepliesConfirm(null);
-    setActing("cli-update");
-    setErr(null);
+    if (runBusyRef.current) return { ok: false, message: "Another action is already in progress.", code: "busy" };
+    runBusyRef.current = true; setRepliesConfirm(null); setActing("cli-update"); setErr(null);
     try {
       const result = await updateConnectionService();
       onChanged();
       return { ok: true, report: result?.agentCli ?? result?.agentApp ?? null };
     } catch (error) {
-      return {
-        ok: false,
-        message: error instanceof Error ? error.message : "The update didn't start.",
-        code: error instanceof AgentActionError ? error.code : null,
-      };
-    } finally {
-      setActing(null);
-    }
+      return { ok: false, message: error instanceof Error ? error.message : "The update didn't start.", code: error instanceof AgentActionError ? error.code : null };
+    } finally { runBusyRef.current = false; setActing(null); }
   }, [updateConnectionService, onChanged]);
 
   const [copied, setCopied] = useState(false);
@@ -701,16 +681,12 @@ function HivraManageContent({
   // Asks about replies in progress first and confirms only when some are.
   // Computers that cannot have any send straight away, as before.
   const requestRunEnding = async (action: RunEndingAction, snapshotId?: string) => {
-    setRepliesConfirm(null);
-    if (!repliesMayRun) {
-      sendRunEnding(action, snapshotId);
-      return;
-    }
+    if (runBusyRef.current) return;
+    const targetId = agent.id; setRepliesConfirm(null);
+    if (!repliesMayRun) { sendRunEnding(action, snapshotId); return; }
     const running = await countRunningReplies(action);
-    if (running > 0) {
-      setRepliesConfirm({ action, running, snapshotId });
-      return;
-    }
+    if (currentAgentIdRef.current !== targetId) return;
+    if (running > 0) { setRepliesConfirm({ action, running, snapshotId }); return; }
     sendRunEnding(action, snapshotId);
   };
   const confirmRunEnding = () => {
@@ -722,9 +698,10 @@ function HivraManageContent({
   // Force actions always confirm; the confirmation also names the replies
   // they would end.
   const requestForce = async (action: ForcePowerAction) => {
-    setForceConfirm(null);
-    setRepliesConfirm(null);
+    if (runBusyRef.current) return;
+    const targetId = agent.id; setForceConfirm(null); setRepliesConfirm(null);
     const running = repliesMayRun ? await countRunningReplies(action) : 0;
+    if (currentAgentIdRef.current !== targetId) return;
     setForceConfirm({ action, running });
   };
   const confirmForce = () => {

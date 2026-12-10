@@ -7,9 +7,11 @@ import {
   consumePlatformKeyDailyQuota,
   platformKeyQuotaDeniedResponse,
 } from "@/lib/platform-key-quota";
+import { readBoundedFormData } from "@/lib/mcp/bounded-body";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 180;
 
 const MAX_AUDIO_SIZE_BYTES = 25 * 1024 * 1024;
 // A 25 MB upload plus transcription can legitimately take minutes; past this
@@ -127,9 +129,13 @@ async function resolveTranscriptionOpenAiApiKey(
     .select("provider, api_key_encrypted")
     .eq("id", instanceId)
     .eq("user_id", userId)
+    .neq("status", "deleted")
     .single();
 
-  if (error || !data) {
+  if (error && !["PGRST116", "22P02"].includes(String((error as { code?: string }).code ?? ""))) {
+    throw new Error("Failed to load instance");
+  }
+  if (!data) {
     throw new Error("Instance not found");
   }
 
@@ -198,7 +204,11 @@ export async function POST(request: Request) {
       return rateLimitError;
     }
 
-    const formData = await request.formData();
+    const boundedForm = await readBoundedFormData(request, MAX_AUDIO_SIZE_BYTES + 256 * 1024);
+    if (!boundedForm.ok) {
+      return apiError(boundedForm.status === 413 ? "Audio file is too large" : "Invalid multipart form data", boundedForm.status);
+    }
+    const formData = boundedForm.formData;
     const instanceIdValue = formData.get("instanceId");
     const fileValue = formData.get("file");
     const promptValue = formData.get("prompt");
@@ -266,6 +276,7 @@ export async function POST(request: Request) {
             Authorization: `Bearer ${openAiApiKey}`,
           },
           body: upstreamFormData,
+          redirect: "error",
           signal: AbortSignal.timeout(OPENAI_TRANSCRIPTION_TIMEOUT_MS),
         }
       );
@@ -289,6 +300,7 @@ export async function POST(request: Request) {
     }
 
     if (!upstreamResponse.ok) {
+      await upstreamResponse.body?.cancel?.().catch(() => undefined);
       return apiError(
         buildOpenAiFailureMessage(upstreamResponse.status),
         502,

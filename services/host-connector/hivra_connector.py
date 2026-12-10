@@ -18,6 +18,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import select
 import json
 import os
 import random
@@ -44,29 +45,43 @@ class ConnectorError(Exception):
 
 
 def log(message):
-    sys.stderr.write("hivra-connector: %s\n" % message)
-    sys.stderr.flush()
+    if sys.stderr is None:
+        return
+    try:
+        sys.stderr.write("hivra-connector: %s\n" % message)
+        sys.stderr.flush()
+    except OSError:
+        pass
 
 
 # --- configuration --------------------------------------------------------
 
 
 def load_config(path):
-    with open(path, "r", encoding="utf-8") as handle:
-        raw = json.load(handle)
-    relay = str(raw.get("relay", ""))
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise ConnectorError("could not read connector config JSON: %s" % exc)
+    if not isinstance(raw, dict):
+        raise ConnectorError("connector config must be a JSON object")
+    relay = raw.get("relay")
+    if not isinstance(relay, str):
+        raise ConnectorError("relay must be a wss:// URL")
     parsed = urllib.parse.urlparse(relay)
     if parsed.scheme not in ("wss", "ws") or not parsed.hostname:
         raise ConnectorError("relay must be a wss:// URL")
     if parsed.scheme == "ws" and parsed.hostname not in LOOPBACK_HOSTS:
         raise ConnectorError("relay must use wss:// (ws:// is only for local tests)")
-    connection_id = str(raw.get("connectionId", ""))
-    if len(connection_id) != 36 or not all(c in "0123456789abcdef-" for c in connection_id):
+    connection_id = raw.get("connectionId")
+    if not isinstance(connection_id, str) or len(connection_id) != 36 or not all(c in "0123456789abcdef-" for c in connection_id):
         raise ConnectorError("connectionId is not a Hivra connection id")
     generation = raw.get("generation")
-    if not isinstance(generation, int) or generation < 1:
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
         raise ConnectorError("generation must be a positive integer")
-    secret = str(raw.get("secret", ""))
+    secret = raw.get("secret")
+    if not isinstance(secret, str):
+        secret = ""
     if len(secret) != 64 or not all(c in "0123456789abcdef" for c in secret):
         raise ConnectorError("secret must be 64 hex characters")
     port = int((raw.get("target") or {}).get("port", 22))
@@ -139,41 +154,48 @@ class WebSocket:
         parsed = urllib.parse.urlparse(url)
         port = parsed.port or (443 if parsed.scheme == "wss" else 80)
         raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
-        if parsed.scheme == "wss":
-            raw = create_tls_context().wrap_socket(raw, server_hostname=parsed.hostname)
-        self.sock = raw
-        self.buffer = bytearray()
-        self.read_offset = 0
-        self.send_lock = threading.Lock()
-        self.closed = False
-        key = base64.b64encode(os.urandom(16)).decode()
-        path = parsed.path or "/"
-        host = parsed.hostname if parsed.port is None else "%s:%d" % (parsed.hostname, parsed.port)
-        lines = [
-            "GET %s HTTP/1.1" % path,
-            "Host: %s" % host,
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            "Sec-WebSocket-Key: %s" % key,
-            "Sec-WebSocket-Version: 13",
-        ] + ["%s: %s" % (name, value) for name, value in headers.items()]
-        self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
-        response = self._read_until(b"\r\n\r\n", limit=16 * 1024)
-        head = response.decode("latin-1").split("\r\n")
-        status = head[0].split(" ")
-        if len(status) < 2 or status[1] != "101":
-            code = status[1] if len(status) > 1 else "?"
-            self.sock.close()
-            raise ConnectorError("relay refused the connection (HTTP %s)" % code)
-        fields = {}
-        for line in head[1:]:
-            if ":" in line:
-                name, value = line.split(":", 1)
-                fields[name.strip().lower()] = value.strip()
-        if fields.get("sec-websocket-accept") != accept_key(key):
-            self.sock.close()
-            raise ConnectorError("relay handshake did not verify")
-        self.sock.settimeout(None)
+        try:
+            if parsed.scheme == "wss":
+                raw = create_tls_context().wrap_socket(raw, server_hostname=parsed.hostname)
+            self.sock = raw
+            self.buffer = bytearray()
+            self.read_offset = 0
+            self.send_lock = threading.Lock()
+            self.io_lock = threading.Lock()
+            self.closed = False
+            key = base64.b64encode(os.urandom(16)).decode()
+            path = parsed.path or "/"
+            host_name = "[%s]" % parsed.hostname if ":" in (parsed.hostname or "") else parsed.hostname
+            host = host_name if parsed.port is None else "%s:%d" % (host_name, parsed.port)
+            lines = [
+                "GET %s HTTP/1.1" % path,
+                "Host: %s" % host,
+                "Upgrade: websocket",
+                "Connection: Upgrade",
+                "Sec-WebSocket-Key: %s" % key,
+                "Sec-WebSocket-Version: 13",
+            ] + ["%s: %s" % (name, value) for name, value in headers.items()]
+            self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+            response = self._read_until(b"\r\n\r\n", limit=16 * 1024)
+            head = response.decode("latin-1").split("\r\n")
+            status = head[0].split(" ")
+            if len(status) < 2 or status[1] != "101":
+                code = status[1] if len(status) > 1 else "?"
+                raise ConnectorError("relay refused the connection (HTTP %s)" % code)
+            fields = {}
+            for line in head[1:]:
+                if ":" in line:
+                    name, value = line.split(":", 1)
+                    fields[name.strip().lower()] = value.strip()
+            if fields.get("sec-websocket-accept") != accept_key(key):
+                raise ConnectorError("relay handshake did not verify")
+            self.sock.setblocking(False)
+        except Exception:
+            try:
+                raw.close()
+            except OSError:
+                pass
+            raise
 
     def _read_until(self, marker, limit):
         while marker not in self.buffer:
@@ -186,9 +208,41 @@ class WebSocket:
         head, self.buffer = self.buffer.split(marker, 1)
         return head
 
-    def _read_exact(self, count):
+    def _read_exact(self, count, deadline=None):
         while len(self.buffer) - self.read_offset < count:
-            chunk = self.sock.recv(READ_CHUNK)
+            if self.closed:
+                raise ConnectorError("connection closed")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise ConnectorError("connection timed out")
+            want_write = False
+            chunk = None
+            with self.io_lock:
+                if self.closed:
+                    raise ConnectorError("connection closed")
+                try:
+                    chunk = self.sock.recv(READ_CHUNK)
+                except ssl.SSLWantReadError:
+                    chunk = None
+                except ssl.SSLWantWriteError:
+                    chunk = None
+                    want_write = True
+                except BlockingIOError:
+                    chunk = None
+            if chunk is None:
+                wait = 0.25
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ConnectorError("connection timed out")
+                    wait = min(wait, remaining)
+                try:
+                    if want_write:
+                        select.select([], [self.sock], [], wait)
+                    else:
+                        select.select([self.sock], [], [], wait)
+                except (OSError, ValueError):
+                    raise ConnectorError("connection closed")
+                continue
             if not chunk:
                 raise ConnectorError("connection closed")
             # Drop the bytes already handed out so the buffer stays bounded, then append.
@@ -199,11 +253,41 @@ class WebSocket:
         self.read_offset += count
         return bytes(self.buffer[start : self.read_offset])
 
-    def send(self, opcode, payload):
-        with self.send_lock:
-            if self.closed:
+    def _send_all_nonblocking(self, data, timeout=15.0):
+        view = memoryview(data)
+        sent = 0
+        deadline = time.monotonic() + timeout
+        while sent < len(view):
+            want_read = False
+            with self.io_lock:
+                if self.closed:
+                    raise ConnectorError("socket closed")
+                try:
+                    n = self.sock.send(view[sent:])
+                    if n == 0:
+                        raise ConnectorError("socket closed")
+                    sent += n
+                    continue
+                except ssl.SSLWantReadError:
+                    want_read = True
+                except (ssl.SSLWantWriteError, BlockingIOError):
+                    want_read = False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ConnectorError("send timed out")
+            wait = min(0.25, remaining)
+            try:
+                if want_read:
+                    select.select([self.sock], [], [], wait)
+                else:
+                    select.select([], [self.sock], [], wait)
+            except (OSError, ValueError):
                 raise ConnectorError("socket closed")
-            self.sock.sendall(encode_frame(opcode, payload))
+
+    def send(self, opcode, payload):
+        frame = encode_frame(opcode, payload)
+        with self.send_lock:
+            self._send_all_nonblocking(frame)
 
     def send_text(self, text):
         self.send(0x1, text.encode())
@@ -211,23 +295,24 @@ class WebSocket:
     def send_binary(self, data):
         self.send(0x2, data)
 
-    def receive(self):
+    def receive(self, timeout=None):
         """Return (opcode, payload) for the next data message; None when closed."""
+        deadline = (time.monotonic() + timeout) if timeout is not None else None
         message = b""
         message_opcode = None
         while True:
-            first, second = self._read_exact(2)
+            first, second = self._read_exact(2, deadline=deadline)
             fin = first & 0x80
             opcode = first & 0x0F
             length = second & 0x7F
             if length == 126:
-                length = struct.unpack("!H", self._read_exact(2))[0]
+                length = struct.unpack("!H", self._read_exact(2, deadline=deadline))[0]
             elif length == 127:
-                length = struct.unpack("!Q", self._read_exact(8))[0]
+                length = struct.unpack("!Q", self._read_exact(8, deadline=deadline))[0]
             if length > MAX_FRAME_BYTES:
                 raise ConnectorError("frame too large")
-            mask = self._read_exact(4) if second & 0x80 else None
-            payload = self._read_exact(length)
+            mask = self._read_exact(4, deadline=deadline) if second & 0x80 else None
+            payload = self._read_exact(length, deadline=deadline)
             if mask:
                 payload = apply_mask(payload, mask)
             if opcode == 0x8:
@@ -249,19 +334,33 @@ class WebSocket:
                 return message_opcode, message
 
     def close(self):
-        with self.send_lock:
+        acquired_send = self.send_lock.acquire(timeout=1.0)
+        try:
             if self.closed:
                 return
             self.closed = True
-            try:
-                self.sock.sendall(encode_frame(0x8, struct.pack("!H", 1000)))
-            except OSError:
-                pass
+            if acquired_send:
+                acquired_io = self.io_lock.acquire(timeout=0.5)
+                try:
+                    if acquired_io:
+                        try:
+                            self.sock.send(encode_frame(0x8, struct.pack("!H", 1000)))
+                        except OSError:
+                            pass
+                finally:
+                    if acquired_io:
+                        self.io_lock.release()
+        finally:
+            if acquired_send:
+                self.send_lock.release()
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-        self.sock.close()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
 
 # --- streams and the control loop -------------------------------------------
@@ -339,19 +438,27 @@ class Connector:
         log("connected to Hivra")
         stop = threading.Event()
 
+        last_activity = [time.monotonic()]
+        pong_timeout = max(KEEPALIVE_SECONDS * 2 + 10, 30)
+
         def keepalive():
             while not stop.wait(KEEPALIVE_SECONDS):
+                if time.monotonic() - last_activity[0] > pong_timeout:
+                    control.close()
+                    return
                 try:
                     control.send_text('{"type":"ping"}')
                 except (OSError, ConnectorError):
+                    control.close()
                     return
 
         threading.Thread(target=keepalive, daemon=True).start()
         try:
             while True:
-                message = control.receive()
+                message = control.receive(timeout=pong_timeout)
                 if message is None:
                     return "reconnect"
+                last_activity[0] = time.monotonic()
                 if message[0] != 0x1:
                     continue
                 try:

@@ -10,7 +10,9 @@ describe('google-workspace-oauth helpers', () => {
     expect(command).toContain('/opt/hermes/.venv/bin/hermes');
     expect(command).toContain('/opt/venv/bin/hermes');
     expect(command).toContain('command -v hermes');
-    expect(command).toContain('workspace setup --client-secret /tmp/gws_creds.json');
+    expect(command).toContain('umask 077');
+    expect(command).toContain('mktemp /tmp/gws_creds.XXXXXX.json');
+    expect(command).toContain('workspace setup --client-secret "$GWS_CREDS"');
     expect(command).toContain('workspace setup --auth-url');
   });
 
@@ -61,5 +63,11 @@ describe('google-workspace-oauth helpers', () => {
 
     expect(command).not.toContain('touch /tmp/pwn');
     expect(command).not.toContain("--auth-code 'oauth-code");
+  });
+});
+
+describe("Wave 12: shell injection guard", () => {
+  it("rejects instanceId with shell metacharacters", () => {
+    expect(() => buildGoogleWorkspaceSetupCommand("abc; id", "{}")).toThrow(/Invalid instanceId/);
   });
 });

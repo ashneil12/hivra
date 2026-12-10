@@ -111,19 +111,18 @@ async function rpcCall<T>(
   const response = await fetchImpl(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method,
-      params,
-    }),
-  });
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  } as RequestInit);
 
   if (!response.ok) {
+    await (response as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {});
     throw new Error(`Base RPC request failed with status ${response.status}`);
   }
 
-  const payload = (await response.json()) as JsonRpcResponse;
+  let payload: JsonRpcResponse;
+  try { payload = (await response.json()) as JsonRpcResponse; } catch { throw new Error("Base RPC returned invalid JSON"); }
   if (payload.error) {
     throw new Error(payload.error.message || "Base RPC returned an error");
   }

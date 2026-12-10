@@ -26,15 +26,18 @@ On public installs, the container prints a one-time **Terminal Setup Code** (`se
 ## Day-2 Operations (`hivra-panel`)
 
 ```bash
-hivra-panel status              # container health & current image
-hivra-panel logs                # tail control-plane logs
-hivra-panel backup [file.sql.gz]# compressed Postgres backup
-hivra-panel restore <file>      # restore Postgres backup
-hivra-panel upgrade [tag]       # pull & roll forward with healthcheck + auto-rollback
-hivra-panel rollback            # revert to previous image
-hivra-panel domain <fqdn>       # update Caddy domain
-hivra-panel schedule            # install systemd timer / cron for background updates & heartbeat
+hivra-panel status                 # show running services
+hivra-panel logs [service]         # follow container logs
+hivra-panel setup-code             # print pending first-run setup code
+hivra-panel backup [--quiet]       # back up Postgres, /data, and .env
+hivra-panel restore <stamp|path>   # restore a backup snapshot
+hivra-panel upgrade [version]      # back up, pull image, refresh compose, and restart
+hivra-panel domain <fqdn>          # update Caddy domain
+hivra-panel schedule               # write /etc/cron.d/hivra-panel from settings
+hivra-panel restart | stop | start # control stack lifecycle
 ```
+
+To revert after a bad upgrade, restore a snapshot with `hivra-panel restore <stamp|path>` (or re-run `hivra-panel upgrade <previous-version>`).
 
 ## Ops & Security Center, APIs & MCP
 
@@ -43,11 +46,13 @@ hivra-panel schedule            # install systemd timer / cron for background up
 - **Accountless Install MCP:** `POST /api/mcp/install` (`/.well-known/mcp/server-card.json`).
 - **Remote Hub MCP (OAuth 2.1 + PKCE):** `POST /api/mcp/hub` (`/.well-known/oauth-protected-resource`).
 
-## `@hivra/cli` Portability & Safety Commands
+## CLI portability and safety commands
+
+Install the CLI from the [source checkout](../services/hivra-cli/README.md#install-from-source), then run these commands.
 
 ```bash
-npx @hivra/cli@latest doctor --bundle          # redacted diagnostic ZIP bundle
-npx @hivra/cli@latest export ./workspace       # portable SHA-256 verified bundle (excludes .env/keys)
-npx @hivra/cli@latest import ./agent-bundle.zip --dir ./restored
-npx @hivra/cli@latest egress-proxy --port 8118 # local HTTP/CONNECT domain allowlist proxy
+hivra doctor --bundle          # redacted diagnostic ZIP bundle
+hivra export ./workspace --out ./agent-bundle.zip # portable SHA-256 verified bundle (excludes .env/keys)
+hivra import ./agent-bundle.zip --dir ./restored
+hivra egress-proxy --port 8118 # local HTTP/CONNECT domain allowlist proxy
 ```

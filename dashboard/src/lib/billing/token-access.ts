@@ -537,7 +537,9 @@ async function switchHolder(
   let minimum = 0n;
   const expected: Partial<Record<TierKey, {amount: string; code: string}>> = {};
   for (const row of rows) {
-    const amount = BigInt(row.qualifying_quantity);
+    const rawQty = String(row.qualifying_quantity ?? "").trim();
+    if (!/^\d+$/.test(rawQty)) throw new TokenConversionError("tier_changed", "Holder requirement could not be verified.");
+    const amount = BigInt(rawQty);
     if (amount > minimum) minimum = amount;
     expected[row.tier] = { amount: row.qualifying_quantity, code: row.qualifying_threshold_tier };
   }

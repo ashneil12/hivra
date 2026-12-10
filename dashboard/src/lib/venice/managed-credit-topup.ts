@@ -108,6 +108,7 @@ function microUsdByBps(amountMicroUsd: number, bps: number) {
 }
 
 function paidMicroUsdForBonusCap(bonusMicroUsd: number, bps: number) {
+  if (bps <= 0 || bonusMicroUsd <= 0) return 0;
   return Number((BigInt(bonusMicroUsd) * 10_000n) / BigInt(bps));
 }
 

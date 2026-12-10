@@ -1,10 +1,12 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 export function resolveCliDir(overrideDir) {
-  const configured = overrideDir || process.env.HIVRA_CLI_DIR;
+  const candidate = typeof overrideDir === "string" && overrideDir.trim() ? overrideDir.trim() : "";
+  const envCandidate = typeof process.env.HIVRA_CLI_DIR === "string" && process.env.HIVRA_CLI_DIR.trim() ? process.env.HIVRA_CLI_DIR.trim() : "";
+  const configured = candidate || envCandidate;
   return configured ? path.resolve(configured) : path.join(os.homedir(), ".hivra");
 }
 
@@ -17,19 +19,34 @@ function readJsonSafe(filePath) {
   }
 }
 
-function writeJsonSecure(filePath, data) {
+function writeJsonSecure(filePath, data, { createOnly = false } = {}) {
   const dir = path.dirname(filePath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, filePath);
-  chmodSync(filePath, 0o600);
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomBytes(3).toString("hex")}`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    try { chmodSync(tmp, 0o600); } catch {}
+    if (createOnly) {
+      // Publish the complete file only if another process has not created it.
+      linkSync(tmp, filePath);
+      rmSync(tmp);
+    } else {
+      renameSync(tmp, filePath);
+    }
+    try { chmodSync(filePath, 0o600); } catch {}
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
 }
 
 export function loadCliConfig(cliDir) {
   const filePath = path.join(resolveCliDir(cliDir), "cli.json");
-  return readJsonSafe(filePath) || { url: null, token: null, email: null };
+  const parsed = readJsonSafe(filePath);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { url: null, token: null, email: null };
+  }
+  return parsed;
 }
 
 export function stripTrailingSlashes(value) {
@@ -44,7 +61,7 @@ export function stripTrailingSlashes(value) {
 export function saveCliConfig(config, cliDir) {
   const filePath = path.join(resolveCliDir(cliDir), "cli.json");
   const normalized = {
-    url: typeof config.url === "string" ? stripTrailingSlashes(config.url) : null,
+    url: typeof config.url === "string" && stripTrailingSlashes(config.url) ? stripTrailingSlashes(config.url) : null,
     token: typeof config.token === "string" && config.token.trim() ? config.token.trim() : null,
     email: typeof config.email === "string" && config.email.trim() ? config.email.trim().toLowerCase() : null,
     updatedAt: new Date().toISOString(),
@@ -57,10 +74,31 @@ export function hostIdentityPath(cliDir) {
   return path.join(resolveCliDir(cliDir), "host-node", "identity.json");
 }
 
+function readHostIdentity(filePath) {
+  let contents;
+  try {
+    contents = readFileSync(filePath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  let identity;
+  try {
+    identity = JSON.parse(contents);
+  } catch {
+    // Report malformed and incomplete files with the same recovery instructions.
+  }
+  if (!identity || typeof identity.nodeId !== "string" || !identity.nodeId ||
+      typeof identity.publicKeyPem !== "string" || !identity.publicKeyPem) {
+    throw new Error(`Invalid host identity at ${filePath}. Restore the identity file from a backup.`);
+  }
+  return identity;
+}
+
 export function loadOrCreateHostIdentity({ cliDir, name } = {}) {
   const filePath = hostIdentityPath(cliDir);
-  const existing = readJsonSafe(filePath);
-  if (existing && typeof existing.nodeId === "string" && typeof existing.publicKeyPem === "string") {
+  const existing = readHostIdentity(filePath);
+  if (existing) {
     if (name && name.trim() && name.trim() !== existing.name) {
       const updated = { ...existing, name: name.trim(), updatedAt: new Date().toISOString() };
       writeJsonSecure(filePath, updated);
@@ -80,7 +118,14 @@ export function loadOrCreateHostIdentity({ cliDir, name } = {}) {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
-  writeJsonSecure(filePath, identity);
+  try {
+    writeJsonSecure(filePath, identity, { createOnly: true });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const winner = readHostIdentity(filePath);
+    if (winner) return winner;
+    throw error;
+  }
   return identity;
 }
 
@@ -221,8 +266,11 @@ const RESERVED_ALIASES = new Set(["local", "cloud", "all", "ls", "list", "set", 
 export function normalizeAliasName(raw) {
   const cleaned = String(raw || "").trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(cleaned) || RESERVED_ALIASES.has(cleaned)) {
-    throw new Error(
-      `Invalid alias "${raw}". Use 1-32 lowercase letters, digits, '-' or '_' (avoid reserved words like local/cloud/all).`,
+    throw Object.assign(
+      new Error(
+        `Invalid alias "${raw}". Use 1-32 lowercase letters, digits, '-' or '_' (avoid reserved words like local/cloud/all).`,
+      ),
+      { status: 400, code: "invalid_alias" },
     );
   }
   return cleaned;

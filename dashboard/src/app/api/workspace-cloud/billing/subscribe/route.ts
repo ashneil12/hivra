@@ -49,7 +49,31 @@ export async function POST(request: NextRequest) {
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
     if (!supabaseAdmin) return apiError("Database not configured", 500, undefined, undefined, { route: ROUTE });
 
-    const parsed = SubscribeSchema.safeParse(await request.json().catch(() => ({})));
+    const contentLength = Number(request.headers?.get?.("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > 8_192) {
+      return apiError("Request body too large", 413, undefined, undefined, { route: ROUTE });
+    }
+    let bodyObj: unknown = {};
+    if (typeof (request as { text?: unknown }).text === "function") {
+      const rawBody = await request.text();
+      if (Buffer.byteLength(rawBody, "utf8") > 8_192) {
+        return apiError("Request body too large", 413, undefined, undefined, { route: ROUTE });
+      }
+      if (rawBody.trim().length > 0) {
+        try {
+          bodyObj = JSON.parse(rawBody);
+        } catch {
+          return apiError("Invalid JSON body", 400, undefined, undefined, { route: ROUTE });
+        }
+      }
+    } else if (typeof (request as { json?: unknown }).json === "function") {
+      try {
+        bodyObj = (await request.json()) ?? {};
+      } catch {
+        return apiError("Invalid JSON body", 400, undefined, undefined, { route: ROUTE });
+      }
+    }
+    const parsed = SubscribeSchema.safeParse(bodyObj);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400, undefined, undefined, { route: ROUTE });
 
     const { plan, cadence } = parsed.data;
@@ -100,11 +124,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Already subscribed?
-    const { data: existing } = await supabaseAdmin
+    const { data: existing, error: existingErr } = await supabaseAdmin
       .from("workspace_cloud_subscriptions")
       .select("stripe_customer_id, status")
       .eq("user_id", userId)
       .maybeSingle<{ stripe_customer_id: string | null; status: string }>();
+    if (existingErr) {
+      return apiError("Could not verify existing subscription status", 503, undefined, undefined, { route: ROUTE });
+    }
 
     if (existing && ["active", "past_due", "trialing"].includes(existing.status)) {
       return apiError("You already have an active Workspace Cloud subscription.", 400, undefined, undefined, { route: ROUTE });
@@ -112,16 +139,21 @@ export async function POST(request: NextRequest) {
 
     const stripe = getStripe();
     const user = await currentUser();
-    const email =
-      user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses?.[0]?.emailAddress ?? undefined;
+    const primaryEmail = user?.primaryEmailAddress;
+    const verifiedEmail =
+      primaryEmail && (!primaryEmail.verification || primaryEmail.verification.status === "verified")
+        ? primaryEmail.emailAddress
+        : user?.emailAddresses?.find((e) => !e.verification || e.verification.status === "verified")?.emailAddress;
+    const email = verifiedEmail ?? undefined;
     const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() || undefined;
 
-    // Resolve a Stripe customer: reuse the lane's stored one, else look up by
-    // email, else create. One Stripe customer per user is fine across products.
+    // Resolve a Stripe customer: reuse the lane's stored one, else only reuse an
+    // existing customer explicitly bound to this Clerk user via metadata.
     let customerId = existing?.stripe_customer_id ?? null;
     if (!customerId && email) {
-      const found = await stripe.customers.list({ email, limit: 1 });
-      customerId = found.data[0]?.id ?? null;
+      const found = await stripe.customers.list({ email, limit: 10 });
+      const owned = found.data.find((c) => !c.deleted && c.metadata?.clerk_user_id === userId);
+      customerId = owned?.id ?? null;
     }
     if (!customerId) {
       const created = await stripe.customers.create({

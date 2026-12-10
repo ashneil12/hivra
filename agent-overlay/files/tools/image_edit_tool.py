@@ -26,6 +26,7 @@ import datetime
 import json
 import logging
 import os
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -136,9 +137,11 @@ def _images_cache_dir() -> Path:
 
 
 def _save_binary_image(data: bytes, *, prefix: str, extension: str = "png") -> Path:
+    safe_prefix = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(prefix))[:80] or "image"
+    safe_ext = "".join(c for c in str(extension) if c.isalnum())[:10] or "png"
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     short = uuid.uuid4().hex[:8]
-    path = _images_cache_dir() / f"{prefix}_{ts}_{short}.{extension}"
+    path = _images_cache_dir() / f"{safe_prefix}_{ts}_{short}.{safe_ext}"
     path.write_bytes(data)
     return path
 
@@ -163,41 +166,52 @@ def _is_data_url(value: str) -> bool:
     return value.strip().lower().startswith("data:")
 
 
-def _decode_data_url_or_base64(value: str) -> Optional[bytes]:
-    """Decode ``data:<mime>;base64,...`` or a raw base64 string to bytes.
+_IMAGE_MAGIC_PREFIXES = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"BM",
+)
 
-    Returns None when the input doesn't look like base64 (e.g. when it's
-    actually a file path).
-    """
+
+def _looks_like_image_bytes(data: bytes) -> bool:
+    if len(data) < 8:
+        return False
+    if any(data.startswith(sig) for sig in _IMAGE_MAGIC_PREFIXES):
+        return True
+    if data[:4] == b"RIFF" and len(data) >= 12 and data[8:12] == b"WEBP":
+        return True
+    return False
+
+
+def _decode_data_url_or_base64(value: str, *, require_image_magic: bool = False) -> Optional[bytes]:
     if _is_data_url(value):
-        # Strip everything up to the first comma.
         comma = value.find(",")
         if comma < 0:
             return None
-        payload = value[comma + 1 :]
+        payload = "".join(value[comma + 1 :].split())
     else:
-        payload = value
+        payload = "".join(value.split())
+    if not payload:
+        return None
     try:
-        return base64.b64decode(payload, validate=False)
+        decoded = base64.b64decode(payload, validate=True)
     except Exception:
         return None
+    if require_image_magic and not _looks_like_image_bytes(decoded):
+        return None
+    return decoded
 
 
 def _open_image_for_upload(image: str) -> Tuple[bytes, str]:
-    """Read *image* into ``(bytes, filename)`` for multipart upload.
-
-    Accepts:
-    - Absolute or relative file path
-    - HTTPS URL (fetched once and re-uploaded)
-    - ``data:<mime>;base64,...`` data URL
-    - Raw base64 string
-
-    Raises ``FileNotFoundError`` / ``ValueError`` on bad input.
-    """
+    if not isinstance(image, str) or not image.strip():
+        raise ValueError("image must be a non-empty string")
     candidate = image.strip()
     if _is_http_url(candidate):
         body, _ctype = fetch_url_bytes(candidate, timeout=60)
-        return body, Path(candidate).name or "image.png"
+        url_name = Path(urllib.parse.urlsplit(candidate).path).name
+        return body, url_name or "image.png"
 
     if _is_data_url(candidate):
         data = _decode_data_url_or_base64(candidate)
@@ -207,13 +221,17 @@ def _open_image_for_upload(image: str) -> Tuple[bytes, str]:
 
     path = Path(os.path.expanduser(candidate))
     if path.exists() and path.is_file():
+        from tools.venice_extras_tool import _MAX_FETCH_BYTES
+        size = path.stat().st_size
+        if size > _MAX_FETCH_BYTES:
+            raise ValueError(f"source image is larger than {_MAX_FETCH_BYTES // (1024 * 1024)} MB")
         return path.read_bytes(), path.name
 
-    # Fall back to raw base64.
-    data = _decode_data_url_or_base64(candidate)
+    # Fall back to raw base64 only when strictly valid base64 decoding to an image.
+    data = _decode_data_url_or_base64(candidate, require_image_magic=True)
     if data is None:
         raise FileNotFoundError(
-            f"Could not resolve image input: not a file path, URL, or base64 string"
+            "Could not resolve image input: not a file path, URL, or base64 string"
         )
     return data, "image.png"
 
@@ -240,6 +258,7 @@ def _post_multipart(
         files={"image": (image_name, image_bytes)},
         data=data_fields,
         timeout=timeout,
+        allow_redirects=False,
     )
 
 
@@ -457,6 +476,11 @@ def image_upscale_tool(
         return _error(f"Could not read image: {exc}", tool="image_upscale", error_type="bad_input")
     image_bytes, image_name = _prepare_upload_bytes(image_bytes, image_name, base_url)
 
+    if isinstance(scale, bool) or not isinstance(scale, int):
+        try:
+            scale = int(scale) if not isinstance(scale, bool) and scale is not None else 2
+        except (TypeError, ValueError):
+            scale = 2
     if scale < 1 or scale > 4:
         scale = max(1, min(4, scale))
     if scale == 1 and not enhance:
@@ -549,7 +573,7 @@ registry.register(
     name="image_upscale",
     toolset="image_gen",
     schema=IMAGE_UPSCALE_SCHEMA,
-    handler=lambda args, **kw: image_upscale_tool(**args),
+    handler=lambda args, **kw: image_upscale_tool(**(args or {})),
     check_fn=check_image_edit_requirements,
     requires_env=["VENICE_API_KEY"],
     is_async=False,
@@ -597,7 +621,7 @@ def image_edit_tool(
     # an identity-preserving edit - but not every model accepts the literal
     # "auto" value (qwen-image-2-edit 400s on it). So only send a *concrete*
     # ratio; omitting it lets the model preserve the source aspect.
-    requested_ar = (aspect_ratio or "auto").strip()
+    requested_ar = aspect_ratio.strip() if isinstance(aspect_ratio, str) and aspect_ratio.strip() else "auto"
     if requested_ar and requested_ar.lower() != "auto":
         data["aspect_ratio"] = requested_ar
     if isinstance(resolution, str) and resolution.strip():
@@ -688,7 +712,7 @@ registry.register(
     name="image_edit",
     toolset="image_gen",
     schema=IMAGE_EDIT_SCHEMA,
-    handler=lambda args, **kw: image_edit_tool(**args),
+    handler=lambda args, **kw: image_edit_tool(**(args or {})),
     check_fn=check_image_edit_requirements,
     requires_env=["VENICE_API_KEY"],
     is_async=False,
@@ -765,7 +789,7 @@ def image_compose_tool(
         "prompt": prompt.strip()[:32_000],
         "images": encoded,
     }
-    requested_ar = (aspect_ratio or "auto").strip()
+    requested_ar = aspect_ratio.strip() if isinstance(aspect_ratio, str) and aspect_ratio.strip() else "auto"
     if requested_ar and requested_ar.lower() != "auto":
         payload["aspect_ratio"] = requested_ar
     if isinstance(resolution, str) and resolution.strip():
@@ -785,6 +809,7 @@ def image_compose_tool(
             },
             json=payload,
             timeout=240,
+            allow_redirects=False,
         )
     except Exception as exc:
         return _error(f"Venice request failed: {exc}", tool="image_compose", error_type="connection_error")
@@ -858,7 +883,7 @@ registry.register(
     name="image_compose",
     toolset="image_gen",
     schema=IMAGE_COMPOSE_SCHEMA,
-    handler=lambda args, **kw: image_compose_tool(**args),
+    handler=lambda args, **kw: image_compose_tool(**(args or {})),
     check_fn=check_image_edit_requirements,
     requires_env=["VENICE_API_KEY"],
     is_async=False,
@@ -883,7 +908,7 @@ def image_remove_background_tool(image: str) -> str:
             tool="image_remove_background", error_type="missing_api_key",
         )
 
-    candidate = (image or "").strip()
+    candidate = image.strip() if isinstance(image, str) else ""
     if not candidate:
         return _error("image is required", tool="image_remove_background", error_type="bad_input")
 
@@ -902,6 +927,7 @@ def image_remove_background_tool(image: str) -> str:
                 },
                 json={"image_url": candidate},
                 timeout=180,
+                allow_redirects=False,
             )
         except Exception as exc:
             return _error(f"Venice request failed: {exc}", tool="image_remove_background", error_type="connection_error")
@@ -960,7 +986,7 @@ registry.register(
     name="image_remove_background",
     toolset="image_gen",
     schema=IMAGE_REMOVE_BACKGROUND_SCHEMA,
-    handler=lambda args, **kw: image_remove_background_tool(**args),
+    handler=lambda args, **kw: image_remove_background_tool(**(args or {})),
     check_fn=check_image_edit_requirements,
     requires_env=["VENICE_API_KEY"],
     is_async=False,

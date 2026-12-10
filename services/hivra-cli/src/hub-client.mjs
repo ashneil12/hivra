@@ -13,21 +13,29 @@ function extractSessionToken(response) {
   return match ? match[1] : null;
 }
 
-function tryOpenBrowserUrl(url) {
+export function tryOpenBrowserUrl(url) {
+  let safeUrl;
   try {
+    const raw = String(url || "").trim();
+    if (!raw || /[\r\n\0]/.test(raw)) return false;
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    safeUrl = parsed.toString();
+  } catch {
+    return false;
+  }
+  try {
+    let child;
     if (process.platform === "darwin") {
-      const child = spawn("open", [url], { stdio: "ignore", detached: true });
-      child.unref();
-      return true;
+      child = spawn("open", [safeUrl], { stdio: "ignore", detached: true });
+    } else if (process.platform === "win32") {
+      child = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", safeUrl], { stdio: "ignore", detached: true, shell: false });
+    } else {
+      child = spawn("xdg-open", [safeUrl], { stdio: "ignore", detached: true });
     }
-    if (process.platform === "win32") {
-      const child = spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", detached: true });
-      child.unref();
-      return true;
-    }
-    const child = spawn("xdg-open", [url], { stdio: "ignore", detached: true });
+    child.on("error", () => {});
     child.unref();
-    return true;
+    return Boolean(child.pid);
   } catch {
     return false;
   }
@@ -130,7 +138,12 @@ export async function loginWithBrowser({
     });
   }
 
-  const interval = pollIntervalMs ?? Math.max(1000, Number(session.intervalSeconds || 2) * 1000);
+  const parsedIntervalSec = Number(session.intervalSeconds);
+  const effectiveIntervalSec = Number.isFinite(parsedIntervalSec) && parsedIntervalSec > 0 ? parsedIntervalSec : 2;
+  const interval =
+    typeof pollIntervalMs === "number" && Number.isFinite(pollIntervalMs) && pollIntervalMs > 0
+      ? pollIntervalMs
+      : Math.max(1000, effectiveIntervalSec * 1000);
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
@@ -232,6 +245,8 @@ export class HubClient {
     if (!response.ok) {
       const err = new Error(parsed?.error || `Hub request ${method} ${pathname} failed (${response.status}).`);
       err.status = response.status;
+      err.code = parsed?.code ?? parsed?.data?.code ?? null;
+      err.computerId = parsed?.computerId ?? parsed?.data?.computerId ?? null;
       throw err;
     }
     return parsed;
@@ -294,13 +309,21 @@ export class HubClient {
 
   async pairLanHost({ address, port = 41235, pairingCode, name }) {
     const cleanAddr = String(address || "").trim();
+    const octets = cleanAddr.split(".").map((o) => (/^(?:0|[1-9]\d{0,2})$/.test(o) ? Number(o) : -1));
+    const validIpv4 = octets.length === 4 && octets.every((n) => n >= 0 && n <= 255);
+    const canonicalAddr = validIpv4 ? octets.join(".") : "";
     const isPrivateLan =
-      cleanAddr === "127.0.0.1" ||
-      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
-      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(cleanAddr);
+      validIpv4 &&
+      (canonicalAddr === "127.0.0.1" ||
+        octets[0] === 10 ||
+        (octets[0] === 192 && octets[1] === 168) ||
+        (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31));
     if (!isPrivateLan) {
       throw new Error("Only private LAN IPv4 addresses or 127.0.0.1 can be paired over LAN.");
+    }
+    const portNum = Number(port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      throw new Error("Invalid LAN host port (expected integer 1..65535).");
     }
 
     const issued = await this.createClaimToken({ name });
@@ -308,7 +331,7 @@ export class HubClient {
       throw new Error("Hub did not return a host claim token.");
     }
 
-    const daemonRes = await this.fetchImpl(`http://${cleanAddr}:${port}/v1/pair`, {
+    const daemonRes = await this.fetchImpl(`http://${canonicalAddr}:${portNum}/v1/pair`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -371,27 +394,35 @@ export class HubClient {
   }
 
   async resolveCloudComputer(nameOrId) {
+    const key = String(nameOrId || "").trim();
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) {
+      return { id: key };
+    }
     const computers = await this.listComputers();
     const needle = String(nameOrId || "").trim().toLowerCase();
-    const match = (computers || []).find(
-      (c) =>
-        String(c.id).toLowerCase() === needle ||
-        String(c.name || "").toLowerCase() === needle,
-    );
-    if (!match) {
-      throw new Error(`No Hivra Cloud computer matching "${nameOrId}". Run \`hivra computers list\`. `);
+    const byId = (computers || []).find((c) => String(c.id).toLowerCase() === needle);
+    if (byId) return byId;
+    const byName = (computers || []).filter((c) => String(c.name || "").trim().toLowerCase() === needle);
+    if (byName.length === 1) return byName[0];
+    if (byName.length > 1) {
+      const ids = byName.map((c) => `${c.id} (${c.status || "unknown"})`).join(", ");
+      throw new Error(`Multiple Hivra Cloud computers match "${nameOrId}": ${ids}. Specify the computer ID.`);
     }
-    return match;
+    throw new Error(`No Hivra Cloud computer matching "${nameOrId}". Run \`hivra computers list\`. `);
   }
 
-  async launchCloudComputer({ name, type = "linux-terminal", cpu = 2, ram = 4, targetId, launchRequestId, timeoutMs = 180_000 } = {}) {
+  async launchCloudComputer({ name, type = "linux-terminal", computerProfile, browser, cpu = 2, ram = 4, targetId, launchRequestId, timeoutMs = 180_000 } = {}) {
+    const supportsRequestId = type === "linux-terminal" || type === "codex" || type === "linux-desktop";
+    const effectiveRequestId = launchRequestId || (supportsRequestId ? crypto.randomUUID() : undefined);
     const body = {
       name,
       type,
       cpu: Number(cpu),
       ram: Number(ram),
+      ...(computerProfile ? { computerProfile } : {}),
+      ...(browser !== undefined ? { browser: Boolean(browser) } : {}),
       ...(targetId ? { targetId } : {}),
-      launchRequestId: launchRequestId || crypto.randomUUID(),
+      ...(effectiveRequestId ? { launchRequestId: effectiveRequestId } : {}),
     };
     const res = await this.request("/api/cli/computers", {
       method: "POST",
@@ -402,8 +433,9 @@ export class HubClient {
   }
 
   async inspectCloudComputer(nameOrId) {
-    const computer = await this.resolveCloudComputer(nameOrId);
-    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(nameOrId || "").trim());
+    const id = isUuid ? String(nameOrId).trim() : (await this.resolveCloudComputer(nameOrId)).id;
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(id)}`);
     return res?.data ?? res;
   }
 
@@ -428,9 +460,15 @@ export class HubClient {
     return { computer, result: res?.data?.result ?? res?.result ?? res };
   }
 
-  async execOnCloudComputer(nameOrId, { argv, command, timeoutMs = 120_000 } = {}) {
-    const computer = await this.resolveCloudComputer(nameOrId);
-    const body = Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") };
+  async execOnCloudComputer(nameOrId, { argv, command, stdin, stdinBase64, timeoutSeconds, timeoutMs = 180_000 } = {}) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(nameOrId || "").trim());
+    const computer = isUuid ? { id: String(nameOrId).trim() } : await this.resolveCloudComputer(nameOrId);
+    const body = {
+      ...(Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") }),
+      ...(typeof stdin === "string" ? { stdin } : {}),
+      ...(typeof stdinBase64 === "string" ? { stdinBase64 } : {}),
+      ...(typeof timeoutSeconds === "number" ? { timeoutSeconds: Math.trunc(timeoutSeconds) } : {}),
+    };
     const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}/exec`, {
       method: "POST",
       body,
@@ -620,6 +658,10 @@ export class HubClient {
     const res = await this.request("/api/infrastructure/fleet/previews", { method: "POST", body });
     return res?.data?.preview ?? res;
   }
+  async updateFleetPreview(previewId, body) {
+    const res = await this.request(`/api/infrastructure/fleet/previews/${encodeURIComponent(previewId)}`, { method: "PATCH", body });
+    return res?.data?.preview ?? res;
+  }
   async deleteFleetPreview(previewId) {
     const res = await this.request(`/api/infrastructure/fleet/previews/${encodeURIComponent(previewId)}`, { method: "DELETE" });
     return res?.data ?? res;
@@ -739,14 +781,18 @@ export class HubClient {
   }
 
   async autoEnrollSharedMemory({ label, clientKind = "local_cli", acceptConsent = false } = {}) {
-    const url = `${this.hubUrl}/api/account/shared-memory/clients/auto-enroll`;
+    if (!this.url) throw new Error("No Hivra hub configured. Run `hivra login --url <url>` first.");
+    const url = `${this.url}/api/account/shared-memory/clients/auto-enroll`;
+    const headers = {
+      accept: "application/json",
+      "content-type": "application/json",
+      ...(this.token ? { authorization: `Bearer ${this.token}` } : { origin: this.url }),
+    };
     const response = await this.fetchImpl(url, {
       method: "POST",
-      headers: {
-        ...this.authHeaders(),
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify({ label, clientKind, acceptConsent }),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     const text = await response.text();
     let parsed = {};

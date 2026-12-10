@@ -13,6 +13,21 @@ export type ClerkRuntimeEnvironment = {
   shouldBlock: boolean;
 };
 
+function stripPathAndPort(raw: string): string {
+  const slash = raw.indexOf("/");
+  const hostPort = slash >= 0 ? raw.slice(0, slash) : raw;
+  const colon = hostPort.lastIndexOf(":");
+  if (colon >= 0 && colon < hostPort.length - 1) {
+    let allDigits = true;
+    for (let i = colon + 1; i < hostPort.length; i += 1) {
+      const c = hostPort.charCodeAt(i);
+      if (c < 48 || c > 57) { allDigits = false; break; }
+    }
+    if (allDigits) return hostPort.slice(0, colon);
+  }
+  return hostPort;
+}
+
 function normalizeOriginPattern(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -24,18 +39,14 @@ function normalizeOriginPattern(value: string): string | null {
     try {
       return `*.${new URL(hasExplicitScheme ? wildcardValue : `http://${wildcardValue}`).hostname.toLowerCase()}`;
     } catch {
-      return `*.${wildcardValue.replace(/\/.*$/, "").replace(/:\d+$/, "").toLowerCase()}`;
+      return `*.${stripPathAndPort(wildcardValue).toLowerCase()}`;
     }
   }
 
   try {
     return new URL(hasExplicitScheme ? trimmed : `http://${trimmed}`).hostname.toLowerCase();
   } catch {
-    return trimmed
-      .replace(/^https?:\/\//i, "")
-      .replace(/\/.*$/, "")
-      .replace(/:\d+$/, "")
-      .toLowerCase();
+    return stripPathAndPort(trimmed.replace(/^https?:\/\//i, "")).toLowerCase();
   }
 }
 

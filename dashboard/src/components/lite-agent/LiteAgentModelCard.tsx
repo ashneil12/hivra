@@ -207,7 +207,7 @@ export function LiteAgentModelCard({
     void fetch("/api/lite-agents/models", { cache: "no-store" })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<LiteModelsCatalogResponse>;
+        return res.json().catch(() => { throw new Error("Invalid model catalog response."); }) as Promise<LiteModelsCatalogResponse>;
       })
       .then((data) => {
         if (catalogReqIdRef.current === reqId && mountedRef.current) setCatalog(data);

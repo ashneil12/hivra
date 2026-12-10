@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, FlaskConical, Loader2 } from "lucide-react";
 
@@ -22,26 +22,47 @@ interface LabState {
 
 export default function HivraLabPage() {
   const [lab, setLab] = useState<LabState | null>(null);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/settings/hivra-lab", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Could not load Hivra Lab"))))
-      .then((data: { lab: LabState }) => {
-        if (!cancelled) setLab(data.lab);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load Hivra Lab");
+  const loadLab = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/settings/hivra-lab", {
+        cache: "no-store",
+        signal: controller.signal,
       });
-    return () => {
-      cancelled = true;
-    };
+      const data = (await res.json().catch(() => null)) as { lab?: LabState; error?: string } | null;
+      if (controller.signal.aborted) return;
+      if (!res.ok || !data?.lab) {
+        throw new Error(data?.error || "Could not load Hivra Lab");
+      }
+      setLab(data.lab);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      setError(e instanceof Error ? e.message : "Could not load Hivra Lab");
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    void loadLab();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
+  }, [loadLab]);
+
   const toggle = async () => {
-    if (!lab || !lab.eligible || busy) return;
+    if (!lab || !lab.eligible || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -59,6 +80,7 @@ export default function HivraLabPage() {
     } catch {
       setError("Could not update Hivra Lab right now.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -88,9 +110,31 @@ export default function HivraLabPage() {
         {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: "var(--danger, #c0392b)" }}>{error}</p>}
 
         {!lab ? (
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--text-secondary)", fontSize: 14 }}>
-            <Loader2 size={16} className="animate-spin" /> Loading Hivra Lab...
-          </div>
+          loading ? (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--text-secondary)", fontSize: 14 }}>
+              <Loader2 size={16} className="animate-spin" /> Loading Hivra Lab...
+            </div>
+          ) : (
+            <div>
+              <button
+                type="button"
+                onClick={() => void loadLab()}
+                style={{
+                  minHeight: 38,
+                  padding: "0 16px",
+                  borderRadius: 999,
+                  border: "1px solid var(--etched-border)",
+                  background: "transparent",
+                  color: "var(--text-primary)",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )
         ) : (
           <>
             <section

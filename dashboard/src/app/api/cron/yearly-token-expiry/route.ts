@@ -35,6 +35,9 @@ import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
 import { sendYearlyTokenSubscriptionNotification } from "@/lib/email/yearly-token-subscription-notifications";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 // Keep retrying an undelivered "ended" email for this long after the grace
 // window closed, then give up (a user with no email address never gets one).
@@ -175,11 +178,14 @@ async function runYearlyTokenExpiry(
       warnFailed += 1;
       // Release the claim so a Resend outage is retried next tick (the window
       // is days wide).
-      await db
+      const { error: relErr } = await db
         .from("yearly_token_subscriptions")
         .update({ expiry_warning_email_sent_at: null, updated_at: now.toISOString() })
         .eq("id", row.id)
         .eq("expiry_warning_email_sent_at", warnStamp);
+      if (relErr) {
+        log.warn("Failed to release warning email claim", { source: "yearly-token-expiry", subscriptionId: row.id, errorMessage: relErr.message });
+      }
     }
   });
 
@@ -289,11 +295,14 @@ async function runYearlyTokenExpiry(
     } else {
       expiredEmailFailed += 1;
       // Release the claim so a later tick retries the email.
-      await db
+      const { error: relErr } = await db
         .from("yearly_token_subscriptions")
         .update({ expired_email_sent_at: null, updated_at: now.toISOString() })
         .eq("id", row.id)
         .eq("expired_email_sent_at", claimStamp);
+      if (relErr) {
+        log.warn("Failed to release expired email claim", { source: "yearly-token-expiry", subscriptionId: row.id, errorMessage: relErr.message });
+      }
     }
   });
 

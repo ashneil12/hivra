@@ -13,6 +13,7 @@
  * See docs/cold-storage-orchestration.md §4 for the spec this implements.
  */
 
+import { randomInt } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase";
 
 import {
@@ -168,7 +169,7 @@ export async function orchestrateColdRestore(
   // production collision after this band-aid.
   const VMID_PICK_POOL = 20;
   const pickFrom = vmidAvailability.freeVmids.slice(0, VMID_PICK_POOL);
-  const destinationVmid = pickFrom[Math.floor(Math.random() * pickFrom.length)]!;
+  const destinationVmid = pickFrom[randomInt(pickFrom.length)]!;
 
   // Derive IP from the host's allocation env, matching the existing
   // provisioning arithmetic.

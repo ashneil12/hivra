@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { queueLanHostCommand } from "@/lib/infrastructure/lan-hosts";
@@ -36,7 +37,7 @@ async function resolveUserId(request: NextRequest): Promise<string | null> {
   return session.userId ?? null;
 }
 
-export async function GET(request: NextRequest) {
+async function handleGET(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -53,11 +54,11 @@ export async function GET(request: NextRequest) {
     .order("created_at", { ascending: false })
     .limit(50);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: "Failed to load command approvals." }, { status: 500 });
   return NextResponse.json({ approvals: data ?? [] }, { status: 200 });
 }
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -67,7 +68,11 @@ export async function POST(request: NextRequest) {
 
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse(raw.text) as Record<string, unknown>;
+    const parsed = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
@@ -89,7 +94,7 @@ export async function POST(request: NextRequest) {
       .eq("user_id", userId)
       .neq("status", "revoked")
       .maybeSingle();
-    if (hostErr) return NextResponse.json({ error: hostErr.message }, { status: 500 });
+    if (hostErr) return NextResponse.json({ error: "Failed to look up host node." }, { status: 500 });
     if (!hostRow) return NextResponse.json({ error: "Host node not found." }, { status: 404 });
 
     const risk = classifyCommandRisk(command);
@@ -138,7 +143,7 @@ export async function POST(request: NextRequest) {
       .select("id, host_node_id, risk_level, risk_reasons, state, snapshot_ref, created_at")
       .single();
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) { logger.warn("infrastructure.command_approval.hold_failed", { source: "infrastructure/command-approvals", userId, code: error.code }); return NextResponse.json({ error: "Failed to hold command for approval." }, { status: 500 }); }
     logger.info("infrastructure.command_approval.held", {
       source: "infrastructure/command-approvals",
       userId,
@@ -161,13 +166,13 @@ export async function POST(request: NextRequest) {
       .eq("user_id", userId)
       .maybeSingle();
 
-    if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    if (fetchErr) { logger.warn("infrastructure.command_approval.fetch_failed", { source: "infrastructure/command-approvals", userId, code: fetchErr.code }); return NextResponse.json({ error: "Failed to load approval request." }, { status: 500 }); }
     if (!existing) return NextResponse.json({ error: "Approval request not found." }, { status: 404 });
     if (existing.state !== "held") {
       return NextResponse.json({ error: `Command approval is already ${existing.state}.` }, { status: 409 });
     }
 
-    if (action === "approve" && existing.risk_level === "critical") {
+    if (action === "approve" && existing.risk_level === "critical" && isLocalAuthMode()) {
       const unlockCookie = readCookieValue(request.headers.get("cookie"), CONSOLE_LOCK_COOKIE);
       const unlock = verifyConsoleUnlockToken({ token: unlockCookie, expectedUserId: userId });
       if (!unlock.unlocked) {
@@ -192,7 +197,7 @@ export async function POST(request: NextRequest) {
       .select("id, state, decided_by, decided_at")
       .maybeSingle();
 
-    if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    if (updateErr) { logger.warn("infrastructure.command_approval.update_failed", { source: "infrastructure/command-approvals", userId, code: updateErr.code }); return NextResponse.json({ error: "Failed to update approval request." }, { status: 500 }); }
     if (!updated) return NextResponse.json({ error: "Approval was already decided concurrently." }, { status: 409 });
 
     let queuedCommand: { id: string } | null = null;
@@ -207,11 +212,21 @@ export async function POST(request: NextRequest) {
             timeoutSeconds: 60,
             ...(existing.cwd ? { cwd: String(existing.cwd) } : {}),
           },
-          { isAgentCaller: true },
+          { isAgentCaller: false },
         );
         queuedCommand = { id: queued.id };
-      } catch {
-        queuedCommand = null;
+      } catch (queueErr) {
+        await supabaseAdmin
+          .from("host_command_approvals")
+          .update({ state: "held", decided_by: null, decided_at: null })
+          .eq("id", approvalId)
+          .eq("user_id", userId)
+          .eq("state", "approved");
+        logger.warn("infrastructure.command_approval.queue_failed", {
+          source: "infrastructure/command-approvals", userId, approvalId,
+          errorMessage: queueErr instanceof Error ? queueErr.message : String(queueErr),
+        });
+        return NextResponse.json({ error: "Failed to dispatch approved command to host; approval reverted to held." }, { status: 502 });
       }
     }
 
@@ -225,4 +240,21 @@ export async function POST(request: NextRequest) {
   }
 
   return NextResponse.json({ error: "action must be hold, approve, or deny." }, { status: 400 });
+}
+
+export async function GET(request: NextRequest) {
+  const res = await handleGET(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

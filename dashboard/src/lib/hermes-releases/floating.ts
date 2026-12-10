@@ -68,6 +68,7 @@ export async function resolveFloatingImageTarget(
         return null;
       })
       .then((digest) => {
+        if (cache.size >= 256 && !cache.has(key)) { const oldest = cache.keys().next().value; if (oldest !== undefined) cache.delete(oldest); }
         cache.set(key, { digest, at: now() });
         return digest;
       })

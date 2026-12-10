@@ -571,7 +571,34 @@ export async function verifyLiteByokCredentials(
     };
   }
 
+  const readBoundedUpstreamText = async (res: Response, maxBytes: number): Promise<string | null> => {
+    if (!res.body || typeof res.body.getReader !== "function") {
+      const txt = await res.text().catch(() => "");
+      return Buffer.byteLength(txt, "utf8") > maxBytes ? null : txt;
+    }
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return null;
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  };
+
   if (modelsRes.status >= 300 && modelsRes.status < 400) {
+    await modelsRes.body?.cancel().catch(() => {});
     return {
       ok: false,
       status: 400,
@@ -581,6 +608,7 @@ export async function verifyLiteByokCredentials(
   }
 
   if (modelsRes.status === 401 || modelsRes.status === 403) {
+    await modelsRes.body?.cancel().catch(() => {});
     return {
       ok: false,
       status: 401,
@@ -590,6 +618,7 @@ export async function verifyLiteByokCredentials(
   }
 
   if (modelsRes.status === 402 || modelsRes.status === 429) {
+    await modelsRes.body?.cancel().catch(() => {});
     return {
       ok: false,
       status: 429,
@@ -598,8 +627,14 @@ export async function verifyLiteByokCredentials(
     };
   }
 
+  let modelsBodyConsumed = false;
   if (modelsRes.ok) {
-    const payload = await modelsRes.json().catch(() => null);
+    modelsBodyConsumed = true;
+    const rawModels = await readBoundedUpstreamText(modelsRes, 512 * 1024);
+    let payload: unknown = null;
+    if (rawModels) {
+      try { payload = JSON.parse(rawModels); } catch { payload = null; }
+    }
     const parsedList = parseModelsListPayload(preset.id, payload);
     if (parsedList.valid) {
       const merged = mergeCuratedAndLiveModels(preset, parsedList.models);
@@ -623,6 +658,7 @@ export async function verifyLiteByokCredentials(
 
   const probeModel = requestedModel || preset.defaultModel;
   if ((modelsRes.ok || modelsRes.status === 404 || modelsRes.status === 405) && probeModel) {
+    if (!modelsBodyConsumed) await modelsRes.body?.cancel().catch(() => {});
     const probeUrl = new URL(
       wire === "anthropic" ? `${cleanBaseUrl}/messages` : `${cleanBaseUrl}/chat/completions`,
     );
@@ -662,7 +698,11 @@ export async function verifyLiteByokCredentials(
       };
     }
     if (probeRes.ok) {
-      const probeJson = (await probeRes.json().catch(() => null)) as Record<string, unknown> | null;
+      const rawProbe = await readBoundedUpstreamText(probeRes, 256 * 1024);
+      let probeJson: Record<string, unknown> | null = null;
+      if (rawProbe) {
+        try { probeJson = JSON.parse(rawProbe) as Record<string, unknown>; } catch { probeJson = null; }
+      }
       const validReply =
         wire === "anthropic"
           ? Boolean(probeJson && Array.isArray(probeJson.content))
@@ -687,7 +727,7 @@ export async function verifyLiteByokCredentials(
         source: "curated",
       };
     }
-    const errDetail = extractProviderErrorDetail(await probeRes.text().catch(() => ""));
+    const errDetail = extractProviderErrorDetail((await readBoundedUpstreamText(probeRes, 64 * 1024)) ?? "");
     if (probeRes.status === 401 || probeRes.status === 403) {
       return {
         ok: false,
@@ -720,7 +760,9 @@ export async function verifyLiteByokCredentials(
     };
   }
 
-  const errDetail = extractProviderErrorDetail(await modelsRes.text().catch(() => ""));
+  const errDetail = extractProviderErrorDetail(
+    modelsBodyConsumed ? "" : ((await readBoundedUpstreamText(modelsRes, 64 * 1024)) ?? ""),
+  );
   return {
     ok: false,
     status: modelsRes.status >= 500 ? 502 : 400,

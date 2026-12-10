@@ -27,6 +27,7 @@ import { claimProviderRuntimeUpdate, dispatchProviderRuntimeUpdate } from "@/lib
 import type { ProviderAgentPowerStage } from "@/lib/hivra/provider-power-contract";
 
 import { supabaseAdmin } from "@/lib/supabase";
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
 import { log } from "@/lib/logger";
@@ -141,11 +142,10 @@ echo "${FORCE_STOPPED_RECEIPT} vmid=$VMID"`;
 async function probeBoxBrowserEnabled(chatUrl: string | null, token: string | null): Promise<boolean> {
   if (!chatUrl) return true;
   try {
-    const r = await fetch(`${chatUrl.replace(/\/$/, "")}/api/browser/status`, {
-      cache: "no-store",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!r.ok) return true;
+    const target = `${chatUrl.replace(/\/$/, "")}/api/browser/status`;
+    if (!checkOutboundUrlSafety(target).ok) return true;
+    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(5_000) });
+    if (!r.ok) { await r.body?.cancel?.().catch(() => undefined); return true; }
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean };
     return Boolean(j.enabled);
   } catch {
@@ -160,15 +160,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!userId) return apiError("Unauthorized", 401);
     if (!supabaseAdmin) return apiError("Database not configured", 500);
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await req.json().catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const action = String(body.action || "");
 
-    const { data: loadedAgent, error: agentError } = await supabaseAdmin
-      .from("hivra_agents")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", userId)
-      .single();
+    const baseAgentQuery = supabaseAdmin.from("hivra_agents").select("*").eq("id", id).eq("user_id", userId);
+    const activeAgentQuery = typeof baseAgentQuery.neq === "function" ? baseAgentQuery.neq("status", "deleted") : baseAgentQuery;
+    const { data: loadedAgent, error: agentError } = await activeAgentQuery.single();
     let agent = loadedAgent;
     // .single() reports zero rows as PGRST116 and a malformed id as 22P02: both
     // mean no such agent. Any other error is a failed read, not a missing agent.
@@ -847,9 +845,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         operationId,
         snapshotId,
       });
-      if (!claimed) {
-        return apiError("This restore point no longer matches the computer or another lifecycle operation is already in progress.", 409);
-      }
+      if (!claimed) return apiError("This restore point no longer matches the computer or another lifecycle operation is already in progress.", 409);
+      if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const result = await runProxmoxHostScript(
         buildHivraSnapshotRestoreScript({
           vmid,
@@ -1203,6 +1200,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       const cpuunits = priorityToCpuUnits((pool as { priority?: number } | null)?.priority);
       const operationId = await claimProviderOperation("resize", "running", { cpu, ram, maximumCpu, maximumRam });
       if (!operationId) return claimRefusedResponse();
+      if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const reductionOnly = Number.isFinite(currentRam)
         && ram <= currentRam
         && maximumRam <= currentMaximumRam

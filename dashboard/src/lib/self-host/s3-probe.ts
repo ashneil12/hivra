@@ -221,11 +221,23 @@ export async function probeS3BackupDestination(
   }
   const bucket = config.bucket.trim();
   const region = config.region.trim() || "auto";
+  const accessKey = config.accessKey.trim();
+  const secretKey = config.secretKey.trim();
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/i.test(bucket)) {
     return { ok: false, error: "Invalid bucket name." };
   }
-  if (!config.accessKey.trim() || !config.secretKey.trim()) {
-    return { ok: false, error: "Access key and secret key are required." };
+  if (!/^[a-z0-9-]{1,64}$/i.test(region)) {
+    return { ok: false, error: "Invalid S3 region." };
+  }
+  if (!accessKey || !secretKey || /[\s,/\r\n]/.test(accessKey) || accessKey.length > 128) {
+    return { ok: false, error: "Access key and secret key are required and must be well-formed." };
+  }
+  const rawPrefix = trimSlashesLinear(config.prefix ?? "");
+  if (rawPrefix) {
+    const segments = rawPrefix.split("/");
+    if (segments.some((seg) => !seg || seg === "." || seg === ".." || /[\r\n\0]/.test(seg))) {
+      return { ok: false, error: "Invalid S3 prefix." };
+    }
   }
 
   const targetHost = config.pathStyle ? endpointInfo.host : `${bucket}.${endpointInfo.host}`;

@@ -255,4 +255,11 @@ describe("receiveServerEnrollmentReport", () => {
       expect(line).toMatch(/^(HIVRA_ENROLLMENT v1|status=[a-z_]+|enrollment=[0-9a-f-]{36}|words=[a-z]+-[a-z]+-[a-z]+|host=SHA256:[A-Za-z0-9+/]{43})$/);
     }
   });
+
+  it("returns 401 not_usable instead of throwing when a non-issued enrollment carries a malformed hostPublicKey", async () => {
+    const d = deps({ phase: "reported" });
+    const outcome = await receive(enrolled({ hostPublicKey: "ssh-ed25519 not-valid-base64!!!" }), d);
+    expect(outcome.httpStatus).toBe(401);
+    expect(d.report).not.toHaveBeenCalled();
+  });
 });

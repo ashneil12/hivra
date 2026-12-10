@@ -8,6 +8,7 @@ import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { isSameOriginMutationRequest } from "../../request-security";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { discoverInfrastructureHost } from "@/lib/infrastructure/host-discovery";
 import type { HostDiscoveryErrorCode } from "@/lib/infrastructure/host-discovery-contracts";
@@ -39,6 +40,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const { userId } = await auth();
     if (!userId) return noStore(apiError("Unauthorized", 401));
+    if (!isSameOriginMutationRequest(request)) {
+      return noStore(apiError("Same-origin request required.", 403));
+    }
 
     const rateLimitError = enforceAuthenticatedRouteRateLimit(request, {
       routeKey: "infrastructure_host_discovery",

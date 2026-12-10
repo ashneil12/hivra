@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { apiSuccess, apiError } from '@/lib/api-response';
 import { log } from '@/lib/logger';
 import { sshExec } from '@/lib/hetzner/ssh';
-import { isSshWarmupError } from '@/lib/ssh-warmup';
+import { isSshWarmupError } from '@/lib/ssh-warmup'; import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import { telegramGetMe } from '@/lib/channels/telegram-api';
 import { isWebfreeBackend } from '@/lib/types/instance';
 import { runtimeComposeServiceExpr } from '@/lib/services/agent-container';
@@ -27,11 +27,7 @@ import {
 } from '@/lib/integrations/config';
 import { GATEWAY_SUBPROFILE_SUPERVISOR_SH_B64 } from '@/lib/services/gateway-supervisor';
 
-// The SSH apply path is bounded at INTEGRATIONS_SSH_TIMEOUT_MS (45s) and retried
-// up to INTEGRATIONS_APPLY_MAX_ATTEMPTS times on transient failures — a worst
-// case of ~140s. Declare the function duration explicitly (matching the other
-// long-running instance routes) so this can never be silently killed under a
-// lower default cap. Sibling routes: instances/route.ts, send-stream/route.ts.
+// Bounded at 3x45s SSH retries (~140s worst case); declare duration explicitly.
 export const maxDuration = 300;
 
 const SAFE_PROFILE_NAME = /^[a-zA-Z0-9_-]+$/;
@@ -160,7 +156,7 @@ function buildWebUIIntegrationSshScript(params: {
   // never abort the CONNECT. buildPythonEnvPatchScript chowns the file to the
   // runtime UID, so after the first success the file is no longer root-owned.
   const hostEnvPatch = isDefaultProfile
-    ? `sudo -n python3 - <<'PY' || echo "[integrations] host env_file sync skipped (non-fatal)" >&2\n${buildPythonEnvPatchScript({
+    ? `sudo -n python3 -I - <<'PY' || echo "[integrations] host env_file sync skipped (non-fatal)" >&2\n${buildPythonEnvPatchScript({
         targetPath: `/opt/hermes/instances/${params.instanceId}/.env`,
         envUpdates: params.envUpdates,
         keysToRemove: params.keysToRemove,
@@ -177,7 +173,7 @@ cd "$INSTANCE_DIR"
 #    regardless of host-side file ownership. If this fails, the CONNECT fails.
 #    Resolve the runtime compose service: webfree has no webui service (it runs
 #    gateway), so hard-coding webui aborts the whole CONNECT under set -e.
-docker compose exec -T --user root ${runtimeComposeServiceExpr()} python - <<'PY'
+docker compose exec -T --user root ${runtimeComposeServiceExpr()} python -I - <<'PY'
 ${webuiPatch}
 PY
 # 2. Best-effort: keep the host-side compose env_file in sync (dashboard status
@@ -234,7 +230,7 @@ docker exec agent-${instanceId} /opt/hermes/.venv/bin/hermes pairing approve tel
 
   if (!result.ok) {
     const sshError = result.stderr || result.error || 'Failed to run pairing approval on remote node';
-    log.error('telegram pairing approve SSH exec failed', new Error(sshError), {
+    log.error('telegram pairing approve SSH exec failed', new Error(redactSensitiveCommandOutput(sshError, 600)), {
       source: 'integrations',
       route: '/api/instances/[id]/integrations',
       method: 'POST',
@@ -327,11 +323,11 @@ async function fetchSidecarIntegrationKeys(baseUrl: string, apiServerKey: string
   });
 
   if (!response.ok) {
-    return { ok: false, status: response.status, text: await response.text() };
+    return { ok: false as const, status: response.status, text: await response.text() };
   }
 
-  const data = await response.json();
-  return { ok: true, keysPresent: Array.isArray(data.keysPresent) ? data.keysPresent : [] };
+  const data = (await response.json().catch(() => null)) as { keysPresent?: unknown } | null;
+  return { ok: true as const, keysPresent: Array.isArray(data?.keysPresent) ? (data.keysPresent as string[]) : [] };
 }
 
 async function fetchEnvContentViaSsh(hostIp: string, instanceId: string, profileName: string, proxmoxHostConfig?: ProxmoxHostRoutingConfig | null) {
@@ -487,7 +483,9 @@ export async function POST(
       return apiError('Invalid instance ID format', 400);
     }
 
-    const body = await request.json();
+    const rawBody: unknown = await request.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return apiError('Invalid JSON request body', 400);
+    const body = rawBody as { platform?: string; credentials?: Record<string, string>; profile?: string; disconnect?: boolean; action?: string };
     const { platform, credentials, profile, disconnect, action } = body;
 
     if (!platform || (!credentials && !disconnect)) {
@@ -517,7 +515,8 @@ export async function POST(
       resolveIntegrationRuntimeProfile(platform, profile)
     );
 
-    const { instance, apiServerKey } = await getSecureUserInstance({ id: instanceId, userId: access.userId, requireRunning: true });
+    const { instance, apiServerKey, error: secErr } = await getSecureUserInstance({ id: instanceId, userId: access.userId, requireRunning: true });
+    if (!instance) return apiError(secErr || 'Instance not found', secErr?.includes('not currently running') ? 409 : 404);
 
     // Telegram pairing-approve: run `hermes pairing approve telegram <code>`
     // inside the runtime container so the gateway's PairingStore (loaded once
@@ -829,7 +828,7 @@ export async function POST(
          });
 
          if (sidecarRes.ok) {
-           log.info('integrations sidecar handled config', {
+           await sidecarRes.body?.cancel().catch(() => {}); log.info('integrations sidecar handled config', {
              source: 'integrations',
              route: '/api/instances/[id]/integrations',
              method: 'POST',
@@ -868,7 +867,7 @@ export async function POST(
              sidecarStatus: sidecarRes.status,
            });
          } else {
-           log.info('integrations sidecar unavailable, falling back to SSH', {
+           await sidecarRes.body?.cancel().catch(() => {}); log.info('integrations sidecar unavailable, falling back to SSH', {
              source: 'integrations',
              route: '/api/instances/[id]/integrations',
              method: 'POST',
@@ -923,11 +922,11 @@ docker exec agent-${instanceId} sh -c '
   touch $ENV_FILE
   
   if [ -n "${prefixToRemove}" ]; then
-    grep -v "^${prefixToRemove}" $ENV_FILE > $ENV_FILE.tmp
+    { grep -v "^${prefixToRemove}" $ENV_FILE || true; } > $ENV_FILE.tmp
   else
     cp $ENV_FILE $ENV_FILE.tmp
   fi
-  ${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `grep -v "^${key}=" $ENV_FILE.tmp > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('; ') + ';' : ''}
+  ${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `{ grep -v "^${key}=" $ENV_FILE.tmp || true; } > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('; ') + ';' : ''}
   
   # Append new keys safely
   ${b64Updates.map((b64) => `echo "${b64}" | base64 -d >> $ENV_FILE.tmp; echo "" >> $ENV_FILE.tmp`).join('; ')}
@@ -970,11 +969,11 @@ ENV_FILE="/opt/hermes/instances/${instanceId}/.env"
 touch $ENV_FILE
 
 if [ -n "${prefixToRemove}" ]; then
-  grep -v "^${prefixToRemove}" $ENV_FILE > $ENV_FILE.tmp
+  { grep -v "^${prefixToRemove}" $ENV_FILE || true; } > $ENV_FILE.tmp
 else
   cp $ENV_FILE $ENV_FILE.tmp
 fi
-${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `grep -v "^${key}=" $ENV_FILE.tmp > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('\n') + '\n' : ''}
+${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `{ grep -v "^${key}=" $ENV_FILE.tmp || true; } > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('\n') + '\n' : ''}
 
 # Append new keys safely via base64 decoding
 ${b64Updates.map((b64) => `echo "${b64}" | base64 -d >> $ENV_FILE.tmp; echo "" >> $ENV_FILE.tmp`).join('\n')}
@@ -1004,7 +1003,7 @@ nohup sh -c "sleep 2 && docker restart agent-${instanceId}" >/dev/null 2>&1 &
 
     if (!result.ok) {
       const sshError = result.stderr || result.error || 'Failed to update settings on remote node';
-      log.error('integrations SSH exec failed', new Error(sshError), {
+      log.error('integrations SSH exec failed', new Error(redactSensitiveCommandOutput(sshError, 600)), {
         source: 'integrations',
         route: '/api/instances/[id]/integrations',
         method: 'POST',

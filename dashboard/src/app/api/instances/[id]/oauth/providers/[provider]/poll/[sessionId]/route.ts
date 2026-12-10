@@ -2,7 +2,9 @@ import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
 
 import { agentWebApi } from "@/lib/agent-web-api";
-import { apiError, apiSuccess } from "@/lib/api-response";
+import { apiError, apiSuccess as _apiSuccess } from "@/lib/api-response";
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { readHermesOAuthProxyError } from "@/lib/hermes-oauth-proxy";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { getInstanceBackend } from "@/lib/instance-backend";
@@ -42,6 +44,12 @@ export async function GET(
     if (!userId) return apiError("Unauthorized", 401);
 
     ({ id, provider, sessionId } = await params);
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(provider)) {
+      return apiError("Invalid OAuth provider.", 400);
+    }
+    if (!/^[a-zA-Z0-9._-]{1,200}$/.test(sessionId) || sessionId === "." || sessionId === ".." || sessionId.includes("..")) {
+      return apiError("Invalid OAuth session identifier.", 400);
+    }
     if (isWebfreeBackend(await getInstanceBackend(id, userId))) {
       if (provider !== "nous") {
         return apiError("This reconnect flow currently supports Nous Portal only.", 400);
@@ -124,8 +132,13 @@ export async function GET(
       );
     }
 
-    const data = await response.json();
-    return apiSuccess(data);
+    const data = await response.json().catch(() => null);
+    if (data === null) {
+      return apiError("Provider auth poll returned an invalid JSON response", 502);
+    }
+    const res = apiSuccess(data);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (error) {
     if (isTimeoutLikeError(error)) {
       return apiError(

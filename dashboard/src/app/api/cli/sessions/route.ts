@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
       sessions,
     }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to list connected agent keys.", 500));
+    return noStore(apiError("Failed to list connected agent keys.", 500));
   }
 }
 
@@ -104,6 +104,6 @@ export async function POST(request: NextRequest) {
       ),
     );
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to create agent key.", 500));
+    return noStore(apiError("Failed to create agent key.", 500));
   }
 }

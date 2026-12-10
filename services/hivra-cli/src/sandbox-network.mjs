@@ -45,7 +45,27 @@ export function isPrivateSubnetCidr24(cidr) {
   return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
-export function subnetCollidesWithAddresses(cidr, addresses = []) {
+export function cidrRangesOverlap(cidrA, cidrB) {
+  const parse = (raw) => {
+    const s = String(raw || "").trim();
+    const slash = s.indexOf("/");
+    if (slash === -1) return null;
+    const octets = parseIpv4Octets(s.slice(0, slash));
+    const prefix = Number.parseInt(s.slice(slash + 1), 10);
+    if (!octets || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null;
+    const ipInt = (((octets[0] << 24) >>> 0) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+    const mask = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+    const start = (ipInt & mask) >>> 0;
+    const end = (start | (~mask >>> 0)) >>> 0;
+    return { start, end };
+  };
+  const a = parse(cidrA);
+  const b = parse(cidrB);
+  if (!a || !b) return false;
+  return a.start <= b.end && b.start <= a.end;
+}
+
+export function subnetCollidesWithAddresses(cidr, addresses = [], existingSubnets = []) {
   if (!isPrivateSubnetCidr24(cidr)) return true;
   const [a, b, c] = parseIpv4Octets(cidr.split("/")[0]);
   for (const addr of addresses) {
@@ -54,13 +74,18 @@ export function subnetCollidesWithAddresses(cidr, addresses = []) {
       return true;
     }
   }
+  for (const existingCidr of existingSubnets) {
+    if (cidrRangesOverlap(cidr, existingCidr)) {
+      return true;
+    }
+  }
   return false;
 }
 
-export function pickNonCollidingSubnet(lanAddresses = listLanIpv4Addresses()) {
+export function pickNonCollidingSubnet(lanAddresses = listLanIpv4Addresses(), existingSubnets = []) {
   for (let third = 42; third < 250; third += 1) {
     const candidate = `10.240.${third}.0/24`;
-    if (!subnetCollidesWithAddresses(candidate, lanAddresses)) {
+    if (!subnetCollidesWithAddresses(candidate, lanAddresses, existingSubnets)) {
       return candidate;
     }
   }
@@ -88,9 +113,13 @@ export function planAgentSubnet({
     ? networkName
     : DEFAULT_AGENT_NETWORK_NAME;
   const validatedCidr = validateSubnetCidr(subnetCidr, lanAddresses);
-  const policy = ["internet-no-lan", "offline", "lan-allowed"].includes(egressPolicy)
-    ? egressPolicy
-    : "internet-no-lan";
+  const VALID_EGRESS_POLICIES = ["internet-no-lan", "offline", "lan-allowed"];
+  if (!VALID_EGRESS_POLICIES.includes(egressPolicy)) {
+    throw new Error(
+      `Invalid --egress policy "${egressPolicy}". Choose one of: ${VALID_EGRESS_POLICIES.join(", ")}.`,
+    );
+  }
+  const policy = egressPolicy;
 
   const bridgeName = `br-${safeName.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12).toLowerCase()}`;
   const commands = [];
@@ -199,17 +228,96 @@ export function inspectAgentSubnet({
   }
 }
 
+export function inspectDockerNetworkSubnets({
+  excludeNetwork = DEFAULT_AGENT_NETWORK_NAME,
+  execImpl = execFileSync,
+} = {}) {
+  try {
+    const rawIds = execImpl("docker", ["network", "ls", "--format", "{{.Name}}"], {
+      encoding: "utf8",
+      timeout: 3_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const names = String(rawIds || "")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((name) => name && name !== excludeNetwork);
+    if (names.length === 0) return [];
+    const inspected = execImpl(
+      "docker",
+      ["network", "inspect", "--format", "{{json .IPAM.Config}}", ...names],
+      { encoding: "utf8", timeout: 4_000, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const subnets = [];
+    for (const line of String(inspected || "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const cfgs = JSON.parse(trimmed);
+        if (Array.isArray(cfgs)) {
+          for (const cfg of cfgs) {
+            if (typeof cfg?.Subnet === "string" && cfg.Subnet.trim()) {
+              subnets.push(cfg.Subnet.trim());
+            }
+          }
+        }
+      } catch {}
+    }
+    return subnets;
+  } catch {
+    return [];
+  }
+}
+
 export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {}) {
   const plan = planAgentSubnet(options);
-  const existing = inspectAgentSubnet({ networkName: plan.networkName, execImpl });
+  let existing = inspectAgentSubnet({ networkName: plan.networkName, execImpl });
   const results = [];
+  const wantInternal = plan.egressPolicy === "offline";
+  const needsRecreate =
+    Boolean(existing.exists) &&
+    (Boolean(existing.internal) !== wantInternal ||
+      (existing.subnet && plan.subnetCidr && existing.subnet !== plan.subnetCidr));
 
+  if (needsRecreate) {
+    try {
+      execImpl("docker", ["network", "rm", plan.networkName], {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      results.push({ command: ["docker", "network", "rm", plan.networkName], status: "removed_mismatched" });
+      existing = { ...existing, exists: false };
+    } catch (error) {
+      results.push({
+        command: ["docker", "network", "rm", plan.networkName],
+        status: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { ok: false, plan, results };
+    }
+  }
+
+  let insertedDropRule = false;
+  let acceptRuleCmd = null;
   for (const cmd of plan.commands) {
     if (cmd[0] === "docker" && cmd[1] === "network" && cmd[2] === "create" && existing.exists) {
+      const wantInternal = plan.egressPolicy === "offline";
+      const subnetMismatch = existing.subnet && existing.subnet !== plan.subnetCidr;
+      const internalMismatch = Boolean(existing.internal) !== wantInternal;
+      if (subnetMismatch || internalMismatch) {
+        results.push({
+          command: cmd,
+          status: "failed",
+          error: `Existing docker network "${plan.networkName}" has subnet=${existing.subnet || "unknown"} internal=${Boolean(existing.internal)}, expected subnet=${plan.subnetCidr} internal=${wantInternal}.`,
+        });
+        continue;
+      }
       results.push({ command: cmd, status: "already_exists" });
       continue;
     }
     if (cmd[0] === "iptables" && cmd[1] === "-I") {
+      if (cmd.includes("ACCEPT")) acceptRuleCmd = cmd;
       try {
         execImpl("iptables", ["-C", ...cmd.slice(2)], {
           encoding: "utf8",
@@ -228,6 +336,9 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
         timeout: 10_000,
         stdio: ["ignore", "pipe", "pipe"],
       });
+      if (cmd[0] === "iptables" && cmd[1] === "-I" && cmd.includes("DROP")) {
+        insertedDropRule = true;
+      }
       results.push({ command: cmd, status: "applied" });
     } catch (error) {
       results.push({
@@ -235,6 +346,26 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
         status: "failed",
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+  if (insertedDropRule && acceptRuleCmd) {
+    try {
+      execImpl("iptables", ["-D", ...acceptRuleCmd.slice(2)], {
+        encoding: "utf8",
+        timeout: 5_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      // May not have existed yet.
+    }
+    try {
+      execImpl(acceptRuleCmd[0], acceptRuleCmd.slice(1), {
+        encoding: "utf8",
+        timeout: 5_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      // Best-effort reorder.
     }
   }
 
@@ -245,7 +376,7 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
   };
 }
 
-function expandLeadingTilde(rawPath) {
+export function expandLeadingTilde(rawPath) {
   const value = String(rawPath || "").trim();
   if (value === "~") return os.homedir();
   if (value.startsWith("~/") || value.startsWith("~\\")) {
@@ -272,24 +403,44 @@ export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
     ? path.resolve(targetInput)
     : path.resolve(realRoot, targetInput);
 
-  // Check existing ancestor with realpathSync to defeat symlink escapes and handle symlinked OS temp roots.
-  let probe = resolved;
-  while (!fs.existsSync(probe)) {
-    const parent = path.dirname(probe);
-    if (parent === probe) break;
-    probe = parent;
-  }
-  const realProbe = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
-  const relToRoot = path.relative(realRoot, realProbe);
-  if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
-    throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
-  }
-  const canonicalTarget = path.join(realProbe, path.relative(probe, resolved));
-  const finalRel = path.relative(realRoot, canonicalTarget);
-  if (finalRel.startsWith("..") || path.isAbsolute(finalRel)) {
-    throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
-  }
-  return canonicalTarget;
+  // Walk components checking lstatSync so live and dangling symlinks cannot escape realRoot.
+  const checkResolvedPath = (absPath, depth = 0) => {
+    if (depth > 16) {
+      throw new Error(`Too many symbolic links resolving "${candidatePath}".`);
+    }
+    let probe = absPath;
+    while (true) {
+      try {
+        const st = fs.lstatSync(probe);
+        if (st.isSymbolicLink()) {
+          const linkTarget = fs.readlinkSync(probe);
+          const nextAbs = path.resolve(path.dirname(probe), linkTarget);
+          const tail = path.relative(probe, absPath);
+          return checkResolvedPath(tail ? path.resolve(nextAbs, tail) : nextAbs, depth + 1);
+        }
+        const realProbe = fs.realpathSync(probe);
+        const isOutside = (rel) => rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+        const relToRoot = path.relative(realRoot, realProbe);
+        if (isOutside(relToRoot)) {
+          throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
+        }
+        const canonicalTarget = path.join(realProbe, path.relative(probe, absPath));
+        const finalRel = path.relative(realRoot, canonicalTarget);
+        if (isOutside(finalRel)) {
+          throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
+        }
+        return canonicalTarget;
+      } catch (err) {
+        if (err?.code !== "ENOENT") throw err;
+        const parent = path.dirname(probe);
+        if (parent === probe) {
+          throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
+        }
+        probe = parent;
+      }
+    }
+  };
+  return checkResolvedPath(resolved, 0);
 }
 
 export function writeEphemeralEnvFile(envVars = {}, dir = "/tmp") {
@@ -314,7 +465,7 @@ export function scrubSensitiveHostEnv(baseEnv = process.env, extraEnv = {}) {
     clean[k] = String(v);
   }
   for (const [k, v] of Object.entries(extraEnv || {})) {
-    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === "string") {
+    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === "string" && !v.includes("\0")) {
       clean[k] = v;
     }
   }

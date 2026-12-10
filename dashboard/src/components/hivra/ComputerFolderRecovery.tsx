@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useDebouncedTimer } from "@/hooks/primitives";
 import { listAgents, type HivraAgent } from "@/lib/hivra/agent-api";
 import styles from "./ComputerFolderRecovery.module.css";
 
@@ -33,18 +34,25 @@ export function ComputerFolderRecovery() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [restoredId, setRestoredId] = useState("");
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const revokeTimer = useDebouncedTimer();
 
-  useEffect(() => { let active = true;
+  useEffect(() => {
+    mountedRef.current = true;
     const selected = new URLSearchParams(window.location.search).get("source");
     if (selected && /^[0-9a-f-]{36}$/i.test(selected)) { setSourceId(selected); setEntrySourceId(selected); }
-    listAgents().then((rows) => { if (active) setComputers(rows.filter((computer) =>
+    listAgents().then((rows) => { if (mountedRef.current) setComputers(rows.filter((computer) =>
       computer.type === "linux-desktop" && computer.computer_profile === "ubuntu-desktop"
       && computer.computer_substrate === "proxmox-kvm" && computer.status !== "deleted")); })
-      .catch(() => { if (active) setError("Computers could not be loaded. Refresh this page to try again."); });
-    return () => { active = false; };
+      .catch(() => { if (mountedRef.current) setError("Computers could not be loaded. Refresh this page to try again."); });
+    return () => { mountedRef.current = false; };
   }, []);
 
   async function perform(action: "export" | "restore") {
+    if (busyRef.current || !sourceId || passphrase.length < 12) return;
+    if (action === "restore" && (!destinationId || sourceId === destinationId || !archive || !consent)) return;
+    busyRef.current = true;
     setBusy(action); setError(""); setMessage(""); setRestoredId("");
     const secret = passphrase;
     setPassphrase("");
@@ -52,10 +60,15 @@ export function ComputerFolderRecovery() {
       if (action === "export") {
         setMessage("Reading the complete Hivra folder and encrypting the file. Keep this page open.");
         const response = await requestRecovery({ action, sourceId, passphrase: secret });
-        const url = URL.createObjectURL(await response.blob());
+        const blob = await response.blob();
+        if (!mountedRef.current) return;
+        const url = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = url; anchor.download = "ubuntu-hivra-folder.hivra-folder";
-        anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        revokeTimer.schedule(() => URL.revokeObjectURL(url), 10_000);
         setMessage("Encrypted folder file downloaded. Save it and its passphrase separately. The source and its desktop sessions are unchanged.");
       } else {
         if (!archive || archive.size > 3 * 1024 * 1024) throw new Error("Choose a .hivra-folder file no larger than 3 MiB.");
@@ -68,15 +81,22 @@ export function ComputerFolderRecovery() {
         setMessage("Checking the archive and empty destination, restoring files, then verifying every hash. This can take a few minutes; keep this page open.");
         const response = await requestRecovery({ action, sourceId, destinationId, artifact: btoa(chunks.join("")),
           passphrase: secret, revokeSourceSessions: consent });
-        const result = await response.json() as { data: { files: number; bytes: number; resumed: boolean; alreadyCompleted: boolean } };
+        const result = (await response.json().catch(() => null)) as { data?: { files: number; bytes: number; resumed: boolean; alreadyCompleted: boolean } } | null;
+        if (!mountedRef.current) return;
+        if (!result?.data) throw new Error("Recovery could not be confirmed.");
         setRestoredId(destinationId);
         setMessage(result.data.alreadyCompleted
           ? "This exact archive was already restored and verified. This request did not change any files or end any new sessions. Open the destination to inspect its current files."
           : `${result.data.files} files (${result.data.bytes.toLocaleString()} bytes) restored and verified. Existing source desktop sessions have ended; you can open a new source session. Both computers and the original files are preserved. Reboot and reconnect to the destination to check your files.`);
       }
     } catch (failure) {
-      setMessage(""); setError(failure instanceof Error ? failure.message : "Recovery could not be confirmed.");
-    } finally { setBusy(null); }
+      if (mountedRef.current) {
+        setMessage(""); setError(failure instanceof Error ? failure.message : "Recovery could not be confirmed.");
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
+    }
   }
 
   const fieldClass = styles.input;

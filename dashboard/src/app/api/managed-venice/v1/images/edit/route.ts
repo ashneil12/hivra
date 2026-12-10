@@ -87,6 +87,8 @@ export async function POST(req: NextRequest) {
     send: () =>
       fetch(VENICE_IMAGES_EDIT_URL, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
         headers: { Authorization: `Bearer ${serverKey}` },
         body: forward,
       }),
@@ -109,6 +111,6 @@ export async function POST(req: NextRequest) {
   const contentType = sent.upstream.headers.get("content-type") || "image/png";
   return new Response(sent.upstream.body, {
     status: sent.upstream.status,
-    headers: { "Content-Type": contentType },
+    headers: { "Content-Type": contentType, "Cache-Control": "no-store" },
   });
 }

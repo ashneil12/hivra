@@ -60,10 +60,17 @@ async function fetchSessionToken(
     if (injectedToken) {
       return injectedToken;
     }
+  } else {
+    await htmlResponse.body?.cancel().catch(() => {});
   }
 
   // Backward-compatible fallback for older fork builds that exposed the token
   // through a small JSON endpoint instead of HTML injection.
+  const jsonTimestamp = Date.now().toString();
+  const jsonSignature = crypto
+    .createHmac("sha256", apiServerKey)
+    .update(jsonTimestamp)
+    .digest("hex");
   const { response: jsonResponse } = await fetchFirstReachableGatewayResponse({
     baseUrl,
     pathname: "/api/auth/session-token",
@@ -72,13 +79,14 @@ async function fetchSessionToken(
     headers: {
       Accept: "application/json",
       Connection: "close",
-      "X-Hermes-Timestamp": htmlTimestamp,
-      "X-Hermes-Signature": htmlSignature,
+      "X-Hermes-Timestamp": jsonTimestamp,
+      "X-Hermes-Signature": jsonSignature,
     },
     timeoutMs: 15_000,
   });
 
   if (!jsonResponse.ok) {
+    await jsonResponse.body?.cancel().catch(() => {});
     throw new Error(
       `Hermes web dashboard auth bootstrap failed (HTTP ${jsonResponse.status})`,
     );

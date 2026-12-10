@@ -59,10 +59,10 @@ entries = payload.get("entries") or {}
 try:
     with open(path) as f:
         cfg = yaml.safe_load(f) or {}
-except Exception:
+except FileNotFoundError:
     cfg = {}
 if not isinstance(cfg, dict):
-    cfg = {}
+    raise SystemExit("config.yaml root must be a mapping")
 servers = cfg.get("mcp_servers")
 if not isinstance(servers, dict):
     servers = {}
@@ -85,8 +85,10 @@ if changed:
         cfg["mcp_servers"] = servers
     elif "mcp_servers" in cfg:
         del cfg["mcp_servers"]
-    with open(path, "w") as f:
+    tmp = f"{path}.hivra-tmp-{os.getpid()}"
+    with open(tmp, "w") as f:
         yaml.safe_dump(cfg, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    os.replace(tmp, path)
     print("HIVRA_TOOLS_MCP=changed")
 else:
     print("HIVRA_TOOLS_MCP=unchanged")
@@ -184,11 +186,16 @@ export async function applyToolsToHermesInstance(params: {
   const api = await agentWebApi(instanceId, userId);
   const configRes = await api.get("/api/config");
   if (!configRes.ok) {
+    await configRes.body?.cancel().catch(() => {});
     throw new Error(
       `Agent config read returned ${configRes.status} for instance ${instanceId}; skipping tool sync to avoid clobbering config`,
     );
   }
-  const current = (await configRes.json()) as Record<string, unknown>;
+  const rawCurrent = await configRes.json().catch(() => null);
+  if (!rawCurrent || typeof rawCurrent !== "object" || Array.isArray(rawCurrent)) {
+    throw new Error(`Agent config read returned non-object JSON for instance ${instanceId}; skipping tool sync to avoid clobbering config`);
+  }
+  const current = rawCurrent as Record<string, unknown>;
 
   await putHermesConfigWithBindMountFallback({
     api,

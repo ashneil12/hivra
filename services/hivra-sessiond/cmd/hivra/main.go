@@ -69,6 +69,9 @@ func newClient(sock string) *cliClient {
 		authToken: os.Getenv("HIVRA_SESSIOND_TOKEN"),
 		agentTier: tier,
 		httpCli: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", sock)
@@ -140,8 +143,18 @@ func (c *cliClient) ensureRunning() error {
 }
 
 func (c *cliClient) call(method string, params map[string]any) (any, int, error) {
-	if err := c.ensureRunning(); err != nil {
-		return nil, exitErr, err
+	return c.callInternal(method, params, true)
+}
+
+func (c *cliClient) callNoAutostart(method string, params map[string]any) (any, int, error) {
+	return c.callInternal(method, params, false)
+}
+
+func (c *cliClient) callInternal(method string, params map[string]any, autostart bool) (any, int, error) {
+	if autostart {
+		if err := c.ensureRunning(); err != nil {
+			return nil, exitErr, err
+		}
 	}
 	body, _ := json.Marshal(api.CallRequest{Method: method, Params: params})
 	resp, err := c.doRequest(context.Background(), http.MethodPost, "http://hivra/v1/api/call", bytes.NewReader(body), "application/json")
@@ -251,6 +264,53 @@ func printJSON(v any) {
 	fmt.Println(string(b))
 }
 
+type boolFlag interface {
+	IsBoolFlag() bool
+}
+
+func parseFlagsUnordered(fs *flag.FlagSet, args []string) error {
+	var flags []string
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			flags = append(flags, a)
+			name := a[1:]
+			if len(name) > 0 && name[0] == '-' {
+				name = name[1:]
+			}
+			hasEq := false
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name = name[:eq]
+				hasEq = true
+			}
+			if !hasEq {
+				if f := fs.Lookup(name); f != nil {
+					if bf, ok := f.Value.(boolFlag); !ok || !bf.IsBoolFlag() {
+						if i+1 < len(args) {
+							flags = append(flags, args[i+1])
+							i++
+						}
+					}
+				}
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	reordered := make([]string, 0, len(flags)+1+len(pos))
+	reordered = append(reordered, flags...)
+	if len(pos) > 0 {
+		reordered = append(reordered, "--")
+		reordered = append(reordered, pos...)
+	}
+	return fs.Parse(reordered)
+}
+
 func runTerm(cli *cliClient, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: hivra term <ls|new|run|split|wait|capture|send|send-key|zoom|resize|rename|inspect|close|ack|events>")
@@ -265,7 +325,7 @@ func runTerm(cli *cliClient, args []string) int {
 	case "ls":
 		fs := flag.NewFlagSet("term ls", flag.ContinueOnError)
 		asJSON := fs.Bool("json", false, "JSON output")
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		res, code, err := cli.call("session.list", map[string]any{})
@@ -296,19 +356,20 @@ func runTerm(cli *cliClient, args []string) int {
 		shellOpt := fs.String("shell", "", "Shell")
 		keepOpen := fs.Bool("keep-open", false, "Keep open after exit")
 		asJSON := fs.Bool("json", false, "JSON output")
-		if err := fs.Parse(rest); err != nil {
+		flagPart := rest
+		var cmdArgs []string
+		for i, a := range rest {
+			if a == "--" {
+				flagPart = rest[:i]
+				cmdArgs = rest[i+1:]
+				break
+			}
+		}
+		if err := parseFlagsUnordered(fs, flagPart); err != nil {
 			return exitBadArgs
 		}
 		pos := fs.Args()
 		label := ""
-		var cmdArgs []string
-		for i, a := range pos {
-			if a == "--" {
-				cmdArgs = pos[i+1:]
-				pos = pos[:i]
-				break
-			}
-		}
 		if len(pos) > 0 {
 			label = pos[0]
 		}
@@ -448,7 +509,7 @@ func runTerm(cli *cliClient, args []string) int {
 		grep := fs.String("grep", "", "Case-insensitive substring filter for captured output")
 		ctxLines := fs.Int("context", 0, "Context lines around --grep matches (0-10)")
 		asJSON := fs.Bool("json", false, "JSON output")
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		blkTarget := defaultBlk
@@ -493,7 +554,8 @@ func runTerm(cli *cliClient, args []string) int {
 		lines := fs.Int("lines", 0, "Limit tail lines")
 		grep := fs.String("grep", "", "Case-insensitive substring filter")
 		ctxLines := fs.Int("context", 0, "Context lines around --grep matches (0-10)")
-		if err := fs.Parse(rest); err != nil {
+		asJSON := fs.Bool("json", false, "JSON output")
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		if fs.NArg() > 0 && *blk == defaultBlk {
@@ -512,6 +574,10 @@ func runTerm(cli *cliClient, args []string) int {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
 		}
+		if *asJSON {
+			printJSON(res)
+			return exitOK
+		}
 		fmt.Print(res.(map[string]any)["content"].(string))
 		return exitOK
 
@@ -526,7 +592,16 @@ func runTerm(cli *cliClient, args []string) int {
 		if fs.NArg() > 0 {
 			data = strings.Join(fs.Args(), " ")
 		} else {
-			b, _ := io.ReadAll(os.Stdin)
+			const maxTermSendBytes = 4 * 1024 * 1024
+			b, rerr := io.ReadAll(io.LimitReader(os.Stdin, maxTermSendBytes+1))
+			if rerr != nil {
+				fmt.Fprintln(os.Stderr, "Error reading stdin:", rerr)
+				return exitErr
+			}
+			if len(b) > maxTermSendBytes {
+				fmt.Fprintln(os.Stderr, "Error: stdin input exceeds 4 MiB limit")
+				return exitBadArgs
+			}
 			data = string(b)
 		}
 		_, code, err := cli.call("block.write", map[string]any{"session_id": *sess, "block_id": *blk, "data": data})
@@ -540,7 +615,7 @@ func runTerm(cli *cliClient, args []string) int {
 		fs := flag.NewFlagSet("term send-key", flag.ContinueOnError)
 		sess := fs.String("s", defaultSess, "Session")
 		blk := fs.String("b", defaultBlk, "Block")
-		if err := fs.Parse(rest); err != nil || fs.NArg() < 1 {
+		if err := parseFlagsUnordered(fs, rest); err != nil || fs.NArg() < 1 {
 			fmt.Fprintln(os.Stderr, "usage: hivra term send-key [-b block] <key>")
 			return exitBadArgs
 		}
@@ -555,7 +630,8 @@ func runTerm(cli *cliClient, args []string) int {
 		fs := flag.NewFlagSet("term "+sub, flag.ContinueOnError)
 		sess := fs.String("s", defaultSess, "Session")
 		blk := fs.String("b", defaultBlk, "Block")
-		if err := fs.Parse(rest); err != nil {
+		asJSON := fs.Bool("json", false, "JSON output")
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		if fs.NArg() > 0 {
@@ -567,6 +643,14 @@ func runTerm(cli *cliClient, args []string) int {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
 		}
+		if sub == "close" && !*asJSON {
+			if *blk != "" {
+				fmt.Printf("Closed %s\n", *blk)
+			} else {
+				fmt.Println("Closed.")
+			}
+			return exitOK
+		}
 		printJSON(res)
 		return exitOK
 
@@ -574,7 +658,7 @@ func runTerm(cli *cliClient, args []string) int {
 		fs := flag.NewFlagSet("term "+sub, flag.ContinueOnError)
 		sess := fs.String("s", defaultSess, "Session")
 		blk := fs.String("b", defaultBlk, "Block")
-		if err := fs.Parse(rest); err != nil || fs.NArg() < 1 {
+		if err := parseFlagsUnordered(fs, rest); err != nil || fs.NArg() < 1 {
 			fmt.Fprintln(os.Stderr, "usage: hivra term rename [-b block] <label>")
 			return exitBadArgs
 		}
@@ -592,10 +676,45 @@ func runTerm(cli *cliClient, args []string) int {
 		printJSON(res)
 		return exitOK
 
+	case "resize":
+		fs := flag.NewFlagSet("term resize", flag.ContinueOnError)
+		sess := fs.String("s", defaultSess, "Session target")
+		blk := fs.String("b", defaultBlk, "Block target")
+		rows := fs.Int("rows", 0, "Terminal rows (1..500)")
+		cols := fs.Int("cols", 0, "Terminal columns (1..500)")
+		ratio := fs.Int("ratio", 0, "Split ratio (10..90)")
+		if err := parseFlagsUnordered(fs, rest); err != nil {
+			return exitBadArgs
+		}
+		params := map[string]any{}
+		if *sess != "" {
+			params["session_id"] = *sess
+		}
+		if *blk != "" {
+			params["block_id"] = *blk
+		}
+		if *rows > 0 {
+			params["rows"] = *rows
+		}
+		if *cols > 0 {
+			params["cols"] = *cols
+		}
+		if *ratio > 0 {
+			params["ratio"] = *ratio
+		}
+		res, code, err := cli.call("block.resize", params)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return code
+		}
+		printJSON(res)
+		return exitOK
+
 	case "events":
 		fs := flag.NewFlagSet("term events", flag.ContinueOnError)
 		sess := fs.String("s", "", "Session filter")
-		if err := fs.Parse(rest); err != nil {
+		_ = fs.Bool("json", true, "Emit NDJSON event stream")
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		if err := cli.ensureRunning(); err != nil {
@@ -683,14 +802,17 @@ func runAttach(cli *cliClient, args []string) int {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		fmt.Fprintf(os.Stderr, "Attach failed (%d): %s\n", resp.StatusCode, string(b))
 		return exitErr
 	}
 
 	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	sc.Buffer(make([]byte, 64*1024), 96*1024*1024)
 	if !sc.Scan() {
+		if serr := sc.Err(); serr != nil {
+			fmt.Fprintln(os.Stderr, "Attach stream error:", serr)
+		}
 		return exitErr
 	}
 	var hello struct {
@@ -709,27 +831,49 @@ func runAttach(cli *cliClient, args []string) int {
 		defer restoreTTY()
 	}
 
-	if rows, cols, err := pty.GetWinsize(os.Stdin); err == nil && rows > 0 && cols > 0 {
-		_, _, _ = cli.call("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
+	if !hello.Exited {
+		if rows, cols, err := pty.GetWinsize(os.Stdin); err == nil && rows > 0 && cols > 0 {
+			_, _, _ = cli.callNoAutostart("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
+		}
 	}
 	if sb, err := base64.StdEncoding.DecodeString(hello.Scrollback); err == nil && len(sb) > 0 {
 		_, _ = os.Stdout.Write(sb)
 	}
 	if hello.Exited {
+		for sc.Scan() {
+			var frame struct {
+				Type       string `json:"type"`
+				DataBase64 string `json:"data_base64"`
+			}
+			if err := json.Unmarshal(sc.Bytes(), &frame); err != nil {
+				continue
+			}
+			if frame.Type == "output" {
+				if raw, err := base64.StdEncoding.DecodeString(frame.DataBase64); err == nil {
+					_, _ = os.Stdout.Write(raw)
+				}
+			} else if frame.Type == "exit" {
+				break
+			}
+		}
 		return exitOK
 	}
 
-	winchCh := make(chan os.Signal, 2)
-	signal.Notify(winchCh, syscall.SIGWINCH)
-	defer signal.Stop(winchCh)
+	sigCh := make(chan os.Signal, 4)
+	signal.Notify(sigCh, syscall.SIGWINCH, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigCh)
 	go func() {
 		for {
 			select {
 			case <-attachCtx.Done():
 				return
-			case <-winchCh:
+			case sig := <-sigCh:
+				if sig == syscall.SIGTERM || sig == syscall.SIGHUP {
+					cancelAttach()
+					return
+				}
 				if rows, cols, err := pty.GetWinsize(os.Stdin); err == nil && rows > 0 && cols > 0 {
-					_, _, _ = cli.call("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
+					_, _, _ = cli.callNoAutostart("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
 				}
 			}
 		}
@@ -737,19 +881,26 @@ func runAttach(cli *cliClient, args []string) int {
 
 	// Forward stdin to block.write (Ctrl+] detaches immediately by cancelling attachCtx)
 	go func() {
-		defer cancelAttach()
 		buf := make([]byte, 4096)
 		for {
 			n, rerr := os.Stdin.Read(buf)
 			if n > 0 {
 				if bytes.IndexByte(buf[:n], 0x1d) >= 0 {
+					cancelAttach()
 					return
 				}
-				if _, _, werr := cli.call("block.write", map[string]any{"block_id": hello.BlockID, "data": string(buf[:n])}); werr != nil {
+				if _, _, werr := cli.callNoAutostart("block.write", map[string]any{
+					"block_id":    hello.BlockID,
+					"data_base64": base64.StdEncoding.EncodeToString(buf[:n]),
+				}); werr != nil {
+					cancelAttach()
 					return
 				}
 			}
 			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					cancelAttach()
+				}
 				return
 			}
 		}
@@ -939,7 +1090,12 @@ func runUI(cli *cliClient, args []string) int {
 			return exitBadArgs
 		}
 		var items []any
-		_ = json.Unmarshal([]byte(*itemsJSON), &items)
+		if args[0] == "pick" {
+			if err := json.Unmarshal([]byte(*itemsJSON), &items); err != nil {
+				fmt.Fprintln(os.Stderr, "Error: invalid --items JSON:", err)
+				return exitBadArgs
+			}
+		}
 		params := map[string]any{
 			"kind":        args[0],
 			"title":       *title,
@@ -1082,7 +1238,12 @@ func runAPI(cli *cliClient, args []string) int {
 			var rawBytes []byte
 			var err error
 			if rawArg == "-" {
-				rawBytes, err = io.ReadAll(os.Stdin)
+				const maxRpcStdinBytes = 16 * 1024 * 1024
+				rawBytes, err = io.ReadAll(io.LimitReader(os.Stdin, maxRpcStdinBytes+1))
+				if err == nil && len(rawBytes) > maxRpcStdinBytes {
+					fmt.Fprintln(os.Stderr, "Error: RPC JSON input exceeds 16 MiB limit")
+					return exitBadArgs
+				}
 			} else if strings.HasPrefix(rawArg, "@") {
 				rawBytes, err = os.ReadFile(strings.TrimPrefix(rawArg, "@"))
 			} else {
@@ -1275,7 +1436,13 @@ func runHook(args []string) int {
 		if *cwd == "" {
 			*cwd, _ = os.Getwd()
 		}
-		fmt.Print(osc.FormatOSC7577(token, *pid, time.Now().Unix(), fs.Args(), *cwd))
+		seq := osc.FormatOSC7577(token, *pid, time.Now().Unix(), fs.Args(), *cwd)
+		if tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
+			_, _ = tty.WriteString(seq)
+			_ = tty.Close()
+		} else {
+			fmt.Print(seq)
+		}
 		return exitOK
 	}
 	return exitBadArgs
@@ -1320,7 +1487,7 @@ func runServer(cli *cliClient, args []string) int {
 		fmt.Println("hivra-sessiond started at", cli.sockPath)
 		return exitOK
 	case "status":
-		res, code, err := cli.call("server.status", map[string]any{})
+		res, code, err := cli.callNoAutostart("server.status", map[string]any{})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
@@ -1328,7 +1495,7 @@ func runServer(cli *cliClient, args []string) int {
 		printJSON(res)
 		return exitOK
 	case "stop":
-		res, code, err := cli.call("server.stop", map[string]any{})
+		res, code, err := cli.callNoAutostart("server.stop", map[string]any{})
 		if err != nil && !errors.Is(err, io.EOF) {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code

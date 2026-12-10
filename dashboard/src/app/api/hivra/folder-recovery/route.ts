@@ -19,7 +19,17 @@ export async function POST(request: NextRequest) {
   const limited = enforceAuthenticatedRouteRateLimit(request, { routeKey: "hivra-folder-recovery", userId, limit: 6, windowMs: 300_000 });
   if (limited) return limited;
   const parsed = await readBoundedJson(request, 4 * 1024 * 1024 + 4096, 15_000);
-  if (!parsed.ok) return apiError("Recovery request is invalid or exceeds the encrypted-file limit.", 413);
+  if (!parsed.ok) {
+    const status = parsed.reason === "too_large" ? 413 : parsed.reason === "timeout" ? 408 : 400;
+    return apiError(
+      status === 413
+        ? "Recovery request exceeds the encrypted-file limit."
+        : status === 408
+          ? "Recovery request body timed out."
+          : "Recovery request body must be valid JSON.",
+      status,
+    );
+  }
   const body = parsed.body as Record<string, unknown> | null;
   if (!body || typeof body !== "object" || Array.isArray(body)
     || typeof body.passphrase !== "string" || body.passphrase.length < 12 || Buffer.byteLength(body.passphrase) > 1024) {

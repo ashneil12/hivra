@@ -9,6 +9,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 
+import { hasStrictJsonContentType, isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
   enforceAuthenticatedRouteRateLimit,
@@ -35,6 +36,8 @@ const BodySchema = z.object({
 export async function POST(request: NextRequest) {
   const { userId } = await auth();
   if (!userId) return apiError("Unauthorized", 401);
+  if (!isSameOriginMutationRequest(request)) return apiError("Forbidden", 403);
+  if (!hasStrictJsonContentType(request)) return apiError("Content-Type must be application/json.", 415);
   if (!isComposioConnectFlagOn()) {
     return apiError("Composio Connect is not enabled.", 501, { failureType: "composio_disabled" });
   }
@@ -59,5 +62,7 @@ export async function POST(request: NextRequest) {
   if (!result.ok) {
     return apiError(result.message, 502, { failureType: "composio_connect_failed" });
   }
-  return apiSuccess({ redirectUrl: result.redirectUrl });
+  const res = apiSuccess({ redirectUrl: result.redirectUrl });
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

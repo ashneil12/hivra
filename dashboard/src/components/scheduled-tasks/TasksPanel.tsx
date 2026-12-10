@@ -19,7 +19,7 @@
 const FREE_STANDING_TASK_LIMIT = 1;
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import {
   CalendarClock,
   Play,
@@ -163,7 +163,8 @@ export function TasksPanel({
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const agentForModal = { id: instanceId, name: agentName, status: agentStatus };
+  const modalAgents = useMemo(() => [{ id: instanceId, name: agentName, status: agentStatus }], [instanceId, agentName, agentStatus]);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   // The platform-seeded "Daily brief" job is a system job (surfaced in the
   // command panel's Today's brief, not here) — exclude it from the user's task
@@ -176,20 +177,36 @@ export function TasksPanel({
   // always allowed for the owner (they manage the task they already have).
   const atFreeLimit = isFreePlan && visibleJobs.length >= FREE_STANDING_TASK_LIMIT;
 
+  const jobsSeqRef = useRef(0);
+  const jobsAbortRef = useRef<AbortController | null>(null);
+  const activeInstanceIdRef = useRef(instanceId);
+  const savingRef = useRef(false);
+  const busyJobRef = useRef<string | null>(null);
+
   const loadJobs = useCallback(async () => {
+    const seq = ++jobsSeqRef.current;
+    jobsAbortRef.current?.abort();
+    const controller = new AbortController();
+    jobsAbortRef.current = controller;
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/cron?profile=all`);
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/cron?profile=all`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
       if (!res.ok) {
         const body = await res.json().catch(() => null);
+        if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
         setLoadError((body && body.error) || "Could not load scheduled tasks.");
         setJobs([]);
         return;
       }
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
       setJobs(Array.isArray(data) ? (data as BoxJob[]) : []);
     } catch (err) {
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
       clientLog.error("Failed to load scheduled tasks", err, {
         source: "tasks-panel",
         instanceId,
@@ -198,13 +215,26 @@ export function TasksPanel({
       setLoadError("Could not load scheduled tasks.");
       setJobs([]);
     } finally {
-      setLoading(false);
+      if (activeInstanceIdRef.current === instanceId && jobsSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [instanceId]);
 
   useEffect(() => {
+    activeInstanceIdRef.current = instanceId;
+    jobsSeqRef.current += 1;
+    jobsAbortRef.current?.abort();
+    jobsAbortRef.current = null;
+    setJobs([]);
+    setActionError(null);
     void loadJobs();
-  }, [loadJobs]);
+    return () => {
+      jobsSeqRef.current += 1;
+      jobsAbortRef.current?.abort();
+      jobsAbortRef.current = null;
+    };
+  }, [loadJobs, instanceId]);
 
   const openNewTask = () => {
     if (atFreeLimit) {
@@ -236,6 +266,8 @@ export function TasksPanel({
       },
       isEdit: boolean,
     ) => {
+      if (savingRef.current) return;
+      savingRef.current = true;
       setSaving(true);
       setActionError(null);
       try {
@@ -321,6 +353,7 @@ export function TasksPanel({
         });
         setActionError("Could not save the task.");
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
@@ -329,6 +362,8 @@ export function TasksPanel({
 
   const runLifecycle = useCallback(
     async (job: BoxJob, action: "pause" | "resume" | "trigger") => {
+      if (busyJobRef.current !== null) return;
+      busyJobRef.current = job.id;
       // Lifecycle on an existing task is open to the owner (incl. Free).
       setBusyJobId(job.id);
       setActionError(null);
@@ -357,6 +392,7 @@ export function TasksPanel({
         });
         setActionError(`Could not ${action} the task.`);
       } finally {
+        busyJobRef.current = null;
         setBusyJobId(null);
       }
     },
@@ -365,11 +401,13 @@ export function TasksPanel({
 
   const deleteJob = useCallback(
     async (job: BoxJob) => {
+      if (busyJobRef.current !== null) return;
       // Deleting an existing task is open to the owner (incl. Free) — it frees
       // their single standing-task slot.
       if (typeof window !== "undefined" && !window.confirm(`Delete scheduled task "${job.name}"?`)) {
         return;
       }
+      busyJobRef.current = job.id;
       setBusyJobId(job.id);
       setActionError(null);
       try {
@@ -396,6 +434,7 @@ export function TasksPanel({
         });
         setActionError("Could not delete the task.");
       } finally {
+        busyJobRef.current = null;
         setBusyJobId(null);
       }
     },
@@ -643,10 +682,12 @@ export function TasksPanel({
         onClose={() => {
           setModalOpen(false);
           setEditingJob(null);
+          setActionError(null);
         }}
         onSave={handleSave}
         saving={saving}
-        agents={[agentForModal]}
+        saveError={actionError}
+        agents={modalAgents}
         agentName={agentName}
         editingJobInitial={editingJob}
         editingAgentId={instanceId}

@@ -45,49 +45,80 @@ async function readJson(url: string, init?: RequestInit) {
  * is running or just finished (so the result is never lost on a page reload).
  */
 export function NoForkMigrationCard({ instanceId }: Props) {
-  const url = `/api/${API_AGENTS}/${instanceId}/migrate-no-fork`;
+  const url = `/api/${API_AGENTS}/${encodeURIComponent(instanceId)}/migrate-no-fork`;
   const [offer, setOffer] = useState<Offer | null>(null);
   const [progress, setProgress] = useState<NoForkMigrationStatus | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pollTick, setPollTick] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
+  const loadSeqRef = useRef(0);
+  const postingRef = useRef(false);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async (withStatus: boolean) => {
-    const { ok, body } = await readJson(withStatus ? `${url}?status=1` : url);
-    if (!alive.current || !ok || !body?.success || !body.data?.offer) return null;
-    setOffer(body.data.offer as Offer);
-    setProgress((body.data.progress as NoForkMigrationStatus | null) ?? null);
-    return body.data as { offer: Offer; progress: NoForkMigrationStatus | null };
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+    try {
+      const { ok, body } = await readJson(withStatus ? `${url}?status=1` : url, { signal: controller.signal });
+      if (!alive.current || seq !== loadSeqRef.current || controller.signal.aborted) return null;
+      if (!ok || !body?.success || !body.data?.offer) return null;
+      setOffer(body.data.offer as Offer);
+      setProgress((body.data.progress as NoForkMigrationStatus | null) ?? null);
+      return body.data as { offer: Offer; progress: NoForkMigrationStatus | null };
+    } catch {
+      return null;
+    }
   }, [url]);
 
   useEffect(() => {
     alive.current = true;
+    postingRef.current = false;
+    setOffer(null);
+    setProgress(null);
+    setConfirming(false);
+    setError(null);
     void (async () => {
       const first = await load(false);
       if (first?.offer.available) await load(true);
     })();
     return () => {
       alive.current = false;
+      loadAbortRef.current?.abort();
       if (timer.current) clearTimeout(timer.current);
     };
   }, [load]);
 
-  // While the box is working, keep reading its progress file.
+  // While the box is working, keep reading its progress file — even across transient
+  // 502s or network drops while the agent restarts.
   useEffect(() => {
     if (progress?.state !== 'running') return;
-    timer.current = setTimeout(() => void load(true), POLL_MS);
+    let cancelled = false;
+    timer.current = setTimeout(async () => {
+      const data = await load(true);
+      if (cancelled || !alive.current) return;
+      if (!data || data.progress?.state === 'running') {
+        setPollTick((n) => n + 1);
+      }
+    }, POLL_MS);
     return () => {
+      cancelled = true;
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [progress, load]);
+  }, [progress, pollTick, load]);
 
   const start = async () => {
+    if (postingRef.current) return;
+    postingRef.current = true;
     setPosting(true);
     setError(null);
     try {
       const { ok, body } = await readJson(url, { method: 'POST' });
+      if (!alive.current) return;
       if (ok && body?.success) {
         setConfirming(false);
         setProgress({ state: 'running', phase: 'preflight', message: 'Starting', updatedAt: new Date().toISOString() });
@@ -95,9 +126,10 @@ export function NoForkMigrationCard({ instanceId }: Props) {
         setError(typeof body?.error === 'string' ? body.error : 'Could not start the update. Nothing was changed.');
       }
     } catch {
-      setError('Network error starting the update. Nothing was changed.');
+      if (alive.current) setError('Network error starting the update. Nothing was changed.');
     } finally {
-      setPosting(false);
+      postingRef.current = false;
+      if (alive.current) setPosting(false);
     }
   };
 

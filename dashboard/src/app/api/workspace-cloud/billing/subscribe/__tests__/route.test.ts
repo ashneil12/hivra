@@ -24,7 +24,10 @@ jest.mock("@/lib/supabase", () => {
 });
 jest.mock("@/lib/stripe", () => ({
   getStripe: () => ({
-    customers: { list: jest.fn().mockResolvedValue({ data: [{ id: "cus_ws" }] }), create: jest.fn() },
+    customers: {
+      list: jest.fn().mockResolvedValue({ data: [{ id: "cus_other", metadata: { clerk_user_id: "user_victim" } }] }),
+      create: jest.fn().mockResolvedValue({ id: "cus_ws_owned" }),
+    },
     checkout: { sessions: { create: (...args: unknown[]) => mockSessionsCreate(...args) } },
   }),
 }));
@@ -65,5 +68,7 @@ describe("POST /api/workspace-cloud/billing/subscribe", () => {
     expect(params.allow_promotion_codes).not.toBe(true);
     expect(params).not.toHaveProperty("discounts");
     expect(params.subscription_data).not.toHaveProperty("trial_period_days");
+    // Must never hijack another user's Stripe customer matching only by email
+    expect(params.customer).toBe("cus_ws_owned");
   });
 });

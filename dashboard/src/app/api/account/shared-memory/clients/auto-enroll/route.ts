@@ -20,7 +20,7 @@ import {
 import type { ExternalClientKind } from "@/lib/agent-network/brain-types";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
-import { isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const CONSENT_DISCLOSURE =
@@ -41,14 +41,24 @@ export async function POST(req: NextRequest) {
   try {
     const resolved = await resolveHubUserId(req);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "hosts:write")) {
+      return noStore(apiError("Token lacks hosts:write scope.", 403));
+    }
     if (!isDirectCliTokenRequest(req, resolved) && !isSameOriginMutationRequest(req)) {
       return noStore(apiError("Forbidden", 403));
     }
     if (!supabaseAdmin) return noStore(apiError("Database not configured", 503));
 
+    const contentLength = Number(req.headers.get("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > 16_384) {
+      return noStore(apiError("Request body too large", 413));
+    }
     let body: unknown = {};
     try {
       const text = await req.text();
+      if (Buffer.byteLength(text, "utf8") > 16_384) {
+        return noStore(apiError("Request body too large", 413));
+      }
       if (text.trim()) {
         body = JSON.parse(text);
       }
@@ -123,14 +133,17 @@ export async function POST(req: NextRequest) {
     const gatewayUrl = resolveGatewayUrl(req);
 
     if (matched) {
-      const { data: principalRow } = await supabaseAdmin
+      const { data: principalRow, error: principalError } = await supabaseAdmin
         .from("hivra_principals")
         .select("state")
         .eq("org_id", orgId)
         .eq("id", matched.principalId)
         .maybeSingle();
+      if (principalError) {
+        return noStore(apiError("Failed to verify enrolled client state.", 500));
+      }
 
-      if (principalRow && principalRow.state !== "left" && principalRow.state !== "suspended") {
+      if (principalRow && principalRow.state === "pending") {
         const issued = await issueBrainNonce(supabaseAdmin, {
           orgId,
           principalId: matched.principalId,

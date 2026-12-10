@@ -20,12 +20,16 @@ export async function POST(req: NextRequest) {
   const verifiedKey = await verifyManagedVeniceProxyKey({ plaintextKey });
   if (!verifiedKey) return apiError("Unauthorized", 401);
 
-  let body: Record<string, unknown>;
+  let rawBody: unknown;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    rawBody = await req.json();
   } catch {
     return apiError("Invalid JSON body.", 400);
   }
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return apiError("Request body must be a JSON object.", 400);
+  }
+  const body = rawBody as Record<string, unknown>;
 
   if (typeof body.query !== "string" || !body.query.trim()) {
     return apiError("query is required.", 400);
@@ -78,6 +82,8 @@ export async function POST(req: NextRequest) {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(forward),
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
       }),
   });
   if (!sent.ok) return sent.response;

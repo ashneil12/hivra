@@ -7,6 +7,11 @@ import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/in
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
+  LanHostConcurrencyError,
+  LanHostPolicyViolationError,
+  isSafeAgentWorkspaceJail,
+} from "@/lib/infrastructure/lan-host-policy";
+import {
   LanHostSettingsPatchSchema,
   deleteLanHostNode,
   updateLanHostSettings,
@@ -38,7 +43,7 @@ export async function DELETE(
     }
 
     const { id } = await context.params;
-    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       return noStore(apiError("Invalid host identifier.", 400));
     }
 
@@ -49,12 +54,7 @@ export async function DELETE(
 
     return noStore(apiSuccess({ deleted: true, id }));
   } catch (error) {
-    return noStore(
-      apiError(
-        error instanceof Error ? error.message : "Failed to remove home host.",
-        500,
-      ),
-    );
+    return noStore(apiError("Failed to remove home host.", 500));
   }
 }
 
@@ -75,7 +75,7 @@ export async function PATCH(
     }
 
     const { id } = await context.params;
-    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       return noStore(apiError("Invalid host identifier.", 400));
     }
     const parsed = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
@@ -93,9 +93,7 @@ export async function PATCH(
         p.lanDiscoverable === true ||
         p.agentIsolationMode === "host" ||
         p.agentEgressPolicy === "lan-allowed" ||
-        p.workspaceRoot !== undefined ||
-        p.maxAgentCpu !== undefined ||
-        p.maxAgentMemoryGb !== undefined ||
+        (p.workspaceRoot !== undefined && !isSafeAgentWorkspaceJail(p.workspaceRoot)) ||
         p.nasMountPoint !== undefined;
       if (weakensSecurity) {
         return noStore(
@@ -107,11 +105,18 @@ export async function PATCH(
       }
     }
 
-    const updated = await updateLanHostSettings(userId, id, validated.data);
+    const updated = await updateLanHostSettings(userId, id, validated.data, {
+      enforceCliHardeningOnly: resolved?.authMethod === "cli_token",
+    });
     if (!updated) return noStore(apiError("Host node not found.", 404));
     return noStore(apiSuccess({ host: updated }));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to update host settings.";
-    return noStore(apiError(message, 500));
+    if (error instanceof LanHostPolicyViolationError) {
+      return noStore(apiError(error.message, 403));
+    }
+    if (error instanceof LanHostConcurrencyError) {
+      return noStore(apiError(error.message, 409));
+    }
+    return noStore(apiError("Failed to update host settings.", 500));
   }
 }

@@ -187,17 +187,17 @@ func NewStatusStore() *StatusStore {
 	return &StatusStore{records: make(map[string]StatusRecord)}
 }
 
-func (s *StatusStore) Apply(rec StatusRecord) (changed bool, removedIDs []string) {
+func (s *StatusStore) Apply(rec StatusRecord) (applied StatusRecord, changed bool, removedIDs []string) {
 	if rec.State == StateClear {
 		if rec.ID == "" {
 			if len(s.records) == 0 {
-				return false, nil
+				return rec, false, nil
 			}
 			for id := range s.records {
 				removedIDs = append(removedIDs, id)
 			}
 			s.records = make(map[string]StatusRecord)
-			return true, removedIDs
+			return rec, true, removedIDs
 		}
 		prefix := rec.ID + "/"
 		for id := range s.records {
@@ -206,7 +206,7 @@ func (s *StatusStore) Apply(rec StatusRecord) (changed bool, removedIDs []string
 				removedIDs = append(removedIDs, id)
 			}
 		}
-		return len(removedIDs) > 0, removedIDs
+		return rec, len(removedIDs) > 0, removedIDs
 	}
 
 	// Inherit app from nearest ancestor when absent.
@@ -231,18 +231,20 @@ func (s *StatusStore) Apply(rec StatusRecord) (changed bool, removedIDs []string
 	if _, exists := s.records[rec.ID]; !exists && len(s.records) >= MaxStatusRecords {
 		// Evict oldest record to bound memory against DoS.
 		var oldestKey, oldestTS string
+		found := false
 		for k, v := range s.records {
-			if oldestKey == "" || v.UpdatedAt < oldestTS {
+			if !found || v.UpdatedAt < oldestTS {
 				oldestKey = k
 				oldestTS = v.UpdatedAt
+				found = true
 			}
 		}
-		if oldestKey != "" {
+		if found {
 			delete(s.records, oldestKey)
 		}
 	}
 	s.records[rec.ID] = rec
-	return true, nil
+	return rec, true, nil
 }
 
 // ClearTransient drops working and blocked records on child exit or OSC 133 A shell prompt.

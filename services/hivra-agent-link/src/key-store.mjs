@@ -59,13 +59,29 @@ export function ensureAgentKeyPair(stateDir) {
     }
   } else {
     const generated = crypto.generateKeyPairSync("ed25519");
-    privateKey = generated.privateKey;
-    const pem = privateKey.export({ type: "pkcs8", format: "pem" });
-    const tmpPath = `${keyPath}.tmp.${process.pid}.${Date.now()}`;
-    fs.writeFileSync(tmpPath, pem, { mode: 0o600 });
-    fs.chmodSync(tmpPath, 0o600);
-    fs.renameSync(tmpPath, keyPath);
-    fs.chmodSync(keyPath, 0o600);
+    const pem = generated.privateKey.export({ type: "pkcs8", format: "pem" });
+    const tmpKeyPath = path.join(dir, `.agent.key.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`);
+    try {
+      fs.writeFileSync(tmpKeyPath, pem, { encoding: "utf8", mode: 0o600 });
+      try { fs.chmodSync(tmpKeyPath, 0o600); } catch {}
+      try {
+        fs.linkSync(tmpKeyPath, keyPath);
+        try { fs.chmodSync(keyPath, 0o600); } catch {}
+        privateKey = generated.privateKey;
+      } catch (err) {
+        if (err?.code === "EEXIST") {
+          privateKey = crypto.createPrivateKey(fs.readFileSync(keyPath, "utf8"));
+        } else {
+          // Fallback on filesystems without hard links (e.g. FAT/exFAT)
+          const fd = fs.openSync(keyPath, "wx", 0o600);
+          try { fs.writeFileSync(fd, pem, "utf8"); } finally { fs.closeSync(fd); }
+          try { fs.chmodSync(keyPath, 0o600); } catch {}
+          privateKey = generated.privateKey;
+        }
+      }
+    } finally {
+      try { fs.rmSync(tmpKeyPath, { force: true }); } catch {}
+    }
   }
 
   const publicKeyObject = crypto.createPublicKey(privateKey);
@@ -114,8 +130,13 @@ export function loadConfig(stateDir) {
   if (!fs.existsSync(configPath)) {
     return null;
   }
-  const raw = fs.readFileSync(configPath, "utf8");
-  const parsed = JSON.parse(raw);
+  let parsed;
+  try {
+    const raw = fs.readFileSync(configPath, "utf8");
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
   if (!parsed || typeof parsed !== "object") {
     return null;
   }
@@ -123,7 +144,7 @@ export function loadConfig(stateDir) {
     return null;
   }
   return {
-    gatewayUrl: String(parsed.gatewayUrl).replace(/\/+$/, ""),
+    gatewayUrl: (() => { let u = String(parsed.gatewayUrl).trim(); while (u.endsWith("/")) u = u.slice(0, -1); return u; })(),
     orgId: String(parsed.orgId),
     principalId: String(parsed.principalId),
     publicKey: String(parsed.publicKey),
@@ -134,14 +155,35 @@ export function loadConfig(stateDir) {
  * Persists only non-secret link metadata ({ gatewayUrl, orgId, principalId, publicKey })
  * into <stateDir>/config.json with mode 0600. Never writes private keys, nonces, or tokens.
  */
+export function validateGatewayUrl(rawUrl) {
+  let trimmed = String(rawUrl || "").trim();
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid gatewayUrl "${trimmed}": must be a valid https:// (or loopback http://) URL.`);
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("gatewayUrl must not contain credentials, query parameters, or fragments.");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
+    throw new Error(`Refusing insecure gatewayUrl scheme "${parsed.protocol}" for non-loopback host "${host}".`);
+  }
+  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
+  return trimmed;
+}
+
 export function saveConfig(stateDir, cfg) {
   const dir = resolveStateDir(stateDir);
   ensureStateDir(dir);
   if (!cfg || !cfg.gatewayUrl || !cfg.orgId || !cfg.principalId || !cfg.publicKey) {
     throw new Error("saveConfig requires gatewayUrl, orgId, principalId, and publicKey");
   }
+  const normalizedGatewayUrl = validateGatewayUrl(cfg.gatewayUrl);
   const sanitized = {
-    gatewayUrl: String(cfg.gatewayUrl).replace(/\/+$/, ""),
+    gatewayUrl: normalizedGatewayUrl,
     orgId: String(cfg.orgId),
     principalId: String(cfg.principalId),
     publicKey: String(cfg.publicKey),
@@ -149,8 +191,8 @@ export function saveConfig(stateDir, cfg) {
   const configPath = path.join(dir, "config.json");
   const tmpPath = `${configPath}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + "\n", { mode: 0o600 });
-  fs.chmodSync(tmpPath, 0o600);
+  try { fs.chmodSync(tmpPath, 0o600); } catch {}
   fs.renameSync(tmpPath, configPath);
-  fs.chmodSync(configPath, 0o600);
+  try { fs.chmodSync(configPath, 0o600); } catch {}
   return sanitized;
 }

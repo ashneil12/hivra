@@ -87,7 +87,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return apiError("Agent isn't running yet", 409);
     }
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await req.json().catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const raw = body.skillIds;
     if (!Array.isArray(raw) || raw.length === 0) {
       return apiError("skillIds must be a non-empty array", 400);

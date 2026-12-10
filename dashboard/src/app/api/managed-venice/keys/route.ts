@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 
@@ -68,11 +69,19 @@ export async function POST(request: NextRequest) {
     });
     if (rateLimitError) return rateLimitError;
 
+    const boundedKeyReq = await readBoundedText(request, 16 * 1024);
+    if (!boundedKeyReq.ok) {
+      return apiError(boundedKeyReq.error, boundedKeyReq.status);
+    }
     let body: unknown = {};
-    try {
-      body = await request.json();
-    } catch {
-      body = {};
+    if (boundedKeyReq.text.trim()) {
+      try {
+        body = JSON.parse(boundedKeyReq.text);
+      } catch {
+        return apiError("Invalid JSON body.", 400, {
+          failureType: "managed_venice_keys_invalid_json",
+        });
+      }
     }
 
     const parsed = CreateKeySchema.safeParse(body);

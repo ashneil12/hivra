@@ -76,7 +76,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "dormant_reclaim_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Dormant reclaim sweep failed";
-    return apiError(message, 500);
+    return apiError("Dormant reclaim sweep failed", 500);
   }
 }

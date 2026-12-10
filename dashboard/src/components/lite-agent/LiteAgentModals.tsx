@@ -85,7 +85,7 @@ export function DeleteAgentModal({
 }) {
   const [typed, setTyped] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
-  useModalBehavior(open && !busy, onCancel, dialogRef);
+  useModalBehavior(open, () => { if (!busy) onCancel(); }, dialogRef);
 
   if (!open) return null;
   const matches = typed.trim().toLowerCase() === agentName.trim().toLowerCase();

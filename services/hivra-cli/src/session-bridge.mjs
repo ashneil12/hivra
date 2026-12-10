@@ -33,10 +33,16 @@ export function normalizePermissionTier(tier) {
   return normalized;
 }
 
-export function resolveAgentPolicyPath({ homeDir = os.homedir(), env = process.env } = {}) {
-  const xdgConfig = typeof env?.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim()
-    ? env.XDG_CONFIG_HOME.trim()
-    : path.join(homeDir, ".config");
+export function resolveAgentPolicyPath({ homeDir, env = process.env } = {}) {
+  const explicitHome = typeof homeDir === "string" && homeDir.trim() ? homeDir.trim() : null;
+  const effectiveHome = explicitHome || os.homedir();
+  const rawXdg = typeof env?.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim() ? env.XDG_CONFIG_HOME.trim() : "";
+  const isInheritedAmbientXdg =
+    Boolean(explicitHome) &&
+    explicitHome !== os.homedir() &&
+    Boolean(rawXdg) &&
+    rawXdg === String(process.env.XDG_CONFIG_HOME || "").trim();
+  const xdgConfig = rawXdg && !isInheritedAmbientXdg ? rawXdg : path.join(effectiveHome, ".config");
   return path.join(xdgConfig, "hivra", "agent-policy.json");
 }
 
@@ -101,6 +107,7 @@ function isExecutableFile(filePath) {
 
 const companionBinaryCache = new Map();
 const COMPANION_CACHE_TTL_MS = 10_000;
+const MAX_COMPANION_CACHE_ENTRIES = 128;
 
 export function findCompanionBinary(name, { homeDir = os.homedir(), env = process.env } = {}) {
   const pathKey = typeof env?.PATH === "string" ? env.PATH : "";
@@ -114,11 +121,12 @@ export function findCompanionBinary(name, { homeDir = os.homedir(), env = proces
   }
 
   const pathDirs = pathKey ? pathKey.split(path.delimiter).filter(Boolean) : [];
-  const candidates = [
-    path.join(homeDir, ".local", "bin", name),
-    path.join(homeDir, ".hivra", "bin", name),
-    ...pathDirs.map((dir) => path.join(dir, name)),
-  ];
+  const binNames = process.platform === "win32" && !path.extname(name) ? [`${name}.exe`, `${name}.cmd`, name] : [name];
+  const searchDirs = [path.join(homeDir, ".local", "bin"), path.join(homeDir, ".hivra", "bin"), ...pathDirs];
+  const candidates = [];
+  for (const dir of searchDirs) {
+    for (const bn of binNames) candidates.push(path.join(dir, bn));
+  }
   const seen = new Set();
   let found = null;
   for (const candidate of candidates) {
@@ -127,6 +135,17 @@ export function findCompanionBinary(name, { homeDir = os.homedir(), env = proces
     if (isExecutableFile(candidate)) {
       found = candidate;
       break;
+    }
+  }
+  companionBinaryCache.delete(cacheKey);
+  if (companionBinaryCache.size >= MAX_COMPANION_CACHE_ENTRIES) {
+    for (const [k, v] of companionBinaryCache) {
+      if (now - v.checkedAt >= COMPANION_CACHE_TTL_MS) companionBinaryCache.delete(k);
+    }
+    while (companionBinaryCache.size >= MAX_COMPANION_CACHE_ENTRIES) {
+      const oldest = companionBinaryCache.keys().next().value;
+      if (oldest === undefined) break;
+      companionBinaryCache.delete(oldest);
     }
   }
   companionBinaryCache.set(cacheKey, { bin: found, checkedAt: now });
@@ -144,9 +163,19 @@ function unixHttpRequest({ socketPath, method = "GET", reqPath, body = null, tok
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
+    const MAX_RESP_BYTES = 16 * 1024 * 1024;
     const req = http.request({ socketPath, method, path: reqPath, headers }, (res) => {
       const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
+      let totalBytes = 0;
+      res.on("error", reject);
+      res.on("data", (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_RESP_BYTES) {
+          req.destroy(new Error("Terminal daemon response exceeded maximum allowed size."));
+          return;
+        }
+        chunks.push(chunk);
+      });
       res.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
         let parsed = null;
@@ -220,6 +249,13 @@ export async function ensureSessionDaemon({
     );
   }
 
+  const maxSunPathBytes = process.platform === "darwin" ? 104 : 108;
+  if (process.platform !== "win32" && Buffer.byteLength(resolvedSocket, "utf8") >= maxSunPathBytes) {
+    throw new Error(
+      `Session daemon socket path exceeds Unix sun_path limit (${maxSunPathBytes} bytes): ${resolvedSocket}. Set HIVRA_SERVER or HIVRA_RUNTIME_DIR to a shorter directory.`,
+    );
+  }
+
   fs.mkdirSync(path.dirname(resolvedSocket), { recursive: true, mode: 0o700 });
   const effectiveTier = tier || readAgentPolicy({ homeDir, env }).tier;
   const child = spawn(
@@ -231,12 +267,28 @@ export async function ensureSessionDaemon({
       env: { ...env },
     },
   );
+  let spawnError = null;
+  let earlyExit = null;
+  child.once("error", (err) => { spawnError = err; });
+  child.once("exit", (code, signal) => { earlyExit = { code, signal }; });
   child.unref();
 
   const pollSteps = [15, 25, 40, 60, 80];
   let stepIdx = 0;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (spawnError) {
+      throw new Error(`Failed to spawn hivra-sessiond: ${spawnError.message}`);
+    }
+    if (earlyExit) {
+      const healthNow = await checkSessionDaemonHealth({ socketPath: resolvedSocket, homeDir, env, timeoutMs: 250 });
+      if (healthNow.running) {
+        return { started: true, socketPath: resolvedSocket, health: healthNow };
+      }
+      throw new Error(
+        `hivra-sessiond exited prematurely (code=${earlyExit.code ?? "null"}, signal=${earlyExit.signal ?? "null"}) before becoming ready at ${resolvedSocket}.`,
+      );
+    }
     const delay = pollSteps[Math.min(stepIdx, pollSteps.length - 1)];
     stepIdx += 1;
     await new Promise((r) => setTimeout(r, delay));
@@ -252,7 +304,7 @@ function assertMethodPermitted(method, { homeDir = os.homedir(), env = process.e
   if (READ_ONLY_METHODS.has(method)) {
     return;
   }
-  const activeTier = tier || readAgentPolicy({ homeDir, env }).tier;
+  const activeTier = tier ? normalizePermissionTier(tier) : readAgentPolicy({ homeDir, env }).tier;
   if (activeTier === "observe") {
     throw new Error(
       `Permission denied: this machine is currently set to read-only ("observe") mode for coding agents, so "${method}" is blocked. Ask the user for permission to upgrade by running: hivra setup --tier workspace-coop`,

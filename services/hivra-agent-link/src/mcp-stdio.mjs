@@ -61,6 +61,19 @@ export async function handleJsonRpcMessage(
     });
     if (isNotification) return null;
     if (response && typeof response === "object") {
+      if (
+        msg.method === "tools/list" &&
+        response.error === undefined &&
+        (!response.result || !Array.isArray(response.result.tools) || response.result.isError)
+      ) {
+        const errMsg =
+          response.result?.content?.[0]?.text || "Shared memory gateway unavailable";
+        return {
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32000, message: String(errMsg) },
+        };
+      }
       return {
         jsonrpc: "2.0",
         id: msg.id,
@@ -100,6 +113,13 @@ export function startMcpStdio({
   });
 
   let queue = Promise.resolve();
+  const safeWrite = (payload) => {
+    try {
+      output.write(JSON.stringify(payload) + "\n");
+    } catch {
+      // Output stream closed/broken pipe.
+    }
+  };
 
   const processLine = async (line) => {
     const trimmed = line.trim();
@@ -109,12 +129,11 @@ export function startMcpStdio({
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      const errResp = {
+      safeWrite({
         jsonrpc: "2.0",
         id: null,
         error: { code: -32700, message: "Parse error" },
-      };
-      output.write(JSON.stringify(errResp) + "\n");
+      });
       return;
     }
 
@@ -125,28 +144,27 @@ export function startMcpStdio({
         timeoutMs,
       });
       if (response !== null && response !== undefined) {
-        output.write(JSON.stringify(response) + "\n");
+        safeWrite(response);
       }
     } catch (err) {
-      const errResp = {
+      safeWrite({
         jsonrpc: "2.0",
         id: parsed && Object.prototype.hasOwnProperty.call(parsed, "id") ? parsed.id : null,
         error: {
           code: -32603,
           message: err instanceof Error ? err.message : String(err),
         },
-      };
-      output.write(JSON.stringify(errResp) + "\n");
+      });
     }
   };
 
   rl.on("line", (line) => {
-    queue = queue.then(() => processLine(line));
+    queue = queue.then(() => processLine(line)).catch(() => {});
   });
 
   return new Promise((resolve) => {
     rl.on("close", () => {
-      queue.finally(() => resolve());
+      queue.then(resolve, resolve);
     });
   });
 }

@@ -143,6 +143,10 @@ function listedGatewayRefusal(chatUrl: string | null | undefined, deps: AttachDe
   let entry = gatewayListAnswers.get(origin);
   if (!entry || entry.expiresAt <= now) {
     const answer = Promise.resolve().then(() => deps.gatewayProtocol(chatUrl));
+    if (gatewayListAnswers.size >= 512) {
+      for (const [k, v] of gatewayListAnswers) { if (v.expiresAt <= now) gatewayListAnswers.delete(k); }
+      while (gatewayListAnswers.size >= 512) { const oldest = gatewayListAnswers.keys().next().value; if (oldest === undefined) break; gatewayListAnswers.delete(oldest); }
+    }
     entry = { answer, expiresAt: now + GATEWAY_LIST_TTL_MS };
     gatewayListAnswers.set(origin, entry);
     answer.catch(() => {

@@ -18,6 +18,7 @@ services:
       start_period: 10s
 
   gbrain-runner:
+    platform: linux/amd64
     build:
       context: .
       dockerfile: Dockerfile
@@ -29,8 +30,13 @@ services:
       HOST: 0.0.0.0
       PORT: 8790
       HIVRA_GBRAIN_RUNNER_SECRET: ${HIVRA_GBRAIN_RUNNER_SECRET:?Set HIVRA_GBRAIN_RUNNER_SECRET in .env}
-      GBRAIN_DATABASE_URL: postgresql://${GBRAIN_PG_USER:-gbrain}:${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}@postgres:5432/${GBRAIN_PG_DB:-gbrain}
+      HIVRA_GBRAIN_MCP_TOKEN: ${HIVRA_GBRAIN_MCP_TOKEN:-}
+      HIVRA_GBRAIN_ORG_ID: ${HIVRA_GBRAIN_ORG_ID:?Bind the runner to the organization owning this database}
+      # Only the private Compose network can reach the bundled Postgres service.
+      GBRAIN_DATABASE_URL: postgresql://${GBRAIN_PG_USER:-gbrain}:${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}@postgres:5432/${GBRAIN_PG_DB:-gbrain}?sslmode=disable&options=-c%20search_path%3Dpublic
       GBRAIN_DATA_ROOT: /var/lib/hivra-gbrain
+      # The upstream AMD64 binary can take longer to start under ARM emulation.
+      GBRAIN_STARTUP_TIMEOUT_MS: ${GBRAIN_STARTUP_TIMEOUT_MS:-90000}
       GBRAIN_IDLE_TIMEOUT_MS: ${GBRAIN_IDLE_TIMEOUT_MS:-300000}
       GBRAIN_DISABLE_UPDATE_CHECK: "1"
       NO_UPDATE_NOTIFIER: "1"

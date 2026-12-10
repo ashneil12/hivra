@@ -3,6 +3,12 @@ import { NextRequest } from "next/server";
 jest.mock("@/lib/infrastructure/cli-auth", () => ({
   resolveHubUserId: jest.fn(),
   isDirectCliTokenRequest: jest.fn((_req, resolved) => resolved?.authMethod === "cli_token"),
+  hasCliScope: jest.fn((resolved, scope) => {
+    if (!resolved) return false;
+    if (resolved.authMethod !== "cli_token") return true;
+    if (!Array.isArray(resolved.scopes)) return true;
+    return resolved.scopes.includes(scope);
+  }),
 }));
 jest.mock("@/app/api/infrastructure/connections/request-security", () => ({
   isSameOriginMutationRequest: jest.fn(() => true),
@@ -111,11 +117,11 @@ describe("POST /api/account/shared-memory/clients/auto-enroll", () => {
     expect(optInPersonalSharedMemory).toHaveBeenCalledTimes(1);
   });
 
-  it("idempotently reuses an existing active client with matching kind and label", async () => {
-    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", authMethod: "cli_token" });
+  it("idempotently reuses an existing pending client with matching kind and label", async () => {
+    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", authMethod: "cli_token", scopes: ["hosts:write"] });
     mockMaybeSingle
       .mockResolvedValueOnce({ data: { id: ORG_ID }, error: null })
-      .mockResolvedValueOnce({ data: { state: "joined" }, error: null });
+      .mockResolvedValueOnce({ data: { state: "pending" }, error: null });
     (getOrgBrainConfig as jest.Mock).mockResolvedValue({
       sharedMemoryOptedInAt: "2026-12-04T19:00:00Z",
       sharedMemoryOptedOutAt: null,
@@ -147,5 +153,61 @@ describe("POST /api/account/shared-memory/clients/auto-enroll", () => {
     expect(data.reused).toBe(true);
     expect(data.joinNonce).toBe("nonce_reused");
     expect(registerExternalBrainClient).not.toHaveBeenCalled();
+  });
+
+  it("registers a fresh client instead of issuing a dead join nonce when an existing client is already joined", async () => {
+    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", authMethod: "cli_token", scopes: ["hosts:write"] });
+    mockMaybeSingle
+      .mockResolvedValueOnce({ data: { id: ORG_ID }, error: null })
+      .mockResolvedValueOnce({ data: { state: "joined" }, error: null });
+    (getOrgBrainConfig as jest.Mock).mockResolvedValue({
+      sharedMemoryOptedInAt: "2026-12-04T19:00:00Z",
+      sharedMemoryOptedOutAt: null,
+    });
+    (listExternalBrainClients as jest.Mock).mockResolvedValue([
+      {
+        id: CLIENT_ID,
+        orgId: ORG_ID,
+        principalId: PRINCIPAL_ID,
+        userId: "user_1",
+        label: "My Laptop",
+        clientKind: "codex",
+        createdAt: "2026-12-04T18:00:00Z",
+      },
+    ]);
+    (registerExternalBrainClient as jest.Mock).mockResolvedValue({
+      clientId: "00000000-0000-4000-8000-000000000099",
+      principalId: "00000000-0000-4000-8000-000000000088",
+      nonce: "nonce_fresh",
+      expiresAt: "2026-12-04T19:15:00Z",
+    });
+
+    const req = new NextRequest("https://hivra.cloud/api/account/shared-memory/clients/auto-enroll", {
+      method: "POST",
+      body: JSON.stringify({ label: "my laptop", clientKind: "codex" }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    const data = json.data ?? json;
+    expect(data.reused).toBe(false);
+    expect(data.joinNonce).toBe("nonce_fresh");
+    expect(issueBrainNonce).not.toHaveBeenCalled();
+    expect(registerExternalBrainClient).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects hub:read-only CLI tokens lacking hosts:write scope with 403", async () => {
+    (resolveHubUserId as jest.Mock).mockResolvedValue({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:read", "computers:read"],
+    });
+    const req = new NextRequest("https://hivra.cloud/api/account/shared-memory/clients/auto-enroll", {
+      method: "POST",
+      body: JSON.stringify({ label: "My Laptop", clientKind: "claude_code", acceptConsent: true }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(403);
+    expect(optInPersonalSharedMemory).not.toHaveBeenCalled();
   });
 });

@@ -58,7 +58,10 @@ function hex(bytes: Uint8Array): string {
 function base64url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const encoded = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_");
+  let end = encoded.length;
+  while (end > 0 && encoded.charCodeAt(end - 1) === 61) end -= 1;
+  return encoded.slice(0, end);
 }
 
 function fromBase64url(value: string): string | null {
@@ -208,16 +211,28 @@ export class HostRelay extends DurableObject<Env> {
     if (!sameString(authorization, `Bearer ${await adminToken(master)}`)) return json(401, { error: "unauthorized" });
     let minGeneration: unknown;
     try {
-      minGeneration = ((await request.json()) as { minGeneration?: unknown }).minGeneration;
+      const parsed = await request.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json(400, { error: "invalid_request" });
+      }
+      minGeneration = (parsed as { minGeneration?: unknown }).minGeneration;
     } catch {
       return json(400, { error: "invalid_request" });
     }
     if (typeof minGeneration !== "number" || !Number.isSafeInteger(minGeneration) || minGeneration < 1 || minGeneration > MAX_GENERATION) {
       return json(400, { error: "invalid_request" });
     }
-    const next = Math.max(await this.minGeneration(), minGeneration);
-    await this.ctx.storage.put("minGeneration", next);
-    this.cachedMinGeneration = next;
+    const runExclusive: <T>(fn: () => Promise<T>) => Promise<T> =
+      typeof this.ctx.blockConcurrencyWhile === "function"
+        ? this.ctx.blockConcurrencyWhile.bind(this.ctx)
+        : (fn) => fn();
+    const next = await runExclusive(async () => {
+      const current = await this.minGeneration();
+      const updated = Math.max(current, minGeneration);
+      await this.ctx.storage.put("minGeneration", updated);
+      this.cachedMinGeneration = updated;
+      return updated;
+    });
     for (const socket of this.ctx.getWebSockets("agent")) {
       const tag = this.ctx.getTags(socket).find((value) => value.startsWith("gen:"));
       const gen = Number(tag?.slice(4));
@@ -265,11 +280,15 @@ export class HostRelay extends DurableObject<Env> {
     if (encoder.encode(text).byteLength > MAX_EXEC_BODY_BYTES) return json(413, { error: "too_large" });
     let body: { ticket?: unknown; request?: { timeoutSeconds?: unknown } };
     try {
-      body = JSON.parse(text) as typeof body;
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json(400, { error: "invalid_request" });
+      }
+      body = parsed as typeof body;
     } catch {
       return json(400, { error: "invalid_request" });
     }
-    if (typeof body.ticket !== "string" || body.ticket.length > 2048 || typeof body.request !== "object" || body.request === null) {
+    if (typeof body !== "object" || body === null || Array.isArray(body) || typeof body.ticket !== "string" || body.ticket.length > 2048 || typeof body.request !== "object" || body.request === null || Array.isArray(body.request)) {
       return json(400, { error: "invalid_request" });
     }
     const agent = this.liveAgent();
@@ -302,8 +321,14 @@ export class HostRelay extends DurableObject<Env> {
   private async acceptAgent(request: Request, master: string, connectionId: string): Promise<Response> {
     const generation = await this.verifyConnector(request, master, "agent", connectionId, "");
     if (generation === null) return json(401, { error: "unauthorized" });
-    // One control socket per machine: a reconnect replaces the old one.
-    for (const socket of this.ctx.getWebSockets("agent")) retireAgent(socket, 4000, "replaced");
+    if (generation < await this.minGeneration()) return json(401, { error: "unauthorized" });
+    // One control socket per machine: a reconnect replaces the old one and clears any orphaned exec.
+    for (const socket of this.ctx.getWebSockets("agent")) {
+      if (this.exec && this.exec.socketId === socketId(socket)) {
+        this.exec.settle(null);
+      }
+      retireAgent(socket, 4000, "replaced");
+    }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], ["agent", `gen:${generation}`]);
     pair[1].serializeAttachment({ socketId: randomToken() });
@@ -371,6 +396,7 @@ export class HostRelay extends DurableObject<Env> {
   private async acceptStream(request: Request, master: string, connectionId: string, streamId: string): Promise<Response> {
     const generation = await this.verifyConnector(request, master, "stream", connectionId, streamId);
     if (generation === null) return json(401, { error: "unauthorized" });
+    if (generation < await this.minGeneration()) return json(401, { error: "unauthorized" });
     const entry = this.streams.get(streamId);
     if (!entry) return json(404, { error: "unknown_stream" });
     if (entry.stream) return json(409, { error: "stream_attached" });
@@ -383,7 +409,14 @@ export class HostRelay extends DurableObject<Env> {
     stream.addEventListener("message", (event) => this.forward(streamId, "stream", event.data as string | ArrayBuffer));
     stream.addEventListener("close", (event) => this.closeEntry(streamId, event.code === 1005 ? 1000 : event.code, "host closed"));
     stream.addEventListener("error", () => this.closeEntry(streamId, 1011, "host error"));
-    for (const frame of entry.pending) stream.send(frame);
+    for (const frame of entry.pending) {
+      try {
+        stream.send(frame);
+      } catch {
+        this.closeEntry(streamId, 1011, "stream send failed");
+        return json(503, { error: "stream_closed" });
+      }
+    }
     entry.pending = [];
     entry.pendingBytes = 0;
     return new Response(null, { status: 101, webSocket: pair[0] });
@@ -398,11 +431,19 @@ export class HostRelay extends DurableObject<Env> {
       return;
     }
     if (from === "stream") {
-      entry.client.send(data);
+      try {
+        entry.client.send(data);
+      } catch {
+        this.closeEntry(streamId, 1011, "client send failed");
+      }
       return;
     }
     if (entry.stream) {
-      entry.stream.send(data);
+      try {
+        entry.stream.send(data);
+      } catch {
+        this.closeEntry(streamId, 1011, "stream send failed");
+      }
       return;
     }
     // SSH clients speak first; hold their bytes until the machine joins.
@@ -437,11 +478,17 @@ export class HostRelay extends DurableObject<Env> {
 
   // Hibernation handlers: only the agent control socket is hibernatable.
   async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
-    if (typeof message !== "string" || message.length > MAX_EXEC_REPLY_BYTES) return;
+    if (typeof message !== "string") return;
+    if (message.length > MAX_EXEC_REPLY_BYTES) {
+      if (this.exec && socketId(socket) === this.exec.socketId) {
+        this.exec.settle({ ok: false, error: "reply_too_large" });
+      }
+      return;
+    }
     try {
       const body = JSON.parse(message) as Record<string, unknown>;
       if (body.type === "ping") socket.send(JSON.stringify({ type: "pong" }));
-      else if (body.type === "exec_result" && this.exec && body.id === this.exec.id) {
+      else if (body.type === "exec_result" && this.exec && body.id === this.exec.id && socketId(socket) === this.exec.socketId) {
         const { type: _type, id: _id, ...result } = body;
         this.exec.settle(result);
       }
@@ -453,8 +500,18 @@ export class HostRelay extends DurableObject<Env> {
   async webSocketClose(socket: WebSocket, code: number, reason: string) {
     // Only the socket the command went to ends it: a replaced socket's late close must not.
     if (this.exec && this.exec.socketId === socketId(socket)) this.exec.settle(null);
+    const safeCode = code === 1000 || (code >= 3000 && code <= 4999) || code === 1009 || code === 1011 ? code : 1000;
     try {
-      socket.close(code === 1005 ? 1000 : code, reason);
+      socket.close(safeCode, reason);
+    } catch {
+      // Already closed.
+    }
+  }
+
+  async webSocketError(socket: WebSocket, _error: unknown) {
+    if (this.exec && this.exec.socketId === socketId(socket)) this.exec.settle(null);
+    try {
+      socket.close(1011, "socket error");
     } catch {
       // Already closed.
     }

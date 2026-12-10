@@ -54,3 +54,25 @@ describe("ProviderHttpClient", () => {
     expect(postCalls).toBe(1);
   });
 });
+
+describe("ProviderHttpClient SSRF-safe default transport", () => {
+  it("defaults to ssrfSafeFetch instead of raw globalThis.fetch when allowPrivateNetwork is not true", () => {
+    const client = new ProviderHttpClient({
+      provider: "OpenBao",
+      baseUrl: "https://vault.example.com/v1",
+      headers: {},
+    }) as unknown as { fetchImpl: unknown };
+    expect(client.fetchImpl).not.toBe(globalThis.fetch);
+  });
+
+  it("uses globalThis.fetch when allowPrivateNetwork is explicitly true", () => {
+    const client = new ProviderHttpClient({
+      provider: "OpenBao",
+      baseUrl: "http://127.0.0.1:8200/v1",
+      headers: {},
+      allowInsecureHttp: true,
+      allowPrivateNetwork: true,
+    }) as unknown as { fetchImpl: unknown };
+    expect(client.fetchImpl).toBe(globalThis.fetch);
+  });
+});

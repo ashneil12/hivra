@@ -178,9 +178,9 @@ if ! [[ "$INSTANCE_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-
   exit 1
 fi
 
-# Sanity: archive path looks reasonable (free/<id>/<file> or paid/<id>/<file>)
-if ! [[ "$ARCHIVE_URI" =~ ^(free|paid)/[^/]+/[^/]+$ ]]; then
-  echo "[restore] ARCHIVE_URI shape must be free/<id>/<file> or paid/<id>/<file>" >&2
+# Sanity: archive path must belong to this INSTANCE_ID and match expected archive filename shape
+if ! [[ "$ARCHIVE_URI" =~ ^(free|paid)/${INSTANCE_ID}/data-[0-9]{8}T[0-9]{6}Z\.tar\.zst(\.age)?$ ]]; then
+  echo "[restore] ARCHIVE_URI must be (free|paid)/$INSTANCE_ID/data-<ts>.tar.zst[.age]" >&2
   exit 1
 fi
 
@@ -197,8 +197,8 @@ echo "═══ restore-vm-cold instance=$INSTANCE_ID vmid=$NEW_VMID host=$PVE_H
 # ──────────────────────────────────────────────────────────────────────────────
 # Step 1+2: download archive, verify sha BEFORE any destructive op
 # ──────────────────────────────────────────────────────────────────────────────
-SCRATCH=$(mktemp -d /tmp/hermes-restore-$INSTANCE_ID-XXXX)
-trap 'rm -rf "$SCRATCH"; cleanup_hivra_guest_ssh_identity || true' EXIT
+SCRATCH=$(mktemp -d "${HERMES_RESTORE_SCRATCH_ROOT:-/var/tmp}/hermes-restore-$INSTANCE_ID-XXXX")
+trap 'rm -rf "$SCRATCH"; cleanup_hivra_guest_ssh_identity || true' EXIT HUP INT TERM
 LOCAL_ARCHIVE="$SCRATCH/archive.tar.zst"
 DOWNLOAD_FILE="$LOCAL_ARCHIVE"
 ENCRYPTED=false
@@ -256,7 +256,7 @@ if [ "$ENCRYPTED" = true ]; then
   PLAIN_SHA=""
   MANIFEST_URI=$(printf '%s' "$ARCHIVE_URI" | sed -nE 's#^(free|paid)/([^/]+)/data-([^/]+)\.tar\.zst(\.age)?$#meta/\2/\3.json#p')
   if [ -n "$MANIFEST_URI" ]; then
-    MANIFEST_JSON=$(ssh -n cold "cat $MANIFEST_URI" 2>/dev/null || true)
+    MANIFEST_JSON=$(ssh -n cold "cat -- '$MANIFEST_URI'" 2>/dev/null || true)
     PLAIN_SHA=$(printf '%s' "$MANIFEST_JSON" | grep -oE '"plain_sha256"[[:space:]]*:[[:space:]]*"[a-f0-9]{64}"' | grep -oE '[a-f0-9]{64}' | head -1 || true)
   fi
   if ! age -d -i "$HERMES_BACKUP_AGE_IDENTITY_FILE" -o "$LOCAL_ARCHIVE" "$DOWNLOAD_FILE" 2>/dev/null; then
@@ -538,7 +538,7 @@ done
 # and restart would reuse the old container env. Non-fatal — step 6 is the real
 # gate, and a health_pending exit parks the box for the recovery sweep rather
 # than tearing down a VM whose data restored fine.
-ssh "${SSH_OPTS[@]}" "hermes@$GUEST_IP" "sudo bash -c '
+ssh "${SSH_OPTS[@]}" "hermes@$GUEST_IP" "sudo bash -o pipefail -c '
   cd \"/opt/hermes/instances/${INSTANCE_ID}\" && timeout 180 docker compose up -d --force-recreate 2>&1 | tail -3
 '" || echo "[restore] container recreate returned nonzero; continuing to health probe" >&2
 

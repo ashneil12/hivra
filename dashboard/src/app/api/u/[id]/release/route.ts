@@ -5,7 +5,10 @@ import { decryptApiKey } from "@/lib/crypto";
 import { loadBoxRelease } from "@/lib/hermes-releases/box";
 import { DIGEST_PATTERN } from "@/lib/hermes-releases/policy";
 import { log } from "@/lib/logger";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,19 +40,31 @@ function text(body: string, status = 200): Response {
  * floating tag.
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const ipRl = enforceRateLimit(`u_release_ip:${getIP(req)}`, { limit: 120, windowMs: 60_000 });
+  if (!ipRl.success) return text("action=hold\nreason=rate_limited\n", 429);
   if (!supabaseAdmin) return text("action=hold\nreason=database_not_configured\n", 503);
   const { id } = await params;
+  if (!UUID_PATTERN.test(id)) return text("action=hold\nreason=unauthorized\n", 401);
 
-  const { data: row } = await supabaseAdmin
+  const { data: row, error: lookupError } = await supabaseAdmin
     .from("hermes_instances")
     .select("id, api_server_key_encrypted")
     .eq("id", id)
     .is("deleted_at", null)
     .maybeSingle<{ id: string; api_server_key_encrypted: string | null }>();
+  if (lookupError) return text("action=hold\nreason=lookup_failed\n", 503);
   if (!row?.api_server_key_encrypted) return text("action=hold\nreason=unauthorized\n", 401);
-  if (!verifyBearerHeader(req.headers.get("authorization"), decryptApiKey(row.api_server_key_encrypted))) {
+  let decryptedKey: string;
+  try {
+    decryptedKey = decryptApiKey(row.api_server_key_encrypted);
+  } catch {
     return text("action=hold\nreason=unauthorized\n", 401);
   }
+  if (!verifyBearerHeader(req.headers.get("authorization"), decryptedKey)) {
+    return text("action=hold\nreason=unauthorized\n", 401);
+  }
+  const instRl = enforceRateLimit(`u_release_inst:${id}`, { limit: 30, windowMs: 60_000 });
+  if (!instRl.success) return text("action=hold\nreason=rate_limited\n", 429);
 
   const repoParam = req.nextUrl.searchParams.get("repo")?.trim() ?? "";
   const curParam = req.nextUrl.searchParams.get("cur")?.trim() ?? "";

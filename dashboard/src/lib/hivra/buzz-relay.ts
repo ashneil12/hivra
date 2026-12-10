@@ -162,7 +162,7 @@ function nip98Authorization(method: "GET" | "POST", url: string, privateKeyHex: 
 }
 
 async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
-  if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+  if (!/^application\/(?:nostr\+)?json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
     discard(response);
     throw new BuzzRelayError("relay_incompatible");
   }

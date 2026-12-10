@@ -367,7 +367,7 @@ async function discoverRunningVmidsForHost(
   const hostConfig: ProxmoxHostRoutingConfig = {
     hostId,
     hostSlug: hostId,
-    failClosed: false,
+    failClosed: true,
   };
   let env: ResolvedHostEnv;
   try {

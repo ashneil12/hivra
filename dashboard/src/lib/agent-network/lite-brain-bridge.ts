@@ -164,6 +164,18 @@ export async function ensureLiteAgentBrainPrincipal(
   return { principalId: registered.principalId, status: "joined" };
 }
 
+async function isOrgSharedMemoryActive(db: SupabaseClient, orgId: string): Promise<boolean> {
+  const { data: settings, error } = await db
+    .from("hivra_org_settings")
+    .select("network_enabled, paused")
+    .eq("org_id", orgId)
+    .is("valid_to_revision", null)
+    .maybeSingle();
+
+  if (error || !settings) return false;
+  return settings.network_enabled === true && settings.paused === false;
+}
+
 /**
  * Returns the active Shared Memory backend for a user's personal org,
  * or null if the user has not opted into Shared Memory (or paused/opted out).
@@ -180,8 +192,12 @@ export async function resolveUserSharedMemoryBackend(
     .maybeSingle();
 
   if (error || !org?.id) return null;
-  const config = await getOrgBrainConfig(db, String(org.id));
-  if (!config?.sharedMemoryOptedInAt || config.sharedMemoryOptedOutAt !== null) {
+  const orgId = String(org.id);
+  const [config, active] = await Promise.all([
+    getOrgBrainConfig(db, orgId),
+    isOrgSharedMemoryActive(db, orgId),
+  ]);
+  if (!active || !config?.sharedMemoryOptedInAt || config.sharedMemoryOptedOutAt !== null) {
     return null;
   }
   return config.backend === "gbrain" && config.gbrainEndpoint ? "gbrain" : "hivra_pg";
@@ -217,8 +233,11 @@ export async function handleLiteBrainBridgeCall(
   }
 
   const orgId = String(org.id);
-  const config = await getOrgBrainConfig(db, orgId);
-  if (!config?.sharedMemoryOptedInAt || config.sharedMemoryOptedOutAt !== null) {
+  const [config, active] = await Promise.all([
+    getOrgBrainConfig(db, orgId),
+    isOrgSharedMemoryActive(db, orgId),
+  ]);
+  if (!active || !config?.sharedMemoryOptedInAt || config.sharedMemoryOptedOutAt !== null) {
     return { optedIn: false, backend: null, rpc: null };
   }
 

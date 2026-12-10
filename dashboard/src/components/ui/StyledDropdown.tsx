@@ -167,8 +167,7 @@ export function StyledDropdown({
   }, [resolvedMenuMaxHeight]);
 
   useEffect(() => {
-    // pointerdown fires for touch as well as mouse; mousedown is late or
-    // missing on touch, so the menu stayed open.
+    if (!open) return;
     function handleClickOutside(event: PointerEvent) {
       const target = event.target as Node;
       if (
@@ -183,7 +182,7 @@ export function StyledDropdown({
 
     document.addEventListener("pointerdown", handleClickOutside);
     return () => document.removeEventListener("pointerdown", handleClickOutside);
-  }, [closeMenu]);
+  }, [closeMenu, open]);
 
   useEffect(() => {
     if (!open) {
@@ -218,6 +217,8 @@ export function StyledDropdown({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         closeMenu(true);
       }
     };
@@ -401,7 +402,7 @@ export function StyledDropdown({
                       disabled={opt.disabled}
                       onClick={() => {
                         onChange(opt.value);
-                        closeMenu();
+                        closeMenu(true);
                       }}
                       style={{
                         display: "block",

@@ -81,7 +81,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "recover_missing_vm_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Recover missing-VM sweep failed";
-    return apiError(message, 500);
+    return apiError("Recover missing-VM sweep failed", 500);
   }
 }

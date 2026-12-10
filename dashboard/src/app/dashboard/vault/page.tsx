@@ -159,9 +159,14 @@ export default function VaultPage() {
   const codexSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const successMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const codexCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const vaultLocksRef = useRef<Set<string>>(new Set());
   // Stop polling when unmounted
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      codexFlowIdRef.current += 1;
       if (codexPollRef.current) clearInterval(codexPollRef.current);
       if (codexSuccessTimerRef.current) clearTimeout(codexSuccessTimerRef.current);
       if (successMessageTimerRef.current) clearTimeout(successMessageTimerRef.current);
@@ -256,21 +261,17 @@ export default function VaultPage() {
       successMessageTimerRef.current = null;
     }
     try {
-      const res = await fetch(`/api/instances/${targetAgentId}/oauth/codex/start${profileQuery}`, { method: 'POST' });
-      const data = await res.json();
-      if (codexFlowIdRef.current !== flowId) return;
-      if (!res.ok) {
-        throw new Error(
-          normalizeSshWarmupMessage(data.error, 'Failed to start Codex OAuth')
-        );
-      }
+      const res = await fetch(`/api/instances/${encodeURIComponent(targetAgentId)}/oauth/codex/start${profileQuery}`, { method: 'POST' });
+      const data = await res.json().catch(() => null);
+      if (!mountedRef.current || codexFlowIdRef.current !== flowId) return;
+      if (!res.ok) throw new Error(normalizeSshWarmupMessage(data?.error, 'Failed to start Codex OAuth'));
       // The sign-in address comes from the guest; only an https one is ever shown or opened.
-      const authorizationUrl = readHttpsAuthorizationUrl(data.data.url);
+      const authorizationUrl = readHttpsAuthorizationUrl(data?.data?.url);
       if (!authorizationUrl) {
         throw new Error('Codex login started but no authorization URL was returned. Please try again.');
       }
       setCodexUrl(authorizationUrl);
-      setCodexCode(data.data.code ?? null);
+      setCodexCode(data?.data?.code ?? null);
       setCodexStep('waiting');
 
       // One status read at a time, and the sign-in is abandoned after its time
@@ -287,23 +288,22 @@ export default function VaultPage() {
         }
         statusReadInFlight = true;
         try {
-          const sr = await fetch(`/api/instances/${targetAgentId}/oauth/codex/status${profileQuery}`);
-          const sd = await sr.json();
-          if (codexFlowIdRef.current !== flowId) return;
-          if (!sr.ok) {
-            throw new Error(
-              normalizeSshWarmupMessage(sd.error, 'Failed to check Codex OAuth status')
-            );
-          }
+          const sr = await fetch(`/api/instances/${encodeURIComponent(targetAgentId)}/oauth/codex/status${profileQuery}`);
+          const sd = await sr.json().catch(() => null);
+          if (!mountedRef.current || codexFlowIdRef.current !== flowId) return;
+          if (!sr.ok || !sd) throw new Error(normalizeSshWarmupMessage(sd?.error, 'Failed to check Codex OAuth status'));
           if (sd?.data?.persistenceError) {
             throw new Error(`Codex connected on ${targetLabel}, but saving the reusable session failed: ${sd.data.persistenceError}`);
           }
           if (readCodexAuthenticatedFlag(sd)) {
             stopCodexPoll();
+            const completedFlowId = codexFlowIdRef.current;
             setCodexStep('success');
             codexSuccessTimerRef.current = setTimeout(async () => {
               codexSuccessTimerRef.current = null;
+              if (!mountedRef.current || codexFlowIdRef.current !== completedFlowId) return;
               await fetchData();
+              if (!mountedRef.current || codexFlowIdRef.current !== completedFlowId) return;
               setCodexStep('idle');
               setIsAddingMode(false);
               setSuccess(`Codex session saved to your API keys and authenticated via ${targetLabel}.`);
@@ -311,6 +311,7 @@ export default function VaultPage() {
                 clearTimeout(successMessageTimerRef.current);
               }
               successMessageTimerRef.current = setTimeout(() => {
+                if (!mountedRef.current) return;
                 setSuccess(null);
                 successMessageTimerRef.current = null;
               }, 4000);
@@ -346,13 +347,14 @@ export default function VaultPage() {
     try {
       setLoading(true);
       const t = Date.now();
-      const [keysRes, agentsRes] = await Promise.all([
-        fetch(`/api/vault?t=${t}`, { headers: { 'Cache-Control': 'no-cache' } }).then(res => res.json()),
-        fetch(`/api/instances?summary=true&t=${t}`, { headers: { 'Cache-Control': 'no-cache' } }).then(res => res.json())
-      ]);
-
-      if (keysRes.success) setKeys(keysRes.data);
-      if (agentsRes.success) {
+      const fetchJson = (url: string) => fetch(url, { headers: { 'Cache-Control': 'no-cache' } }).then(async (res) => (res.ok ? res.json().catch(() => null) : null));
+      const [keysSettled, agentsSettled] = await Promise.allSettled([fetchJson(`/api/vault?t=${t}`), fetchJson(`/api/instances?summary=true&t=${t}`)]);
+      if (!mountedRef.current) return;
+      const keysRes = keysSettled.status === "fulfilled" ? keysSettled.value : null;
+      const agentsRes = agentsSettled.status === "fulfilled" ? agentsSettled.value : null;
+      if (keysRes?.success && Array.isArray(keysRes.data)) setKeys(keysRes.data);
+      else setError(keysRes?.error || "Failed to load your API keys.");
+      if (agentsRes?.success && Array.isArray(agentsRes.data)) {
         setAgents(agentsRes.data);
         setCodexAgentId((current) => {
           if (current && agentsRes.data.some((agent: ActiveAgent) => agent.id === current)) {
@@ -362,9 +364,9 @@ export default function VaultPage() {
         });
       }
     } catch {
-      setError("Failed to load your API keys.");
+      if (mountedRef.current) setError("Failed to load your API keys.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -404,26 +406,25 @@ export default function VaultPage() {
 
   const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (vaultLocksRef.current.has("save")) return;
     const trimmedName = newName.trim();
     const trimmedKey = newKey.trim();
-
     if (!trimmedName || !trimmedKey) {
       setError("Name and Key are required.");
       return;
     }
-
+    vaultLocksRef.current.add("save");
     setSavingKey(true);
     setError(null);
     setSuccess(null);
-
     try {
       const res = await fetch("/api/vault", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmedName, provider: newProvider, key: trimmedKey })
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         setSuccess(`${trimmedName} saved securely.`);
         setNewName("");
         setNewKey("");
@@ -431,95 +432,77 @@ export default function VaultPage() {
         await fetchData();
         scheduleSuccessMessageClear(5000);
       } else {
-        setError(data.error);
+        setError(data?.error || "Failed to save the key.");
       }
     } catch {
       setError("Failed to save the key.");
     } finally {
+      vaultLocksRef.current.delete("save");
       setSavingKey(false);
     }
   };
 
   const handleDeleteKey = async (id: string, name: string) => {
+    const lockKey = `delete:${id}`;
+    if (vaultLocksRef.current.has(lockKey)) return;
     if (!confirm(`Permanently destroy the key "${name}"? Agents relying on this will be unaffected until they restart.`)) return;
-
+    vaultLocksRef.current.add(lockKey);
     setDeletingKey(id);
     setError(null);
     try {
-      const res = await fetch(`/api/vault?id=${id}`, { method: "DELETE" });
-      const data = await res.json();
-      if (data.success) {
+      const res = await fetch(`/api/vault?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         await fetchData();
       } else {
-        setError(data.error);
+        setError(data?.error || "Failed to delete key.");
       }
     } catch {
       setError("Failed to delete key.");
     } finally {
+      vaultLocksRef.current.delete(lockKey);
       setDeletingKey(null);
     }
   };
 
   const syncAgentKey = async (agent: ActiveAgent) => {
     const assignment = agentAssignments[agent.id];
-    if (!assignment) return;
+    const lockKey = `sync:${agent.id}`;
+    if (!assignment || vaultLocksRef.current.has(lockKey)) return;
     const selectedProviderKey = assignment.vaultKeyId
       ? keys.find(key => key.id === assignment.vaultKeyId)
       : undefined;
-
+    vaultLocksRef.current.add(lockKey);
     setSyncingAgent(agent.id);
     setError(null);
     setSuccess(null);
-
     try {
-      // For the updated instances handler, we need to resolve the raw key
-      // but since we are replacing it, we can just send the vault id. Wait, the endpoint
-      // actually doesn't accept vault profile anymore... Ah, we didn't add vaultKeyId to PATCH instances!
-      // I need to make sure `PATCH /api/instances/[id]` accepts vaultKeyId / honchoVaultKeyId. 
-      // Actually, we can fetch the keys here or let the backend handle it.
-      // Wait, let's let the backend handle decrypting it. Wait, the PATCH endpoint only accepts raw `apiKey` right now!
-      // Let's modify the body to pass the actual Vault IDs so the backend resolves them, or we can fetch the keys.
-      // Since it's safer to keep decryption on the backend, let me just assume I passed the vault IDs to PATCH.
-      // Let's update `PATCH` in the backend so it handles `vaultKeyId` and `honchoVaultKeyId` just like POST.
-
       const payload: Record<string, string | boolean> = { apply: true };
-      
-      if (assignment.vaultKeyId) {
-         payload.vaultKeyId = assignment.vaultKeyId;
-      }
-
+      if (assignment.vaultKeyId) payload.vaultKeyId = assignment.vaultKeyId;
       if (isCodexAuthProvider(selectedProviderKey?.provider)) {
         payload.provider = "codex";
-        if (!assignment.model) {
-          payload.model = CODEX_DEFAULT_MODEL;
-        }
+        if (!assignment.model) payload.model = CODEX_DEFAULT_MODEL;
       }
-      
-      if (assignment.honchoVaultKeyId) {
-         payload.honchoVaultKeyId = assignment.honchoVaultKeyId;
-      }
+      if (assignment.honchoVaultKeyId) payload.honchoVaultKeyId = assignment.honchoVaultKeyId;
+      if (assignment.model) payload.model = assignment.model;
 
-      if (assignment.model) {
-         payload.model = assignment.model;
-      }
-
-      const res = await fetch(`/api/instances/${agent.id}`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(agent.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      const data = await res.json();
-      
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         setSuccess(`Agent ${agent.name} updated with new keys.`);
         setChangedAgents(prev => { const next = new Set(prev); next.delete(agent.id); return next; });
         scheduleSuccessMessageClear(3000);
       } else {
-        setError(data.error);
+        setError(data?.error || "Failed to sync agent configuration.");
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to sync agent configuration.");
     } finally {
+      vaultLocksRef.current.delete(lockKey);
       setSyncingAgent(null);
     }
   };
@@ -733,10 +716,14 @@ export default function VaultPage() {
                                   <div style={{ background: 'var(--hg-fill-1)', padding: '16px', border: '1px solid var(--hg-stroke)', borderRadius: 'var(--hg-radius-md)' }}>
                                     <div style={{ marginBottom: 12 }}>
                                       <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Step 1 — Open this URL</p>
-                                      <a href={codexUrl} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 44, marginBottom: 8, padding: '10px 14px', background: 'var(--ink-black)', color: 'var(--bg-surface)', border: '1px solid var(--ink-black)', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', textDecoration: 'none' }}>
-                                        Open sign-in page
-                                      </a>
-                                      <a href={codexUrl} target="_blank" rel="noreferrer" style={{ display: 'block', fontSize: 12, color: 'var(--ink-black)', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>{codexUrl}</a>
+                                      {/^https?:\/\//i.test(codexUrl) ? (
+                                        <>
+                                          <a href={codexUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 44, marginBottom: 8, padding: '10px 14px', background: 'var(--ink-black)', color: 'var(--bg-surface)', border: '1px solid var(--ink-black)', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', textDecoration: 'none' }}>
+                                            Open sign-in page
+                                          </a>
+                                          <a href={codexUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'block', fontSize: 12, color: 'var(--ink-black)', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>{codexUrl}</a>
+                                        </>
+                                      ) : null}
                                     </div>
                                     {codexCode && (
                                       <div>
@@ -807,7 +794,7 @@ export default function VaultPage() {
                         */}
                         <div style={{ border: '1px solid var(--etched-border)', padding: '1rem', background: newProvider === 'xai-oauth' ? 'var(--bg-surface)' : 'transparent' }}>
                            <label style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer', marginBottom: newProvider === 'xai-oauth' ? '1rem' : 0 }}>
-                             <input type="radio" checked={newProvider === 'xai-oauth'} onChange={() => setNewProvider('xai-oauth')} style={{ accentColor: 'var(--ink-black)' }} />
+                             <input type="radio" checked={newProvider === 'xai-oauth'} onChange={() => { resetCodexFlow(); setNewProvider('xai-oauth'); }} style={{ accentColor: 'var(--ink-black)' }} />
                              <div>
                                 <span style={{ fontWeight: 600, fontSize: 14 }}>xAI Grok (SuperGrok OAuth)</span>
                                 <div style={{ fontSize: 11, opacity: 0.6, marginTop: 2 }}>Browser PKCE — completed inside your VM's Hermes WebUI</div>
@@ -960,7 +947,8 @@ export default function VaultPage() {
                       </thead>
                       <tbody>
                         {agents.map(agent => {
-                          const hasChanges = changedAgents.has(agent.id);
+                          const noSelection = !agentAssignments[agent.id]?.vaultKeyId && !agentAssignments[agent.id]?.honchoVaultKeyId && !agentAssignments[agent.id]?.model;
+                          const hasChanges = changedAgents.has(agent.id) && !noSelection;
                           return (
                           <tr key={agent.id} style={{ borderBottom: '1px solid var(--etched-border)', background: hasChanges ? 'var(--hg-fill-2)' : 'transparent', transition: 'background 0.2s' }}>
                             <td style={{ padding: '14px 20px', fontWeight: 500, fontFamily: 'var(--font-mono)' }}>{agent.name}</td>
@@ -1012,14 +1000,7 @@ export default function VaultPage() {
                               <button 
                                 type="button"
                                 disabled={syncingAgent === agent.id || (!agentAssignments[agent.id]?.vaultKeyId && !agentAssignments[agent.id]?.honchoVaultKeyId && !agentAssignments[agent.id]?.model)}
-                                onClick={() => {
-                                  syncAgentKey(agent);
-                                  setChangedAgents(prev => {
-                                    const next = new Set(prev);
-                                    next.delete(agent.id);
-                                    return next;
-                                  });
-                                }}
+                                onClick={() => void syncAgentKey(agent)}
                                 style={{ 
                                   display: 'inline-flex', alignItems: 'center', gap: 6, 
                                   background: hasChanges ? 'var(--gold-leaf)' : 'var(--ink-black)', 

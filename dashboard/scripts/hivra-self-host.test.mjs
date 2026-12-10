@@ -60,6 +60,12 @@ test("self-host argument errors never echo supplied values or unknown arguments"
 test("self-host arguments preserve explicit supported options and doctor default", () => {
   assert.deepEqual(parseArgs([]), { command: "doctor", options: {} });
   assert.deepEqual(parseArgs(["doctor", "--state-dir", "/private/hivra"]), { command: "doctor", options: { "state-dir": "/private/hivra" } });
+  assert.deepEqual(parseArgs(["doctor", "--json"]), { command: "doctor", options: { json: true } });
+  assert.deepEqual(parseArgs(["doctor", "--state-dir", "/private/hivra", "--json"]), {
+    command: "doctor", options: { "state-dir": "/private/hivra", json: true },
+  });
+  assert.throws(() => parseArgs(["doctor", "--json", "--json"]), /duplicate/i);
+  assert.throws(() => parseArgs(["start", "--json"]), /unknown option/i);
   assert.deepEqual(parseArgs(["init", "--state-dir", "/private/hivra", "--email", "operator@example.test", "--name", "Local Operator"]), {
     command: "init", options: { "state-dir": "/private/hivra", email: "operator@example.test", name: "Local Operator" },
   });
@@ -82,6 +88,20 @@ test("the actual self-host CLI rejects invalid options before prerequisite execu
   assert.match(result.stderr, /unknown option for doctor/i);
   assert.equal(result.stdout, "");
   assert.doesNotMatch(result.stderr, /nonexistent-synthetic-hivra-state/);
+});
+
+test("doctor --json emits structured JSON diagnostics", () => {
+  const result = spawnSync(process.execPath, [
+    fileURLToPath(new URL("./hivra-self-host.mjs", import.meta.url)),
+    "doctor", "--json",
+  ], { encoding: "utf8", timeout: 5_000, env: { PATH: "" } });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.ok, false);
+  assert.equal(typeof parsed.checks.node.ok, "boolean");
+  assert.equal(typeof parsed.checks.containerRuntime.ok, "boolean");
+  assert.equal(typeof parsed.checks.supabaseCli.ok, "boolean");
 });
 
 test("adopts only a live owned dashboard process", () => {

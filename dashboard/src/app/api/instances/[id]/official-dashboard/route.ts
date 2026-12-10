@@ -55,9 +55,18 @@ function shouldReturnJsonHandoff(request: Request): boolean {
 }
 
 function respondWithDashboardLoginUrl(request: Request, loginUrl: string): NextResponse {
+  let safeUrl: URL;
+  try {
+    safeUrl = new URL(loginUrl);
+  } catch {
+    return NextResponse.json({ error: "Invalid dashboard handoff URL" }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
+  if (safeUrl.protocol !== "https:" && safeUrl.protocol !== "http:") {
+    return NextResponse.json({ error: "Invalid dashboard handoff URL" }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
   if (shouldReturnJsonHandoff(request)) {
     return NextResponse.json(
-      { url: loginUrl },
+      { url: safeUrl.toString() },
       {
         headers: {
           "Cache-Control": "no-store, no-cache, must-revalidate",
@@ -66,7 +75,10 @@ function respondWithDashboardLoginUrl(request: Request, loginUrl: string): NextR
     );
   }
 
-  return NextResponse.redirect(loginUrl);
+  const redirectRes = NextResponse.redirect(safeUrl.toString());
+  redirectRes.headers.set("Cache-Control", "no-store, private");
+  redirectRes.headers.set("Pragma", "no-cache");
+  return redirectRes;
 }
 
 function buildSignedSidecarHeaders(apiServerKey: string): Headers {
@@ -98,6 +110,7 @@ async function probeDashboardSidecarAuth(params: {
     timeoutMs: DASHBOARD_SIDECAR_AUTH_CHECK_TIMEOUT_MS,
   });
 
+  await response.body?.cancel?.().catch(() => undefined);
   return {
     ok: response.ok,
     status: response.status,
@@ -121,6 +134,7 @@ async function probeOfficialDashboardUpstream(params: {
       timeoutMs: DASHBOARD_UPSTREAM_STATUS_CHECK_TIMEOUT_MS,
     });
 
+    await response.body?.cancel?.().catch(() => undefined);
     if (response.ok) {
       return true;
     }

@@ -413,7 +413,8 @@ export async function provisionBankrWalletForUser(params: {
     throw await buildBankrPartnerResponseError("Bankr wallet provisioning", response);
   }
 
-  const bankrPayload = await response.json();
+  let bankrPayload: unknown;
+  try { bankrPayload = await response.json(); } catch { throw new Error("Bankr wallet provisioning returned invalid JSON"); }
   const bankrWallet = parseBankrWalletResponse(bankrPayload);
   const bankrApiKey = params.apiKey ? bankrApiKeySecretPayload(bankrPayload) : null;
   const now = params.now ?? new Date();

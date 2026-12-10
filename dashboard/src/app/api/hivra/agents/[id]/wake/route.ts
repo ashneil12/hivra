@@ -42,12 +42,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const source = (await req.json().catch(() => null))?.source;
     // Owner scope first: ensureHivraAgentAwake reads by id alone.
-    const { data: agent, error } = await supabaseAdmin
+    const baseWakeQuery = supabaseAdmin
       .from("hivra_agents")
       .select("id,status,deployment_mode,computer_substrate,deployment_target_id,infrastructure_connection_id,canary_qa_holder_expires_at,seat_funding,sleep_state,sleep_stored_at,type,chat_url,cf_hostname,api_token")
       .eq("id", id)
-      .eq("user_id", userId)
-      .maybeSingle();
+      .eq("user_id", userId);
+    const activeWakeQuery = typeof baseWakeQuery.neq === "function"
+      ? baseWakeQuery.neq("status", "deleted")
+      : baseWakeQuery;
+    const { data: agent, error } = await activeWakeQuery.maybeSingle();
     if (error && !["PGRST116", "22P02"].includes(error.code)) {
       return apiError("Could not load this computer.", 503);
     }

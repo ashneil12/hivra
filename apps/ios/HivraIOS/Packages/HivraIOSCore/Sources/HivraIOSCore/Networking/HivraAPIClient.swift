@@ -44,6 +44,18 @@ private struct APIErrorBody: Decodable {
     let instanceStatus: String?
 }
 
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 /// Actor-isolated REST client for the Hivra control plane (`canary.hermesos.cloud` / `hivra.cloud`).
 public actor HivraAPIClient {
     public typealias TokenProvider = @Sendable () async throws -> String?
@@ -66,7 +78,10 @@ public actor HivraAPIClient {
             let config = URLSessionConfiguration.default
             config.waitsForConnectivity = true
             config.timeoutIntervalForResource = 180
-            self.session = URLSession(configuration: config)
+            config.httpShouldSetCookies = false
+            config.httpCookieAcceptPolicy = .never
+            config.httpCookieStorage = nil
+            self.session = URLSession(configuration: config, delegate: NoRedirectSessionDelegate(), delegateQueue: nil)
         }
         self.tokenProvider = tokenProvider
         self.decoder = JSONDecoder()
@@ -185,9 +200,7 @@ public actor HivraAPIClient {
     // MARK: - Chat Credentials (Bare JSON contract: 200 / 202 / 400)
 
     public func fetchMobileChatCredentials(instanceID: String) async throws -> ChatCredentialsResult {
-        guard let encodedID = instanceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !encodedID.isEmpty else {
-            throw HivraAPIError.badRequest("Invalid specialist id.")
-        }
+        let encodedID = try encodedPathSegment(instanceID, label: "specialist")
         let request = try await buildRequest(
             method: "GET",
             path: "/api/instances/\(encodedID)/mobile-chat-credentials"
@@ -223,9 +236,7 @@ public actor HivraAPIClient {
     // MARK: - Instance Lifecycle & Power-User Endpoints
 
     public func performInstanceAction(instanceID: String, action: String) async throws {
-        guard let encodedID = instanceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !encodedID.isEmpty else {
-            throw HivraAPIError.badRequest("Invalid specialist id.")
-        }
+        let encodedID = try encodedPathSegment(instanceID, label: "specialist")
         struct Payload: Encodable {
             let action: String
         }
@@ -454,11 +465,23 @@ public actor HivraAPIClient {
         }
     }
 
+    private static let unreservedPathSegmentCharacters = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+    )
+
     private func encodedPathSegment(_ raw: String, label: String) throws -> String {
-        guard let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              !encoded.isEmpty,
-              !raw.contains(".."),
-              !raw.contains("/") else {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != ".",
+              !trimmed.contains(".."),
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("?"),
+              !trimmed.contains("#"),
+              !trimmed.contains("%"),
+              trimmed.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }),
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: Self.unreservedPathSegmentCharacters),
+              !encoded.isEmpty else {
             throw HivraAPIError.badRequest("Invalid \(label) id.")
         }
         return encoded
@@ -505,11 +528,19 @@ public actor HivraAPIClient {
         }
         do {
             let envelope = try decoder.decode(APIEnvelope<T>.self, from: data)
+            if envelope.success == false {
+                throw HivraAPIError.serverError(
+                    statusCode: httpResponse.statusCode,
+                    message: envelope.error ?? envelope.message ?? "Request failed."
+                )
+            }
             if let payload = envelope.data {
                 return payload
             }
             // Fallback in case an endpoint returns bare T on 200.
             return try decoder.decode(T.self, from: data)
+        } catch let apiError as HivraAPIError {
+            throw apiError
         } catch {
             throw HivraAPIError.decodingFailed(error.localizedDescription)
         }
@@ -524,6 +555,7 @@ public actor HivraAPIClient {
         let url = try buildURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
+        request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("HivraIOS/1.0", forHTTPHeaderField: "User-Agent")
         if let token = try await tokenProvider(), !token.isEmpty {
@@ -554,7 +586,7 @@ public actor HivraAPIClient {
         guard var components = URLComponents(url: environment.baseURL, resolvingAgainstBaseURL: false) else {
             throw HivraAPIError.badRequest("Invalid Hivra base URL.")
         }
-        components.path = path.hasPrefix("/") ? path : "/\(path)"
+        components.percentEncodedPath = path.hasPrefix("/") ? path : "/\(path)"
         if !queryItems.isEmpty {
             components.queryItems = queryItems
         }
@@ -585,6 +617,10 @@ public actor HivraAPIClient {
             } catch {
                 throw HivraAPIError.network(error.localizedDescription)
             }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch let apiError as HivraAPIError {
             throw apiError
         } catch {

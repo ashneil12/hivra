@@ -571,8 +571,9 @@ describe("managed Venice proxy settlement", () => {
     );
 
     // GLM 4.7: input 0.55/M, output 2.65/M, cache_read 0.11/M
-    // Cost = 1000 * 0.55 + 100 * 2.65 + 800 * 0.11 = 550 + 265 + 88 = 903 microUsd
-    expect(capture.actualCostMicroUsd).toBe(903);
+    // prompt_tokens (1000) includes cached_tokens (800), so 200 uncached + 800 cached:
+    // Cost = 200 * 0.55 + 100 * 2.65 + 800 * 0.11 = 110 + 265 + 88 = 463 microUsd
+    expect(capture.actualCostMicroUsd).toBe(463);
   });
 
   it("marks missing usage for reconciliation and pauses the proxy key", async () => {

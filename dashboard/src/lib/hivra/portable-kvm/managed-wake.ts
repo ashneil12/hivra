@@ -79,8 +79,10 @@ function destinationPlan(pilot: PortableKvmPilot, agent: Record<string, unknown>
   PortableKvmDestinationPrepareInput {
   const { storage, profile } = pilotProfile(pilot, agent, lease.destination, cpuUnits);
   if (!lease.checkpoint_sha256) throw new Error("Portable KVM checkpoint authority is missing");
+  const expiresDate = new Date(lease.expires_at);
+  if (!Number.isFinite(expiresDate.getTime())) throw new Error("Portable KVM handoff lease expiry is invalid");
   return { ...lease.destination, ...storage, profile, disk, agentId: lease.agent_id, operationId: lease.operation_id,
-    generation: lease.generation, checkpointSha256: lease.checkpoint_sha256, expiresAt: new Date(lease.expires_at).toISOString() };
+    generation: lease.generation, checkpointSha256: lease.checkpoint_sha256, expiresAt: expiresDate.toISOString() };
 }
 
 async function readReservation(plan: PortableKvmDestinationPrepareInput, env: Record<string, string | undefined>) {
@@ -221,7 +223,9 @@ async function advanceManagedPortableKvmHandoff(pilot: PortableKvmPilot, agent: 
       if (!targetSlot.ok || targetSlot.stdout.trim() !== "HIVRA_PORTABLE_SLOT_V1 verify") return false;
       return [sourceCpu, targetCpu].every(result => {
         if (!result.ok) return false;
-        const observed = portableKvmManagedDestinationProfileSchema.shape.cpu.safeParse(JSON.parse(result.stdout));
+        let parsedCpu: unknown;
+        try { parsedCpu = JSON.parse(result.stdout); } catch { return false; }
+        const observed = portableKvmManagedDestinationProfileSchema.shape.cpu.safeParse(parsedCpu);
         return observed.success && observed.data.vendor === profile.managed.cpu.vendor
           && profile.managed.cpu.requiredFlags.every(flag => observed.data.requiredFlags.includes(flag));
       });

@@ -136,6 +136,10 @@ def _post(payload: dict, cfg: dict) -> Optional[dict]:
                 body = response.read(65536)
                 return json.loads(body) if body else {}
     except urllib.error.HTTPError as exc:
+        try:
+            exc.close()
+        except Exception:
+            pass
         logger.debug("hivra-inbox: Hivra answered HTTP %s", exc.code)
     except Exception as exc:
         logger.debug("hivra-inbox: could not reach Hivra: %s", exc)
@@ -235,7 +239,6 @@ def _run(sends: "queue.Queue[dict]", cfg: dict) -> None:
                 _post(payload, cfg)
             finally:
                 sends.task_done()
-            continue
         if time.monotonic() >= next_poll:
             next_poll = time.monotonic() + POLL_EVERY_S
             try:

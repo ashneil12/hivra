@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,7 +57,9 @@ type CallResponse struct {
 type Server struct {
 	mgr          *session.Manager
 	mux          *http.ServeMux
+	srvMu        sync.Mutex
 	httpSrv      *http.Server
+	baseCancel   context.CancelFunc
 	sockPath     string
 	docs         map[string]MethodDoc
 	sortedDocs   []MethodDoc
@@ -90,7 +93,9 @@ func NewServer(mgr *session.Manager, sockPath string, authToken string, onStop f
 }
 
 func (s *Server) SetEnforcedTier(tier agent.PermissionTier) {
+	s.srvMu.Lock()
 	s.enforcedTier = tier
+	s.srvMu.Unlock()
 }
 
 func defaultAllowedRoots() []string {
@@ -135,8 +140,19 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) Handler() http.Handler { return s.mux }
 
 func (s *Server) ServeListener(ln net.Listener) error {
-	s.httpSrv = &http.Server{Handler: s.mux}
-	err := s.httpSrv.Serve(ln)
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	srv := &http.Server{
+		Handler: s.mux,
+		BaseContext: func(net.Listener) context.Context {
+			return baseCtx
+		},
+	}
+	s.srvMu.Lock()
+	s.httpSrv = srv
+	s.baseCancel = baseCancel
+	s.srvMu.Unlock()
+	err := srv.Serve(ln)
+	baseCancel()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -164,13 +180,21 @@ func (s *Server) ServeUnix() error {
 		lf.Close()
 		return fmt.Errorf("another hivra-sessiond holds %s: %w", lockPath, err)
 	}
+	s.srvMu.Lock()
 	s.lockFile = lf
+	s.srvMu.Unlock()
 
 	_ = os.Remove(s.sockPath)
 	oldMask := syscall.Umask(0o077)
 	ln, err := net.Listen("unix", s.sockPath)
 	syscall.Umask(oldMask)
 	if err != nil {
+		s.srvMu.Lock()
+		if s.lockFile == lf {
+			s.lockFile = nil
+		}
+		s.srvMu.Unlock()
+		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
 		_ = lf.Close()
 		return err
 	}
@@ -179,14 +203,27 @@ func (s *Server) ServeUnix() error {
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
-	var err error
-	if s.httpSrv != nil {
-		err = s.httpSrv.Shutdown(ctx)
+	s.srvMu.Lock()
+	srv := s.httpSrv
+	baseCancel := s.baseCancel
+	s.baseCancel = nil
+	lf := s.lockFile
+	s.lockFile = nil
+	s.srvMu.Unlock()
+
+	if baseCancel != nil {
+		baseCancel()
 	}
-	if s.lockFile != nil {
-		_ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN)
-		_ = s.lockFile.Close()
-		s.lockFile = nil
+	var err error
+	if srv != nil {
+		err = srv.Shutdown(ctx)
+		if err != nil {
+			_ = srv.Close()
+		}
+	}
+	if lf != nil {
+		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+		_ = lf.Close()
 	}
 	return err
 }
@@ -223,7 +260,8 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req CallRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4*1024*1024)).Decode(&req); err != nil {
+	const maxCallBodyBytes = (MaxFileTransferMB*4/3 + 2) * 1024 * 1024
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxCallBodyBytes)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, CallResponse{OK: false, Code: "bad_request", Error: "invalid JSON body: " + err.Error()})
 		return
 	}
@@ -239,14 +277,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, CallResponse{OK: false, Code: "bad_request", Error: err.Error()})
 		return
 	}
-	if s.enforcedTier != "" && !agent.TierAllowsCategory(s.enforcedTier, doc.Category) {
-		writeJSON(w, http.StatusForbidden, CallResponse{
-			OK:    false,
-			Code:  "permission_denied",
-			Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", s.enforcedTier, doc.Name, doc.Category),
-		})
-		return
-	}
+	// Enforce permission tier; caller header may only narrow enforcedTier, never widen it.
+	s.srvMu.Lock()
+	enforced := s.enforcedTier
+	s.srvMu.Unlock()
+	tier := enforced
 	if hdrTier := strings.TrimSpace(r.Header.Get("X-Hivra-Agent-Tier")); hdrTier != "" {
 		parsed, err := agent.ParsePermissionTier(hdrTier)
 		if err != nil {
@@ -257,14 +292,15 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		if !agent.TierAllowsCategory(parsed, doc.Category) {
-			writeJSON(w, http.StatusForbidden, CallResponse{
-				OK:    false,
-				Code:  "permission_denied",
-				Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", parsed, doc.Name, doc.Category),
-			})
-			return
-		}
+		tier = agent.NarrowestTier(enforced, parsed)
+	}
+	if tier != "" && !agent.TierAllowsCategory(tier, doc.Category) {
+		writeJSON(w, http.StatusForbidden, CallResponse{
+			OK:    false,
+			Code:  "permission_denied",
+			Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", tier, doc.Name, doc.Category),
+		})
+		return
 	}
 
 	res, status, code, err := s.dispatch(r.Context(), req.Method, req.Params)
@@ -397,11 +433,20 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
-		data := strParam(p, "data")
-		if err := blk.WriteInput([]byte(data)); err != nil {
+		var payload []byte
+		if b64 := strParam(p, "data_base64"); b64 != "" {
+			decoded, decErr := base64.StdEncoding.DecodeString(b64)
+			if decErr != nil {
+				return nil, http.StatusBadRequest, "bad_request", decErr
+			}
+			payload = decoded
+		} else {
+			payload = []byte(strParam(p, "data"))
+		}
+		if err := blk.WriteInput(payload); err != nil {
 			return nil, http.StatusConflict, "block_exited", err
 		}
-		return map[string]any{"block_id": blk.ID, "bytes": len(data)}, http.StatusOK, "", nil
+		return map[string]any{"block_id": blk.ID, "bytes": len(payload)}, http.StatusOK, "", nil
 
 	case "block.send_key":
 		_, _, blk, err := s.mgr.ResolveBlock(strParam(p, "session_id"), strParam(p, "block_id"))
@@ -465,6 +510,9 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
+		_, hasRows := p["rows"]
+		_, hasCols := p["cols"]
+		_, hasRatio := p["ratio"]
 		rowsVal := intParam(p, "rows", 24)
 		colsVal := intParam(p, "cols", 80)
 		if rowsVal < 1 || rowsVal > 500 || colsVal < 1 || colsVal > 500 {
@@ -472,10 +520,16 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		}
 		rows := uint16(rowsVal)
 		cols := uint16(colsVal)
-		if ratio := intParam(p, "ratio", 0); ratio > 0 {
+		if hasRatio {
+			ratio := intParam(p, "ratio", -1)
 			sum, err := s.mgr.ResizeBlock(strParam(p, "session_id"), blk.ID, ratio)
 			if err != nil {
 				return nil, http.StatusBadRequest, "bad_request", err
+			}
+			if hasRows || hasCols {
+				if err := blk.Resize(rows, cols); err != nil {
+					return nil, http.StatusInternalServerError, "resize_failed", err
+				}
 			}
 			return sum, http.StatusOK, "", nil
 		}
@@ -535,9 +589,14 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		return map[string]any{"closed": true}, http.StatusOK, "", nil
 
 	case "ui.prompt":
-		raw, _ := json.Marshal(p)
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, http.StatusBadRequest, "bad_request", err
+		}
 		var req session.PromptRequest
-		_ = json.Unmarshal(raw, &req)
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, http.StatusBadRequest, "bad_request", err
+		}
 		resp, err := s.mgr.RequestPromptContext(ctx, req)
 		if err != nil {
 			return nil, http.StatusInternalServerError, "prompt_failed", err
@@ -548,9 +607,14 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		return map[string]any{"prompts": s.mgr.PendingPrompts()}, http.StatusOK, "", nil
 
 	case "ui.answer":
-		raw, _ := json.Marshal(p)
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, http.StatusBadRequest, "bad_request", err
+		}
 		var resp session.PromptResponse
-		_ = json.Unmarshal(raw, &resp)
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			return nil, http.StatusBadRequest, "bad_request", err
+		}
 		if err := s.mgr.AnswerPrompt(resp); err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
@@ -578,7 +642,12 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 			return nil, http.StatusForbidden, "permission_denied", err
 		}
 		defer root.Close()
-		f, err := root.Open(rel)
+		if preSt, err := root.Stat(rel); err != nil {
+			return nil, http.StatusBadRequest, "file_error", err
+		} else if !preSt.Mode().IsRegular() {
+			return nil, http.StatusBadRequest, "file_error", errors.New("refusing to read non-regular file")
+		}
+		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return nil, http.StatusBadRequest, "file_error", err
 		}
@@ -622,9 +691,16 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 				return nil, http.StatusInternalServerError, "file_error", err
 			}
 		}
-		f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if preSt, lerr := root.Lstat(rel); lerr == nil && !preSt.Mode().IsRegular() {
+			return nil, http.StatusBadRequest, "file_error", errors.New("refusing to write non-regular file")
+		}
+		f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NONBLOCK, 0o600)
 		if err != nil {
 			return nil, http.StatusInternalServerError, "file_error", err
+		}
+		if st, serr := f.Stat(); serr != nil || !st.Mode().IsRegular() {
+			_ = f.Close()
+			return nil, http.StatusBadRequest, "file_error", errors.New("refusing to write non-regular file")
 		}
 		if _, err := f.Write(data); err != nil {
 			_ = f.Close()
@@ -645,43 +721,44 @@ func (s *Server) openConfinedRoot(raw string, forWrite bool) (*os.Root, string, 
 		return nil, "", "", errors.New("path must be a non-empty absolute path")
 	}
 	clean := filepath.Clean(trimmed)
-	var resolved string
-	if !forWrite {
-		r, err := filepath.EvalSymlinks(clean)
-		if err != nil {
-			return nil, "", "", err
-		}
-		resolved = r
-	} else {
-		cur := clean
-		var tail []string
-		for {
-			if r, err := filepath.EvalSymlinks(cur); err == nil {
-				resolved = filepath.Join(append([]string{r}, tail...)...)
-				break
-			}
-			parent := filepath.Dir(cur)
-			if parent == cur {
-				return nil, "", "", errors.New("cannot resolve parent directory")
-			}
-			tail = append([]string{filepath.Base(cur)}, tail...)
-			cur = parent
-		}
-	}
+	sep := string(filepath.Separator)
 	for _, allowed := range s.allowedRoots {
-		realRoot, err := filepath.EvalSymlinks(allowed)
+		cleanAllowed := filepath.Clean(allowed)
+		realRoot, err := filepath.EvalSymlinks(cleanAllowed)
 		if err != nil {
-			realRoot = filepath.Clean(allowed)
+			realRoot = cleanAllowed
 		}
-		if resolved == realRoot || !strings.HasPrefix(resolved, realRoot+string(filepath.Separator)) {
+		var rel string
+		if strings.HasPrefix(clean, realRoot+sep) {
+			rel, err = filepath.Rel(realRoot, clean)
+		} else if cleanAllowed != realRoot && strings.HasPrefix(clean, cleanAllowed+sep) {
+			rel, err = filepath.Rel(cleanAllowed, clean)
+		} else {
 			continue
 		}
-		rel, err := filepath.Rel(realRoot, resolved)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			continue
 		}
 		root, err := os.OpenRoot(realRoot)
 		if err != nil {
+			return nil, "", "", err
+		}
+		if forWrite {
+			parts := strings.Split(filepath.ToSlash(rel), "/")
+			prefix := ""
+			for _, part := range parts {
+				if prefix == "" {
+					prefix = part
+				} else {
+					prefix = filepath.Join(prefix, part)
+				}
+				if st, lerr := root.Lstat(prefix); lerr == nil && st.Mode()&os.ModeSymlink != 0 {
+					_ = root.Close()
+					return nil, "", "", fmt.Errorf("refusing symlink target %q", clean)
+				}
+			}
+		} else if _, err := root.Stat(rel); err != nil {
+			_ = root.Close()
 			return nil, "", "", err
 		}
 		return root, rel, filepath.Join(realRoot, rel), nil
@@ -766,7 +843,13 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 // handleAttachStream streams scrollback + live PTY output as NDJSON frames for BYOT clients (`hivra attach`).
 func (s *Server) handleAttachStream(w http.ResponseWriter, r *http.Request) {
 	sessQ := r.URL.Query().Get("session")
+	if sessQ == "" {
+		sessQ = r.URL.Query().Get("session_id")
+	}
 	blkQ := r.URL.Query().Get("block")
+	if blkQ == "" {
+		blkQ = r.URL.Query().Get("block_id")
+	}
 	_, _, blk, err := s.mgr.ResolveBlock(sessQ, blkQ)
 	if err != nil {
 		writeJSON(w, errStatus(err), CallResponse{OK: false, Code: errCode(err), Error: err.Error()})
@@ -804,14 +887,32 @@ func (s *Server) handleAttachStream(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
+	const inlineScrollbackLimit = 64 * 1024
+	inlineSB := scrollback
+	var remainingSB []byte
+	if len(scrollback) > inlineScrollbackLimit {
+		inlineSB = nil
+		remainingSB = scrollback
+	}
 	if !writeFrame("hello", map[string]any{
 		"client_id":  client.ClientID,
 		"session_id": blk.SessionID,
 		"block_id":   blk.ID,
-		"scrollback": base64.StdEncoding.EncodeToString(scrollback),
+		"scrollback": base64.StdEncoding.EncodeToString(inlineSB),
 		"exited":     alreadyClosed,
 	}) {
 		return
+	}
+	for off := 0; off < len(remainingSB); off += inlineScrollbackLimit {
+		end := off + inlineScrollbackLimit
+		if end > len(remainingSB) {
+			end = len(remainingSB)
+		}
+		if !writeFrame("output", map[string]any{
+			"data_base64": base64.StdEncoding.EncodeToString(remainingSB[off:end]),
+		}) {
+			return
+		}
 	}
 	if alreadyClosed {
 		_ = writeFrame("exit", map[string]any{"block_id": blk.ID})
@@ -1055,7 +1156,7 @@ func buildMethodDocs() map[string]MethodDoc {
 		},
 		{
 			Name: "block.write", Category: "block.write", Description: "Type raw text bytes into a terminal block.",
-			InputSchema: objSchema(map[string]any{"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"}, "data": map[string]any{"type": "string"}}, "data"),
+			InputSchema: objSchema(map[string]any{"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"}, "data": map[string]any{"type": "string"}, "data_base64": map[string]any{"type": "string"}}),
 			OutputSchema: objSchema(map[string]any{"bytes": map[string]any{"type": "integer"}}),
 		},
 		{

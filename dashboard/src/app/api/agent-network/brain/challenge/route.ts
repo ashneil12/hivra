@@ -7,6 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { issueBrainNonce } from "@/lib/agent-network/brain-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -40,9 +41,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const bounded = await readBoundedText(req, 16 * 1024);
+  if (!bounded.ok) {
+    return jsonNoStore({ error: bounded.error }, bounded.status);
+  }
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(bounded.text);
   } catch {
     return jsonNoStore({ error: "Invalid JSON body" }, 400);
   }
@@ -84,11 +89,8 @@ export async function POST(req: NextRequest) {
     if (error) {
       return jsonNoStore({ error: "Failed to verify principal" }, 500);
     }
-    if (!principal) {
-      return jsonNoStore({ error: "Principal not found" }, 404);
-    }
-    if (principal.state !== "joined") {
-      return jsonNoStore({ error: "Principal is not joined" }, 403);
+    if (!principal || principal.state !== "joined") {
+      return jsonNoStore({ error: "Principal is not eligible for challenge" }, 403);
     }
 
     const { count: activeCount, error: countError } = await supabaseAdmin

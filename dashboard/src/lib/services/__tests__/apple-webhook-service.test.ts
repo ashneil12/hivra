@@ -584,4 +584,28 @@ describe("AppleWebhookService.ensureAppleAccountToken", () => {
     expect(tokenInserts).toHaveLength(1);
     expect(tokenInserts[0].user_id).toBe("user_2");
   });
+
+  it("blocks delayed same-period SUBSCRIBED/DID_RENEW from resurrecting a revoked or expired row", async () => {
+    const { upserts } = mockDb({
+      tokenUser: "user_1",
+      rowForUser: {
+        user_id: "user_1",
+        apple_original_transaction_id: "2000000123456789",
+        status: "revoked",
+        current_period_end: new Date(1_755_278_400_000).toISOString(),
+      },
+    });
+
+    const outcome = await AppleWebhookService.handleNotification(
+      ctx("DID_RENEW", null, txn({ expiresDate: 1_755_278_400_000 }))
+    );
+    expect(outcome).toEqual({ action: "skipped_stale", userId: "user_1" });
+    expect(upserts).toHaveLength(0);
+
+    const revokedTxnOutcome = await AppleWebhookService.handleNotification(
+      ctx("SUBSCRIBED", "INITIAL_BUY", txn({ revocationDate: 1_755_000_000_000 }))
+    );
+    expect(revokedTxnOutcome).toEqual({ action: "skipped_stale", userId: "user_1" });
+    expect(upserts).toHaveLength(0);
+  });
 });

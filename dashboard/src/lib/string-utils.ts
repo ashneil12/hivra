@@ -14,6 +14,22 @@ export function trimLeadingSlashes(value: string): string {
   return start === 0 ? value : value.slice(start);
 }
 
+export function trimCharEnd(value: string, ch: string): string {
+  const code = ch.charCodeAt(0);
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === code) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
+
+export function trimChar(value: string, ch: string): string {
+  const code = ch.charCodeAt(0);
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === code) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === code) end -= 1;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 function parseUrlHostname(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;

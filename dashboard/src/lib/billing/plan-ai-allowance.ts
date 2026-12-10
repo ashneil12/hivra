@@ -54,12 +54,16 @@ export function addMonthsClamped(anchor: Date, months: number): Date {
  * subscription has no usable period start or `now` is before it.
  */
 export function allowancePeriodKey(
-  row: Pick<AllowanceSubscriptionRow, "stripe_subscription_id" | "current_period_start" | "user_id">,
+  row: Pick<AllowanceSubscriptionRow, "stripe_subscription_id" | "current_period_start" | "user_id"> & { current_period_end?: string | null },
   now: Date,
 ): string | null {
   if (!row.current_period_start) return null;
   const anchor = new Date(row.current_period_start);
   if (Number.isNaN(anchor.getTime()) || now < anchor) return null;
+  if (row.current_period_end) {
+    const periodEnd = new Date(row.current_period_end);
+    if (!Number.isNaN(periodEnd.getTime()) && now >= periodEnd) return null;
+  }
   let n = 0;
   // At most 12 steps for a yearly period; a guard keeps a bad date harmless.
   while (n < 24 && addMonthsClamped(anchor, n + 1) <= now) n += 1;
@@ -158,14 +162,23 @@ export async function grantDuePlanAllowances(now: Date = new Date()): Promise<Al
   };
   if (!supabaseAdmin) return summary;
   const client = supabaseAdmin;
-  const { data, error } = await client
-    .from("hermes_subscriptions")
-    .select(ROW_COLUMNS)
-    .eq("plan_ladder", PLAN_LADDER_ID)
-    .eq("status", "active")
-    .gt("ai_allowance_micro_usd", 0);
-  if (error) throw new Error(error.message || "Could not load ladder subscriptions");
-  for (const row of (data ?? []) as AllowanceSubscriptionRow[]) {
+  const PAGE_SIZE = 1000;
+  const rows: AllowanceSubscriptionRow[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await client
+      .from("hermes_subscriptions")
+      .select(ROW_COLUMNS)
+      .eq("plan_ladder", PLAN_LADDER_ID)
+      .eq("status", "active")
+      .gt("ai_allowance_micro_usd", 0)
+      .order("user_id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw new Error(error.message || "Could not load ladder subscriptions");
+    const page = (data ?? []) as AllowanceSubscriptionRow[];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) break;
+  }
+  for (const row of rows) {
     summary.scanned += 1;
     try {
       const outcome = await grantAllowanceForRow(row, now, (fn, args) => client.rpc(fn, args));

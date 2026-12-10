@@ -15,7 +15,9 @@ import { auth } from "@clerk/nextjs/server";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 
-import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
+import { apiError, apiSuccess as _apiSuccess, handleApiError } from "@/lib/api-response";
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import {
   instanceBankrWalletPublicSummary,
   setWithdrawalDestinationForOwner,
@@ -72,7 +74,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     });
     if (stepUp) return stepUp;
 
-    const body = bodySchema.parse(await req.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return apiError("Invalid JSON body", 400);
+    }
+    const body = bodySchema.parse(rawBody);
     const record = await setWithdrawalDestinationForOwner({
       owner: { hivraAgentId: id },
       userId,

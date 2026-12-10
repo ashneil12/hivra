@@ -207,19 +207,26 @@ export function ManagedSessionChat({
     setOwnSession(observedSession);
   }
   const onSessionChangeRef = useLatestRef(onSessionChange);
-  const setSession = useCallback((next: ManagedSessionDto) => {
+  const sessionRef = useLatestRef(session);
+  const setSession = useCallback((nextOrFn: ManagedSessionDto | ((prev: ManagedSessionDto) => ManagedSessionDto)) => {
+    const next = typeof nextOrFn === "function" ? nextOrFn(sessionRef.current) : nextOrFn;
+    sessionRef.current = next;
     setOwnSession(next);
     onSessionChangeRef.current?.(next);
-  }, [onSessionChangeRef]);
+  }, [onSessionChangeRef, sessionRef]);
   const [transcript, setTranscript] = useState<ManagedTranscript>(emptyManagedTranscript);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [streamState, setStreamState] = useState<StreamState>("idle");
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [orphanPrompts, setOrphanPrompts] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState<Record<string, "approve" | "reject">>({});
+  const submittingRef = useRef<Set<string>>(new Set());
   const [lifecycleBusy, setLifecycleBusy] = useState<"pause" | "resume" | "delete" | null>(null);
+  const lifecycleBusyRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastEventIdRef = useLatestRef<string | null>(transcript.lastEventId);
@@ -232,11 +239,35 @@ export function ManagedSessionChat({
   const firstTaskRef = useLatestRef(firstTask);
   const nameRef = useLatestRef(session.name);
   const firstTaskOfferedRef = useRef(false);
+  const [seenAgentId, setSeenAgentId] = useState(agentId);
+  if (seenAgentId !== agentId) {
+    setSeenAgentId(agentId);
+    setOwnSession(initialSession);
+    setTranscript(emptyManagedTranscript());
+    setHistoryLoaded(false);
+    setHistoryFailed(false);
+    setStreamState("idle");
+    setNotice(null);
+    setDraft("");
+    setOrphanPrompts([]);
+    setSubmitting({});
+    setConfirmDelete(false);
+  }
+  const lastAgentIdRef = useRef(agentId);
+  if (lastAgentIdRef.current !== agentId) {
+    lastAgentIdRef.current = agentId;
+    lastEventIdRef.current = null;
+    firstTaskOfferedRef.current = false;
+    sendingRef.current = false;
+    lifecycleBusyRef.current = false;
+    submittingRef.current = new Set();
+  }
   // Reload the stored conversation when asked, the same way Reconnect does.
   const [seenHistoryVersion, setSeenHistoryVersion] = useState(historyVersion);
   if (seenHistoryVersion !== historyVersion) {
     setSeenHistoryVersion(historyVersion);
     setHistoryLoaded(false);
+    setHistoryFailed(false);
     setStreamState("idle");
   }
 
@@ -257,10 +288,11 @@ export function ManagedSessionChat({
       if (document.hidden) { schedule(); return; }
       void getManagedSession(agentId, { reconcile: true, signal: controller.signal })
         .then((next) => {
+          if (controller.signal.aborted || lastAgentIdRef.current !== agentId) return;
           setSession(next);
-          if (next.status === "deleted") onDeletedRef.current?.();
+          if (next.status === "deleted") { onDeletedRef.current?.(); return; }
           attempt += 1;
-          if (!controller.signal.aborted) schedule();
+          if (!controller.signal.aborted && (next.status === "provisioning" || next.status === "deleting")) schedule();
         })
         .catch(() => {
           attempt += 1;
@@ -273,14 +305,16 @@ export function ManagedSessionChat({
 
   // Stored history first, then the live tail from the last event it held.
   useEffect(() => {
-    if (!streamable || historyLoaded) return;
+    if (!streamable || historyLoaded || historyFailed) return;
     const controller = new AbortController();
     readManagedSessionHistory(agentId, controller.signal)
       .then(({ events, prompts }) => {
+        if (controller.signal.aborted || lastAgentIdRef.current !== agentId) return;
         let next = emptyManagedTranscript();
         for (const event of events) next = applyManagedSessionEvent(next, event);
         for (const prompt of prompts) next = addManagedPrompt(next, prompt.runId, prompt.text, prompt.source);
         setTranscript(next);
+        setHistoryFailed(false);
         setHistoryLoaded(true);
         // Once per visit: a launch task with no trace in the conversation was
         // never sent. Offer it back; only the owner's Send sends it.
@@ -294,13 +328,13 @@ export function ManagedSessionChat({
         firstTaskOfferedRef.current = true;
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || lastAgentIdRef.current !== agentId) return;
         noteFailure(error);
         setNotice({ tone: "error", text: error instanceof Error ? error.message : "The conversation history could not be loaded." });
-        setHistoryLoaded(true);
+        setHistoryFailed(true);
       });
     return () => controller.abort();
-  }, [agentId, historyLoaded, noteFailure, streamable, firstTaskRef, nameRef]);
+  }, [agentId, historyFailed, historyLoaded, noteFailure, streamable, firstTaskRef, nameRef]);
 
   useEffect(() => {
     if (!streamable || !historyLoaded) return;
@@ -339,28 +373,39 @@ export function ManagedSessionChat({
 
   const send = useCallback(async () => {
     const text = draft.trim();
-    if (!text || sending) return;
+    if (!text || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setNotice(null);
+    setDraft("");
     try {
       const { runId } = await sendManagedSessionMessage(agentId, text);
-      setDraft("");
+      if (lastAgentIdRef.current !== agentId) return;
       if (runId) setTranscript((current) => addManagedPrompt(current, runId, text));
       else setOrphanPrompts((current) => [...current, text]);
-      if (session.status === "paused") setSession({ ...session, status: "ready" });
+      setSession((prev) => (prev.status === "paused" ? { ...prev, status: "ready" } : prev));
     } catch (error) {
+      if (lastAgentIdRef.current !== agentId) return;
+      setDraft((curr) => (curr ? curr : text));
       noteFailure(error);
       setNotice({ tone: "error", text: error instanceof Error ? error.message : "The message was not delivered." });
     } finally {
-      setSending(false);
+      if (lastAgentIdRef.current === agentId) {
+        sendingRef.current = false;
+        setSending(false);
+      }
     }
-  }, [agentId, draft, noteFailure, sending, session, setSession]);
+  }, [agentId, draft, noteFailure, setSession]);
 
   const answer = useCallback(async (requestId: string, outcome: "approve" | "reject") => {
+    if (submittingRef.current.has(requestId)) return;
+    submittingRef.current.add(requestId);
     setSubmitting((current) => ({ ...current, [requestId]: outcome }));
     try {
       await answerManagedSessionApproval(agentId, requestId, outcome);
     } catch (error) {
+      if (lastAgentIdRef.current !== agentId) return;
+      submittingRef.current.delete(requestId);
       setSubmitting((current) => {
         const next = { ...current };
         delete next[requestId];
@@ -372,18 +417,25 @@ export function ManagedSessionChat({
   }, [agentId, noteFailure]);
 
   const lifecycle = useCallback(async (action: "pause" | "resume" | "delete") => {
+    if (lifecycleBusyRef.current) return;
+    lifecycleBusyRef.current = true;
     setLifecycleBusy(action);
     setNotice(null);
     try {
       const next = await changeManagedSession(agentId, action);
+      if (lastAgentIdRef.current !== agentId) return;
       setSession(next);
       if (next.status === "deleted") onDeletedRef.current?.();
     } catch (error) {
+      if (lastAgentIdRef.current !== agentId) return;
       noteFailure(error);
       setNotice({ tone: "error", text: error instanceof Error ? error.message : `The ${action} was not confirmed.` });
     } finally {
-      setLifecycleBusy(null);
-      setConfirmDelete(false);
+      if (lastAgentIdRef.current === agentId) {
+        lifecycleBusyRef.current = false;
+        setLifecycleBusy(null);
+        setConfirmDelete(false);
+      }
     }
   }, [agentId, noteFailure, setSession, onDeletedRef]);
 
@@ -432,10 +484,16 @@ export function ManagedSessionChat({
         <div className={`${styles.notice} ${styles.noticeError}`} role="alert"><AlertTriangle size={15} aria-hidden /> {session.error}</div>
       ) : null}
       {paused ? <div className={styles.notice}>{managedSessionPauseCopy(transcript.pauseReason ?? session.pauseReason)}</div> : null}
+      {historyFailed ? (
+        <div className={`${styles.notice} ${styles.noticeError}`} role="alert">
+          <AlertTriangle size={15} aria-hidden /> Could not load conversation history.
+          <button type="button" className={styles.ghostButton} onClick={() => { setNotice(null); setHistoryFailed(false); setHistoryLoaded(false); }}>Retry</button>
+        </div>
+      ) : null}
       {streamState === "stopped" ? (
         <div className={`${styles.notice} ${styles.noticeError}`} role="alert">
           <AlertTriangle size={15} aria-hidden /> Live updates stopped.
-          <button type="button" className={styles.ghostButton} onClick={() => { setHistoryLoaded(false); setStreamState("idle"); }}>Reconnect</button>
+          <button type="button" className={styles.ghostButton} onClick={() => { setHistoryFailed(false); setHistoryLoaded(false); setStreamState("idle"); }}>Reconnect</button>
         </div>
       ) : null}
       {notice ? (
@@ -477,7 +535,7 @@ export function ManagedSessionChat({
             rows={2}
             value={draft}
             placeholder={paused ? "Send a message to resume the session…" : `Message ${session.name}…`}
-            disabled={!streamable || session.status === "error"}
+            disabled={!streamable || session.status === "error" || sending}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {

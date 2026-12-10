@@ -167,6 +167,20 @@ describe("Agent-Network Brain Gateway routes", () => {
       expect(res.status).toBe(403);
       expect(mockIssueBrainNonce).not.toHaveBeenCalled();
     });
+
+    it("returns the same uniform 403 for missing principals so existence is not enumerated", async () => {
+      mockFromHandler = () => makeQueryBuilder({ data: null, error: null });
+
+      const res = await challengePOST(
+        jsonRequest("https://canary.hivra.cloud/api/agent-network/brain/challenge", {
+          orgId: ORG_ID,
+          principalId: PRINCIPAL_ID,
+        })
+      );
+
+      expect(res.status).toBe(403);
+      expect(mockIssueBrainNonce).not.toHaveBeenCalled();
+    });
   });
 
   describe("POST /api/agent-network/brain/token", () => {
@@ -329,6 +343,28 @@ describe("Agent-Network Brain Gateway routes", () => {
       expect(res.status).toBe(409);
       expect(mockConsumeBrainNonce).not.toHaveBeenCalled();
     });
+
+    it("rejects invalid Ed25519 proof BEFORE consuming the join nonce", async () => {
+      const { rawPub } = makeEd25519Keypair();
+      mockFromHandler = () =>
+        makeQueryBuilder({
+          data: { id: PRINCIPAL_ID, org_id: ORG_ID, state: "pending", owner_user_id: "user_1" },
+          error: null,
+        });
+
+      const res = await joinPOST(
+        jsonRequest("https://canary.hivra.cloud/api/agent-network/brain/join", {
+          orgId: ORG_ID,
+          principalId: PRINCIPAL_ID,
+          publicKey: rawPub,
+          nonce: "join-nonce-1234567890abcdef",
+          signature: "A".repeat(86),
+        })
+      );
+
+      expect(res.status).toBe(422);
+      expect(mockConsumeBrainNonce).not.toHaveBeenCalled();
+    });
   });
 
   describe("POST /api/agent-network/brain/mcp", () => {
@@ -390,6 +426,7 @@ describe("Agent-Network Brain Gateway routes", () => {
 
     it("routes to GbrainHttpBrainAdapter when org backend is gbrain", async () => {
       process.env.HIVRA_GBRAIN_BEARER_TOKEN = "server-gbrain-secret";
+      process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT = "https://gbrain.internal.example";
       const token = issueBrainAccessToken({ orgId: ORG_ID, principalId: PRINCIPAL_ID });
       mockGetOrgBrainConfig.mockResolvedValue({
         orgId: ORG_ID,
@@ -401,7 +438,7 @@ describe("Agent-Network Brain Gateway routes", () => {
         autoJoinPersonalDefault: true,
         gbrainEndpoint: "https://gbrain.internal.example/mcp",
         gbrainInstanceId: null,
-        gbrainPoolProfile: {},
+        gbrainPoolProfile: { hostingMode: "managed_pool" },
         maxPages: 2000,
         updatedAt: "2026-12-01T00:00:00Z",
       });

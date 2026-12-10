@@ -20,7 +20,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await req.json().catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const visibility = typeof body.visibility === "string" ? body.visibility : "";
     if (visibility !== "private" && visibility !== "link" && visibility !== "public") {
       return apiError("visibility must be private, link, or public", 400);

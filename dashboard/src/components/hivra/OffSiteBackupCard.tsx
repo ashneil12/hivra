@@ -36,12 +36,12 @@ export function OffSiteBackupCard({ agentId, cardStyle, labelStyle }: {
 
   useEffect(() => {
     if (!shown) return;
-    let live = true;
-    fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/backups`, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => { if (live) setStatus((body?.data ?? body) as BackupStatus | null); })
-      .catch(() => { if (live) setStatus(null); });
-    return () => { live = false; };
+    const controller = new AbortController();
+    fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/backups`, { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
+      .then((body) => { if (!controller.signal.aborted) setStatus((body?.data ?? body) as BackupStatus | null); })
+      .catch(() => { if (!controller.signal.aborted) setStatus(null); });
+    return () => { controller.abort(); setStatus(null); };
   }, [agentId, shown]);
 
   if (!shown || !status?.supported || !status.enabled) return null;

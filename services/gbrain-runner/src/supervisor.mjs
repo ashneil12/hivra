@@ -90,25 +90,32 @@ function terminateChild(child, killGraceMs) {
 }
 
 export function createGbrainSupervisor(options = {}) {
+  const baseEnv = options.env || process.env;
+  const mcpToken = options.mcpToken ?? baseEnv.HIVRA_GBRAIN_MCP_TOKEN;
+  const assignedOrg = options.orgId ?? baseEnv.HIVRA_GBRAIN_ORG_ID;
+  if (assignedOrg) validateOrgId(assignedOrg);
   const gbrainBin = options.gbrainBin || process.env.GBRAIN_BIN || "gbrain";
   const dataRoot =
     options.dataRoot || process.env.GBRAIN_DATA_ROOT || "/var/lib/hivra-gbrain";
   const databaseUrl =
     options.databaseUrl !== undefined
       ? options.databaseUrl
-      : process.env.GBRAIN_DATABASE_URL || null;
+      : baseEnv.GBRAIN_DATABASE_URL || null;
+  const envIdleTimeout = Number(baseEnv.GBRAIN_IDLE_TIMEOUT_MS);
   const idleTimeoutMs =
-    typeof options.idleTimeoutMs === "number" && options.idleTimeoutMs > 0
+    typeof options.idleTimeoutMs === "number" && Number.isFinite(options.idleTimeoutMs) && options.idleTimeoutMs > 0
       ? options.idleTimeoutMs
-      : Number(process.env.GBRAIN_IDLE_TIMEOUT_MS || 5 * 60 * 1000);
+      : Number.isFinite(envIdleTimeout) && envIdleTimeout > 0
+        ? envIdleTimeout
+        : 5 * 60 * 1000;
   const reaperIntervalMs =
     typeof options.reaperIntervalMs === "number" && options.reaperIntervalMs > 0
       ? options.reaperIntervalMs
       : Math.min(Math.max(Math.floor(idleTimeoutMs / 2), 50), 30_000);
-  const startupTimeoutMs =
-    typeof options.startupTimeoutMs === "number" && options.startupTimeoutMs > 0
-      ? options.startupTimeoutMs
-      : 15_000;
+  const startupTimeoutMs = Number(options.startupTimeoutMs ?? baseEnv.GBRAIN_STARTUP_TIMEOUT_MS ?? 15_000);
+  if (!Number.isSafeInteger(startupTimeoutMs) || startupTimeoutMs <= 0 || startupTimeoutMs > 300_000) {
+    throw new Error("GBRAIN_STARTUP_TIMEOUT_MS must be between 1 and 300000");
+  }
   const healthPollIntervalMs =
     typeof options.healthPollIntervalMs === "number" &&
     options.healthPollIntervalMs > 0
@@ -118,18 +125,25 @@ export function createGbrainSupervisor(options = {}) {
     typeof options.killGraceMs === "number" && options.killGraceMs > 0
       ? options.killGraceMs
       : 3_000;
-  const baseEnv = options.env || process.env;
 
-  /** @type {Map<string, { orgId: string, port: number, token: string, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>} */
+  /** @type {Map<string, { orgId: string, port: number, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>} */
   const workers = new Map();
-  /** @type {Map<string, Promise<{ orgId: string, port: number, token: string, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>>} */
+  /** @type {Map<string, Promise<{ orgId: string, port: number, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>>} */
   const inflightWakes = new Map();
+  const inflightSleeps = new Map();
 
   let closed = false;
 
-  async function waitForHealth(port, child, deadlineMs) {
+  async function waitForHealth(port, child, deadlineMs, getSpawnErr = () => null) {
     const url = `http://127.0.0.1:${port}/health`;
     while (Date.now() < deadlineMs) {
+      const sErr = getSpawnErr();
+      if (sErr) {
+        throw new RunnerHttpError(
+          `gbrain worker failed to spawn: ${sErr instanceof Error ? sErr.message : String(sErr)}`,
+          503
+        );
+      }
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new RunnerHttpError(
           `gbrain worker exited early (code=${child.exitCode}, signal=${child.signalCode})`,
@@ -139,9 +153,12 @@ export function createGbrainSupervisor(options = {}) {
       try {
         const res = await fetch(url, {
           method: "GET",
+          redirect: "error",
           signal: AbortSignal.timeout(1_000),
         });
-        if (res.status === 200) {
+        const ok = res.status === 200;
+        await res.body?.cancel().catch(() => {});
+        if (ok) {
           return;
         }
       } catch {
@@ -170,15 +187,35 @@ export function createGbrainSupervisor(options = {}) {
     await fs.mkdir(orgHome, { recursive: true });
 
     const token = crypto.randomBytes(32).toString("hex");
-    const childEnv = {
-      ...baseEnv,
-      GBRAIN_HOME: orgHome,
-      GBRAIN_ADMIN_BOOTSTRAP_TOKEN: token,
-      GBRAIN_DISABLE_UPDATE_CHECK: "1",
-      NO_UPDATE_NOTIFIER: "1",
-    };
-    if (databaseUrl) {
-      childEnv.GBRAIN_DATABASE_URL = databaseUrl;
+    const SAFE_BASE_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "NODE_ENV", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
+    const childEnv = {};
+    for (const k of SAFE_BASE_ENV_KEYS) {
+      if (typeof baseEnv[k] === "string") childEnv[k] = baseEnv[k];
+    }
+    childEnv.GBRAIN_HOME = orgHome;
+    childEnv.GBRAIN_ADMIN_BOOTSTRAP_TOKEN = token;
+    childEnv.GBRAIN_DISABLE_UPDATE_CHECK = "1";
+    childEnv.NO_UPDATE_NOTIFIER = "1";
+    const resolvedDbUrl =
+      typeof options.resolveDatabaseUrl === "function"
+        ? options.resolveDatabaseUrl(orgId)
+        : databaseUrl
+          ? (() => {
+              try {
+                const u = new URL(databaseUrl);
+                const schemaName = `org_${orgId.replace(/[^a-z0-9_]/gi, "_")}`;
+                const existingOpts = u.searchParams.get("options") || "";
+                if (!/search_path=/i.test(existingOpts)) {
+                  u.searchParams.set("options", `${existingOpts ? existingOpts + " " : ""}-c search_path=${schemaName}`);
+                }
+                return u.toString();
+              } catch {
+                return databaseUrl;
+              }
+            })()
+          : null;
+    if (resolvedDbUrl) {
+      childEnv.GBRAIN_DATABASE_URL = resolvedDbUrl;
     }
 
     const args = [
@@ -195,6 +232,9 @@ export function createGbrainSupervisor(options = {}) {
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    // Drain stdout/stderr pipes so workers never deadlock once the 64 KiB OS pipe buffer fills.
+    child.stdout?.resume();
+    child.stderr?.resume();
 
     let spawnErr = null;
     child.once("error", (err) => {
@@ -204,12 +244,12 @@ export function createGbrainSupervisor(options = {}) {
     const worker = {
       orgId,
       port,
-      token,
       child,
       startedAt: Date.now(),
       lastActivityAt: Date.now(),
       wakeMs: 0,
       sleeping: false,
+      inflight: 0,
     };
 
     child.once("exit", () => {
@@ -220,7 +260,7 @@ export function createGbrainSupervisor(options = {}) {
     });
 
     try {
-      await waitForHealth(port, child, wakeStart + startupTimeoutMs);
+      await waitForHealth(port, child, wakeStart + startupTimeoutMs, () => spawnErr);
       if (spawnErr) {
         throw spawnErr;
       }
@@ -242,8 +282,25 @@ export function createGbrainSupervisor(options = {}) {
     }
   }
 
-  async function ensureRunning(orgId) {
+  function requireAssignedOrg(orgId) {
     validateOrgId(orgId);
+    if (!assignedOrg) {
+      throw new RunnerHttpError("Configure HIVRA_GBRAIN_ORG_ID for this database", 503);
+    }
+    if (orgId !== assignedOrg) {
+      throw new RunnerHttpError("Organization is not assigned to this runner", 403);
+    }
+  }
+
+  async function ensureRunning(orgId) {
+    requireAssignedOrg(orgId);
+    if (closed) {
+      throw new RunnerHttpError("Supervisor is shutting down", 503);
+    }
+
+    while (inflightSleeps.has(orgId)) {
+      await inflightSleeps.get(orgId)?.catch(() => {});
+    }
     if (closed) {
       throw new RunnerHttpError("Supervisor is shutting down", 503);
     }
@@ -275,25 +332,69 @@ export function createGbrainSupervisor(options = {}) {
   }
 
   async function proxyMcp(orgId, rpcBody) {
-    validateOrgId(orgId);
+    requireAssignedOrg(orgId);
+    if (!mcpToken) {
+      throw new RunnerHttpError("Configure the assigned organization’s MCP credential", 503);
+    }
     const { worker, coldStart, wakeMs } = await ensureRunning(orgId);
 
     const payload =
       typeof rpcBody === "string" ? rpcBody : JSON.stringify(rpcBody ?? {});
 
-    const res = await fetch(`http://127.0.0.1:${worker.port}/mcp`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${worker.token}`,
-      },
-      body: payload,
-    });
-
-    worker.lastActivityAt = Date.now();
+    worker.inflight += 1;
+    let res;
+    let text;
+    try {
+      const MAX_MCP_RESPONSE_BYTES = 16 * 1024 * 1024;
+      res = await fetch(`http://127.0.0.1:${worker.port}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${mcpToken}`,
+        },
+        body: payload,
+        redirect: "error",
+        signal: AbortSignal.timeout(Math.max(startupTimeoutMs, 60_000)),
+      });
+      const contentLength = Number(res.headers.get("content-length") || "0");
+      if (Number.isFinite(contentLength) && contentLength > MAX_MCP_RESPONSE_BYTES) {
+        await res.body?.cancel().catch(() => {});
+        throw new RunnerHttpError(`gbrain worker response exceeded ${MAX_MCP_RESPONSE_BYTES} bytes for org ${orgId}`, 502);
+      }
+      if (res.body) {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_MCP_RESPONSE_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new RunnerHttpError(`gbrain worker response exceeded ${MAX_MCP_RESPONSE_BYTES} bytes for org ${orgId}`, 502);
+          }
+          chunks.push(value);
+        }
+        text = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+      } else {
+        text = await res.text();
+      }
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new RunnerHttpError(`gbrain worker request timed out for org ${orgId}`, 504);
+      }
+      throw new RunnerHttpError(
+        `gbrain worker upstream error for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+      );
+    } finally {
+      worker.inflight = Math.max(0, worker.inflight - 1);
+      worker.lastActivityAt = Date.now();
+    }
 
     const contentType = res.headers.get("content-type") || "";
-    const text = await res.text();
     let parsedBody = text;
     if (contentType.includes("application/json") || text.startsWith("{") || text.startsWith("[")) {
       try {
@@ -306,20 +407,41 @@ export function createGbrainSupervisor(options = {}) {
     return {
       status: res.status,
       body: parsedBody,
+      contentType: contentType.split(";")[0] === "text/event-stream" ? "text/event-stream" : "text/plain; charset=utf-8",
       wakeMs,
       coldStart,
     };
   }
 
   async function sleepOrg(orgId) {
-    validateOrgId(orgId);
+    requireAssignedOrg(orgId);
+    const existingSleep = inflightSleeps.get(orgId);
+    if (existingSleep) {
+      await existingSleep.catch(() => {});
+      return { orgId, slept: false };
+    }
+    const pendingWake = inflightWakes.get(orgId);
+    if (pendingWake) {
+      await pendingWake.catch(() => {});
+    }
+    const raceSleep = inflightSleeps.get(orgId);
+    if (raceSleep) {
+      await raceSleep.catch(() => {});
+      return { orgId, slept: false };
+    }
     const worker = workers.get(orgId);
     if (!worker) {
       return { orgId, slept: false };
     }
     worker.sleeping = true;
     workers.delete(orgId);
-    await terminateChild(worker.child, killGraceMs);
+    const sleepPromise = terminateChild(worker.child, killGraceMs).finally(() => {
+      if (inflightSleeps.get(orgId) === sleepPromise) {
+        inflightSleeps.delete(orgId);
+      }
+    });
+    inflightSleeps.set(orgId, sleepPromise);
+    await sleepPromise;
     return { orgId, slept: true };
   }
 
@@ -344,7 +466,7 @@ export function createGbrainSupervisor(options = {}) {
   const reaperTimer = setInterval(() => {
     const now = Date.now();
     for (const [orgId, worker] of workers.entries()) {
-      if (!worker.sleeping && now - worker.lastActivityAt >= idleTimeoutMs) {
+      if (!worker.sleeping && worker.inflight === 0 && now - worker.lastActivityAt >= idleTimeoutMs) {
         void sleepOrg(orgId).catch(() => {});
       }
     }
@@ -354,11 +476,18 @@ export function createGbrainSupervisor(options = {}) {
   async function shutdownAll() {
     closed = true;
     clearInterval(reaperTimer);
-    if (inflightWakes.size > 0) {
-      await Promise.allSettled([...inflightWakes.values()]);
+    while (inflightWakes.size > 0 || workers.size > 0 || inflightSleeps.size > 0) {
+      if (inflightWakes.size > 0) {
+        await Promise.allSettled([...inflightWakes.values()]);
+      }
+      if (workers.size > 0) {
+        const activeIds = [...workers.keys()];
+        await Promise.allSettled(activeIds.map((id) => sleepOrg(id)));
+      }
+      if (inflightSleeps.size > 0) {
+        await Promise.allSettled([...inflightSleeps.values()]);
+      }
     }
-    const activeIds = [...workers.keys()];
-    await Promise.allSettled(activeIds.map((id) => sleepOrg(id)));
   }
 
   return {

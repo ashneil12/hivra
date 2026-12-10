@@ -102,13 +102,14 @@ class VeniceWebSearchProvider(WebSearchProvider):
             return {"success": False, "error": "VENICE_API_KEY is not set"}
 
         venice_cfg = _load_venice_web_config()
+        raw_sp = venice_cfg.get("search_provider")
         search_provider = (
-            venice_cfg.get("search_provider") or DEFAULT_SEARCH_PROVIDER
+            raw_sp if isinstance(raw_sp, str) and raw_sp.strip() else DEFAULT_SEARCH_PROVIDER
         ).strip().lower()
         if search_provider not in VALID_SEARCH_PROVIDERS:
             search_provider = DEFAULT_SEARCH_PROVIDER
 
-        clamped_limit = max(1, min(20, int(limit) if isinstance(limit, int) else 5))
+        clamped_limit = max(1, min(20, int(limit) if isinstance(limit, int) and not isinstance(limit, bool) else 5))
 
         payload = {
             "query": str(query)[:400],
@@ -122,16 +123,22 @@ class VeniceWebSearchProvider(WebSearchProvider):
                 headers=_venice_headers(api_key),
                 json=payload,
                 timeout=30,
+                follow_redirects=False,
             )
             response.raise_for_status()
             body = response.json()
         except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code if exc.response is not None else 0
             detail = exc.response.text[:300] if exc.response is not None else str(exc)
-            return {"success": False, "error": f"Venice search failed ({exc.response.status_code}): {detail}"}
+            return {"success": False, "error": f"Venice search failed ({status_code}): {detail}"}
         except Exception as exc:
             return {"success": False, "error": f"Venice search error: {exc}"}
 
-        results = body.get("results") or []
+        if not isinstance(body, dict):
+            return {"success": False, "error": "Venice search returned non-object JSON"}
+        results = body.get("results")
+        if not isinstance(results, list):
+            results = []
         web: List[Dict[str, Any]] = []
         for i, r in enumerate(results, start=1):
             if not isinstance(r, dict):
@@ -166,7 +173,7 @@ class VeniceWebSearchProvider(WebSearchProvider):
 
         base_url = _resolve_base_url()
         out: List[Dict[str, Any]] = []
-        with httpx.Client(timeout=60) as client:
+        with httpx.Client(timeout=60, follow_redirects=False) as client:
             for url in urls:
                 if not isinstance(url, str) or not url.strip():
                     continue
@@ -178,6 +185,8 @@ class VeniceWebSearchProvider(WebSearchProvider):
                     )
                     response.raise_for_status()
                     body = response.json()
+                    if not isinstance(body, dict):
+                        raise ValueError("Venice scrape returned non-object JSON")
                     content = body.get("content") or ""
                     out.append(
                         {
@@ -189,6 +198,7 @@ class VeniceWebSearchProvider(WebSearchProvider):
                         }
                     )
                 except httpx.HTTPStatusError as exc:
+                    status_code = exc.response.status_code if exc.response is not None else 0
                     detail = exc.response.text[:300] if exc.response is not None else str(exc)
                     out.append(
                         {
@@ -197,7 +207,7 @@ class VeniceWebSearchProvider(WebSearchProvider):
                             "content": "",
                             "raw_content": "",
                             "metadata": {},
-                            "error": f"Venice scrape failed ({exc.response.status_code}): {detail}",
+                            "error": f"Venice scrape failed ({status_code}): {detail}",
                         }
                     )
                 except Exception as exc:

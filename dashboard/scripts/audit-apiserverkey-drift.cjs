@@ -133,6 +133,8 @@ async function fetchInstances(supabaseUrl, serviceKey, args) {
       Authorization: `Bearer ${serviceKey}`,
       Accept: "application/json",
     },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
     throw new Error(`PostgREST query failed: HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);

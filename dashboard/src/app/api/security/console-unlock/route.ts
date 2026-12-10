@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 
 import { reserveFailureBudget, resetFailureBudget } from "@/lib/rate-limit";
 import {
@@ -59,10 +60,23 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Too many unlock attempts. Wait before retrying." }, { status: 429 });
     }
 
-    const body = (await request.json().catch(() => null)) as { password?: unknown } | null;
+    const raw = await readBoundedText(request, 8_192);
+    if (!raw.ok) {
+      return NextResponse.json({ error: "Invalid unlock request." }, { status: raw.status });
+    }
+    let body: { password?: unknown } | null = null;
+    try {
+      const parsed: unknown = JSON.parse(raw.text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as { password?: unknown };
+      }
+    } catch { body = null; }
     const password = typeof body?.password === "string" ? body.password : "";
     if (!password) {
       return NextResponse.json({ error: "Enter your operator password to unlock console actions." }, { status: 400 });
+    }
+    if (password.length > 1024) {
+      return NextResponse.json({ error: "Invalid operator password." }, { status: 403 });
     }
 
     const record = await loadLocalOperatorAuthRecord();

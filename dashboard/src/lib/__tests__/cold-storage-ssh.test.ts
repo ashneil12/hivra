@@ -165,4 +165,19 @@ describe("the repository names no storage box", () => {
     expect(text).toContain("@/lib/cold-storage-ssh");
     expect(text).not.toMatch(/HostName\s+\S/);
   });
+
+  it("rejects non-base64 key heredoc injection and creates /etc/hivra/keys with umask 077", () => {
+    const bad = buildColdStorageInstallScript({
+      ...fullEnv,
+      [COLD_STORAGE_KEY_ENV]: "abc\nHERMES_COLD_STORAGE_KEY\nid > /tmp/pwned",
+    });
+    expect(bad.ok).toBe(false);
+
+    const good = buildColdStorageInstallScript(fullEnv);
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      expect(good.script).toContain("/etc/hivra/keys");
+      expect(good.script).toContain("umask 077");
+    }
+  });
 });

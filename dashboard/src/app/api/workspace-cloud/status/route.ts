@@ -25,7 +25,7 @@ function priceLabel(cents: number): string {
  * instead of only after a failed launch), current agent usage vs the plan
  * limit, and the default offer plan to advertise when not subscribed.
  */
-export async function GET() {
+async function handleGET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
@@ -33,12 +33,15 @@ export async function GET() {
 
     const sub = await resolveWorkspaceCloudEntitlement(userId);
 
-    const { count } = await supabaseAdmin
+    const { count, error: countError } = await supabaseAdmin
       .from("hermes_instances")
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId)
       .eq("product_surface", "workspace_cloud")
       .neq("status", "deleted");
+    if (countError) {
+      return apiError("Could not load Workspace Cloud usage", 503, undefined, undefined, { route: ROUTE });
+    }
 
     const offer = getWorkspaceCloudPlan(DEFAULT_WORKSPACE_CLOUD_PLAN_KEY);
     const subscribedPlan = sub
@@ -67,4 +70,10 @@ export async function GET() {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function GET() {
+  const res = await handleGET();
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

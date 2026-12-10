@@ -236,7 +236,7 @@ function formatTimingSample(sample: BrowserTimingSample): string {
 function base64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const b64u = window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_"); let bEnd = b64u.length; while (bEnd > 0 && b64u.charCodeAt(bEnd - 1) === 61) bEnd -= 1; return b64u.slice(0, bEnd);
 }
 
 async function newPkce(): Promise<{ verifier: string; challenge: string }> {
@@ -1598,7 +1598,7 @@ export function HivraRemoteDesktop({
             title={expanded ? "Exit full screen" : "Full screen"}
             className={styles.stripIcon}
           >
-            {immersive ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </button>
         ) : null}
         {state === "connected" ? (
@@ -1677,7 +1677,7 @@ export function HivraRemoteDesktop({
           <div style={{ maxWidth: 520 }}>
             <div role="status">
               <Monitor size={24} style={{ margin: "0 auto 14px" }} />
-              <h2 className="serif" style={{ color: "var(--ink-black)", fontWeight: 600, fontSize: 24, marginBottom: 8 }}>
+              <h2 className="serif" style={{ color: "#f5f5f5", fontWeight: 600, fontSize: 24, marginBottom: 8 }}>
                 {state === "disconnected" || state === "reconnecting" ? "Stream disconnected"
                     : state === "prepare-paused" ? "Desktop couldn’t open right now"
                       : state === "prepare-pending" ? "Desktop is still opening"

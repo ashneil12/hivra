@@ -58,7 +58,7 @@ function commandSucceeds(cmd, args) {
 
 export function collectLocalCapabilities({ lidClosedAwake = false, includeTools = true } = {}) {
   const platform = normalizePlatform(process.platform);
-  const cpuCores = os.cpus().length;
+  const cpuCores = Math.max(1, os.cpus().length);
   const memoryGb = Math.max(1, Math.round(os.totalmem() / (1024 ** 3)));
   const detectedTools = detectInstalledTools();
   const dockerAvailable = detectedTools.includes("docker");
@@ -97,8 +97,15 @@ export async function collectLocalCapabilitiesAsync({
         tailnetName: tailnetRaw.tailnetName ?? null,
       }
     : undefined;
+  const {
+    localLlmRuntimes: _staleRuntimes,
+    tailnet: _staleTailnet,
+    nasMounts: _staleNas,
+    powerState: _stalePower,
+    ...cleanBase
+  } = base || {};
   return {
-    ...base,
+    ...cleanBase,
     ...(localLlmRuntimes.length > 0 ? { localLlmRuntimes } : {}),
     ...(tailnet ? { tailnet } : {}),
     ...(nasMounts.length > 0 ? { nasMounts } : {}),
@@ -158,7 +165,7 @@ export function parseLanPacket(rawBuffer) {
       typeof parsed.nodeId === "string" &&
       typeof parsed.name === "string" &&
       typeof parsed.hostname === "string" &&
-      typeof parsed.daemonPort === "number"
+      Number.isInteger(parsed.daemonPort) && parsed.daemonPort >= 1 && parsed.daemonPort <= 65535
     ) {
       return parsed;
     }
@@ -197,7 +204,7 @@ export function discoverLanHosts({
     socket.on("message", (msg, rinfo) => {
       const packet = parseLanPacket(msg);
       if (!packet || packet.type !== "host-beacon") return;
-      if (packet.nonce && packet.nonce !== nonce) return;
+      if (packet.nonce !== nonce) return;
       const address =
         Array.isArray(packet.lanAddresses) && packet.lanAddresses.length > 0 && rinfo.address === "127.0.0.1"
           ? rinfo.address
@@ -232,6 +239,7 @@ export function discoverLanHosts({
       }
     });
 
-    const timer = setTimeout(finish, Math.max(100, Math.min(timeoutMs, 10_000)));
+    const effectiveTimeout = Number.isFinite(timeoutMs) ? Math.max(100, Math.min(timeoutMs, 10_000)) : 2000;
+    const timer = setTimeout(finish, effectiveTimeout);
   });
 }

@@ -145,6 +145,7 @@ interface TokenCacheEntry {
 // invocation exchanges the JWT once, not per request.
 const tokenCache = new Map<string, TokenCacheEntry>();
 const TOKEN_EXPIRY_HEADROOM_MS = 60_000;
+const MAX_TOKEN_CACHE_ENTRIES = 64;
 
 export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
   const cached = tokenCache.get(sa.client_email);
@@ -161,21 +162,38 @@ export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
       assertion,
     }).toString(),
     cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new GscApiError(response.status, `GSC token exchange failed (${response.status})`);
   }
 
-  const json = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
-  const token = typeof json.access_token === "string" ? json.access_token : "";
+  let json: { access_token?: unknown; expires_in?: unknown };
+  try { json = ((await response.json()) ?? {}) as { access_token?: unknown; expires_in?: unknown }; } catch { throw new GscApiError(502, "GSC token exchange returned invalid JSON"); }
+  const token = typeof json?.access_token === "string" ? json.access_token : "";
   if (!token) {
     throw new GscApiError(500, "GSC token exchange returned no access_token");
   }
-  const expiresInSec = typeof json.expires_in === "number" ? json.expires_in : 3600;
+  const rawExpires = typeof json.expires_in === "number" && Number.isFinite(json.expires_in) && json.expires_in > 0
+    ? Math.min(json.expires_in, 86_400)
+    : 3600;
+  const nowMs = Date.now();
+  if (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+    for (const [key, entry] of tokenCache) {
+      if (entry.expiresAtMs <= nowMs) tokenCache.delete(key);
+    }
+    while (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+      const oldestKey = tokenCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      tokenCache.delete(oldestKey);
+    }
+  }
   tokenCache.set(sa.client_email, {
     token,
-    expiresAtMs: Date.now() + expiresInSec * 1000,
+    expiresAtMs: nowMs + rawExpires * 1000,
   });
   return token;
 }
@@ -211,12 +229,16 @@ export async function searchAnalyticsQuery(
   }
   const token = await getAccessToken(account);
   const endpoint = `${GSC_API_BASE}/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
-  const pageSize = Math.min(options.rowLimit ?? GSC_MAX_ROW_LIMIT, GSC_MAX_ROW_LIMIT);
+  const requestedLimit = options.rowLimit ?? GSC_MAX_ROW_LIMIT;
+  const pageSize = Number.isFinite(requestedLimit)
+    ? Math.max(1, Math.min(Math.trunc(requestedLimit), GSC_MAX_ROW_LIMIT))
+    : GSC_MAX_ROW_LIMIT;
 
   const rows: SearchAnalyticsRow[] = [];
   let startRow = options.startRow ?? 0;
 
-  for (;;) {
+  const MAX_GSC_PAGES = 100;
+  for (let page = 0; page < MAX_GSC_PAGES; page += 1) {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -231,17 +253,21 @@ export async function searchAnalyticsQuery(
         startRow,
       }),
       cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new GscApiError(
         response.status,
         `GSC searchAnalytics/query failed for ${siteUrl} (${response.status})`,
       );
     }
 
-    const json = (await response.json()) as { rows?: unknown };
-    const pageRows = Array.isArray(json.rows) ? json.rows : [];
+    let json: { rows?: unknown } | null = null;
+    try { json = (await response.json()) as { rows?: unknown } | null; } catch { throw new GscApiError(502, `GSC searchAnalytics/query returned invalid JSON for ${siteUrl}`); }
+    const pageRows = Array.isArray(json?.rows) ? json.rows : [];
     for (const entry of pageRows) {
       const parsed = parseRow(entry);
       if (parsed) rows.push(parsed);
@@ -338,14 +364,19 @@ export async function inspectUrl(
     },
     body: JSON.stringify({ inspectionUrl, siteUrl, languageCode: "en-US" }),
     cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new GscApiError(
       response.status,
       `GSC urlInspection failed for ${inspectionUrl} (${response.status})`,
     );
   }
 
-  return parseIndexStatus(await response.json());
+  let payload: unknown;
+  try { payload = await response.json(); } catch { throw new GscApiError(502, `GSC urlInspection returned invalid JSON for ${inspectionUrl}`); }
+  return parseIndexStatus(payload);
 }

@@ -64,7 +64,7 @@ export async function GET(
     return noStore(apiSuccess(result.data));
   } catch (error) {
     return noStore(
-      apiError(error instanceof Error ? error.message : "Failed to list custom services.", 500),
+      apiError("Failed to list custom services.", 500),
     );
   }
 }
@@ -117,7 +117,7 @@ export async function POST(
     return noStore(apiSuccess(result.data, 201));
   } catch (error) {
     return noStore(
-      apiError(error instanceof Error ? error.message : "Failed to create custom service.", 500),
+      apiError("Failed to create custom service.", 500),
     );
   }
 }

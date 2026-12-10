@@ -3,6 +3,13 @@ const MAX_BREAKDOWN_ENTRIES = 64;
 const MAX_BREAKDOWN_KEY_LENGTH = 128;
 const SAFE_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+function isValidCalendarDate(dateStr: string): boolean {
+  if (!SAFE_DATE.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, d));
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === dateStr;
+}
+
 export interface UsageBreakdown {
   tokens: number;
   requests: number;
@@ -69,11 +76,14 @@ export function normalizeUsageRows(rows: unknown[]): NormalizedUsageRow[] | null
   if (!Array.isArray(rows) || rows.length === 0 || rows.length > MAX_INGEST_DAYS) return null;
 
   const normalized: NormalizedUsageRow[] = [];
+  const seenDates = new Set<string>();
   for (const raw of rows) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const row = raw as Record<string, unknown>;
     const statDate = typeof row.stat_date === "string" ? row.stat_date : row.day;
-    if (typeof statDate !== "string" || !SAFE_DATE.test(statDate)) return null;
+    if (typeof statDate !== "string" || !isValidCalendarDate(statDate)) return null;
+    if (seenDates.has(statDate)) return null;
+    seenDates.add(statDate);
 
     const input = nonNegativeInt(row.input_tokens);
     const output = nonNegativeInt(row.output_tokens);

@@ -293,7 +293,7 @@ export function useWorkspaceAgents(
     hermesError: hermes.failed ? HERMES_ERROR : null,
     hivraError: hivra.failed ? HIVRA_ERROR : null,
     attachedError: attached.failed ? ATTACHED_ERROR : null,
-    lastRefreshedAt: refreshedAt > 0 ? new Date(refreshedAt).toISOString() : null,
+    lastRefreshedAt: Number.isFinite(refreshedAt) && refreshedAt > 0 && !Number.isNaN(new Date(refreshedAt).getTime()) ? new Date(refreshedAt).toISOString() : null,
     retryHermes,
     retryHivra,
     retryAll,

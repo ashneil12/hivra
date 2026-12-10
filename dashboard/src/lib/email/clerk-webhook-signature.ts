@@ -49,9 +49,12 @@ export function verifyClerkWebhookSignature(params: {
   const nowSeconds = params.nowSeconds ?? Math.floor(Date.now() / 1000);
   if (Math.abs(nowSeconds - timestamp) > WEBHOOK_TOLERANCE_SECONDS) return false;
 
+  const decodedSecret = decodeSvixSecret(secret);
+  if (decodedSecret.length === 0) return false;
+
   const signedContent = `${svixId}.${svixTimestamp}.${payload}`;
   const expected = crypto
-    .createHmac("sha256", decodeSvixSecret(secret))
+    .createHmac("sha256", decodedSecret)
     .update(signedContent)
     .digest();
 

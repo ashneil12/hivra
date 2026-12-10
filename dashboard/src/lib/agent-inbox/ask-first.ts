@@ -154,12 +154,19 @@ export async function sweepAskHookUpdates(now = new Date()): Promise<{ tried: nu
   const origin = activityControlOrigin();
   if (!origin) return none;
   const db = supabaseAdmin;
-  const { data: rows, error } = await db
+  const baseQuery = db
     .from("agent_inbox_installs")
     .select("agent_id, version, attempted_at, attempts")
-    .eq("ask_first", true)
-    .neq("version", ASK_HOOK_VERSION)
-    .limit(50);
+    .eq("ask_first", true);
+  const filteredQuery =
+    typeof (baseQuery as { or?: unknown }).or === "function"
+      ? baseQuery.or(`version.is.null,version.neq.${ASK_HOOK_VERSION}`)
+      : baseQuery.neq("version", ASK_HOOK_VERSION);
+  const orderedQuery =
+    typeof (filteredQuery as { order?: unknown }).order === "function"
+      ? filteredQuery.order("attempted_at", { ascending: true, nullsFirst: true })
+      : filteredQuery;
+  const { data: rows, error } = await orderedQuery.limit(50);
   if (error) throw new Error(`could not read Ask me first installs: ${error.message}`);
   const stale = (rows ?? []) as { agent_id: string; version: string | null; attempted_at: string | null; attempts: number }[];
   if (!stale.length) return none;
@@ -181,7 +188,8 @@ export async function sweepAskHookUpdates(now = new Date()): Promise<{ tried: nu
   let failed = 0;
   for (const agent of due) {
     const attempts = (stale.find((r) => r.agent_id === agent.id)?.attempts ?? 0) + 1;
-    await db.from("agent_inbox_installs").update({ attempted_at: now.toISOString(), attempts }).eq("agent_id", agent.id);
+    const { error: attemptErr } = await db.from("agent_inbox_installs").update({ attempted_at: now.toISOString(), attempts }).eq("agent_id", agent.id);
+    if (attemptErr) log.warn("could not stamp Ask me first install attempt", { source: SOURCE, failureType: "ask_first_attempt_stamp_failed", agentId: agent.id });
     let outcome: { ok: boolean; detail: string };
     try {
       outcome = await runOnComputer(String(agent.user_id), agent, buildAskFirstGuestScript(origin, true), `${ASK_MARKER} ${ASK_HOOK_VERSION} on`);
@@ -189,11 +197,17 @@ export async function sweepAskHookUpdates(now = new Date()): Promise<{ tried: nu
       outcome = { ok: false, detail: cause instanceof Error ? cause.message : String(cause) };
     }
     if (outcome.ok) {
-      installed += 1;
-      await db.from("agent_inbox_installs").update({ version: ASK_HOOK_VERSION, installed_at: new Date().toISOString(), attempts: 0, last_error: null }).eq("agent_id", agent.id);
+      const { error: stampErr } = await db.from("agent_inbox_installs").update({ version: ASK_HOOK_VERSION, installed_at: new Date().toISOString(), attempts: 0, last_error: null }).eq("agent_id", agent.id);
+      if (stampErr) {
+        failed += 1;
+        log.error("could not record Ask me first hook version", new Error(stampErr.message), { source: SOURCE, failureType: "ask_first_version_stamp_failed", agentId: agent.id });
+      } else {
+        installed += 1;
+      }
     } else {
       failed += 1;
-      await db.from("agent_inbox_installs").update({ last_error: outcome.detail.slice(0, 300) }).eq("agent_id", agent.id);
+      const { error: errStampErr } = await db.from("agent_inbox_installs").update({ last_error: outcome.detail.slice(0, 300) }).eq("agent_id", agent.id);
+      if (errStampErr) log.warn("could not record Ask me first hook failure", { source: SOURCE, failureType: "ask_first_error_stamp_failed", agentId: agent.id });
       log.warn("could not update the Ask me first hook", { source: SOURCE, failureType: "ask_first_update_failed", agentId: agent.id, attempts });
     }
   }

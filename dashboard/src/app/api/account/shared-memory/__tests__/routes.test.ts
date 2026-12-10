@@ -127,6 +127,13 @@ describe("Account Shared Memory API routes", () => {
     mockAuth.mockResolvedValue({ userId: "user_123" });
     mockIsSameOriginMutationRequest.mockReturnValue(true);
     mockIsLocalAuthMode.mockReturnValue(false);
+    mockGetOrgBrainConfig.mockResolvedValue({
+      orgId: ORG_ID,
+      backend: "hivra_pg",
+      sharedMemoryOptedInAt: "2026-12-01T00:00:00Z",
+      sharedMemoryOptedOutAt: null,
+      autoJoinPersonalDefault: true,
+    });
     mockResolveEffectiveSubscription.mockResolvedValue({
       plan: "operator",
       total_cpu_budget: 2,
@@ -158,6 +165,13 @@ describe("Account Shared Memory API routes", () => {
           }),
           then: (resolve: (val: { data: unknown[]; error: null }) => void) =>
             resolve({ data: [], error: null }),
+        };
+      }
+      if (table === "hivra_org_brain_config") {
+        return {
+          update: jest.fn().mockReturnValue({
+            eq: jest.fn().mockResolvedValue({ error: null }),
+          }),
         };
       }
       return makeTableQuery({ data: null, error: null });
@@ -208,7 +222,12 @@ describe("Account Shared Memory API routes", () => {
 
       mockIsSameOriginMutationRequest.mockReturnValue(true);
       mockOptInPersonalSharedMemory.mockResolvedValue(ORG_ID);
-      mockGetOrgBrainConfig.mockResolvedValue({ orgId: ORG_ID, autoJoinPersonalDefault: true });
+      mockGetOrgBrainConfig.mockResolvedValue({
+        orgId: ORG_ID,
+        sharedMemoryOptedInAt: "2026-12-01T00:00:00Z",
+        sharedMemoryOptedOutAt: null,
+        autoJoinPersonalDefault: true,
+      });
 
       const optedIn = await rootPOST(
         makeReq("https://canary.hivra.cloud/api/account/shared-memory", "POST", { action: "opt_in" })
@@ -237,10 +256,22 @@ describe("Account Shared Memory API routes", () => {
         })
       );
       expect(autoJoinRes.status).toBe(200);
-      expect(mockOptInPersonalSharedMemory).toHaveBeenLastCalledWith(expect.anything(), {
-        userId: "user_123",
-        autoJoin: false,
+      expect(mockOptInPersonalSharedMemory).toHaveBeenCalledTimes(1);
+
+      // Must NOT re-opt-in an opted-out user on set_auto_join
+      mockGetOrgBrainConfig.mockResolvedValueOnce({
+        orgId: ORG_ID,
+        sharedMemoryOptedInAt: "2026-12-01T00:00:00Z",
+        sharedMemoryOptedOutAt: "2026-12-02T00:00:00Z",
+        autoJoinPersonalDefault: false,
       });
+      const autoJoinOptedOut = await rootPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory", "POST", {
+          action: "set_auto_join",
+          autoJoin: false,
+        })
+      );
+      expect(autoJoinOptedOut.status).toBe(409);
     });
 
     it("requires exact confirmation string on DELETE and erases all pages", async () => {
@@ -347,6 +378,12 @@ describe("Account Shared Memory API routes", () => {
         targetRevision: 1,
         actorUserId: "user_123",
       });
+
+      const badUuid = await pageDetailGET(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/pages/not-a-uuid"),
+        { params: Promise.resolve({ pageId: "not-a-uuid" }) }
+      );
+      expect(badUuid.status).toBe(400);
     });
   });
 
@@ -445,7 +482,12 @@ describe("Account Shared Memory API routes", () => {
         migratedCount: 3,
         digestSha256: "abc123",
       });
-      mockGetOrgBrainConfig.mockResolvedValue({ orgId: ORG_ID, backend: "gbrain" });
+      mockGetOrgBrainConfig.mockResolvedValue({
+        orgId: ORG_ID,
+        backend: "gbrain",
+        sharedMemoryOptedInAt: "2026-12-01T00:00:00Z",
+        sharedMemoryOptedOutAt: null,
+      });
       const migRes = await gbrainPOST(
         makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
           action: "migrate_to_gbrain",

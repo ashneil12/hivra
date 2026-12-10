@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { AgentsPage } from "../AgentsPage";
 
@@ -142,5 +144,12 @@ describe("AgentsPage", () => {
     );
     expect(screen.queryByText("No agents yet")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("uses currentColor on primaryButton icons so CTA icons stay high-contrast", () => {
+    const css = readFileSync(path.join(__dirname, "..", "AgentsPage.module.css"), "utf8");
+    const match = css.match(/\.primaryButton\s+svg\s*\{([^}]*)\}/);
+    expect(match?.[1]).toMatch(/color:\s*currentColor/);
+    expect(match?.[1]).not.toMatch(/var\(--hg-fg\)/);
   });
 });

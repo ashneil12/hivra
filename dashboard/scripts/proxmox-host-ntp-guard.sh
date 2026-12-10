@@ -213,10 +213,26 @@ raise SystemExit('could not find a safe insertion point for vmbr1 UDP/123 allow 
 PY
 }
 
+restore_oob_table() {
+  local family="$1" name="$2" unit="$3" before="$4"
+  [ "$before" = "yes" ] || return 0
+  nft list table "$family" "$name" >/dev/null 2>&1 && return 0
+  log "flush ruleset removed table $family $name; restoring via $unit"
+  systemctl restart "$unit" >/dev/null 2>&1 || true
+  nft list table "$family" "$name" >/dev/null 2>&1 || fatal "table $family $name missing after restoring via $unit"
+}
+
 validate_and_apply_nftables() {
   require_command nft
+  local antispoof_before="no" ingress_before="no" egress_before="no"
+  nft list table bridge hermes_vm_antispoof >/dev/null 2>&1 && antispoof_before="yes"
+  nft list table bridge hivra_ingress_pin >/dev/null 2>&1 && ingress_before="yes"
+  nft list table inet hivra_vm_egress >/dev/null 2>&1 && egress_before="yes"
   nft -c -f "$NFT_CONF"
   nft -f "$NFT_CONF"
+  restore_oob_table bridge hermes_vm_antispoof "${ANTISPOOF_UNIT:-hermes-vm-antispoof.service}" "$antispoof_before"
+  restore_oob_table bridge hivra_ingress_pin "${INGRESS_PIN_UNIT:-hivra-ingress-pin.service}" "$ingress_before"
+  restore_oob_table inet hivra_vm_egress "${EGRESS_ALLOW_UNIT:-hivra-vm-egress.service}" "$egress_before"
   nft_runtime_has_rule || fatal "runtime nftables input chain missing vmbr1 UDP/123 allow rule"
 }
 

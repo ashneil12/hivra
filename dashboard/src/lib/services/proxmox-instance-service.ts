@@ -1,11 +1,12 @@
-import { formatHostLoginCommand, type HostInvocation, type HostLoginCommand } from "./proxmox/host-login-command";
 import { createHash, randomBytes } from "crypto";
+import { formatHostLoginCommand, type HostInvocation, type HostLoginCommand } from "./proxmox/host-login-command";
 import { spawn } from "child_process";
 
 // SCRIPTURE_ANCHOR: proxmox-foundation | Luke 14:28 | Verse: Which of you, desiring to build a tower, doesn't first sit down and count the cost?
 import { Client as Ssh2Client, type ClientChannel, type ConnectConfig } from "ssh2";
 
 import { parseConnectorHostname } from "@/lib/infrastructure/home-connector-host";
+import { trimChar, trimCharEnd } from "@/lib/string-utils";
 import type { CodexVaultBundle } from "@/lib/codex-oauth";
 import type { NousVaultBundle } from "@/lib/nous-oauth";
 import type { InstanceBankrAgentConfig } from "@/lib/billing/bankr-instance-wallets";
@@ -51,6 +52,7 @@ import { isOperatorosAgentImage } from "@/lib/operatoros-flavor";
 import { resolvePersonaSoulFromSystemPrompt } from "@/lib/persona-souls-accessor";
 import { getAccountMemory } from "@/lib/account-memory";
 import { supabaseAdmin } from "@/lib/supabase";
+import { fetchAllSupabasePages, type PagedSupabaseQuery } from "./proxmox-vmid-pagination";
 import {
   resolveVmidReferencePlane,
   type VmidReferenceLedger,
@@ -352,7 +354,7 @@ export function shouldForceWebUIProvisionImagePull(
 
 
 function normalizeProxmoxHostSlug(value: string | null | undefined): string | null {
-  const slug = value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  const slug = trimChar(value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") ?? "", "_");
   return slug || null;
 }
 
@@ -587,7 +589,7 @@ export type ProxmoxTargetConfiguration = {
 };
 
 export function normalizeProxmoxTargetId(value: string | null | undefined): string | null {
-  const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const normalized = trimChar(value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_") ?? "", "_");
   return normalized || null;
 }
 
@@ -817,8 +819,8 @@ export function normalizeProxmoxSshHostFingerprint(fingerprint: string): string 
   if (digest.length !== 32) {
     throw new Error("Proxmox SSH host fingerprint must contain a 32-byte SHA-256 digest.");
   }
-  const canonical = digest.toString("base64").replace(/=+$/g, "");
-  if (canonical !== compactBase64.replace(/=+$/g, "")) {
+  const canonical = trimCharEnd(digest.toString("base64"), "=");
+  if (canonical !== trimCharEnd(compactBase64, "=")) {
     throw new Error("Proxmox SSH host fingerprint is not canonical base64.");
   }
   return digest.toString("hex");
@@ -826,21 +828,14 @@ export function normalizeProxmoxSshHostFingerprint(fingerprint: string): string 
 
 
 function sanitizeDnsLabel(value: string | null | undefined, fallback: string): string {
-  const label = (value?.trim() || fallback)
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+  const label = trimChar((value?.trim() || fallback).toLowerCase().replace(/[^a-z0-9-]+/g, "-"), "-").slice(0, 63);
   return label || fallback;
 }
 
 function hermesVmName(name: string, instanceId: string): string {
   const suffix = `-${instanceId.slice(0, 8).toLowerCase().replace(/[^a-z0-9-]+/g, "-")}`;
   // A 48-character legacy name may have been truncated through its ID suffix.
-  const stem = `hermes-${name}`.toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .slice(0, 47 - suffix.length)
-    .replace(/-+$/g, "");
+  const stem = trimCharEnd(`hermes-${name}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 47 - suffix.length), "-");
   return `${stem}${suffix}`;
 }
 
@@ -854,11 +849,7 @@ function hermesVmName(name: string, instanceId: string): string {
  * collide across instances.
  */
 function legacyHermesVmName(name: string, instanceId: string): string {
-  return `hermes-${name}-${instanceId.slice(0, 8)}`
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+  return trimChar(`hermes-${name}-${instanceId.slice(0, 8)}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"), "-").slice(0, 48);
 }
 
 function dashedIpv4(ipv4: string): string {
@@ -874,7 +865,7 @@ export function resolveProxmoxGatewayConfiguration(params: {
   dnsDomain?: string | null;
 }): { deployFqdn: "localhost"; fqdn: string; gatewayUrl: string } {
   const label = sanitizeDnsLabel(params.subdomain, `agent-${randomBytes(4).toString("hex")}`);
-  const domain = params.dnsDomain?.trim().replace(/^\.+|\.+$/g, "");
+  const domain = trimChar(params.dnsDomain?.trim() ?? "", ".");
   const fqdn = domain ? `${label}.${domain}` : `${label}.${dashedIpv4(params.publicIp)}.sslip.io`;
 
   return {
@@ -938,7 +929,7 @@ export function resolveProxmoxGatewayUrlFromSubdomain(params: {
   // "Gateway DNS resolution" precedence.
   const cfConfig = getCloudflareDnsConfig(env);
   const configuredGatewayDomain = envValue(env, "PROXMOX_GATEWAY_DOMAIN");
-  const cloudflareDomain = cfConfig?.domain?.trim().replace(/^\.+|\.+$/g, "") ?? "";
+  const cloudflareDomain = trimChar(cfConfig?.domain?.trim() ?? "", ".");
   const cloudflareDnsProxied = cfConfig?.proxied === true;
   const configuredGatewayIsCloudflareDomain = Boolean(
     configuredGatewayDomain &&
@@ -1178,27 +1169,15 @@ async function lookupReservedProxmoxVmidsForNode(params: {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       (params.excludeInstanceId ?? "").trim()
     );
-  let legacyQuery = supabaseAdmin
-    .from("hermes_instances")
-    .select("proxmox_vmid")
-    .eq("proxmox_node", node)
-    .not("proxmox_vmid", "is", null)
-    .neq("status", "deleted")
-    .neq("lifecycle_state", "deleted");
-  if (isUuidExclude) {
-    legacyQuery = legacyQuery.neq("id", params.excludeInstanceId);
-  }
-  const [
-    { data: legacyRows, error: legacyError },
-    { data: hivraRows, error: hivraError },
-  ] = await Promise.all([
-    legacyQuery,
-    supabaseAdmin
-      .from("hivra_agents")
-      .select("vmid")
-      .eq("proxmox_host", node)
-      .not("vmid", "is", null)
-      .neq("status", "deleted"),
+  const [{ data: legacyRows, error: legacyError }, { data: hivraRows, error: hivraError }] = await Promise.all([
+    fetchAllSupabasePages<{ proxmox_vmid: unknown }>(() => {
+      let q = supabaseAdmin!.from("hermes_instances").select("proxmox_vmid").eq("proxmox_node", node).not("proxmox_vmid", "is", null).neq("status", "deleted").neq("lifecycle_state", "deleted");
+      if (isUuidExclude) q = q.neq("id", params.excludeInstanceId);
+      return q as unknown as PagedSupabaseQuery<{ proxmox_vmid: unknown }>;
+    }),
+    fetchAllSupabasePages<{ vmid: unknown }>(() =>
+      supabaseAdmin!.from("hivra_agents").select("vmid").eq("proxmox_host", node).not("vmid", "is", null).neq("status", "deleted") as unknown as PagedSupabaseQuery<{ vmid: unknown }>
+    ),
   ]);
   if (legacyError || hivraError) {
     log.warn("failed to read reserved proxmox vmids; falling back to qm-list-only picker", {
@@ -1614,6 +1593,8 @@ function spawnWithInput(
     child.stdin.end(input);
   });
 }
+
+
 
 /**
  * Whether the early-finish marker has arrived. With `wholeLine` the line that
@@ -2261,7 +2242,7 @@ export async function provisionProxmoxInstance(params: {
   // available, the resolver returns sslip.
   const cfConfig = getCloudflareDnsConfig(env);
   const configuredGatewayDomain = envValue(env, "PROXMOX_GATEWAY_DOMAIN");
-  const cloudflareDomain = cfConfig?.domain?.trim().replace(/^\.+|\.+$/g, "") ?? "";
+  const cloudflareDomain = trimChar(cfConfig?.domain?.trim() ?? "", ".");
   const cloudflareDnsProxied = cfConfig?.proxied === true;
   const configuredGatewayIsCloudflareDomain = Boolean(
     configuredGatewayDomain &&

@@ -10,6 +10,13 @@ import { clerkAssetHeaders, clerkAssetRewrites } from "./src/lib/clerk-assets";
 // createdAt is collected from `vercel inspect --json` during Plan 08 rather
 // than being inferred from when this configuration module was evaluated.
 const buildGeneratedAt = new Date().toISOString();
+const appBuildId =
+  process.env.NODE_ENV === "development"
+    ? "dev"
+    : process.env.VERCEL_DEPLOYMENT_ID ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      process.env.HIVRA_BUILD_ID ||
+      buildGeneratedAt;
 
 function resolveSiteHost(): string {
   try {
@@ -114,6 +121,7 @@ const nextConfig: NextConfig = {
   },
   ...(standaloneBuild ? { output: "standalone" as const } : {}),
   env: {
+    NEXT_PUBLIC_APP_BUILD_ID: appBuildId,
     NEXT_PUBLIC_BUILD_GENERATED_AT: buildGeneratedAt,
     NEXT_PUBLIC_HIVRA_AUTH_MODE: selfHostAuthEnabled ? "local" : "hosted",
   },

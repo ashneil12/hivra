@@ -86,8 +86,13 @@ describe("buildLlmsTxt", () => {
   it("links the free tools hub and the keep-awake builder and tmux cheat sheet with their own notes", () => {
     const txt = buildLlmsTxt({ siteUrl: SITE });
     expect(txt).toContain(`[Free tools](${SITE}/tools): Keep-awake commands, a tmux cheat sheet,`);
+    expect(txt).toContain("headless agent daemon builder, subagent fan-out cost simulator, prompt-cache prefix auditor, agent webhook debugger, agent environment preflight check");
     expect(txt).toContain(`[Keep a Mac awake (caffeinate)](${SITE}/tools/keep-mac-awake): Builds the caffeinate (macOS) or systemd-inhibit (Linux) command`);
     expect(txt).toContain(`[tmux cheat sheet](${SITE}/tools/tmux-cheat-sheet): tmux commands and keys with copy buttons`);
+
+    const withAgentTools = buildLlmsTxt({ siteUrl: SITE, agentTools: true });
+    expect(withAgentTools).toContain("7 Free Agent Tools");
+    expect(withAgentTools).toContain("SOUL.md generator");
   });
 
   it("says Hermes is Hivra Cloud only and never implies it runs on your own cloud account or server", () => {

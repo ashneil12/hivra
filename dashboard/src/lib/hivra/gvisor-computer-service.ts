@@ -303,7 +303,7 @@ async function loadAgent(userId: string, agentId: string): Promise<GvisorAgent> 
   const { data, error } = await db().from("hivra_agents").select("id,user_id,name,status,desired_state,operation_id,operation_kind,operation_payload,computer_substrate,deployment_mode,gvisor_sandbox_id,gvisor_adapter_version,gvisor_adapter_sha256,gvisor_runtime_sha256,gvisor_claude_terminal_image,gvisor_observation,infrastructure_connection_id,deployment_target_id,infrastructure_connection_revision,cpu,ram")
     .eq("id", agentId).eq("user_id", userId).maybeSingle();
   if (error) throw new GvisorComputerError("database_failed", "The computer could not be read.");
-  if (!data || data.id !== agentId || data.user_id !== userId
+  if (!data || data.id !== agentId || data.user_id !== userId || data.status === "deleted"
     || data.computer_substrate !== "gvisor" || !UUID.test(String(data.gvisor_sandbox_id))) {
     throw new GvisorComputerError("not_found", "gVisor computer not found.");
   }
@@ -340,13 +340,13 @@ async function recordProvisionFailure(userId: string, targetId: string, agent: G
       computerId: agent.id, sandboxId: agent.gvisor_sandbox_id }, agent);
     if ((observation as GvisorComputerReceipt).state === "absent") absenceReceipt = observation as GvisorComputerReceipt;
   } catch { /* Retain the provision lease when absence cannot be proven. */ }
-  await db().from("hivra_agents").update(absenceReceipt
+  const { error: updateError } = await db().from("hivra_agents").update(absenceReceipt
     ? { status: "error", operation_id: null, operation_kind: null, operation_started_at: null,
       operation_payload: null, gvisor_observation: absenceReceipt,
       error: error instanceof GvisorComputerError && error.code === "not_ready"
         ? "gvisor_admission_rejected" : "gvisor_launch_failed_before_create" }
     : { error: "gvisor_launch_unconfirmed" }).eq("id", agent.id).eq("operation_id", operationId);
-  return absenceReceipt !== null;
+  return absenceReceipt !== null && !updateError;
 }
 
 async function createAndStartGvisorComputer(userId: string, targetId: string, agent: GvisorAgent, cpu: number, ramGb: number) {
@@ -433,13 +433,14 @@ export async function findGvisorComputerByLaunchRequest(userId: string, launchRe
 }
 
 export async function launchGvisorComputer(input: { userId: string; targetId: string; launchRequestId: string; name: string; cpu: number; ramGb: number; claudeTerminal?: boolean }) {
+  const canonicalLaunchRequestId = input.launchRequestId.toLowerCase();
   const pilot = input.claudeTerminal ? claudeSandboxPilot(input.userId) : null;
   if (input.claudeTerminal && (!pilot || pilot.target !== input.targetId)) {
     throw new GvisorComputerError("not_found", "Claude Code sandboxes are not available on this target.");
   }
   const image = pilot?.image ?? null;
   const { data: replay, error: replayError } = await db().from("hivra_agents").select("*")
-    .eq("user_id", input.userId).eq("gvisor_launch_request_id", input.launchRequestId).maybeSingle();
+    .eq("user_id", input.userId).eq("gvisor_launch_request_id", canonicalLaunchRequestId).maybeSingle();
   if (replayError) throw new GvisorComputerError("database_failed", "The launch request could not be reconciled.");
   if (replay) {
     if (replay.user_id !== input.userId || replay.deployment_mode !== "self-managed"
@@ -500,7 +501,7 @@ export async function launchGvisorComputer(input: { userId: string; targetId: st
     infrastructure_binding_token_enforced: true, gvisor_sandbox_id: sandboxId, gvisor_adapter_version: HIVRA_GVISOR_ADAPTER_VERSION,
     gvisor_adapter_sha256: adapterSha256, gvisor_runtime_sha256: runtimeSha256,
     ...(image ? { gvisor_claude_terminal_image: image } : {}),
-    gvisor_launch_request_id: input.launchRequestId, operation_id: operationId, operation_kind: "provision", operation_started_at: new Date().toISOString(),
+    gvisor_launch_request_id: canonicalLaunchRequestId, operation_id: operationId, operation_kind: "provision", operation_started_at: new Date().toISOString(),
     operation_payload: { sandboxId, cpu: input.cpu, ram: input.ramGb } }).select("*").single();
   if (error || !data) throw new GvisorComputerError("database_failed", "The gVisor computer reservation failed.");
   try {
@@ -771,7 +772,7 @@ export async function reserveAndDispatchManagedGvisor(input: {
     throw new GvisorComputerError("not_ready", "This host needs the managed storage admission adapter before launching.");
   }
   const { data: reserved, error } = await db().rpc("reserve_hivra_managed_gvisor", {
-    p_customer: userId, p_request: launchRequestId, p_name: name, p_cpu: cpu, p_ram: ramGb,
+    p_customer: userId, p_request: launchRequestId.toLowerCase(), p_name: name, p_cpu: cpu, p_ram: ramGb,
     p_agent_limit: authority.agentLimit, p_operator: authority.authorityUserId, p_connection: authority.connectionId,
     p_target: authority.targetId, p_revision: authority.connectionRevision,
     p_adapter_sha: authority.adapterSha, p_runtime_sha: authority.runtimeSha,
@@ -938,13 +939,15 @@ export async function executeGvisorComputerCommand(userId: string, agentId: stri
       }
       commandClaim = data;
     }
-    const result = await invokeOnTarget(binding.operatorId, binding.targetId, {
-      operation: "exec", ownerHash: ownerHash(userId), computerId: agent.id, sandboxId: binding.sandboxId, argv,
-    }, managedGvisorHostBinding(binding), true, "mutation");
+    let result: Awaited<ReturnType<typeof invokeOnTarget>>;
+    try {
+      result = await invokeOnTarget(binding.operatorId, binding.targetId, { operation: "exec", ownerHash: ownerHash(userId), computerId: agent.id, sandboxId: binding.sandboxId, argv }, managedGvisorHostBinding(binding), true, "mutation");
+    } catch (execErr) {
+      if (commandClaim && execErr instanceof GvisorComputerError && execErr.definiteAdmissionRejection) { try { await db().rpc("release_hivra_managed_gvisor_pilot_command", { p_customer: userId, p_computer: agent.id, p_claim: commandClaim }); } catch { /* ignore */ } }
+      throw execErr;
+    }
     if (commandClaim) {
-      const { data, error } = await db().rpc("complete_hivra_managed_gvisor_pilot_command", {
-        p_customer: userId, p_computer: agent.id, p_claim: commandClaim,
-      });
+      const { data, error } = await db().rpc("complete_hivra_managed_gvisor_pilot_command", { p_customer: userId, p_computer: agent.id, p_claim: commandClaim });
       if (error || data !== true) throw new GvisorComputerError("conflict", "The sandbox command finished but its activity could not be confirmed. Do not replay it automatically.");
     }
     return result.receipt;
@@ -1120,15 +1123,13 @@ export async function mutateGvisorComputer(userId: string, agentId: string, inpu
     if (agent.status !== "running" && agent.status !== "stopped") {
       throw new GvisorComputerError("conflict", "Wait until this sandbox is running or stopped before updating it.");
     }
-    // Refuse a host that can't run the update before taking the lease, so a
-    // refusal never leaves the sandbox locked against Start and Stop.
     await executionAuthority(userId, agent.deployment_target_id, agent, "update");
   }
   if (!agent.operation_id) {
-    const { data: claimed, error } = await db().from("hivra_agents").update({ operation_id: operationId, operation_kind: kind,
-      operation_started_at: startedAt, operation_payload: input.action === "resize" ? { cpu: input.cpu, ram: input.ramGb,
-        maximumCpu: input.cpu, maximumRam: input.ramGb } : {}, desired_state: desired, status: "provisioning" })
-      .eq("id", agent.id).eq("user_id", userId).is("operation_id", null).select("id").maybeSingle();
+    const claimQ = db().from("hivra_agents").update({ operation_id: operationId, operation_kind: kind, operation_started_at: startedAt,
+      operation_payload: input.action === "resize" ? { cpu: input.cpu, ram: input.ramGb, maximumCpu: input.cpu, maximumRam: input.ramGb } : {},
+      desired_state: desired, status: "provisioning" }).eq("id", agent.id).eq("user_id", userId).is("operation_id", null);
+    const { data: claimed, error } = await (typeof (claimQ as { neq?: unknown }).neq === "function" ? claimQ.neq("status", "deleted") : claimQ).select("id").maybeSingle();
     if (error || !claimed) throw new GvisorComputerError("conflict", "The computer changed before this operation started.");
   }
   try {
@@ -1143,12 +1144,11 @@ export async function mutateGvisorComputer(userId: string, agentId: string, inpu
     if (input.action === "update" && adapter.sha256 !== agent.gvisor_adapter_sha256) {
       Object.assign(updates, { gvisor_adapter_version: adapter.version, gvisor_adapter_sha256: adapter.sha256 });
     }
-    if (input.action === "delete") Object.assign(updates, {
-      infrastructure_connection_id: null, deployment_target_id: null, infrastructure_connection_revision: null,
-      gvisor_cleanup_receipt: cleanupReceipt(agent, receipt as GvisorComputerReceipt),
-    });
-    const { data: completed, error: completeError } = await db().from("hivra_agents").update(updates).eq("id", agent.id).eq("user_id", userId)
-      .eq("operation_id", operationId).select("*").single();
+    if (input.action === "delete") {
+      if (state !== "absent") throw new GvisorComputerError("remote_failed", "Host did not confirm sandbox removal.");
+      Object.assign(updates, { infrastructure_connection_id: null, deployment_target_id: null, infrastructure_connection_revision: null, gvisor_cleanup_receipt: cleanupReceipt(agent, receipt as GvisorComputerReceipt) });
+    }
+    const { data: completed, error: completeError } = await db().from("hivra_agents").update(updates).eq("id", agent.id).eq("user_id", userId).eq("operation_id", operationId).select("*").single();
     if (completeError || !completed) throw new GvisorComputerError("database_failed", "The computer operation result could not be committed.");
     return completed;
   } catch (cause) {

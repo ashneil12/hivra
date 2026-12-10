@@ -122,6 +122,14 @@ export async function syncAgentLinkKit(userId: string, agentId: string, endpoint
   }
   const confirmed = record?.kit_sha256 === kit.digest && (kit.mode === "remove" || Boolean(record?.key_sha256));
   if (confirmed && !options.force) return { state: "delivered" };
+  if (kit.mode === "remove" && (record?.key_sha256 || record?.pending_key_sha256)) {
+    const { error: revokeErr } = await db()
+      .from("hivra_agent_link_keys")
+      .update({ key_sha256: null, pending_key_sha256: null, updated_at: new Date().toISOString() })
+      .eq("agent_id", agentId)
+      .eq("user_id", userId);
+    if (revokeErr) throw new Error(`failed to revoke agent link key: ${revokeErr.message}`);
+  }
   const unreachable = agentReachable(agent);
   if (unreachable) return { state: "waiting_for_agent", message: unreachable };
   // A failed round trip is not repeated by every page load.
@@ -132,8 +140,12 @@ export async function syncAgentLinkKit(userId: string, agentId: string, endpoint
 
   const key = kit.mode === "install" ? `hvl_${randomBytes(32).toString("hex")}` : null;
   const pending = key ? sha256Hex(key) : null;
-  await db().from("hivra_agent_link_keys").update({ pending_key_sha256: pending, updated_at: new Date().toISOString() })
-    .eq("agent_id", agentId).eq("user_id", userId);
+  const { error: pendingErr } = await db()
+    .from("hivra_agent_link_keys")
+    .update({ pending_key_sha256: pending, updated_at: new Date().toISOString() })
+    .eq("agent_id", agentId)
+    .eq("user_id", userId);
+  if (pendingErr) throw new Error(`failed to stage agent link key: ${pendingErr.message}`);
   const request: KitRequest = kit.mode === "install"
     ? { mode: "install", cli: HIVRA_COMPUTERS_CLI, link: { endpoint, key: key!, agentId }, note: kit.note, skill: kit.skill }
     : { mode: "remove", cli: HIVRA_COMPUTERS_CLI };
@@ -147,16 +159,22 @@ export async function syncAgentLinkKit(userId: string, agentId: string, endpoint
   }
   const now = new Date().toISOString();
   if (outcome?.status === "delivered") {
-    await db().from("hivra_agent_link_keys").update({
+    const { error: commitErr } = await db().from("hivra_agent_link_keys").update({
       key_sha256: pending, pending_key_sha256: null, kit_sha256: kit.digest, delivered_at: now,
       delivery_claimed_at: null, last_error: null, updated_at: now,
     }).eq("agent_id", agentId).eq("user_id", userId);
+    if (commitErr) throw new Error(`failed to commit agent link key: ${commitErr.message}`);
     return { state: "delivered" };
   }
   const reason = outcome?.status === "refused" ? outcome.reason : "unreachable";
   log.warn("agent link kit not delivered", { source: "agent-links/kit", failureType: "agent_link_kit_not_delivered", userId, agentId, reason });
-  await db().from("hivra_agent_link_keys").update({ delivery_claimed_at: null, last_error: reason, updated_at: now })
-    .eq("agent_id", agentId).eq("user_id", userId);
+  const { error: failErr } = await db().from("hivra_agent_link_keys").update({
+    pending_key_sha256: null,
+    delivery_claimed_at: null,
+    last_error: reason,
+    updated_at: now,
+  }).eq("agent_id", agentId).eq("user_id", userId);
+  if (failErr) throw new Error(`failed to clear agent link delivery claim: ${failErr.message}`);
   return { state: "failed", message: kitFailureCopy(reason) };
 }
 

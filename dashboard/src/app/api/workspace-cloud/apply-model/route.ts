@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 export const runtime = "nodejs";
 
 import crypto from "node:crypto";
@@ -42,7 +44,7 @@ function safeEqual(a: string, b: string): boolean {
  * onboarding sets the model post-connect). Authenticated by proving possession
  * of the agent's api_server_key rather than a Clerk session.
  */
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   try {
     const ip = getIP(request);
     const { success } = enforceRateLimit(`wc_apply_model_${ip}`, { limit: 20, windowMs: 60 * 1000 });
@@ -52,7 +54,7 @@ export async function POST(request: NextRequest) {
     const parsed = Schema.safeParse(await request.json().catch(() => ({})));
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400, undefined, undefined, { route: ROUTE });
 
-    const { data: inst } = await supabaseAdmin
+    const { data: inst, error: instError } = await supabaseAdmin
       .from("hermes_instances")
       .select("ipv4_address, api_server_key_encrypted")
       .eq("id", parsed.data.instanceId)
@@ -60,8 +62,11 @@ export async function POST(request: NextRequest) {
       .neq("status", "deleted")
       .maybeSingle<{ ipv4_address: string | null; api_server_key_encrypted: string | null }>();
 
+    if (instError) {
+      return apiError("Could not load agent", 503, undefined, undefined, { route: ROUTE });
+    }
     if (!inst?.ipv4_address || !inst.api_server_key_encrypted) {
-      return apiError("Agent not found", 404, undefined, undefined, { route: ROUTE });
+      return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
     }
 
     let storedKey = "";
@@ -80,10 +85,21 @@ export async function POST(request: NextRequest) {
       apiKey: parsed.data.modelApiKey,
       model: parsed.data.model ?? "",
     });
-    if (!applied.ok) return apiError(applied.error, 502, undefined, undefined, { route: ROUTE });
+    if (!applied.ok) return apiError("Failed to apply model configuration on agent.", 502, undefined, undefined, { route: ROUTE });
 
     return apiSuccess({ applied: true });
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

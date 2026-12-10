@@ -68,12 +68,23 @@ export function readCurrentComposioEntry(
  * body (`\"redirect_url\":\"https://…\"`). Match tolerantly (optional backslashes),
  * then fall back to the bare hosted-connect URL, which appears unescaped.
  */
+function isAllowedComposioRedirectUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === "connect.composio.dev" || host.endsWith(".composio.dev");
+  } catch {
+    return false;
+  }
+}
+
 export function extractComposioRedirectUrl(rawBody: string): string | null {
   if (!rawBody) return null;
   const escaped = rawBody.match(/redirect_url\\?"\s*:\s*\\?"(https?:\/\/[^"\\\s]+)/);
-  if (escaped?.[1]) return escaped[1];
-  const bare = rawBody.match(/https?:\/\/connect\.composio\.dev\/link\/lk_[A-Za-z0-9]+/);
-  return bare ? bare[0] : null;
+  if (escaped?.[1] && isAllowedComposioRedirectUrl(escaped[1])) return escaped[1];
+  const bare = rawBody.match(/https:\/\/connect\.composio\.dev\/link\/lk_[A-Za-z0-9]+/);
+  return bare && isAllowedComposioRedirectUrl(bare[0]) ? bare[0] : null;
 }
 
 /**

@@ -155,6 +155,8 @@ class FramingTests(unittest.TestCase):
 
     def test_handshake_sends_custom_headers_and_verifies_the_accept_key(self):
         client, server, (request_line, headers) = connected_pair()
+        self.addCleanup(server.sock.close)
+        self.addCleanup(client.close)
         self.assertEqual(request_line, "GET /v1/hosts/%s/agent HTTP/1.1" % CONNECTION)
         self.assertEqual(headers["x-test"], "yes")
         self.assertEqual(headers["sec-websocket-version"], "13")
@@ -163,6 +165,8 @@ class FramingTests(unittest.TestCase):
     def test_rejects_a_bad_accept_key_and_a_refused_upgrade(self):
         for kwargs in [{"accept_override": base64.b64encode(b"x" * 20).decode()}, {"status": "401 Unauthorized"}]:
             client_sock, server_sock = socket.socketpair()
+            self.addCleanup(server_sock.close)
+            self.addCleanup(client_sock.close)
             server = ServerSide(server_sock)
             thread = threading.Thread(target=lambda: server.handshake(**kwargs))
             thread.start()
@@ -178,6 +182,8 @@ class FramingTests(unittest.TestCase):
 
     def test_exchanges_masked_client_frames_and_reassembles_fragments(self):
         client, server, _ = connected_pair()
+        self.addCleanup(server.sock.close)
+        self.addCleanup(client.close)
         received = {}
         reader = threading.Thread(target=lambda: received.update(frame=server.read_frame()))
         reader.start()
@@ -197,6 +203,8 @@ class FramingTests(unittest.TestCase):
 
     def test_refuses_oversized_frames(self):
         client, server, _ = connected_pair()
+        self.addCleanup(server.sock.close)
+        self.addCleanup(client.close)
         server.sock.sendall(bytes([0x82, 127]) + struct.pack("!Q", hc.MAX_FRAME_BYTES + 1))
         with self.assertRaises(hc.ConnectorError):
             client.receive()
@@ -224,6 +232,8 @@ class ControlSessionTests(unittest.TestCase):
         opened = []
         connector.open_stream = opened.append
         client_sock, server_sock = socket.socketpair()
+        self.addCleanup(server_sock.close)
+        self.addCleanup(client_sock.close)
         server = ServerSide(server_sock)
 
         def relay():
@@ -295,6 +305,44 @@ class InstallerIsolationTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(os.path.exists(marker), "the validator imported json.py from the working directory")
+
+
+class Wave25bConnectorBridgeConfigTests(unittest.TestCase):
+    def test_load_config_rejects_corrupt_non_dict_and_bool_generation(self):
+        import hivra_bridge
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "cfg.json")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("{not-json")
+            with self.assertRaises(hc.ConnectorError):
+                hc.load_config(p)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("[]")
+            with self.assertRaises(hc.ConnectorError):
+                hc.load_config(p)
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "relay": "wss://relay.example.com",
+                    "connectionId": "11111111-1111-4111-8111-111111111111",
+                    "generation": True,
+                    "secret": "a" * 64,
+                }, fh)
+            with self.assertRaises(hc.ConnectorError):
+                hc.load_config(p)
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "relay": "wss://relay.example.com",
+                    "connectionId": "11111111-1111-4111-8111-111111111111",
+                    "generation": 1,
+                    "secret": "a" * 64,
+                    "bridgeKey": "b" * 64,
+                    "ownerId": None,
+                    "computerId": "11111111-1111-4111-8111-111111111111",
+                    "allowedFolders": [tmp],
+                }, fh)
+            os.chmod(p, 0o600)
+            with self.assertRaises(hc.ConnectorError):
+                hivra_bridge.load_bridge_config(p)
 
 
 if __name__ == "__main__":

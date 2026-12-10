@@ -22,20 +22,22 @@ MIGRATIONS=(
   "20260910120000_omarchy_wayland_web_admission_consistency"
 )
 
+[[ "$CANARY_REF" =~ ^[a-z0-9]{20}$ ]] || { echo "Invalid CANARY_REF format: expected 20 lowercase alphanumeric chars" >&2; exit 1; }
 [ -r "$TOKEN_FILE" ] || { echo "Missing Supabase access token: $TOKEN_FILE" >&2; exit 1; }
 TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
 ENDPOINT="https://api.supabase.com/v1/projects/${CANARY_REF}/database/query"
+CURL_CFG="$(mktemp)"
+chmod 0600 "$CURL_CFG"
+trap 'rm -f -- "$CURL_CFG"' EXIT
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$CURL_CFG"
 
 run_sql() {
-  # Read the statement from stdin. It cannot be passed as a node argument: the
-  # migrations start with a `--` comment, which node would parse as an option.
-  # printf (not a here-string) so no trailing newline is added to the payload.
   local query="$1"
   printf '%s' "$query" \
     | node -e 'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.stringify({query:s})))' \
     | curl -sS --fail-with-body --max-time 60 \
+        -K "$CURL_CFG" \
         -X POST "$ENDPOINT" \
-        -H "Authorization: Bearer ${TOKEN}" \
         -H 'content-type: application/json' \
         --data-binary @-
 }

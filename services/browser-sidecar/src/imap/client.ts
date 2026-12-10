@@ -56,8 +56,16 @@ export async function fetchVerificationCode(
     port: config.IMAP_PORT,
     secure: config.IMAP_TLS,
     auth: { user: config.IMAP_USER, pass: config.IMAP_PASS },
+    socketTimeout: 15_000,
+    greetingTimeout: 10_000,
+    connectionTimeout: 10_000,
     logger: false, // do not let imapflow write its own debug logs (could include creds in URIs)
   });
+  if (typeof client.on === "function") {
+    client.on("error", () => {
+      // Prevent async IMAP socket drops from crashing the sidecar with an unhandled EventEmitter error.
+    });
+  }
 
   try {
     await client.connect();
@@ -79,11 +87,32 @@ export async function fetchVerificationCode(
       await sleep(Math.min(pollIntervalMs, remaining));
     }
     throw new Error("IMAP_CODE_TIMEOUT");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg === "IMAP_CODE_TIMEOUT" || msg === "IMAP_INVALID_SUBJECT_PATTERN") {
+      throw err;
+    }
+    throw new Error("IMAP_POLL_FAILED");
   } finally {
+    let logoutTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await client.logout();
+      const logoutPromise = Promise.resolve(client.logout()).catch(() => undefined);
+      await Promise.race([
+        logoutPromise,
+        new Promise<void>((resolve) => {
+          logoutTimer = setTimeout(resolve, 3_000);
+          logoutTimer.unref?.();
+        }),
+      ]);
     } catch {
       // swallow — we tried, the connection is going away anyway
+    } finally {
+      if (logoutTimer) clearTimeout(logoutTimer);
+    }
+    try {
+      if (typeof client.close === "function") client.close();
+    } catch {
+      // ignore
     }
   }
 }
@@ -99,7 +128,16 @@ async function scanOnce(
     // Pass 1: envelopes only. Bodies are the expensive part of every poll, so
     // they are downloaded below for matching messages only.
     const matches: { uid: number; subject: string }[] = [];
-    for await (const msg of client.fetch({ since }, { envelope: true, uid: true })) {
+    // Pad IMAP SEARCH SINCE by 24h so UTC/server-timezone midnight boundaries never drop fresh mail;
+    // exact millisecond filtering below enforces the real `since` cutoff.
+    const searchSince = new Date(since.getTime() - 24 * 60 * 60_000);
+    for await (const msg of client.fetch({ since: searchSince }, { envelope: true, uid: true, internalDate: true })) {
+      const msgTime = msg.internalDate
+        ? new Date(msg.internalDate).getTime()
+        : msg.envelope?.date
+          ? new Date(msg.envelope.date).getTime()
+          : Number.NaN;
+      if (Number.isFinite(msgTime) && msgTime < since.getTime()) continue;
       const subject = msg.envelope?.subject ?? "";
       if (subjectMatches(subject)) matches.push({ uid: msg.uid, subject });
     }

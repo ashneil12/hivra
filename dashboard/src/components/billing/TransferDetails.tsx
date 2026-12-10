@@ -263,7 +263,7 @@ export function wholeTokenQuoteRawAmount(quote: {
   const raw = exactRawAmount(quote.tokensRequiredRaw);
   const display = exactRawAmount(quote.tokensRequiredDisplay);
   const decimals = quote.tokenDecimals;
-  if (!raw || !display || typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0) {
+  if (!raw || !display || typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0 || decimals > 77) {
     return null;
   }
   return BigInt(display) * 10n ** BigInt(decimals) === BigInt(raw) ? raw : null;

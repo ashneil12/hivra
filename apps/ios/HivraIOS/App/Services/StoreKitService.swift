@@ -18,10 +18,34 @@ final class StoreKitService {
         updatesTask = Task {
             for await verification in Transaction.updates {
                 guard case .verified(let transaction) = verification else { continue }
+                guard HivraConstants.allSubscriptionProductIDs.contains(transaction.productID) else {
+                    await transaction.finish()
+                    continue
+                }
+                let isInactive = transaction.revocationDate != nil ||
+                    (transaction.expirationDate.map { $0 <= Date() } ?? false)
+                if isInactive {
+                    await transaction.finish()
+                    await onEntitlementUpdated()
+                    continue
+                }
                 let jws = verification.jwsRepresentation
-                _ = try? await apiClient.attachAppleIAP(signedTransaction: jws)
-                await transaction.finish()
-                await onEntitlementUpdated()
+                do {
+                    _ = try await apiClient.attachAppleIAP(signedTransaction: jws)
+                    await transaction.finish()
+                    await onEntitlementUpdated()
+                } catch let apiError as HivraAPIError {
+                    switch apiError {
+                    case .badRequest:
+                        await transaction.finish()
+                    case .serverError(let code, _) where code == 400 || code == 422:
+                        await transaction.finish()
+                    default:
+                        self.lastError = apiError.localizedDescription
+                    }
+                } catch {
+                    self.lastError = error.localizedDescription
+                }
             }
         }
     }
@@ -57,6 +81,7 @@ final class StoreKitService {
         _ product: Product,
         apiClient: HivraAPIClient
     ) async -> Bool {
+        guard !isPurchasing else { return false }
         isPurchasing = true
         lastError = nil
         defer { isPurchasing = false }
@@ -98,6 +123,7 @@ final class StoreKitService {
 
     /// Restores App Store purchases and attaches any active verified JWS to the current Hivra account.
     func restorePurchases(apiClient: HivraAPIClient) async -> Bool {
+        guard !isPurchasing else { return false }
         isPurchasing = true
         lastError = nil
         defer { isPurchasing = false }
@@ -105,16 +131,23 @@ final class StoreKitService {
         do {
             try await AppStore.sync()
             var attachedAny = false
+            var lastAttachError: String?
             for await verification in Transaction.currentEntitlements {
                 guard case .verified(let transaction) = verification else { continue }
                 guard HivraConstants.allSubscriptionProductIDs.contains(transaction.productID) else { continue }
-                _ = try await apiClient.attachAppleIAP(signedTransaction: verification.jwsRepresentation)
-                attachedAny = true
+                if transaction.revocationDate != nil { continue }
+                if let exp = transaction.expirationDate, exp <= Date() { continue }
+                do {
+                    _ = try await apiClient.attachAppleIAP(signedTransaction: verification.jwsRepresentation)
+                    attachedAny = true
+                } catch {
+                    lastAttachError = error.localizedDescription
+                }
             }
             if attachedAny {
                 HivraHaptics.success()
             } else {
-                lastError = "No active Hivra App Store subscription was found on this Apple ID."
+                lastError = lastAttachError ?? "No active Hivra App Store subscription was found on this Apple ID."
             }
             return attachedAny
         } catch {

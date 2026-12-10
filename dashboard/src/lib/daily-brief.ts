@@ -123,7 +123,8 @@ export function extractBriefRunText(run: unknown): string | null {
   const messages = r.messages;
   if (Array.isArray(messages)) {
     for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i] as { content?: unknown; text?: unknown } | undefined;
+      const m = messages[i] as { role?: unknown; content?: unknown; text?: unknown } | undefined;
+      if (typeof m?.role === "string" && m.role.toLowerCase() !== "assistant") continue;
       const c = m?.content ?? m?.text;
       if (typeof c === "string" && c.trim()) return c.trim();
     }
@@ -329,11 +330,14 @@ export async function runDailyBriefSeedSweep(opts?: {
 
   let captured = 0;
   let processedActionable = 0;
+  let scanned = 0;
+  const maxScanned = Math.max(batchSize * 4, 25);
   for (const row of candidates) {
-    if (processedActionable >= batchSize) {
+    if (processedActionable >= batchSize || scanned >= maxScanned) {
       summary.capHit = true;
       break;
     }
+    scanned += 1;
     const userId = row.user_id;
     if (!userId) {
       summary.failed += 1;

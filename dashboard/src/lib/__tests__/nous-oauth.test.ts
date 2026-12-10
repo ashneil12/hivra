@@ -406,3 +406,10 @@ describe("nous-oauth helpers", () => {
     expect(elapsedMs).toBeLessThan(100);
   });
 });
+
+describe("Wave 12: shell injection guard", () => {
+  it("rejects invalid instanceId or execUser", () => {
+    expect(() => buildNousStatusCommand("abc; id")).toThrow(/Invalid instanceId/);
+    expect(() => buildNousStatusCommand("inst-1", "$(id)")).toThrow(/Invalid execUser/);
+  });
+});

@@ -77,6 +77,9 @@ export function LiteAgentComposioCard({
   const [extraConnected, setExtraConnected] = useState<Set<string>>(() => new Set());
   const catalogLoadedRef = useRef(false);
   const statusBatchSeqRef = useRef(0);
+  const statusBatchAbortRef = useRef<AbortController | null>(null);
+  const savingKeyRef = useRef(false);
+  const removingKeyRef = useRef(false);
 
   const refreshAllConnected = useCallback(() => {
     connectedApps.refresh();
@@ -86,6 +89,9 @@ export function LiteAgentComposioCard({
   const checkCatalogConnectedBatch = useCallback(
     (apps: CatalogApp[]) => {
       if (!composioKey.hasKey || apps.length === 0) return;
+      statusBatchAbortRef.current?.abort();
+      const controller = new AbortController();
+      statusBatchAbortRef.current = controller;
       const seq = ++statusBatchSeqRef.current;
       const slugs = apps.map((a) => a.slug);
       void fetch("/api/account/composio/connected-apps", {
@@ -93,15 +99,21 @@ export function LiteAgentComposioCard({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ slugs }),
         cache: "no-store",
+        signal: controller.signal,
       })
-        .then((res) => (res.ok ? res.json() : null))
+        .then((res) => (res.ok ? res.json().catch(() => null) : null))
         .then((json: { data?: { apps?: string[] } } | null) => {
-          if (statusBatchSeqRef.current !== seq) return;
+          if (statusBatchSeqRef.current !== seq || controller.signal.aborted) return;
           const active = json?.data?.apps;
-          if (Array.isArray(active) && active.length > 0) {
+          if (Array.isArray(active)) {
+            const activeSet = new Set(active.filter((s): s is string => typeof s === "string").map((s) => s.toLowerCase()));
             setExtraConnected((prev) => {
               const next = new Set(prev);
-              for (const s of active) next.add(s.toLowerCase());
+              for (const s of slugs) {
+                const lower = s.toLowerCase();
+                if (activeSet.has(lower)) next.add(lower);
+                else next.delete(lower);
+              }
               return next;
             });
           }
@@ -118,7 +130,7 @@ export function LiteAgentComposioCard({
     catalogLoadedRef.current = true;
     setCatalogLoading(true);
     void fetch("/api/account/composio/catalog", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
       .then((json: { data?: { apps?: CatalogApp[] } } | null) => {
         const list = json?.data?.apps;
         if (Array.isArray(list)) {
@@ -135,6 +147,8 @@ export function LiteAgentComposioCard({
               .slice(0, 12);
             checkCatalogConnectedBatch(matched);
           }
+        } else {
+          catalogLoadedRef.current = false;
         }
       })
       .catch(() => {
@@ -166,7 +180,8 @@ export function LiteAgentComposioCard({
 
   const handleSaveKey = async () => {
     const trimmed = keyInput.trim();
-    if (!trimmed || savingKey) return;
+    if (!trimmed || savingKeyRef.current) return;
+    savingKeyRef.current = true;
     setSavingKey(true);
     try {
       const res = await composioKey.save(trimmed);
@@ -184,12 +199,14 @@ export function LiteAgentComposioCard({
         });
       }
     } finally {
+      savingKeyRef.current = false;
       setSavingKey(false);
     }
   };
 
   const handleRemoveKey = async () => {
-    if (removingKey) return;
+    if (removingKeyRef.current) return;
+    removingKeyRef.current = true;
     setRemovingKey(true);
     try {
       const ok = await composioKey.remove();
@@ -201,6 +218,7 @@ export function LiteAgentComposioCard({
         onStatusMessage({ text: "Couldn't remove your Composio key right now.", isError: true });
       }
     } finally {
+      removingKeyRef.current = false;
       setRemovingKey(false);
     }
   };

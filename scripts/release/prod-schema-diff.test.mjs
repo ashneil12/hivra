@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diffSnapshots, renderMarkdown } from './prod-schema-diff.mjs';
+import { QUERIES, diffSnapshots, renderMarkdown } from './prod-schema-diff.mjs';
 
 const fn = (sig, extra = {}) => ({ sig, h: 'x', secdef: false, config: '', anon_exec: false, auth_exec: false, service_exec: true, is_trigger: false, ...extra });
 
@@ -32,3 +32,8 @@ test('trigger functions are not reported as callable definers', () => {
   const d = diffSnapshots({ functions: [] }, { functions: [fn('guard()', { secdef: true, anon_exec: true, is_trigger: true })] });
   assert.deepEqual(d.risks.exposedDefinerB, []);
 });
+
+test('Wave 11: QUERIES.columns selects c.relname as t so table keys match tables query', () => {
+  assert.match(QUERIES.columns, /select\s+c\.relname\s+as\s+t/i);
+});
+

@@ -172,9 +172,13 @@ export interface AccessBucket {
 export function bucketAccessEvents(host: string, events: AccessEvent[], candidates: AgentCandidate[], env: EnvLike = process.env): AccessBucket[] {
   const buckets = new Map<string, AccessBucket>();
   for (const e of events) {
-    const hour = new Date(Math.floor(e.at / 3600) * 3600 * 1000).toISOString();
+    if (!Number.isFinite(e.at)) continue;
+    const atDate = new Date(e.at * 1000);
+    const hourDate = new Date(Math.floor(e.at / 3600) * 3600 * 1000);
+    if (!Number.isFinite(atDate.getTime()) || !Number.isFinite(hourDate.getTime())) continue;
+    const hour = hourDate.toISOString();
     const key = [e.vmid, hour, e.actorClass, e.actorLabel, e.channel].join("|");
-    const iso = new Date(e.at * 1000).toISOString();
+    const iso = atDate.toISOString();
     let b = buckets.get(key);
     if (!b) {
       const agent = agentAt(candidates, host, e.vmid, e.at, env);
@@ -237,7 +241,12 @@ export async function runAccessLogCollection(deps: AccessCollectionDeps = {}): P
   summary.hosts = hosts.length;
 
   await inParallel(hosts, HOSTS_IN_PARALLEL, async ({ id: host, env: hostEnv }) => {
-    const { data: cursorRow } = await db.from("hivra_access_log_cursors").select("last_seq").eq("proxmox_host", host).maybeSingle();
+    const { data: cursorRow, error: cursorReadError } = await db.from("hivra_access_log_cursors").select("last_seq").eq("proxmox_host", host).maybeSingle();
+    if (cursorReadError) {
+      summary.errors += 1;
+      log.warn("access log: cursor read failed", { source: LOG_SOURCE, proxmoxHost: host, failureType: "access_log_cursor_read_failed" });
+      return;
+    }
     let cursor = Number((cursorRow as { last_seq?: number } | null)?.last_seq ?? 0) || 0;
     for (let batch = 0; batch < MAX_BATCHES_PER_HOST; batch += 1) {
       let drained: DrainResult | null = null;
@@ -259,10 +268,14 @@ export async function runAccessLogCollection(deps: AccessCollectionDeps = {}): P
       const fresh = drained.events.filter((e) => e.seq > cursor);
       if (fresh.length > 0) {
         const vmids = [...new Set(fresh.map((e) => e.vmid))];
-        const { data: agentData, error: agentError } = await db
-          .from("hivra_agents").select("id, user_id, vmid, proxmox_host, status, created_at").in("vmid", vmids);
-        if (agentError) { summary.errors += 1; return; }
-        const buckets = bucketAccessEvents(host, fresh, (agentData ?? []) as AgentCandidate[], env);
+        const agentCandidates: AgentCandidate[] = [];
+        for (let vi = 0; vi < vmids.length; vi += 100) {
+          const { data: agentData, error: agentError } = await db
+            .from("hivra_agents").select("id, user_id, vmid, proxmox_host, status, created_at").in("vmid", vmids.slice(vi, vi + 100));
+          if (agentError) { summary.errors += 1; return; }
+          agentCandidates.push(...((agentData ?? []) as AgentCandidate[]));
+        }
+        const buckets = bucketAccessEvents(host, fresh, agentCandidates, env);
         const { error: rpcError } = await db.rpc("hivra_record_computer_access", { entries: buckets });
         // Not stored: keep the cursor so the next run reads the same lines again.
         if (rpcError) { summary.errors += 1; log.warn("access log: store failed", { source: LOG_SOURCE, proxmoxHost: host, failureType: "access_log_store_failed" }); return; }
@@ -275,7 +288,8 @@ export async function runAccessLogCollection(deps: AccessCollectionDeps = {}): P
           .upsert({ proxmox_host: host, last_seq: cursor, collected_at: new Date().toISOString() }, { onConflict: "proxmox_host" });
         if (cursorError) { summary.errors += 1; return; }
       } else if (!cursorRow) {
-        await db.from("hivra_access_log_cursors").upsert({ proxmox_host: host, last_seq: cursor, collected_at: new Date().toISOString() }, { onConflict: "proxmox_host" });
+        const { error: initCursorError } = await db.from("hivra_access_log_cursors").upsert({ proxmox_host: host, last_seq: cursor, collected_at: new Date().toISOString() }, { onConflict: "proxmox_host" });
+        if (initCursorError) { summary.errors += 1; return; }
       }
       if (!drained.more) return;
     }

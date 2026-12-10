@@ -227,12 +227,16 @@ export default function StatusPageContent() {
                     {state.checkedAt != null && (
                       <>
                         {" · "}
-                        <span className={styles.checkedAt}>
-                          {"checked "}
-                          <time dateTime={new Date(state.checkedAt).toISOString()}>
-                            {new Date(state.checkedAt).toLocaleTimeString()}
-                          </time>
-                        </span>
+                        {(() => {
+                          const d = new Date(state.checkedAt);
+                          if (Number.isNaN(d.getTime())) return null;
+                          return (
+                            <span className={styles.checkedAt}>
+                              {"checked "}
+                              <time dateTime={d.toISOString()}>{d.toLocaleTimeString()}</time>
+                            </span>
+                          );
+                        })()}
                       </>
                     )}
                   </div>
@@ -255,7 +259,7 @@ export default function StatusPageContent() {
 
         <div className={styles.controls}>
           <p className={`mono ${styles.lastChecked}`}>
-            {lastRun != null ? (
+            {lastRun != null && !Number.isNaN(new Date(lastRun).getTime()) ? (
               <>
                 Last checked{" "}
                 <time dateTime={new Date(lastRun).toISOString()}>

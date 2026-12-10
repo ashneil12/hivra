@@ -11,6 +11,7 @@ import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { prepareGvisorHost, GvisorComputerError, GvisorPreparationError } from "@/lib/hivra/gvisor-computer-service";
+import { InfrastructureConnectionStoreError } from "@/lib/infrastructure/connection-store";
 import { GvisorTargetError, preflightGvisorTarget } from "@/lib/infrastructure/gvisor-target";
 import { HIVRA_GVISOR_BUNDLE_SHA256 } from "@/lib/hivra/gvisor-computer-contract";
 import {
@@ -21,7 +22,7 @@ import {
 /** Failed setups allowed per host in 15 minutes before the next must wait. */
 const SETUP_FAILURE_LIMIT = 5;
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { userId } = await auth();
   if (!userId) return apiError("Unauthorized", 401);
   if (request.nextUrl.search || !isSameOriginMutationRequest(request)) return apiError("Open host preparation from this dashboard.", 403);
@@ -50,7 +51,25 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     if (error instanceof GvisorPreparationError) {
       return apiError(error.message, 502, undefined, { code: error.code, ...(error.stage ? { stage: error.stage } : {}) });
     }
-    if (error instanceof GvisorComputerError) return apiError(error.message, error.code === "remote_failed" ? 502 : 409, undefined, { code: error.code });
+    if (error instanceof InfrastructureConnectionStoreError) {
+      return apiError(
+        error.code === "not_found" ? "Infrastructure connection not found." : error.message,
+        error.code === "not_found" ? 404 : 500,
+        undefined,
+        { code: error.code },
+      );
+    }
+    if (error instanceof GvisorComputerError) {
+      const status =
+        error.code === "not_found"
+          ? 404
+          : error.code === "database_failed"
+            ? 500
+            : error.code === "remote_failed"
+              ? 502
+              : 409;
+      return apiError(error.message, status, undefined, { code: error.code });
+    }
     // The runtime installed but its strict check did not pass: the failure
     // belongs to the final readiness step, not an install stage.
     if (error instanceof GvisorTargetError) return apiError(error.message,
@@ -58,4 +77,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       { code: error.code, stage: "readiness-check" });
     return apiError("The gVisor host preparation failed.", 500);
   }
+}
+
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const res = await handlePOST(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

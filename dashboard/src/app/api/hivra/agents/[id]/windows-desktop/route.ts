@@ -161,6 +161,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ data: encrypted }),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
   } catch {

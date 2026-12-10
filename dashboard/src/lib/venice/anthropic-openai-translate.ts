@@ -96,11 +96,11 @@ function translateAnthropicMessage(msg: Json): Json[] {
     // Only emit if it carries something (text or tool calls).
     if (assistantMsg.content || toolCalls.length) out.unshift(assistantMsg);
   } else {
-    // user: text/image parts become one message; tool_result messages were
-    // already pushed above and must follow nothing in particular for OpenAI.
+    // user: tool_result messages must immediately follow assistant(tool_calls);
+    // any trailing user text/image parts must come AFTER tool messages.
     if (textParts.length) {
       const onlyText = textParts.every((p) => p.type === "text");
-      out.unshift({
+      out.push({
         role: "user",
         content: onlyText ? textParts.map((p) => p.text).join("") : textParts,
       });
@@ -159,6 +159,8 @@ function translateAnthropicToolChoice(choice: unknown): unknown {
       return "auto";
     case "any":
       return "required";
+    case "none":
+      return "none";
     case "tool":
       return c.name ? { type: "function", function: { name: c.name } } : "required";
     default:

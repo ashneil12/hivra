@@ -401,6 +401,10 @@ export function SharedMemorySettingsPanel() {
   // Wave 4 — Episodic Memory Tree & Zoom Viewer state
   const [episodePrincipals, setEpisodePrincipals] = useState<EpisodePrincipalSummary[]>([]);
   const [selectedEpisodePrincipalId, setSelectedEpisodePrincipalId] = useState<string>("");
+  const selectedEpisodePrincipalIdRef = useRef<string>("");
+  selectedEpisodePrincipalIdRef.current = selectedEpisodePrincipalId;
+  const pagesReqSeqRef = useRef(0);
+  const pageDetailReqSeqRef = useRef(0);
   const [episodeNodes, setEpisodeNodes] = useState<EpisodeNodeView[]>([]);
   const [episodesLoading, setEpisodesLoading] = useState(false);
   const [zoomedNodesById, setZoomedNodesById] = useState<Record<string, EpisodeZoomView>>({});
@@ -461,9 +465,12 @@ export function SharedMemorySettingsPanel() {
     ],
   });
   const [embeddingResult, setEmbeddingResult] = useState<string | null>(null);
+  const busyActionRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
+      episodesAbortRef.current?.abort();
+      zoomAbortRef.current?.abort();
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -472,9 +479,11 @@ export function SharedMemorySettingsPanel() {
 
   const handleCopy = useCallback(async (key: string, text: string) => {
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        setError("Clipboard access is unavailable in this browser context.");
+        return;
       }
+      await navigator.clipboard.writeText(text);
       setCopiedKey(key);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -513,62 +522,44 @@ export function SharedMemorySettingsPanel() {
     }
   }, []);
 
+  const pagesSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const episodesAbortRef = useRef<AbortController | null>(null);
+  const zoomAbortRef = useRef<AbortController | null>(null);
+  const selectedPrincipalIdRef = useRef(selectedEpisodePrincipalId);
+  selectedPrincipalIdRef.current = selectedEpisodePrincipalId;
+
   const loadPages = useCallback(async (opts?: { q?: string; pinnedOnly?: boolean; includeArchived?: boolean }) => {
+    const seq = ++pagesSeqRef.current;
     setPagesLoading(true);
     try {
       const params = new URLSearchParams();
-      const q = opts?.q ?? searchQuery;
-      const pinned = opts?.pinnedOnly ?? pinnedOnly;
-      const archived = opts?.includeArchived ?? includeArchived;
+      const q = opts?.q ?? searchQuery; const pinned = opts?.pinnedOnly ?? pinnedOnly; const archived = opts?.includeArchived ?? includeArchived;
       if (q.trim()) params.set("q", q.trim());
       if (pinned) params.set("pinnedOnly", "true");
       if (archived) params.set("includeArchived", "true");
       const queryString = params.toString();
-      const url = `/api/account/shared-memory/pages${queryString ? `?${queryString}` : ""}`;
-      const res = await fetch(url, { cache: "no-store" });
-      const payload = await res.json().catch(() => null) as {
-        success?: boolean;
-        error?: string;
-        data?: { pages?: SharedMemoryPageView[] };
-      } | null;
-      if (!res.ok || !payload?.success) {
-        setError(payload?.error || "Could not load shared memory pages.");
-        setPagesLoading(false);
-        return;
-      }
+      const res = await fetch(`/api/account/shared-memory/pages${queryString ? `?${queryString}` : ""}`, { cache: "no-store" });
+      const payload = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { pages?: SharedMemoryPageView[] } } | null;
+      if (seq !== pagesSeqRef.current) return;
+      if (!res.ok || !payload?.success) { setError(payload?.error || "Could not load shared memory pages."); setPagesLoading(false); return; }
       setPages(Array.isArray(payload.data?.pages) ? payload.data.pages : []);
       setPagesLoading(false);
-    } catch {
-      setError("Could not load shared memory pages.");
-      setPagesLoading(false);
-    }
+    } catch { if (seq === pagesSeqRef.current) { setError("Could not load shared memory pages."); setPagesLoading(false); } }
   }, [searchQuery, pinnedOnly, includeArchived]);
 
   const loadPageDetail = useCallback(async (pageId: string) => {
-    setSelectedPageId(pageId);
-    setDetailLoading(true);
-    setError(null);
+    const seq = ++detailSeqRef.current;
+    setSelectedPageId(pageId); setDetailLoading(true); setError(null);
     try {
-      const res = await fetch(`/api/account/shared-memory/pages/${encodeURIComponent(pageId)}`, {
-        cache: "no-store",
-      });
-      const payload = await res.json().catch(() => null) as {
-        success?: boolean;
-        error?: string;
-        data?: { page?: SharedMemoryPageView; revisions?: BrainPageRevision[] };
-      } | null;
-      if (!res.ok || !payload?.success || !payload.data?.page) {
-        setError(payload?.error || "Could not load page details.");
-        setDetailLoading(false);
-        return;
-      }
+      const res = await fetch(`/api/account/shared-memory/pages/${encodeURIComponent(pageId)}`, { cache: "no-store" });
+      const payload = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { page?: SharedMemoryPageView; revisions?: BrainPageRevision[] } } | null;
+      if (seq !== detailSeqRef.current) return;
+      if (!res.ok || !payload?.success || !payload.data?.page) { setError(payload?.error || "Could not load page details."); setSelectedPage(null); setDetailLoading(false); return; }
       setSelectedPage(payload.data.page);
       setSelectedRevisions(Array.isArray(payload.data.revisions) ? payload.data.revisions : []);
       setDetailLoading(false);
-    } catch {
-      setError("Could not load page details.");
-      setDetailLoading(false);
-    }
+    } catch { if (seq === detailSeqRef.current) { setError("Could not load page details."); setSelectedPage(null); setDetailLoading(false); } }
   }, []);
 
   const loadMorningBrief = useCallback(async (opts?: { silent?: boolean }) => {
@@ -634,34 +625,26 @@ export function SharedMemorySettingsPanel() {
   }, []);
 
   const loadEpisodeNodes = useCallback(async (principalId: string, opts?: { silent?: boolean }) => {
-    if (!principalId) {
-      setEpisodeNodes([]);
-      setZoomedNodesById({});
-      return;
-    }
+    episodesAbortRef.current?.abort(); zoomAbortRef.current?.abort();
+    if (!principalId) { setEpisodeNodes([]); setZoomedNodesById({}); setEpisodesLoading(false); return; }
+    const controller = new AbortController(); episodesAbortRef.current = controller;
     setEpisodesLoading(true);
     try {
-      const res = await fetch(
-        `/api/account/shared-memory/episodes?principalId=${encodeURIComponent(principalId)}`,
-        { cache: "no-store" },
-      );
+      const res = await fetch(`/api/account/shared-memory/episodes?principalId=${encodeURIComponent(principalId)}`, { cache: "no-store", signal: controller.signal });
       const raw = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
       if (!res.ok) {
-        if (!opts?.silent) {
-          setError(extractErrorMessage(raw, "Could not load episodic memory nodes."));
-        }
-        setEpisodesLoading(false);
-        return;
+        if (!opts?.silent) setError(extractErrorMessage(raw, "Could not load episodic memory nodes."));
+        setEpisodesLoading(false); return;
       }
       const data = unwrapPayload<{ nodes?: EpisodeNodeView[] }>(raw);
       setEpisodeNodes(Array.isArray(data?.nodes) ? data.nodes : []);
-      setZoomedNodesById({});
-      setEpisodesLoading(false);
+      setZoomedNodesById({}); setEpisodesLoading(false);
     } catch {
-      if (!opts?.silent) {
-        setError("Could not load episodic memory nodes.");
+      if (!controller.signal.aborted) {
+        if (!opts?.silent) setError("Could not load episodic memory nodes.");
+        setEpisodesLoading(false);
       }
-      setEpisodesLoading(false);
     }
   }, []);
 
@@ -671,19 +654,17 @@ export function SharedMemorySettingsPanel() {
       const res = await fetch("/api/account/shared-memory/episodes", { cache: "no-store" });
       const raw = await res.json().catch(() => null);
       if (!res.ok) {
-        if (!opts?.silent) {
-          setError(extractErrorMessage(raw, "Could not load episodic memory trees."));
-        }
-        setEpisodesLoading(false);
-        return;
+        if (!opts?.silent) setError(extractErrorMessage(raw, "Could not load episodic memory trees."));
+        setEpisodesLoading(false); return;
       }
       const data = unwrapPayload<{ principals?: EpisodePrincipalSummary[] }>(raw);
       const list = Array.isArray(data?.principals) ? data.principals : [];
       setEpisodePrincipals(list);
       if (list.length > 0) {
-        const nextId = list[0].principalId;
-        setSelectedEpisodePrincipalId((prev) => (prev && list.some((p) => p.principalId === prev) ? prev : nextId));
-        await loadEpisodeNodes(nextId, opts);
+        const currentSel = selectedPrincipalIdRef.current;
+        const resolvedId = currentSel && list.some((p) => p.principalId === currentSel) ? currentSel : list[0].principalId;
+        setSelectedEpisodePrincipalId(resolvedId);
+        await loadEpisodeNodes(resolvedId, opts);
       } else {
         setSelectedEpisodePrincipalId("");
         setEpisodeNodes([]);
@@ -1007,11 +988,13 @@ export function SharedMemorySettingsPanel() {
 
   const handleCreateExternalClient = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busyActionRef.current) return;
     const trimmedLabel = newClientLabel.trim();
     if (!trimmedLabel) {
       setError("Enter a label for the external app or client.");
       return;
     }
+    busyActionRef.current = "create-external-client";
     setBusyAction("create-external-client");
     setError(null);
     setNotice(null);
@@ -1040,16 +1023,19 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not create external app connection.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
   const handleCreatePage = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busyActionRef.current) return;
     if (!newTitle.trim() || !newContent.trim()) {
       setError("Title and content are required.");
       return;
     }
+    busyActionRef.current = "create-page";
     setBusyAction("create-page");
     setError(null);
     setNotice(null);
@@ -1088,11 +1074,14 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not save memory page.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
   const handleRevertRevision = async (pageId: string, targetRevision: number) => {
+    if (busyActionRef.current) return;
+    busyActionRef.current = `revert-${pageId}-${targetRevision}`;
     setBusyAction(`revert-${pageId}-${targetRevision}`);
     setError(null);
     setNotice(null);
@@ -1112,11 +1101,14 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError(`Could not revert to revision ${targetRevision}.`);
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
   const handleArchivePage = async (pageId: string) => {
+    if (busyActionRef.current) return;
+    busyActionRef.current = `archive-${pageId}`;
     setBusyAction(`archive-${pageId}`);
     setError(null);
     setNotice(null);
@@ -1129,6 +1121,7 @@ export function SharedMemorySettingsPanel() {
         setError(payload?.error || "Could not archive memory page.");
         return;
       }
+      detailSeqRef.current += 1;
       setSelectedPageId(null);
       setSelectedPage(null);
       setSelectedRevisions([]);
@@ -1137,6 +1130,7 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not archive memory page.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
@@ -1369,31 +1363,22 @@ export function SharedMemorySettingsPanel() {
   };
 
   const handleZoomEpisodeNode = async (nodeId: string) => {
-    setZoomLoadingId(nodeId);
-    setError(null);
+    zoomAbortRef.current?.abort();
+    const controller = new AbortController(); zoomAbortRef.current = controller;
+    const principalAtStart = selectedPrincipalIdRef.current;
+    setZoomLoadingId(nodeId); setError(null);
     try {
-      const res = await fetch(
-        `/api/account/shared-memory/episodes?nodeId=${encodeURIComponent(nodeId)}`,
-        { cache: "no-store" },
-      );
+      const res = await fetch(`/api/account/shared-memory/episodes?nodeId=${encodeURIComponent(nodeId)}`, { cache: "no-store", signal: controller.signal });
       const raw = await res.json().catch(() => null);
+      if (controller.signal.aborted || selectedPrincipalIdRef.current !== principalAtStart) return;
       const data = unwrapPayload<{ zoom?: EpisodeZoomView } & Partial<EpisodeZoomView>>(raw);
       const zoom = data?.zoom ?? (data?.node ? { node: data.node, children: data.children ?? [] } : null);
-      if (!res.ok || !zoom) {
-        setError(extractErrorMessage(raw, "Could not zoom into episodic node."));
-        return;
-      }
-      setZoomedNodesById((prev) => ({
-        ...prev,
-        [nodeId]: {
-          node: zoom.node,
-          children: Array.isArray(zoom.children) ? zoom.children : [],
-        },
-      }));
+      if (!res.ok || !zoom) { setError(extractErrorMessage(raw, "Could not zoom into episodic node.")); return; }
+      setZoomedNodesById((prev) => ({ ...prev, [nodeId]: { node: zoom.node, children: Array.isArray(zoom.children) ? zoom.children : [] } }));
     } catch {
-      setError("Could not zoom into episodic node.");
+      if (!controller.signal.aborted) setError("Could not zoom into episodic node.");
     } finally {
-      setZoomLoadingId(null);
+      if (!controller.signal.aborted) setZoomLoadingId(null);
     }
   };
 
@@ -1406,7 +1391,8 @@ export function SharedMemorySettingsPanel() {
   };
 
   const handleEraseAll = async () => {
-    if (eraseConfirmInput !== ERASE_CONFIRM_PHRASE) return;
+    if (busyActionRef.current || eraseConfirmInput !== ERASE_CONFIRM_PHRASE) return;
+    busyActionRef.current = "erase";
     setBusyAction("erase");
     setError(null);
     setNotice(null);
@@ -1423,6 +1409,7 @@ export function SharedMemorySettingsPanel() {
       }
       setEraseConfirmInput("");
       setPages([]);
+      detailSeqRef.current += 1;
       setSelectedPageId(null);
       setSelectedPage(null);
       setSelectedRevisions([]);
@@ -1439,11 +1426,12 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not erase shared memory.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
-  if (loading) {
+  if (loading && !state) {
     return (
       <section className={styles.section} aria-busy="true">
         <span className={styles.eyebrow}>Shared Memory</span>
@@ -2755,8 +2743,14 @@ export function SharedMemorySettingsPanel() {
 
           {selectedPageId ? (
             <div className={styles.detailDrawer} data-testid="memory-detail-drawer">
-              {detailLoading || !selectedPage ? (
+              {detailLoading ? (
                 <p className={styles.subcopy}>Loading page details…</p>
+              ) : !selectedPage ? (
+                <div className={styles.actionsRow}>
+                  <p className={styles.subcopy}>Could not load page details.</p>
+                  <button type="button" className={`${styles.secondaryButton} ${styles.smallButton}`} onClick={() => void loadPageDetail(selectedPageId)}>Retry</button>
+                  <button type="button" className={`${styles.secondaryButton} ${styles.smallButton}`} onClick={() => { detailSeqRef.current += 1; setSelectedPageId(null); setSelectedPage(null); setSelectedRevisions([]); }}>Close</button>
+                </div>
               ) : (
                 <>
                   <div className={styles.detailHeader}>

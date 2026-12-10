@@ -37,13 +37,32 @@ const inviteAgentPresetEl = document.getElementById("invite-agent-preset");
 const inviteAgentLabelEl = document.getElementById("invite-agent-label");
 const copyAgentInviteBtn = document.getElementById("copy-agent-invite");
 const inviteAgentStatusEl = document.getElementById("invite-agent-status");
+const backfillSourceCheckboxes = Array.from(document.querySelectorAll("input[data-backfill-source]"));
+const optBackfillTranscripts = document.getElementById("opt-backfill-transcripts");
+const backfillCustomPathEl = document.getElementById("backfill-custom-path");
+const scanLocalMemoriesBtn = document.getElementById("scan-local-memories");
+const importLocalMemoriesBtn = document.getElementById("import-local-memories");
+const backfillStatusEl = document.getElementById("backfill-status");
+const backfillResultsEl = document.getElementById("backfill-results");
+const memoryStatusPillsEl = document.getElementById("memory-status-pills");
+const enableCloudMemoryBtn = document.getElementById("enable-cloud-memory");
+const saveCheckpointBtn = document.getElementById("save-memory-checkpoint");
+const refreshMemoryStatusBtn = document.getElementById("refresh-memory-status");
+const installGbrainBtn = document.getElementById("install-local-gbrain");
+const enableGbrainBtn = document.getElementById("enable-local-gbrain");
+const disableGbrainBtn = document.getElementById("disable-local-gbrain");
+const doctorGbrainBtn = document.getElementById("doctor-local-gbrain");
+const memoryEngineStatusEl = document.getElementById("memory-engine-status");
+let cloudMemoryEnrolled = false;
 
 let toggling = false;
 let scanning = false;
 let settingsSeq = 0;
+let lastKnownSettings = null;
 
 function readSettings() {
   return {
+    ...(lastKnownSettings || {}),
     lidClosedAwake: Boolean(optLid?.checked),
     allowRemoteCommands: Boolean(optCmd?.checked),
     allowScreenStream: Boolean(optScreen?.checked),
@@ -55,6 +74,7 @@ function readSettings() {
 function renderStatus(status) {
   if (!status) return;
   if (status.settings) {
+    lastKnownSettings = { ...status.settings };
     if (optLid) optLid.checked = Boolean(status.settings.lidClosedAwake);
     if (optCmd) optCmd.checked = Boolean(status.settings.allowRemoteCommands);
     if (optScreen) optScreen.checked = Boolean(status.settings.allowScreenStream);
@@ -538,22 +558,246 @@ copyAgentInviteBtn?.addEventListener("click", async () => {
   }
 });
 
+function readBackfillSources() {
+  return backfillSourceCheckboxes
+    .filter((b) => b.checked)
+    .map((b) => b.dataset.backfillSource)
+    .filter(Boolean);
+}
+
+function readBackfillPayload() {
+  const sources = readBackfillSources();
+  const includeTranscripts = Boolean(optBackfillTranscripts?.checked);
+  const customPath = backfillCustomPathEl?.value?.trim() || null;
+  if (customPath && !sources.includes("markdown")) sources.push("markdown");
+  if (includeTranscripts && !sources.includes("transcripts")) sources.push("transcripts");
+  return { sources, includeTranscripts, customPath };
+}
+
+function renderBackfillSummary(res, isDryRun) {
+  if (!backfillResultsEl) return;
+  backfillResultsEl.textContent = "";
+  const bySource = res?.bySource && typeof res.bySource === "object" ? Object.entries(res.bySource) : [];
+  if (bySource.length === 0) {
+    backfillResultsEl.hidden = true;
+    return;
+  }
+  backfillResultsEl.hidden = false;
+  const frag = document.createDocumentFragment();
+  for (const [src, info] of bySource) {
+    const li = document.createElement("li");
+    li.textContent = `${src}: ${info?.files ?? 0} file(s) -> ${info?.pages ?? 0} consolidated page(s)`;
+    frag.appendChild(li);
+  }
+  if (!isDryRun && Array.isArray(res?.failures) && res.failures.length > 0) {
+    const li = document.createElement("li");
+    li.textContent = `Failed (${res.failures.length}): ${res.failures.slice(0, 3).map((f) => `${f.slug}: ${f.error}`).join("; ")}`;
+    frag.appendChild(li);
+  }
+  backfillResultsEl.appendChild(frag);
+}
+
+scanLocalMemoriesBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  const payload = readBackfillPayload();
+  if (payload.sources.length === 0) {
+    if (backfillStatusEl) backfillStatusEl.textContent = "Select at least one memory source.";
+    if (backfillResultsEl) {
+      backfillResultsEl.textContent = "";
+      backfillResultsEl.hidden = true;
+    }
+    return;
+  }
+  scanLocalMemoriesBtn.disabled = true;
+  if (backfillStatusEl) backfillStatusEl.textContent = "Scanning local memories…";
+  try {
+    const res = await invoke("scan_local_memories", payload);
+    if (backfillStatusEl) {
+      backfillStatusEl.textContent = `Found ${res?.scannedFiles ?? 0} item(s) -> ${res?.plannedPages ?? 0} consolidated page(s) (${res?.pendingUploadPages ?? 0} new/changed, ${res?.skippedDuplicate ?? 0} duplicates, ${res?.skippedSensitive ?? 0} sensitive skipped).`;
+    }
+    renderBackfillSummary(res, true);
+  } catch (err) {
+    if (backfillStatusEl) backfillStatusEl.textContent = `Scan failed: ${err}`;
+  } finally {
+    scanLocalMemoriesBtn.disabled = false;
+  }
+});
+
+importLocalMemoriesBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  const payload = readBackfillPayload();
+  if (payload.sources.length === 0) {
+    if (backfillStatusEl) backfillStatusEl.textContent = "Select at least one memory source.";
+    if (backfillResultsEl) {
+      backfillResultsEl.textContent = "";
+      backfillResultsEl.hidden = true;
+    }
+    return;
+  }
+  importLocalMemoriesBtn.disabled = true;
+  if (scanLocalMemoriesBtn) scanLocalMemoriesBtn.disabled = true;
+  if (backfillStatusEl) backfillStatusEl.textContent = "Scrubbing secrets & importing into Shared Memory…";
+  try {
+    const res = await invoke("import_local_memories", payload);
+    if (backfillStatusEl) {
+      if (res?.ok === false && res?.error) {
+        backfillStatusEl.textContent = `Import blocked: ${res.error}`;
+      } else {
+        backfillStatusEl.textContent = `Imported ${res?.uploaded ?? 0} consolidated page(s) (${res?.skippedUnchanged ?? 0} unchanged, ${res?.skippedDuplicate ?? 0} duplicates, ${res?.skippedSensitive ?? 0} sensitive skipped, ${res?.failed ?? 0} failed).`;
+      }
+    }
+    renderBackfillSummary(res, false);
+  } catch (err) {
+    if (backfillStatusEl) backfillStatusEl.textContent = `Import failed: ${err}`;
+  } finally {
+    importLocalMemoriesBtn.disabled = false;
+    if (scanLocalMemoriesBtn) scanLocalMemoriesBtn.disabled = false;
+  }
+});
+
+async function refreshMemoryStatus() {
+  if (!invoke || !memoryStatusPillsEl) return;
+  try {
+    const res = await invoke("get_memory_engine_status");
+    const data = res?.data || {};
+    const local = data.local || {};
+    const gbrain = data.gbrain || {};
+    cloudMemoryEnrolled = Boolean(data.cloudEnrolled || data.enrolled);
+    memoryStatusPillsEl.textContent = "";
+    addPill(
+      memoryStatusPillsEl,
+      `Local Memory: ON (${local.pageCount ?? 0} pages, ${local.checkpointCount ?? 0} verified checkpoints)`,
+      "ok",
+    );
+    addPill(
+      memoryStatusPillsEl,
+      cloudMemoryEnrolled ? "Encrypted Cloud Sync: ON" : "Cloud Sync: OFF (Free 1-Click)",
+      cloudMemoryEnrolled ? "ok" : "neutral",
+    );
+    addPill(
+      memoryStatusPillsEl,
+      data.localEngine === "gbrain"
+        ? `Engine: Managed local gbrain (${gbrain.version || "active"})`
+        : "Engine: Built-in Local Brain",
+      data.localEngine === "gbrain" ? "ok" : "neutral",
+    );
+    if (enableCloudMemoryBtn) {
+      enableCloudMemoryBtn.textContent = cloudMemoryEnrolled
+        ? "Sync Local Memory to Cloud Now"
+        : "Enable Encrypted Cloud Sync (Free · Only You)";
+    }
+    const gInstalled = Boolean(gbrain.installed);
+    const gActive = data.localEngine === "gbrain";
+    if (installGbrainBtn) installGbrainBtn.hidden = gInstalled && Boolean(gbrain.initialized);
+    if (enableGbrainBtn) enableGbrainBtn.hidden = !gInstalled || gActive;
+    if (disableGbrainBtn) disableGbrainBtn.hidden = !gActive;
+    if (doctorGbrainBtn) doctorGbrainBtn.hidden = !gInstalled;
+  } catch (err) {
+    memoryStatusPillsEl.textContent = "";
+    addPill(memoryStatusPillsEl, "Local Memory: install CLI first", "neutral");
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `Memory status unavailable: ${err}`;
+  }
+}
+
+enableCloudMemoryBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  enableCloudMemoryBtn.disabled = true;
+  if (memoryEngineStatusEl) {
+    memoryEngineStatusEl.textContent = cloudMemoryEnrolled
+      ? "Syncing local memory pages to encrypted Hivra Cloud…"
+      : "Enabling encrypted Hivra Cloud Memory Sync…";
+  }
+  try {
+    const res = await invoke("enable_cloud_memory_sync", { alreadyEnrolled: cloudMemoryEnrolled });
+    if (memoryEngineStatusEl) {
+      memoryEngineStatusEl.textContent = res?.text || (res?.ok ? "Encrypted Cloud Memory Sync is active." : res?.error || "Cloud sync updated.");
+    }
+    await refreshMemoryStatus();
+    await refreshCliAndFeatures();
+  } catch (err) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `Cloud memory sync failed: ${err}`;
+  } finally {
+    enableCloudMemoryBtn.disabled = false;
+  }
+});
+
+saveCheckpointBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  const observed = window.prompt("What check/test output did you actually observe? (Required for [VERIFIED] checkpoint)", "");
+  if (!observed || !observed.trim()) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = "Checkpoint cancelled — observed check required.";
+    return;
+  }
+  saveCheckpointBtn.disabled = true;
+  if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = "Saving verified ground-truth checkpoint…";
+  try {
+    const res = await invoke("create_memory_checkpoint", { goal: "Desktop verified checkpoint", verified: observed.trim() });
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = res?.text || "Verified checkpoint saved.";
+    await refreshMemoryStatus();
+  } catch (err) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `Checkpoint failed: ${err}`;
+  } finally {
+    saveCheckpointBtn.disabled = false;
+  }
+});
+
+refreshMemoryStatusBtn?.addEventListener("click", () => { void refreshMemoryStatus(); });
+
+let gbrainActionInFlight = false;
+const gbrainActionButtons = [installGbrainBtn, enableGbrainBtn, disableGbrainBtn, doctorGbrainBtn];
+
+async function runGbrainAction(action, label) {
+  if (!invoke || gbrainActionInFlight) return;
+  gbrainActionInFlight = true;
+  for (const btn of gbrainActionButtons) {
+    if (btn) btn.disabled = true;
+  }
+  if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = label;
+  try {
+    const res = await invoke("manage_local_gbrain", { action, postgres: false, dryRun: false });
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = res?.text || res?.error || `gbrain ${action} complete.`;
+    await refreshMemoryStatus();
+  } catch (err) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `gbrain ${action} failed: ${err}`;
+  } finally {
+    gbrainActionInFlight = false;
+    for (const btn of gbrainActionButtons) {
+      if (btn) btn.disabled = false;
+    }
+  }
+}
+
+installGbrainBtn?.addEventListener("click", () => { void runGbrainAction("install", "Installing & initializing managed local gbrain (PGLite)…"); });
+enableGbrainBtn?.addEventListener("click", () => { void runGbrainAction("enable", "Switching local engine to managed gbrain…"); });
+disableGbrainBtn?.addEventListener("click", () => { void runGbrainAction("disable", "Switching back to built-in Local Brain…"); });
+doctorGbrainBtn?.addEventListener("click", () => { void runGbrainAction("doctor", "Running managed local gbrain doctor…"); });
+
 if (invoke) {
   invoke("host_mode_status").then(renderStatus).catch(() => {});
+  void refreshMemoryStatus();
   void refreshCliAndFeatures();
   void scanLan();
   void refreshMeshRoster();
 
-  // Auto-refresh live roster every 10s while window is visible so newly opened agents appear automatically.
-  window.setInterval(() => {
+  // Auto-refresh live roster every 10s while window is visible without piling up overlapping polls.
+  let rosterPollInFlight = false;
+  const pollRosterSafe = () => {
+    if (rosterPollInFlight || document.visibilityState !== "visible") return;
+    rosterPollInFlight = true;
+    void Promise.resolve(refreshMeshRoster()).finally(() => {
+      rosterPollInFlight = false;
+    });
+  };
+  const rosterIntervalId = window.setInterval(pollRosterSafe, 10_000);
+  const onVisibilityChange = () => {
     if (document.visibilityState === "visible") {
-      void refreshMeshRoster();
-    }
-  }, 10_000);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      void refreshMeshRoster();
+      pollRosterSafe();
       void refreshCliAndFeatures();
     }
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pagehide", () => {
+    window.clearInterval(rosterIntervalId);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
   });
 }

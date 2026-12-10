@@ -3,6 +3,11 @@ import { apiError } from "@/lib/api-response";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+
+const MAX_SFTP_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_SFTP_WRITE_CHARS = 2 * 1024 * 1024;
 import { supabaseAdmin } from "@/lib/supabase";
 import { type HermesInstanceRow } from "@/app/api/instances/[id]/route";
 import { resolveInstanceIpv4 } from "@/lib/instance-resolvers";
@@ -29,7 +34,7 @@ const SftpSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("write"),
     path: z.string().min(1),
-    content: z.string()
+    content: z.string().max(MAX_SFTP_WRITE_CHARS, "File content exceeds maximum write limit (2 MB).")
   })
 ]);
 
@@ -114,6 +119,7 @@ async function resolveAllowedRemotePath(
 }
 
 const PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
+const DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 
 function getPreviewContentType(targetPath: string): string | null {
   const ext = path.posix.extname(targetPath).toLowerCase();
@@ -206,14 +212,14 @@ async function resolveAuthorizedInstanceIpv4(instanceId: string, clerkId: string
     return { error: NextResponse.json({ error: "DB not initialized" }, { status: 500 }) };
   }
 
-  const { data: instance, error } = await supabaseAdmin
+  const q = supabaseAdmin
     .from("hermes_instances")
     .select("*")
     .eq("id", instanceId)
-    .eq("user_id", clerkId)
-    .single();
+    .eq("user_id", clerkId);
+  const { data: instance, error } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).single();
 
-  if (error || !instance) {
+  if (error || !instance || instance.status === "deleted" || (instance as { deleted_at?: string | null }).deleted_at) {
     return {
       error: NextResponse.json({ error: "Instance not found or access denied" }, { status: 404 }),
     };
@@ -272,7 +278,7 @@ export async function GET(
     }
 
     const buffer = downloadRequested
-      ? await sftpReadBinary(instance.ip, allowedRemotePath, undefined, instance.guestTarget)
+      ? await sftpReadBinary(instance.ip, allowedRemotePath, DOWNLOAD_MAX_BYTES, instance.guestTarget)
       : await sftpReadBinary(instance.ip, allowedRemotePath, PREVIEW_MAX_BYTES, instance.guestTarget);
     const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
     const body = new Blob([arrayBuffer], { type: contentType });
@@ -287,6 +293,7 @@ export async function GET(
         ),
         "Cache-Control": "private, max-age=60",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
   } catch (err) {
@@ -311,9 +318,30 @@ export async function POST(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const limited = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "instance_sftp_post",
+      userId: clerkId,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (limited) return limited;
+
     const { id: instanceId } = await params;
-    const raw = await request.json();
-    const body = SftpSchema.parse(raw);
+    const bounded = await readBoundedText(request, MAX_SFTP_BODY_BYTES);
+    if (!bounded.ok) {
+      return apiError(bounded.error, bounded.status);
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(bounded.text);
+    } catch {
+      return apiError("Invalid JSON body.", 400);
+    }
+    const parsedBody = SftpSchema.safeParse(raw);
+    if (!parsedBody.success) {
+      return apiError(parsedBody.error.issues[0]?.message || "Invalid SFTP request payload.", 400);
+    }
+    const body = parsedBody.data;
     
     const normalizedPath = normalizeSftpPath(body.path);
     if (!normalizedPath) {

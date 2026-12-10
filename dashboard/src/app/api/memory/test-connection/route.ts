@@ -72,7 +72,19 @@ export async function POST(req: NextRequest) {
   }
 
   const healthPath = body.healthPath?.trim() || "/health";
-  const probeUrl = new URL(healthPath, url).toString();
+  if (!healthPath.startsWith("/") || healthPath.startsWith("//")) {
+    return unsafeEndpointResponse(userId, "probe", "health_path_must_be_relative");
+  }
+  let parsedProbeUrl: URL;
+  try {
+    parsedProbeUrl = new URL(healthPath, url);
+  } catch {
+    return unsafeEndpointResponse(userId, "probe", "invalid_health_path");
+  }
+  if (parsedProbeUrl.origin !== url.origin) {
+    return unsafeEndpointResponse(userId, "probe", "health_path_origin_mismatch");
+  }
+  const probeUrl = parsedProbeUrl.toString();
   const probeSafety = checkOutboundUrlSafety(probeUrl);
   if (!probeSafety.ok) {
     return unsafeEndpointResponse(userId, "probe", probeSafety.reason);
@@ -94,6 +106,7 @@ export async function POST(req: NextRequest) {
       redirect: "manual",
     });
     const latencyMs = Date.now() - startedAt;
+    await res.body?.cancel?.().catch(() => undefined);
     return apiSuccess({
       ok: res.ok,
       status: res.status,

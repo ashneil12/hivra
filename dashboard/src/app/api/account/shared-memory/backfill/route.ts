@@ -27,6 +27,7 @@ import { listComposioConnectedApps } from "@/lib/composio/connect";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const JOIN_NONCE_TTL_SECONDS = 900;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface HivraAgentRow {
   id: string;
@@ -172,6 +173,9 @@ export async function POST(req: NextRequest) {
         typeof record.agentId === "string" && record.agentId.trim()
           ? record.agentId.trim()
           : null;
+      if (filterAgentId && !UUID_RE.test(filterAgentId)) {
+        return apiError("Invalid `agentId`.", 400);
+      }
 
       let agentsQuery = supabaseAdmin
         .from("hivra_agents")
@@ -210,6 +214,13 @@ export async function POST(req: NextRequest) {
           .eq("org_id", orgId),
         loadConnectedAppsSafe(userId),
       ]);
+
+      if (mappingsRes.error) {
+        return apiError("Failed to load canonical agent mappings", 500);
+      }
+      if (principalsRes.error) {
+        return apiError("Failed to load shared memory principals", 500);
+      }
 
       const identityByAgentId = new Map<string, string>();
       if (Array.isArray(mappingsRes.data)) {

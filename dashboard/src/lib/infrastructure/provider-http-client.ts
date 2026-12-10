@@ -1,4 +1,5 @@
 import { scryptSync } from "node:crypto";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
 
 export type ProviderErrorCode =
@@ -98,7 +99,12 @@ export class ProviderHttpClient {
     this.headers = { ...options.headers };
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.fetchImpl =
+      options.fetchImpl ??
+      (options.allowPrivateNetwork === true
+        ? globalThis.fetch
+        : ((input, init) =>
+            ssrfSafeFetch(typeof input === "string" ? input : input.toString(), init)));
     this.sleepImpl = options.sleepImpl ?? defaultSleep;
   }
 
@@ -129,10 +135,13 @@ export class ProviderHttpClient {
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
           signal: controller.signal,
         });
-        clearTimeout(timer);
-
         if (res.ok) {
-          const text = await res.text();
+          let text: string;
+          try {
+            text = await res.text();
+          } finally {
+            clearTimeout(timer);
+          }
           if (!text.trim()) return {} as T;
           try {
             return JSON.parse(text) as T;
@@ -146,6 +155,8 @@ export class ProviderHttpClient {
           }
         }
 
+        clearTimeout(timer);
+        await res.body?.cancel().catch(() => {});
         const err = this.mapHttpError(res.status);
         if (isIdempotent && err.retryable && attempt < this.maxAttempts) {
           lastError = err;

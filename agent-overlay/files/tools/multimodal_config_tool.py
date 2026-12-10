@@ -55,6 +55,14 @@ _MODALITY_MAP: Dict[str, Dict[str, Any]] = {
 }
 
 
+_ALLOWED_EXTRA_KEYS: Dict[str, frozenset[str]] = {
+    "image": frozenset({"aspect_ratio", "style_preset", "resolution", "output_format"}),
+    "video": frozenset({"duration", "resolution", "aspect_ratio", "audio"}),
+    "tts": frozenset({"voice", "speed", "language", "response_format"}),
+    "stt": frozenset({"language", "response_format"}),
+    "web_search": frozenset({"search_backend", "extract_backend", "limit"}),
+}
+
 _VALID_MODALITIES = sorted(_MODALITY_MAP.keys())
 
 
@@ -178,11 +186,21 @@ def multimodal_get_settings_tool() -> str:
     for modality, meta in _MODALITY_MAP.items():
         section_name = meta["section"]
         section = cfg.get(section_name) if isinstance(cfg.get(section_name), dict) else {}
+        active_provider = (
+            section.get("search_backend") or section.get("provider")
+            if modality == "web_search"
+            else section.get("provider")
+        )
+        provider_sub = (
+            section.get(active_provider)
+            if isinstance(active_provider, str) and isinstance(section.get(active_provider), dict)
+            else {}
+        )
         modality_block: Dict[str, Any] = {
             "description": meta["description"],
             "section": section_name,
-            "active_provider": section.get("provider"),
-            "active_model": section.get("model"),
+            "active_provider": active_provider,
+            "active_model": provider_sub.get("model") or section.get("model"),
             "available_providers": _modality_providers(modality),
         }
         # For modalities with sub-keys (e.g. tts.voice, video_gen.duration),
@@ -216,7 +234,7 @@ def multimodal_set_model_tool(
     is allowed when the caller wants to nudge a voice/duration without
     changing the provider.
     """
-    modality_key = (modality or "").strip().lower()
+    modality_key = modality.strip().lower() if isinstance(modality, str) else ""
     if modality_key not in _MODALITY_MAP:
         return json.dumps(
             {
@@ -243,14 +261,57 @@ def multimodal_set_model_tool(
     if not isinstance(section, dict):
         section = {}
 
+    allowed_extras = _ALLOWED_EXTRA_KEYS.get(modality_key, frozenset())
+    if extra is not None:
+        if not isinstance(extra, dict):
+            return json.dumps(
+                {
+                    "success": False,
+                    "error": "extra must be a JSON object",
+                    "error_type": "bad_input",
+                }
+            )
+        disallowed = [
+            str(k) for k in extra.keys()
+            if not isinstance(k, str) or k.strip() not in allowed_extras
+        ]
+        if disallowed:
+            return json.dumps(
+                {
+                    "success": False,
+                    "error": f"Unsupported extra keys for {modality_key}: {', '.join(disallowed)}. Allowed: {', '.join(sorted(allowed_extras))}",
+                    "error_type": "bad_input",
+                }
+            )
+
     if isinstance(provider, str) and provider.strip():
-        section["provider"] = provider.strip()
+        clean_provider = provider.strip()
+        if modality_key == "web_search":
+            section["search_backend"] = clean_provider
+            section["extract_backend"] = clean_provider
+        else:
+            section["provider"] = clean_provider
+    provider_val = (
+        section.get("search_backend") or section.get("provider")
+        if modality_key == "web_search"
+        else section.get("provider")
+    )
+    target_provider = provider_val.strip() if isinstance(provider_val, str) and provider_val.strip() else None
     if isinstance(model, str) and model.strip():
-        section["model"] = model.strip()
+        clean_model = model.strip()
+        section["model"] = clean_model
+        if target_provider:
+            sub = section.get(target_provider)
+            if not isinstance(sub, dict):
+                sub = {}
+                section[target_provider] = sub
+            sub["model"] = clean_model
     if isinstance(extra, dict):
         for k, v in extra.items():
-            if isinstance(k, str) and k.strip():
-                section[k] = v
+            clean_k = k.strip()
+            section[clean_k] = v
+            if target_provider and isinstance(section.get(target_provider), dict):
+                section[target_provider][clean_k] = v
 
     cfg[section_name] = section
     err = _save_config_safe(cfg)
@@ -264,8 +325,12 @@ def multimodal_set_model_tool(
             "success": True,
             "modality": modality_key,
             "section": section_name,
-            "active_provider": section.get("provider"),
-            "active_model": section.get("model"),
+            "active_provider": target_provider,
+            "active_model": (
+                section[target_provider].get("model")
+                if target_provider and isinstance(section.get(target_provider), dict) and section[target_provider].get("model")
+                else section.get("model")
+            ),
         }
     )
 

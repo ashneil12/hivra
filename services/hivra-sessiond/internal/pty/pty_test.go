@@ -120,3 +120,23 @@ func TestCaptureTrailingBlanksAnsiLineCountAndCharsetStrip(t *testing.T) {
 		t.Fatalf("expected charset sequences stripped cleanly, got %q", stripped)
 	}
 }
+
+func TestRingBufferTrimBeforeLines(t *testing.T) {
+	rb := NewRingBuffer(4096)
+	rb.Write([]byte("line1\nline2\nline3\n\n\n"))
+	got := rb.Capture(CaptureOptions{Format: "text", Lines: 2, Trim: true})
+	if got != "line2\nline3" {
+		t.Fatalf("expected trim-before-lines to return 'line2\\nline3', got %q", got)
+	}
+}
+
+func TestWave10StripANSIPendingCR(t *testing.T) {
+	got := StripANSI([]byte("hello\r\r\nworld\r\x1b[0m\nnext"))
+	if got != "hello\nworld\nnext" {
+		t.Fatalf("expected preserved lines across CR-CR-LF and CR-ANSI-LF, got %q", got)
+	}
+	overwrite := StripANSI([]byte("old\rnew\n"))
+	if overwrite != "new\n" {
+		t.Fatalf("expected CR followed by printable text to overwrite line, got %q", overwrite)
+	}
+}

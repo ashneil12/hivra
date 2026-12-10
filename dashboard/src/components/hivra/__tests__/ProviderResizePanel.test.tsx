@@ -278,4 +278,12 @@ describe("ProviderResizePanel", () => {
     view.rerender(<ProviderResizePanel agent={agent} onChanged={jest.fn()} />);
     expect(mockGetState).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects malformed quote expiry timestamps instead of spinning an expiry timer", async () => {
+    mockReview.mockResolvedValueOnce({ ...quote, expiresAt: "not-a-date" });
+    render(<ProviderResizePanel agent={agent} onChanged={jest.fn()} />);
+    const reviewBtn = await screen.findByRole("button", { name: /Review price/ });
+    fireEvent.click(reviewBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/price review expired/i);
+  });
 });

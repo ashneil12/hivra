@@ -104,17 +104,12 @@ function trimTrailingSlashes(value: string): string {
 function normalizeUrl(value: string, fallback: string): string {
   const trimmed = value.trim();
   if (!trimmed) return fallback;
-  // Defense-in-depth: the URL is sourced from container stdout (and the
-  // container is the user's own VM). A compromised agent could plant a
-  // bundle pointing at an attacker-controlled host so subsequent
-  // dashboard fetches with the user's credentials hit the attacker.
-  // checkOutboundUrlSafety blocks the obvious local/metadata targets
-  // without locking us to a single Nous hostname.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const safety = (require("@/lib/url-safety") as typeof import("@/lib/url-safety")).checkOutboundUrlSafety(trimmed);
-  if (!safety.ok) {
-    return fallback;
-  }
+  if (!(require("@/lib/url-safety") as typeof import("@/lib/url-safety")).checkOutboundUrlSafety(trimmed).ok) return fallback;
+  try {
+    const u = new URL(trimmed), h = u.hostname.toLowerCase();
+    if (u.protocol !== "https:" || (h !== "nousresearch.com" && !h.endsWith(".nousresearch.com"))) return fallback;
+  } catch { return fallback; }
   return trimTrailingSlashes(trimmed);
 }
 
@@ -124,12 +119,11 @@ function normalizeOptionalString(value: string | undefined): string | undefined 
   return trimmed || undefined;
 }
 
-function buildDockerPythonCommand(
-  instanceId: string,
-  pythonCode: string,
-  execUser = "root"
-): string {
+function buildDockerPythonCommand(instanceId: string, pythonCode: string, execUser = "root"): string {
+  const safeId = String(instanceId ?? "").trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(safeId)) throw new Error("Invalid instanceId for Nous OAuth command");
   const sanitizedExecUser = execUser.trim() || "root";
+  if (!/^[a-zA-Z0-9_.:-]{1,64}$/.test(sanitizedExecUser)) throw new Error("Invalid execUser for Nous OAuth command");
   return [
     // Webfree VMs run agent-<id>-gateway instead of the bare agent-<id>
     // container (still used by the Hetzner docker lane). Resolve whichever
@@ -137,14 +131,14 @@ function buildDockerPythonCommand(
     // exact docker "No such container" stderr so failure classification
     // still maps to container_unavailable.
     `AGENT_CONTAINER=""`,
-    `for candidate_container in agent-${instanceId} agent-${instanceId}-gateway; do`,
+    `for candidate_container in agent-${safeId} agent-${safeId}-gateway; do`,
     `  if docker inspect --format='{{.State.Running}}' "$candidate_container" 2>/dev/null | grep -q true; then`,
     `    AGENT_CONTAINER="$candidate_container"`,
     `    break`,
     `  fi`,
     `done`,
     `if [ -z "$AGENT_CONTAINER" ]; then`,
-    `  echo "Error response from daemon: No such container: agent-${instanceId}" >&2`,
+    `  echo "Error response from daemon: No such container: agent-${safeId}" >&2`,
     `  exit 1`,
     `fi`,
     `docker exec -u ${JSON.stringify(sanitizedExecUser)} -i "$AGENT_CONTAINER" sh -lc '`,

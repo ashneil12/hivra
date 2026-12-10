@@ -27,10 +27,7 @@ export async function GET() {
       { success: true, data: { personas: buildMobilePersonaCatalog() } },
       { status: 200 }
     );
-    response.headers.set(
-      "Cache-Control",
-      "public, s-maxage=300, stale-while-revalidate=600"
-    );
+    response.headers.set("Cache-Control", "private, max-age=300");
     return response;
   } catch (err) {
     return handleApiError(err);

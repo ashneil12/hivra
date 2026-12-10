@@ -120,6 +120,12 @@ EXPECTED_INSTANCE_ID="${2:-}"
 if [ -z "$VMID" ] || [ -z "$EXPECTED_INSTANCE_ID" ]; then
   echo "usage: $0 <vmid> <expected-instance-id>" >&2; exit 1
 fi
+if ! [[ "$VMID" =~ ^[0-9]+$ ]]; then
+  echo "[$VMID] VMID must be numeric" >&2; exit 1
+fi
+if ! [[ "$EXPECTED_INSTANCE_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  echo "[$VMID] EXPECTED_INSTANCE_ID must be a lowercase UUID" >&2; exit 1
+fi
 
 if ! qm config "$VMID" >/dev/null 2>&1; then
   echo "[$VMID] no such VM on $(hostname)" >&2; exit 1
@@ -161,7 +167,7 @@ case "${HERMES_BACKUP_ENCRYPTION:-}" in
     ;;
 esac
 
-IP=$(qm config "$VMID" 2>/dev/null | grep -oE 'ip=10\.70\.[0-9]+\.[0-9]+' | head -1 | sed 's/ip=//')
+IP=$(qm config "$VMID" 2>/dev/null | awk '/^ipconfig0:/ { if (match($0, /ip=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) { s = substr($0, RSTART + 3, RLENGTH - 3); print s; exit } }' || true)
 [ -z "$IP" ] && { echo "[$VMID] no IP in qm config" >&2; exit 1; }
 
 START_STATE=$(qm status "$VMID" | awk '{print $2}')
@@ -235,14 +241,22 @@ LOCAL_ARCHIVE="$SCRATCH/data-$TS.tar.zst"
 echo "  stopping containers, tarring, best-effort restarting (single remote session) ..."
 START_TS=$(date +%s)
 ssh "${SSH_OPTS[@]}" "hermes@$IP" \
-  "set -e; \
-   NAMES=\$(sudo docker ps --filter name=agent-$INSTANCE_ID --format '{{.Names}}' | tr '\n' ' '); \
-   if [ -n \"\$NAMES\" ]; then sudo docker stop \$NAMES >/dev/null || true; fi; \
-   sudo tar -C / -cf - --warning=no-file-changed $TAR_PATHS 2>/dev/null | zstd -3 -q; \
-   STATUS=\${PIPESTATUS[0]}; \
-   if [ \"$START_STATE\" = \"running\" ] && [ -n \"\$NAMES\" ]; then sudo docker start \$NAMES >/tmp/archive-restart.log 2>&1 || true; fi; \
-   if [ \"\$STATUS\" -le 1 ]; then exit 0; fi; \
-   exit \$STATUS" \
+  "bash -c '
+   NAMES=\$(sudo docker ps --filter name=agent-$INSTANCE_ID --format \"{{.Names}}\" | tr \"\n\" \" \")
+   restart_containers() {
+     if [ \"$START_STATE\" = \"running\" ] && [ -n \"\$NAMES\" ]; then
+       sudo docker start \$NAMES >/tmp/archive-restart.log 2>&1 || true
+     fi
+   }
+   trap restart_containers EXIT
+   if [ -n \"\$NAMES\" ]; then sudo docker stop \$NAMES >/dev/null || true; fi
+   sudo tar -C / -cf - --warning=no-file-changed $TAR_PATHS 2>/dev/null | zstd -3 -q
+   TAR_STATUS=\${PIPESTATUS[0]}
+   ZSTD_STATUS=\${PIPESTATUS[1]}
+   if [ \"\$ZSTD_STATUS\" -ne 0 ]; then exit \"\$ZSTD_STATUS\"; fi
+   if [ \"\$TAR_STATUS\" -le 1 ]; then exit 0; fi
+   exit \"\$TAR_STATUS\"
+  '" \
   > "$LOCAL_ARCHIVE"
 
 ARCHIVE_SIZE=$(stat -c %s "$LOCAL_ARCHIVE" 2>/dev/null || stat -f %z "$LOCAL_ARCHIVE")
@@ -275,7 +289,7 @@ fi
 
 echo "  uploading PVE → Storage Box ..."
 START_TS=$(date +%s)
-ssh cold "mkdir -p free/$INSTANCE_ID meta/$INSTANCE_ID" >/dev/null
+ssh cold "mkdir -p -- 'free/$INSTANCE_ID' 'meta/$INSTANCE_ID'" >/dev/null
 rsync -a --inplace --partial -e ssh \
   "$UPLOAD_FILE" "cold:free/$INSTANCE_ID/$REMOTE_NAME"
 UP_SEC=$(( $(date +%s) - START_TS ))

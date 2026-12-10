@@ -15,14 +15,18 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const { userId } = await auth();
-  if (!userId) return apiError("Unauthorized", 401);
+  try {
+    const { userId } = await auth();
+    if (!userId) return apiError("Unauthorized", 401);
 
-  const { id } = await params;
-  const result = await getSecureUserInstance({ id, userId, requireRunning: true });
-  // Any ownership/reachability miss → null (the panel falls back to its heuristic).
-  if (result.error !== null || !result.instance) return apiSuccess({ text: null });
+    const { id } = await params;
+    const result = await getSecureUserInstance({ id, userId, requireRunning: true });
+    // Any ownership/reachability miss → null (the panel falls back to its heuristic).
+    if (result.error !== null || !result.instance) return apiSuccess({ text: null });
 
-  const text = await fetchBriefRunText(result);
-  return apiSuccess({ text });
+    const text = await fetchBriefRunText(result);
+    return apiSuccess({ text });
+  } catch {
+    return apiError("Failed to load daily brief.", 500);
+  }
 }

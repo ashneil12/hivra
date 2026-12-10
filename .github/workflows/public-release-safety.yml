@@ -57,6 +57,9 @@ jobs:
       - name: Guard the brand export overwrite rule
         run: python3 -B docs/brand/test_export_brand_assets.py
 
+      - name: Verify the dedicated GBrain runner lifecycle
+        run: node --test services/gbrain-runner/test/runner.test.mjs
+
       - name: Guard standalone database bindings and recovery helpers
         run: node --test dashboard/scripts/hivra-self-host.test.mjs dashboard/scripts/hivra-self-host-docker.test.mjs dashboard/scripts/hivra-self-host-backup.test.mjs dashboard/scripts/hivra-self-host-storage.test.mjs self-host/scripts/generate-secrets.test.mjs self-host/scripts/install.test.mjs services/hivra-cli/test/cli.test.mjs services/hivra-cli/test/sync-mesh-move.test.mjs
 

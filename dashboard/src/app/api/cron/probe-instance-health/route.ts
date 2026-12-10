@@ -64,7 +64,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "instance_health_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Health sweep failed";
-    return apiError(message, 500);
+    return apiError("Health sweep failed", 500);
   }
 }

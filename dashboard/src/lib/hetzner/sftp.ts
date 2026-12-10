@@ -28,6 +28,7 @@ type PooledSshConnection = {
     idleTimer: ReturnType<typeof setTimeout> | null;
 };
 
+const MAX_POOLED_SFTP_CONNECTIONS = 64;
 const connectionPool = new Map<string, PooledSshConnection>();
 
 // Operations running on each pooled client. The idle timer may close a client only
@@ -149,35 +150,59 @@ try:
         files.sort(key=lambda item: (0 if item["type"] == "directory" else 1, item["name"].casefold()))
         emit({"ok": True, "files": files})
     elif action == "read":
-        max_bytes = int(payload.get("maxBytes", 2 * 1024 * 1024))
-        size = os.stat(target_path).st_size
-        if size > max_bytes:
-            emit({"ok": False, "code": "EFBIG", "error": "File too large to read in browser (max 2MB)"})
-        else:
-            with open(target_path, "rb") as handle:
-                data = handle.read(max_bytes + 1)
-            if len(data) > max_bytes:
+        max_bytes = max(1, min(int(payload.get("maxBytes", 2 * 1024 * 1024)), 16 * 1024 * 1024))
+        fd = os.open(target_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise PermissionError("Refusing to read non-regular file")
+            if st.st_size > max_bytes:
                 emit({"ok": False, "code": "EFBIG", "error": "File too large to read in browser (max 2MB)"})
             else:
-                emit({"ok": True, "content": data.decode("utf-8", errors="replace")})
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1
+                    data = handle.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    emit({"ok": False, "code": "EFBIG", "error": "File too large to read in browser (max 2MB)"})
+                else:
+                    emit({"ok": True, "content": data.decode("utf-8", errors="replace")})
+        finally:
+            if fd >= 0:
+                os.close(fd)
     elif action == "readBinary":
-        max_bytes = int(payload.get("maxBytes", 8 * 1024 * 1024))
-        size = os.stat(target_path).st_size
-        if size > max_bytes:
-            emit({"ok": False, "code": "EFBIG", "error": "File too large to preview"})
-        else:
-            with open(target_path, "rb") as handle:
-                data = handle.read(max_bytes + 1)
-            if len(data) > max_bytes:
+        max_bytes = max(1, min(int(payload.get("maxBytes", 8 * 1024 * 1024)), 16 * 1024 * 1024))
+        fd = os.open(target_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise PermissionError("Refusing to preview non-regular file")
+            if st.st_size > max_bytes:
                 emit({"ok": False, "code": "EFBIG", "error": "File too large to preview"})
             else:
-                emit({"ok": True, "contentBase64": base64.b64encode(data).decode("ascii")})
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1
+                    data = handle.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    emit({"ok": False, "code": "EFBIG", "error": "File too large to preview"})
+                else:
+                    emit({"ok": True, "contentBase64": base64.b64encode(data).decode("ascii")})
+        finally:
+            if fd >= 0:
+                os.close(fd)
     elif action == "write":
         content = payload.get("content", "")
         if not isinstance(content, str):
             raise ValueError("Content must be a string")
-        with open(target_path, "w", encoding="utf-8") as handle:
-            handle.write(content)
+        fd = os.open(target_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise PermissionError("Refusing to write non-regular file")
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                fd = -1
+                handle.write(content)
+        finally:
+            if fd >= 0:
+                os.close(fd)
         emit({"ok": True})
     else:
         raise ValueError("Unsupported action")
@@ -207,7 +232,11 @@ function parseProxmoxSftpResponse(stdout: string): ProxmoxSftpResponse {
         throw new Error("Proxmox SFTP helper returned invalid JSON");
     }
 
-    return JSON.parse(jsonLine) as ProxmoxSftpResponse;
+    try {
+        return JSON.parse(jsonLine) as ProxmoxSftpResponse;
+    } catch {
+        throw new Error("Proxmox SFTP helper returned invalid JSON");
+    }
 }
 
 function throwProxmoxSftpError(response: Extract<ProxmoxSftpResponse, { ok: false }>): never {
@@ -269,6 +298,14 @@ function createConnection(ip: string): Promise<Client> {
         idleTimer: null,
     };
 
+    if (connectionPool.size >= MAX_POOLED_SFTP_CONNECTIONS && !connectionPool.has(ip)) {
+        for (const [pooledIp, pooledEntry] of connectionPool) {
+            if ((activeOperations.get(pooledEntry.conn) ?? 0) === 0) {
+                destroyConnection(pooledIp, pooledEntry);
+                break;
+            }
+        }
+    }
     connectionPool.set(ip, entry);
 
     const settleReject = (reason: unknown) => {
@@ -361,36 +398,86 @@ async function withSftpChannel<T>(
         if (pooled && pooled.conn === client) clearIdleTimer(pooled);
         trackOperation(client, 1);
 
+        const SFTP_OPERATION_TIMEOUT_MS = 60_000;
         const result = await new Promise<T>((resolve, reject) => {
-            conn!.sftp((err, sftp) => {
-                if (err || !sftp) {
-                    reject(err ?? new Error("Failed to open SFTP session"));
+            let settled = false;
+            let activeSftp: SFTPWrapper | null = null;
+            const emitterClient = client as Client & {
+                off?: (event: string, listener: (...args: unknown[]) => void) => void;
+                removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
+            };
+            const detachListener = (
+                target: { off?: (e: string, l: (...a: unknown[]) => void) => void; removeListener?: (e: string, l: (...a: unknown[]) => void) => void } | null,
+                event: string,
+                listener: (...args: unknown[]) => void,
+            ) => {
+                if (!target) return;
+                if (typeof target.off === "function") target.off(event, listener);
+                else if (typeof target.removeListener === "function") target.removeListener(event, listener);
+            };
+
+            const onConnClose = () => finish(new Error("SSH connection closed during SFTP operation"));
+            const onConnError = (connErr: unknown) =>
+                finish(connErr instanceof Error ? connErr : new Error(String(connErr)));
+            const onSftpError = (wrapperError: unknown) => finish(wrapperError);
+            const onSftpClose = () => finish(new Error("SFTP channel closed before operation completed"));
+
+            const opTimer = setTimeout(() => {
+                finish(new Error(`SFTP operation timed out after ${SFTP_OPERATION_TIMEOUT_MS}ms`));
+            }, SFTP_OPERATION_TIMEOUT_MS);
+            opTimer.unref?.();
+
+            const finish = (error: unknown | null, value?: T) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(opTimer);
+                detachListener(emitterClient, "close", onConnClose);
+                detachListener(emitterClient, "error", onConnError);
+                const sftpTarget = activeSftp as (SFTPWrapper & {
+                    end?: () => void;
+                    off?: (e: string, l: (...a: unknown[]) => void) => void;
+                    removeListener?: (e: string, l: (...a: unknown[]) => void) => void;
+                }) | null;
+                detachListener(sftpTarget, "error", onSftpError);
+                detachListener(sftpTarget, "close", onSftpClose);
+
+                try {
+                    sftpTarget?.end?.();
+                } catch {
+                    // ignore wrapper shutdown failures
+                }
+
+                if (error) {
+                    reject(error);
                     return;
                 }
 
-                let settled = false;
-                const finish = (error: unknown | null, value?: T) => {
-                    if (settled) return;
-                    settled = true;
+                resolve(value as T);
+            };
 
+            client.on("close", onConnClose);
+            client.on("error", onConnError);
+
+            conn!.sftp((err, sftp) => {
+                if (settled) {
                     try {
-                        (sftp as SFTPWrapper & { end?: () => void }).end?.();
+                        (sftp as (SFTPWrapper & { end?: () => void }) | undefined)?.end?.();
                     } catch {
-                        // ignore wrapper shutdown failures
+                        // ignore
                     }
+                    return;
+                }
+                if (err || !sftp) {
+                    finish(err ?? new Error("Failed to open SFTP session"));
+                    return;
+                }
 
-                    if (error) {
-                        reject(error);
-                        return;
-                    }
-
-                    resolve(value as T);
+                activeSftp = sftp;
+                const sftpEvents = sftp as SFTPWrapper & {
+                    on?: (event: string, listener: (...args: unknown[]) => void) => void;
                 };
-
-                (sftp as SFTPWrapper & { on?: (event: string, listener: (error: unknown) => void) => void }).on?.(
-                    "error",
-                    (wrapperError: unknown) => finish(wrapperError),
-                );
+                sftpEvents.on?.("error", onSftpError);
+                sftpEvents.on?.("close", onSftpClose);
 
                 void operation(sftp).then(
                     (value) => finish(null, value),
@@ -505,20 +592,57 @@ export async function sftpRead(
         return response.content ?? "";
     }
 
+    const maxTextBytes = 2 * 1024 * 1024;
     return withSftpChannel(ip, (sftp) =>
         new Promise((resolve, reject) => {
-            // Read file size first to prevent memory exhaustion
             sftp.stat(filePath, (err, stats) => {
                 if (err) {
                     return reject(err);
                 }
-                if (stats.size > 2 * 1024 * 1024) {
+                if (typeof stats.isFile === "function" && !stats.isFile()) {
+                    return reject(new Error("Refusing to read non-regular file"));
+                }
+                if (stats.size > maxTextBytes) {
                     return reject(new Error("File too large to read in browser (max 2MB)"));
                 }
 
-                sftp.readFile(filePath, 'utf8', (err, data) => {
-                    if (err) return reject(err);
-                    resolve(data.toString());
+                if (typeof sftp.createReadStream === "function") {
+                    const stream = sftp.createReadStream(filePath);
+                    const chunks: Buffer[] = [];
+                    let total = 0;
+                    let done = false;
+                    const fail = (streamErr: Error) => {
+                        if (done) return;
+                        done = true;
+                        stream.destroy?.();
+                        reject(streamErr);
+                    };
+                    stream.on("data", (chunk: Buffer | string) => {
+                        if (done) return;
+                        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                        total += buf.length;
+                        if (total > maxTextBytes) {
+                            fail(new Error("File too large to read in browser (max 2MB)"));
+                            return;
+                        }
+                        chunks.push(buf);
+                    });
+                    stream.on("error", (streamErr: Error) => fail(streamErr));
+                    stream.on("end", () => {
+                        if (done) return;
+                        done = true;
+                        resolve(Buffer.concat(chunks, total).toString("utf8"));
+                    });
+                    return;
+                }
+
+                sftp.readFile(filePath, 'utf8', (readErr, data) => {
+                    if (readErr) return reject(readErr);
+                    const text = data.toString();
+                    if (Buffer.byteLength(text, "utf8") > maxTextBytes) {
+                        return reject(new Error("File too large to read in browser (max 2MB)"));
+                    }
+                    resolve(text);
                 });
             });
         })
@@ -552,12 +676,48 @@ export async function sftpReadBinary(
                 if (err) {
                     return reject(err);
                 }
+                if (typeof stats.isFile === "function" && !stats.isFile()) {
+                    return reject(new Error("Refusing to read non-regular file"));
+                }
                 if (stats.size > maxBytes) {
                     return reject(new SftpPreviewLimitError(maxBytes));
                 }
 
-                sftp.readFile(filePath, (err, data) => {
-                    if (err) return reject(err);
+                if (typeof sftp.createReadStream === "function") {
+                    const stream = sftp.createReadStream(filePath);
+                    const chunks: Buffer[] = [];
+                    let total = 0;
+                    let done = false;
+                    const fail = (streamErr: Error) => {
+                        if (done) return;
+                        done = true;
+                        stream.destroy?.();
+                        reject(streamErr);
+                    };
+                    stream.on("data", (chunk: Buffer | string) => {
+                        if (done) return;
+                        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                        total += buf.length;
+                        if (total > maxBytes) {
+                            fail(new SftpPreviewLimitError(maxBytes));
+                            return;
+                        }
+                        chunks.push(buf);
+                    });
+                    stream.on("error", (streamErr: Error) => fail(streamErr));
+                    stream.on("end", () => {
+                        if (done) return;
+                        done = true;
+                        resolve(Buffer.concat(chunks, total));
+                    });
+                    return;
+                }
+
+                sftp.readFile(filePath, (readErr, data) => {
+                    if (readErr) return reject(readErr);
+                    if (data.length > maxBytes) {
+                        return reject(new SftpPreviewLimitError(maxBytes));
+                    }
                     resolve(data);
                 });
             });
@@ -585,9 +745,26 @@ export async function sftpWrite(
 
     return withSftpChannel(ip, (sftp) =>
         new Promise((resolve, reject) => {
-            sftp.writeFile(filePath, content, 'utf8', (err) => {
-                if (err) return reject(err);
-                resolve();
+            const doWrite = () => {
+                sftp.writeFile(filePath, content, 'utf8', (err) => {
+                    if (err) return reject(err);
+                    resolve();
+                });
+            };
+            if (typeof sftp.lstat !== "function") {
+                doWrite();
+                return;
+            }
+            sftp.lstat(filePath, (lstatErr, stats) => {
+                if (!lstatErr && stats) {
+                    if (typeof stats.isSymbolicLink === "function" && stats.isSymbolicLink()) {
+                        return reject(new Error("Refusing to write through symbolic link"));
+                    }
+                    if (typeof stats.isFile === "function" && !stats.isFile()) {
+                        return reject(new Error("Refusing to write to non-regular file"));
+                    }
+                }
+                doWrite();
             });
         })
     );

@@ -16,6 +16,7 @@
 // non-zero on failure so an unattended loop can gate on it.
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, statSync } from "node:fs";
 import http from "node:http";
 import { createServer } from "node:net";
@@ -49,7 +50,8 @@ export function extractFirstPartyAssetPath(html, currentPath = "/") {
   ];
   for (const m of tagMatches) {
     const raw = (m[1] ?? "").trim();
-    if (!raw || raw.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
+    if (!raw || raw.startsWith("data:") || raw.startsWith("javascript:") || raw.startsWith("//")) continue;
+    if (/^https?:\/\//i.test(raw)) continue;
     try {
       const resolved = new URL(raw, `http://${GATEWAY_PUBLIC_HOST}${currentPath}`);
       if (resolved.hostname === GATEWAY_PUBLIC_HOST) {
@@ -60,38 +62,6 @@ export function extractFirstPartyAssetPath(html, currentPath = "/") {
     }
   }
   return null;
-}
-
-function stripHtmlTagBlocks(html, tagNames) {
-  let current = html;
-  for (const tag of tagNames) {
-    const openNeedle = `<${tag}`;
-    const closeNeedle = `</${tag}`;
-    const lower = current.toLowerCase();
-    let out = "";
-    let pos = 0;
-    while (pos < current.length) {
-      const start = lower.indexOf(openNeedle, pos);
-      if (start === -1) {
-        out += current.slice(pos);
-        break;
-      }
-      const afterOpen = lower[start + openNeedle.length];
-      if (afterOpen && !/[\s/>]/.test(afterOpen)) {
-        out += current.slice(pos, start + openNeedle.length);
-        pos = start + openNeedle.length;
-        continue;
-      }
-      out += current.slice(pos, start) + " ";
-      const closeStart = lower.indexOf(closeNeedle, start + openNeedle.length);
-      if (closeStart === -1) break;
-      const closeEnd = lower.indexOf(">", closeStart + closeNeedle.length);
-      if (closeEnd === -1) break;
-      pos = closeEnd + 1;
-    }
-    current = out;
-  }
-  return current;
 }
 
 export function evaluateUiQuality(body, contentType = "") {
@@ -105,7 +75,9 @@ export function evaluateUiQuality(body, contentType = "") {
   }
   // Strip script/style blocks before checking visible error signatures so JS
   // bundles containing error strings do not cause false positives.
-  const visible = isHtml ? stripHtmlTagBlocks(text, ["script", "style"]) : text;
+  const visible = isHtml
+    ? text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
+    : text;
   for (const { label, re } of FATAL_BODY_PATTERNS) {
     if (re.test(visible)) {
       return { ok: false, reason: `disguised error page (${label})` };
@@ -360,7 +332,7 @@ async function checkImage(spec) {
       const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(installer.packageName)}/json`, {
         signal: AbortSignal.timeout(30_000),
       });
-      if (!res.ok) return check("package", "fail", `PyPI ${installer.packageName}: HTTP ${res.status}`);
+      if (!res.ok) { await res.body?.cancel().catch(() => undefined); return check("package", "fail", `PyPI ${installer.packageName}: HTTP ${res.status}`); }
       const data = await res.json();
       return check("package", "pass", `PyPI ${installer.packageName} ${data.info?.version}`, { version: data.info?.version });
     }
@@ -368,7 +340,7 @@ async function checkImage(spec) {
       const res = await fetch(`https://registry.npmjs.org/${installer.packageName}`, {
         signal: AbortSignal.timeout(30_000),
       });
-      if (!res.ok) return check("package", "fail", `npm ${installer.packageName}: HTTP ${res.status}`);
+      if (!res.ok) { await res.body?.cancel().catch(() => undefined); return check("package", "fail", `npm ${installer.packageName}: HTTP ${res.status}`); }
       const data = await res.json();
       const latest = data["dist-tags"]?.latest;
       return check("package", "pass", `npm ${installer.packageName} ${latest}`, { version: latest });
@@ -452,6 +424,7 @@ async function pollHealth(port, healthPath, timeoutMs, containerName = null) {
         redirect: "follow",
       });
       lastStatus = res.status;
+      await res.body?.cancel().catch(() => undefined);
       if (res.status < 400) {
         return { ok: true, status: res.status, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts };
       }
@@ -817,7 +790,7 @@ async function gatewayCheck(spec, hostPort, route = null) {
 async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = {}) {
   const rt = spec.runtime;
   const slug = spec.id;
-  const name = `hivra-verify-${slug}-${Math.random().toString(36).slice(2, 8)}`;
+  const name = `hivra-verify-${slug}-${randomBytes(4).toString("hex")}`;
   const work = mkdtempSync(path.join(tmpdir(), `hivra-verify-${slug}-`));
   const envFile = path.join(work, "env");
   const env = mergedDockerEnv(rt);
@@ -828,6 +801,7 @@ async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = 
   const platformArgs = rt.imageDigest || !hasArm64 ? ["--platform", "linux/amd64"] : [];
   const args = [
     "run", "-d",
+    "--label", "hivra.verify=true",
     ...(rt.imageDigest ? ["--pull=never"] : []),
     "--name", name,
     "--security-opt", "no-new-privileges",
@@ -900,7 +874,7 @@ async function bootDockerStack(spec, imageEvidence, { pruneImage = false } = {})
   const work = mkdtempSync(path.join(tmpdir(), `hivra-verify-stack-${slug}-`));
   const outDir = path.join(work, "rendered");
   const specFile = path.join(work, "spec.json");
-  const project = `hivra-verify-${slug}-${Math.random().toString(36).slice(2, 8)}`;
+  const project = `hivra-verify-${slug}-${randomBytes(4).toString("hex")}`;
   const composeFile = path.join(outDir, "compose.yaml");
   const evidence = { project, composeFile, renderedDir: outDir };
   let memBytes = null;
@@ -983,7 +957,7 @@ async function bootDockerStack(spec, imageEvidence, { pruneImage = false } = {})
     return { checks: [bootCheck, stability, gateway], memBytes };
   } finally {
     shOut("docker", ["compose", "-p", project, "-f", composeFile, "down", "-v", "--remove-orphans"], { timeout: 120_000 });
-    const vols = shOut("docker", ["volume", "ls", "-q", "--filter", `name=hivra-app-${slug}-`], { timeout: 30_000 });
+    const vols = shOut("docker", ["volume", "ls", "-q", "--filter", `label=com.docker.compose.project=${project}`], { timeout: 30_000 });
     const volNames = vols.stdout.split(/\s+/).filter(Boolean);
     if (volNames.length) shOut("docker", ["volume", "rm", ...volNames], { timeout: 60_000 });
     if (pruneImage) {
@@ -1083,13 +1057,46 @@ async function bootCliWeb(spec) {
         checks.push(check("install", "fail", `release ${info.tag_name} missing asset ${assetName}`));
         return finishCli(checks);
       }
-      const dl = path.join(work, assetName);
+      const safeAssetName = path.basename(assetName);
+      if (!safeAssetName || safeAssetName !== assetName || safeAssetName.includes("..")) {
+        checks.push(check("install", "fail", `unsafe release asset name: ${assetName}`));
+        return finishCli(checks);
+      }
+      const dl = path.join(work, safeAssetName);
       const curl = shOut("curl", ["-fsSL", "-o", dl, asset.browser_download_url], { timeout: 300_000 });
       if (curl.status !== 0) {
         checks.push(check("install", "fail", `asset download failed: ${curl.stderr.slice(0, 300)}`));
         return finishCli(checks);
       }
-      const untar = shOut("tar", ["-xf", dl, "-C", work], { timeout: 120_000 });
+      const tarVerbose = shOut("tar", ["-tvf", dl], { timeout: 60_000 });
+      if (tarVerbose.status !== 0) {
+        checks.push(check("install", "fail", `asset listing failed: ${tarVerbose.stderr.slice(0, 300)}`));
+        return finishCli(checks);
+      }
+      const unsafeLinkEntry = tarVerbose.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .find((line) => line.startsWith("l") || line.startsWith("h"));
+      if (unsafeLinkEntry) {
+        checks.push(check("install", "fail", `release archive contains unsafe link entry: ${unsafeLinkEntry.slice(0, 120)}`));
+        return finishCli(checks);
+      }
+      const tarList = shOut("tar", ["-tf", dl], { timeout: 60_000 });
+      if (tarList.status !== 0) {
+        checks.push(check("install", "fail", `asset listing failed: ${tarList.stderr.slice(0, 300)}`));
+        return finishCli(checks);
+      }
+      const unsafeTarEntry = tarList.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .find((entry) => entry.startsWith("/") || entry.split(/[\\/]+/).includes(".."));
+      if (unsafeTarEntry) {
+        checks.push(check("install", "fail", `release archive contains unsafe path entry: ${unsafeTarEntry.slice(0, 120)}`));
+        return finishCli(checks);
+      }
+      const untar = shOut("tar", ["-xf", dl, "-C", work, "--no-same-owner"], { timeout: 120_000 });
       if (untar.status !== 0) {
         checks.push(check("install", "fail", `asset extract failed: ${untar.stderr.slice(0, 300)}`));
         return finishCli(checks);
@@ -1100,18 +1107,23 @@ async function bootCliWeb(spec) {
         return finishCli(checks);
       }
       const relBin = path.relative(work, bin);
+      if (!relBin || relBin.startsWith("..") || path.isAbsolute(relBin)) {
+        checks.push(check("install", "fail", "release binary resolved outside work directory"));
+        return finishCli(checks);
+      }
       const platform = wantArm ? "linux/arm64" : "linux/amd64";
-      const cmdPath = cliChatCommandPath(rt.cliChat).map((a) => `'${a}'`).join(" ");
+      const cmdArgs = cliChatCommandPath(rt.cliChat);
       const run = await runCliProbe("docker", [
-        "run", "--rm", "--platform", platform,
+        "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--label", "hivra.verify=true",
+        "--platform", platform,
         "-v", `${work}:/w`, "-w", "/w",
         "debian:bookworm-slim",
-        "sh", "-c", `chmod +x '/w/${relBin}' && '/w/${relBin}' ${cmdPath} --help 2>&1 | head -80`,
+        "sh", "-c", 'chmod +x "$1" && exec "$@"', "--", `/w/${relBin}`, ...cmdArgs, "--help",
       ], { timeout: 300_000 });
-      const helpText = `${run.stdout}\n${run.stderr}`;
-      evidence.install = { tag: info.tag_name, asset: assetName, platform, helpHead: helpHead(helpText) };
-      if (!helpText.trim()) {
-        checks.push(check("install", "fail", `container probe produced no output: ${(run.error || run.stderr || "").slice(0, 300)}`, evidence));
+      const helpText = `${run.stdout}\n${run.stderr}`.split(/\r?\n/).slice(0, 80).join("\n");
+      evidence.install = { tag: info.tag_name, asset: safeAssetName, platform, helpHead: helpHead(helpText) };
+      if (run.status !== 0 || !helpText.trim()) {
+        checks.push(check("install", "fail", `container probe failed (exit ${run.status}): ${(run.error || run.stderr || "").slice(0, 300)}`, evidence));
         return finishCli(checks);
       }
       checks.push(check("install", "pass", `release ${info.tag_name} asset ${assetName} executed --help in ${platform}`));
@@ -1258,6 +1270,9 @@ function dumpAllManifests() {
 
 export async function verifyOne(spec, { force = false, pruneImage = false } = {}) {
   const slug = spec.id;
+  if (typeof slug !== "string" || !/^[a-z0-9-]+$/.test(slug)) {
+    throw new Error(`Invalid candidate slug: ${String(slug)}`);
+  }
   const evidencePath = path.join(EVIDENCE_DIR, `${slug}.json`);
   if (!force && spec.runtime.imageDigest === undefined && existsSync(evidencePath)) {
     try {
@@ -1340,7 +1355,7 @@ async function main() {
     for (const manifest of manifests) {
       process.stderr.write(`[verify] ${manifest.id} ... `);
       try {
-        const r = await verifyOne(manifest, { force });
+        const r = await verifyOne(manifest, { force, pruneImage });
         results.push(r);
         process.stderr.write(`${r.verdict}${r.skipped ? " (fresh evidence)" : ""}\n`);
       } catch (err) {

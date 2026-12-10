@@ -25,6 +25,17 @@ function size(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 }
 
+function safeDownloadUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ComputerExport() {
   const [computers, setComputers] = useState<HivraAgent[]>([]);
   const [agentId, setAgentId] = useState("");
@@ -34,32 +45,55 @@ export function ComputerExport() {
   const [current, setCurrent] = useState<ExportView | null>(null);
   const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const pollGenRef = useRef(0);
+  const pollAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
     const selected = new URLSearchParams(window.location.search).get("source");
     if (selected && /^[0-9a-f-]{36}$/i.test(selected)) setAgentId(selected);
     listAgents().then((rows) => {
-      if (active) setComputers(rows.filter((c) => c.computer_substrate === "proxmox-kvm" && c.status !== "deleted"));
-    }).catch(() => { if (active) setError("Computers could not be loaded. Refresh this page to try again."); });
-    return () => { active = false; if (timer.current) clearTimeout(timer.current); };
+      if (mountedRef.current) setComputers(rows.filter((c) => c.computer_substrate === "proxmox-kvm" && c.status !== "deleted"));
+    }).catch(() => { if (mountedRef.current) setError("Computers could not be loaded. Refresh this page to try again."); });
+    return () => {
+      mountedRef.current = false;
+      pollGenRef.current += 1;
+      pollAbortRef.current?.abort();
+      if (timer.current) clearTimeout(timer.current);
+    };
   }, []);
 
-  const poll = useCallback((id: string) => {
+  const poll = useCallback((id: string, gen: number) => {
+    if (!mountedRef.current || gen !== pollGenRef.current) return;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
+      if (!mountedRef.current || gen !== pollGenRef.current) return;
+      pollAbortRef.current?.abort();
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
       try {
-        const next = await call<ExportView>(`${ENDPOINT}?id=${encodeURIComponent(id)}`);
+        const next = await call<ExportView>(`${ENDPOINT}?id=${encodeURIComponent(id)}`, { signal: controller.signal });
+        if (!mountedRef.current || gen !== pollGenRef.current || controller.signal.aborted) return;
+        setError("");
         setCurrent(next);
-        if (next.status === "running") poll(id);
+        if (next.status === "running") poll(id, gen);
       } catch (failure) {
+        if (!mountedRef.current || gen !== pollGenRef.current || controller.signal.aborted) return;
         setError(failure instanceof Error ? failure.message : "Progress could not be checked.");
-        poll(id);
+        poll(id, gen);
       }
     }, 10_000);
   }, []);
 
   async function start() {
+    if (busyRef.current || !agentId || passphrase.length < 12 || confirm !== passphrase || current?.status === "running") return;
+    busyRef.current = true;
+    pollGenRef.current += 1;
+    pollAbortRef.current?.abort();
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    const gen = pollGenRef.current;
     setBusy(true); setError(""); setCurrent(null);
     const secret = passphrase;
     setPassphrase(""); setConfirm("");
@@ -68,11 +102,15 @@ export function ComputerExport() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ agentId, passphrase: secret }),
       });
+      if (!mountedRef.current || gen !== pollGenRef.current) return;
       setCurrent(started);
-      poll(started.id);
+      if (started.status === "running") poll(started.id, gen);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The export could not start.");
-    } finally { setBusy(false); }
+      if (mountedRef.current) setError(failure instanceof Error ? failure.message : "The export could not start.");
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   }
 
   const mismatch = confirm.length > 0 && confirm !== passphrase;
@@ -111,8 +149,8 @@ export function ComputerExport() {
     {current?.status === "running" && <p role="status" className={styles.status}>
       Packing and uploading{current.bytesUploaded > 0 ? `: ${size(current.bytesUploaded)} so far` : ""}. You can leave this page; the export carries on.
     </p>}
-    {current?.status === "ready" && current.downloadUrl && <p role="status" className={styles.status}>
-      Ready{current.byteCount ? ` (${size(current.byteCount)})` : ""}. <a href={current.downloadUrl} className={styles.link} download>Download the encrypted file</a>, available until {new Date(current.expiresAt).toLocaleString()}.
+    {current?.status === "ready" && safeDownloadUrl(current.downloadUrl) && <p role="status" className={styles.status}>
+      Ready{current.byteCount ? ` (${size(current.byteCount)})` : ""}. <a href={safeDownloadUrl(current.downloadUrl)!} className={styles.link} download>Download the encrypted file</a>{Number.isFinite(Date.parse(current.expiresAt)) ? `, available until ${new Date(current.expiresAt).toLocaleString()}` : ""}.
     </p>}
     {current?.status === "failed" && <p role="alert" className={styles.error}>{current.failure || "The export failed."} Nothing on the computer was changed.</p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}

@@ -1,4 +1,4 @@
-import { isProtectedPath } from "@/lib/protected-routes";
+import { isProtectedApiPath, isProtectedPath } from "@/lib/protected-routes";
 
 describe("isProtectedPath", () => {
   it("treats the homepage as public", () => {
@@ -10,9 +10,16 @@ describe("isProtectedPath", () => {
     expect(isProtectedPath("/dashboard/instances/abc")).toBe(true);
   });
 
-  it("treats protected instance APIs as protected", () => {
+  it("treats protected instance, conversation, and upload-migration APIs as protected", () => {
     expect(isProtectedPath("/api/instances")).toBe(true);
     expect(isProtectedPath("/api/instances/abc/health")).toBe(true);
+    expect(isProtectedPath("/api/conversations")).toBe(true);
+    expect(isProtectedPath("/api/conversations/conv_1")).toBe(true);
+    expect(isProtectedPath("/api/upload-migration")).toBe(true);
+    expect(isProtectedApiPath("/api/instances")).toBe(true);
+    expect(isProtectedApiPath("/api/conversations")).toBe(true);
+    expect(isProtectedApiPath("/api/upload-migration")).toBe(true);
+    expect(isProtectedApiPath("/dashboard")).toBe(false);
   });
 
   it("keeps public health and auth routes public", () => {

@@ -41,9 +41,8 @@ async function handle(req: NextRequest) {
     log.info("seed-daily-brief cron complete", { source: LOG_SOURCE, ...summary });
     return apiSuccess({ ok: true, enabled: true, ...summary });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.error("seed-daily-brief cron failed", err, { source: LOG_SOURCE });
-    return apiError(`daily-brief seed sweep failed: ${message}`, 500);
+    return apiError("Daily-brief seed sweep failed", 500);
   }
 }
 

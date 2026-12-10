@@ -394,25 +394,36 @@ export async function reconcileSubscriptionState(
     return result;
   }
 
-  const { data, error } = await supabaseAdmin
-    .from("hermes_subscriptions")
-    .select(
-      "user_id, plan, status, instance_limit, total_cpu_budget, total_ram_budget, stripe_subscription_id, stripe_customer_id, current_period_end, grace_period_ends_at, updated_at"
-    )
-    .in("plan", PAID_PLANS as unknown as string[])
-    .in("status", RECONCILED_STATUSES as unknown as string[])
-    .order("updated_at", { ascending: true, nullsFirst: true });
-
-  if (error) {
-    log.error("failed to query paid subscription state rows", error, {
-      source: SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE,
-      failureType: "subscription_state_query_failed",
-    });
-    result.errors += 1;
-    return result;
+  const PAGE_SIZE = 1000;
+  const rows: SubscriptionStateRow[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const ordered = supabaseAdmin
+      .from("hermes_subscriptions")
+      .select(
+        "user_id, plan, status, instance_limit, total_cpu_budget, total_ram_budget, stripe_subscription_id, stripe_customer_id, current_period_end, grace_period_ends_at, updated_at"
+      )
+      .in("plan", PAID_PLANS as unknown as string[])
+      .in("status", RECONCILED_STATUSES as unknown as string[])
+      .order("updated_at", { ascending: true, nullsFirst: true });
+    const withTieBreak = typeof (ordered as { order?: unknown }).order === "function"
+      ? (ordered as unknown as { order: (c: string, o: { ascending: boolean }) => typeof ordered }).order("user_id", { ascending: true })
+      : ordered;
+    const canRange = typeof (withTieBreak as { range?: unknown }).range === "function";
+    const { data, error } = canRange
+      ? await (withTieBreak as unknown as { range: (a: number, b: number) => Promise<{ data: unknown; error: { message?: string } | null }> }).range(from, from + PAGE_SIZE - 1)
+      : await withTieBreak;
+    if (error) {
+      log.error("failed to query paid subscription state rows", error, {
+        source: SUBSCRIPTION_STATE_RECONCILER_LOG_SOURCE,
+        failureType: "subscription_state_query_failed",
+      });
+      result.errors += 1;
+      return result;
+    }
+    const batch = (data as SubscriptionStateRow[] | null) ?? [];
+    rows.push(...batch);
+    if (!canRange || batch.length < PAGE_SIZE) break;
   }
-
-  const rows = (data as SubscriptionStateRow[] | null) ?? [];
   result.scanned = rows.length;
   const nowMs = new Date(nowIso).getTime();
   const loopStartMs = Date.now();

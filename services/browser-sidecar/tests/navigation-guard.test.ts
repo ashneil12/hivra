@@ -330,4 +330,13 @@ describe("installNavigationRouteGuard WebSockets", () => {
     expect(ws.connectToServer).toHaveBeenCalled();
     expect(ws.close).not.toHaveBeenCalled();
   });
+
+  it.each(["ws://localhost./", "ws://sub.localhost/", "ws://[fe80::1]/", "ws://[fd00:ec2::254]/"])(
+    "blocks trailing-dot localhost, *.localhost, IPv6 link-local, and AWS IPv6 IMDS (%s)",
+    async (url) => {
+      const ws = await wsFor(url);
+      expect(ws.close).toHaveBeenCalled();
+      expect(ws.connectToServer).not.toHaveBeenCalled();
+    },
+  );
 });

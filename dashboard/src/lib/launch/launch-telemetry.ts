@@ -53,6 +53,7 @@ export function captureLaunchEventOnce(
   properties: Record<string, unknown> = {},
 ): void {
   if (sentOnce.has(key)) return;
+  if (sentOnce.size >= 2000) sentOnce.clear();
   sentOnce.add(key);
   captureLaunchEvent(event, properties);
 }

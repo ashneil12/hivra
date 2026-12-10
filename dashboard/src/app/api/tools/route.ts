@@ -30,7 +30,7 @@ import {
 } from "@/lib/hivra/tool-install";
 import { listToolTargets, type ToolTarget } from "@/lib/hivra/tool-targets";
 import { applyToolsToHermesInstance } from "@/lib/hivra/hermes-tool-apply";
-import { readInstalledHermesToolEntries, type HermesToolServerEntry } from "@/lib/hivra/hermes-tool-config";
+import { buildHermesConfigWithTools, readInstalledHermesToolEntries, type HermesToolServerEntry } from "@/lib/hivra/hermes-tool-config";
 import { getToolById } from "@/data/curated-tools";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { RATE_LIMIT_PRESETS, enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
@@ -114,12 +114,14 @@ async function reconcileHermesTarget(params: {
   remove: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
   if (!supabaseAdmin) return { ok: false, error: "Database not configured" };
-  const { data: instance } = await supabaseAdmin
+  const { data: instance, error: instanceError } = await supabaseAdmin
     .from("hermes_instances")
     .select("*")
     .eq("id", params.target.id)
     .eq("user_id", params.userId)
+    .neq("status", "deleted")
     .single();
+  if (instanceError) return { ok: false, error: "Could not load instance" };
   if (!instance) return { ok: false, error: "Instance not found" };
 
   // Desired set = every currently-installed hivra_ tool, plus/minus this one.
@@ -167,9 +169,30 @@ async function reconcileHermesTarget(params: {
       entries,
     });
     if (!res.applied) return { ok: false, error: res.reason || "not applied" };
+    const nextConfig = buildHermesConfigWithTools({
+      config: ((instance.config as Record<string, unknown>) || {}),
+      entries,
+    });
+    const tbl = supabaseAdmin.from("hermes_instances") as unknown as {
+      update?: (patch: Record<string, unknown>) => { eq: (k: string, v: string) => { eq: (k: string, v: string) => Promise<{ error?: unknown }> } };
+    };
+    if (typeof tbl.update === "function") {
+      await tbl
+        .update({ config: nextConfig, updated_at: new Date().toISOString() })
+        .eq("id", params.target.id)
+        .eq("user_id", params.userId);
+    }
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: (e as Error).message.slice(0, 200) };
+    return {
+      ok: false,
+      error: toolHostFailure({
+        userId: params.userId,
+        agentId: params.target.id,
+        op: params.remove ? "uninstall" : "install",
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    };
   }
 }
 
@@ -186,7 +209,11 @@ export async function POST(req: NextRequest) {
     });
     if (rateLimitError) return rateLimitError;
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return apiError("Invalid JSON body", 400);
+    }
+    const body = rawBody as Record<string, unknown>;
     const toolId = typeof body.toolId === "string" ? body.toolId.trim() : "";
     if (!toolId) return apiError("toolId is required", 400);
     if (!getToolById(toolId)) return apiError("Unknown tool", 404);
@@ -220,11 +247,15 @@ export async function POST(req: NextRequest) {
       .map((q) => String(q.target!.id));
     const agents = new Map<string, Record<string, unknown>>();
     if (cliIds.length) {
-      const { data: agentRows } = await supabaseAdmin
+      const { data: agentRows, error: agentsError } = await supabaseAdmin
         .from("hivra_agents")
         .select("*")
         .in("id", cliIds)
-        .eq("user_id", userId);
+        .eq("user_id", userId)
+        .neq("status", "deleted");
+      if (agentsError) {
+        return apiError("Failed to load target agents", 500);
+      }
       for (const row of agentRows || []) {
         const a = row as Record<string, unknown>;
         agents.set(String(a.id), a);

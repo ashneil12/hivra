@@ -220,21 +220,22 @@ export function planInstall(
     }
   } else if (target === "enable_spare_laptop_host") {
     steps.push({
-      title: "Install @hivra/cli and inspect local capabilities",
+      title: "Inspect local capabilities with the Hivra CLI",
       kind: "confirm_run",
-      command: "npx @hivra/cli@latest doctor",
+      command: "hivra doctor",
+      note: "Install the CLI from the public repository first: https://github.com/ashneil12/hivra/tree/main/services/hivra-cli#install-from-source",
     });
     steps.push({
       title: "Enable outbound-only Host Mode",
       kind: "confirm_run",
-      command: "npx @hivra/cli@latest host enable --lid-closed",
+      command: "hivra host enable --lid-closed",
       note: "Have the user sign in via browser PKCE when prompted; never pass tokens through chat.",
     });
   } else if (target === "connect_ubuntu_host" || target === "connect_proxmox_host") {
     steps.push({
       title: "Sign in to your Hivra dashboard and open Infrastructure",
       kind: "confirm_run",
-      command: "npx @hivra/cli@latest login",
+      command: "hivra login",
       note: "From Dashboard > Infrastructure, generate a one-time enrollment command for your Ubuntu or Proxmox host.",
     });
   }

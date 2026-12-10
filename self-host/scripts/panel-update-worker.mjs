@@ -10,7 +10,7 @@ const VALID_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 function runPsql(sql) {
   return execFileSync(
     "psql",
-    ["-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
+    ["-q", "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
     { encoding: "utf8", env: process.env },
   ).trim();
 }
@@ -20,6 +20,15 @@ function sqlLiteral(value) {
 }
 
 function claim() {
+  // Recover stale running jobs older than 30 minutes if a previous updater process crashed.
+  runPsql(`
+    update public.self_host_panel_updates
+    set status = 'failed',
+        finished_at = now(),
+        error_message = 'Marked failed after updater stalled for more than 30 minutes.'
+    where status = 'running'
+      and started_at < now() - interval '30 minutes';
+  `);
   const row = runPsql(`
     with next_req as (
       select id, target_version
@@ -36,9 +45,16 @@ function claim() {
     returning u.id::text || ' ' || u.target_version;
   `);
   if (!row) return;
-  const [id, version] = row.split(" ");
+  const firstLine = row
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  if (!firstLine) return;
+  const [id, version] = firstLine.split(/\s+/);
   if (VALID_UUID.test(id || "") && VALID_VERSION.test(version || "")) {
     process.stdout.write(`${id} ${version}\n`);
+  } else if (VALID_UUID.test(id || "")) {
+    finish(id, "failed", "Invalid target version.");
   }
 }
 
@@ -70,7 +86,7 @@ function backupSchedule() {
   if (!match) return;
   const hour = Number(match[1]);
   const minute = Number(match[2]);
-  const weekday = parsed?.frequency === "weekly" && Number.isInteger(parsed?.weekday) ? String(parsed.weekday) : "*";
+  const weekday = parsed?.frequency === "weekly" && Number.isInteger(parsed?.weekday) && parsed.weekday >= 0 && parsed.weekday <= 6 ? String(parsed.weekday) : "*";
   const keep = Number.isInteger(parsed?.keep) && parsed.keep >= 1 && parsed.keep <= 365 ? parsed.keep : 14;
   process.stdout.write(`${minute} ${hour} ${weekday} ${keep}\n`);
 }

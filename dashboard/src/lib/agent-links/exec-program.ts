@@ -50,7 +50,7 @@ user = owner()
 if user is None:
     done(status="refused", reason="no_user")
 env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name, "SHELL": "/bin/bash",
-       "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "TERM": "dumb"}
+       "PATH": user.pw_dir + "/.local/bin:" + user.pw_dir + "/.npm-global/bin:" + user.pw_dir + "/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "TERM": "dumb"}
 # A desktop session the user is signed in to, so GUI tools reach its screen.
 runtime = "/run/user/%d" % user.pw_uid
 if os.path.isdir(runtime):
@@ -58,6 +58,22 @@ if os.path.isdir(runtime):
     sockets = sorted(p for p in glob.glob(runtime + "/wayland-[0-9]*") if not p.endswith(".lock"))
     if sockets:
         env["WAYLAND_DISPLAY"] = os.path.basename(sockets[0])
+        env["XDG_SESSION_TYPE"] = "wayland"
+    def _newest(paths):
+        try:
+            return sorted(paths, key=os.path.getmtime, reverse=True)
+        except OSError:
+            return sorted(paths)
+    hypr = _newest(glob.glob(runtime + "/hypr/*/.socket.sock"))
+    if hypr:
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = os.path.basename(os.path.dirname(hypr[0]))
+    sway = _newest(glob.glob(runtime + "/sway-ipc.*.sock"))
+    if sway:
+        env["SWAYSOCK"] = sway[0]
+    for ysock in (runtime + "/.ydotool_socket", "/tmp/.ydotool_socket", "/run/ydotoold/socket"):
+        if os.path.exists(ysock):
+            env["YDOTOOL_SOCKET"] = ysock
+            break
     if os.path.exists(runtime + "/bus"):
         env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + runtime + "/bus"
 if os.path.exists("/tmp/.X11-unix/X0"):

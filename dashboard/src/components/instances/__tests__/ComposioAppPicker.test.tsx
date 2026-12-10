@@ -146,4 +146,26 @@ describe("ComposioAppPicker", () => {
     fireEvent.click(screen.getByTestId("composio-app-picker-close"));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("recovers via Retry after an initial catalog load failure", async () => {
+    const fetchMock = jest.fn()
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          data: {
+            apps: [{ slug: "notion", name: "Notion", logo: "", category: "Docs", toolCount: 5 }],
+            categories: ["Docs"],
+          },
+        }),
+      })
+      .mockResolvedValue({ ok: true, json: async () => ({ data: { apps: [] } }) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(
+      <ComposioAppPicker open onClose={jest.fn()} onConnect={jest.fn()} launching={null} connectedApps={new Set()} />,
+    );
+    expect(await screen.findByText("Could not load the app catalog.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("composio-app-tile:notion")).toBeInTheDocument();
+  });
 });

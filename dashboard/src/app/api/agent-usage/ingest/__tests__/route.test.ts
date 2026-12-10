@@ -117,8 +117,15 @@ describe("normalizeUsageRows", () => {
     ]);
   });
 
-  it("rejects invalid dates and negative counters", () => {
+  it("rejects invalid dates, impossible calendar dates, duplicates, and negative counters", () => {
     expect(normalizeUsageRows([{ stat_date: "2026-5-7", input_tokens: 1, output_tokens: 1 }])).toBeNull();
+    expect(normalizeUsageRows([{ stat_date: "2026-02-31", input_tokens: 1, output_tokens: 1 }])).toBeNull();
+    expect(
+      normalizeUsageRows([
+        { stat_date: "2026-05-27", input_tokens: 1, output_tokens: 1 },
+        { stat_date: "2026-05-27", input_tokens: 2, output_tokens: 2 },
+      ])
+    ).toBeNull();
     expect(normalizeUsageRows([{ stat_date: "2026-05-27", input_tokens: -1, output_tokens: 1 }])).toBeNull();
   });
 });

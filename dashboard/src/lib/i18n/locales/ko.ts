@@ -243,7 +243,7 @@ export const KO_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
           "copied": "복사됨",
           "copy": "복사",
           "warningPrefix": "항상 컨트랙트 주소를",
-          "warningLink": "hermesos.cloud/token",
+          "warningLink": "hivra.cloud/token",
           "warningSuffix": "에서 확인하세요. DM, 답글, 스크린샷에서 복사한 주소는 무시하세요."
         },
         "verification": {

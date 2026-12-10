@@ -15,9 +15,13 @@ _aeon_load_pat() {
   AEON_PAT="$(CFG="$(_aeon_cfg_path)" python3 - <<'PY'
 import os, sys
 try:
-    import yaml
     with open(os.environ["CFG"]) as fh:
-        data = yaml.safe_load(fh) or {}
+        try:
+            import yaml
+            data = yaml.safe_load(fh) or {}
+        except ImportError:
+            from ruamel.yaml import YAML
+            data = YAML(typ="safe").load(fh) or {}
 except Exception:
     sys.exit(0)
 sc = (((data.get("skills") or {}).get("config")) or {})
@@ -40,12 +44,15 @@ _aeon_api() {
   local accept="application/vnd.github+json"
   [[ "${_AEON_RAW:-}" == "1" ]] && accept="application/vnd.github.raw"
   local url="https://api.github.com/${path#/}"
+  local escaped_pat
+  escaped_pat="${AEON_PAT//\\/\\\\}"
+  escaped_pat="${escaped_pat//\"/\\\"}"
   local args=(-fsSL -X "$method"
-    -H "Authorization: Bearer $AEON_PAT"
+    -K -
     -H "Accept: $accept"
     -H "X-GitHub-Api-Version: 2022-11-28")
   [[ -n "$body" ]] && args+=(-H "Content-Type: application/json" -d "$body")
-  curl "${args[@]}" "$url"
+  printf 'header = "Authorization: Bearer %s"\n' "$escaped_pat" | curl "${args[@]}" "$url"
 }
 
 # Authenticated user's login.
@@ -61,9 +68,13 @@ _aeon_repo_from_config() {
   CFG="$(_aeon_cfg_path)" python3 - <<'PY'
 import os, sys
 try:
-    import yaml
     with open(os.environ["CFG"]) as fh:
-        data = yaml.safe_load(fh) or {}
+        try:
+            import yaml
+            data = yaml.safe_load(fh) or {}
+        except ImportError:
+            from ruamel.yaml import YAML
+            data = YAML(typ="safe").load(fh) or {}
 except Exception:
     sys.exit(0)
 sc = (((data.get("skills") or {}).get("config")) or {})
@@ -90,20 +101,45 @@ _aeon_persist_repo() {
 import os
 try:
     import yaml
+    def _load(fh): return yaml.safe_load(fh)
+    def _dump(d, fh): yaml.safe_dump(d, fh, default_flow_style=False, sort_keys=False)
+except ImportError:
+    try:
+        from ruamel.yaml import YAML
+        _ry = YAML()
+        _ry.default_flow_style = False
+        def _load(fh): return _ry.load(fh)
+        def _dump(d, fh): _ry.dump(d, fh)
+    except Exception:
+        raise SystemExit(0)
 except Exception:
     raise SystemExit(0)
 cfg = os.environ["CFG"]
 try:
     with open(cfg) as fh:
-        data = yaml.safe_load(fh) or {}
+        data = _load(fh) or {}
 except FileNotFoundError:
     data = {}
 except Exception:
     raise SystemExit(0)
-data.setdefault("skills", {}).setdefault("config", {})["aeon_fork_repo"] = os.environ["REPO"]
+if not isinstance(data, dict):
+    data = {}
+skills = data.get("skills")
+if not isinstance(skills, dict):
+    skills = {}
+    data["skills"] = skills
+skills_cfg = skills.get("config")
+if not isinstance(skills_cfg, dict):
+    skills_cfg = {}
+    skills["config"] = skills_cfg
+skills_cfg["aeon_fork_repo"] = os.environ["REPO"]
 try:
-    with open(cfg, "w") as fh:
-        yaml.safe_dump(data, fh, default_flow_style=False, sort_keys=False)
+    cfg_dir = os.path.dirname(os.path.abspath(cfg))
+    os.makedirs(cfg_dir, exist_ok=True)
+    tmp_cfg = f"{cfg}.tmp.{os.getpid()}"
+    with open(tmp_cfg, "w") as fh:
+        _dump(data, fh)
+    os.replace(tmp_cfg, cfg)
 except Exception:
     raise SystemExit(0)
 PY

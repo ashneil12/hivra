@@ -254,8 +254,15 @@ async function armLater(row: ChannelWakeRow, adapter: ChannelWakeAdapter, rc: Ro
     }, { armId });
     if (kept) counts.armed += 1;
     else {
-      // A wake took the row over meanwhile: take this arm back down.
-      await boxed(adapter.disarmForWake(ctxOf(row, adapter, armId)), CHANNEL_DISARM_BOX_MS);
+      // A wake took the row over meanwhile: take this arm back down using the newly issued armData.
+      const undoCtx = { ...ctxOf(row, adapter, armId), armData: result.armData ?? {} };
+      const undone = await boxed(adapter.disarmForWake(undoCtx), CHANNEL_DISARM_BOX_MS);
+      if (!undone?.ok) {
+        await updateChannelWakeRow(row.agent_id, adapter.channel, ["idle", "arming", "armed"], {
+          state: "disarm_failed", arm_id: armId, arm_data: result.armData ?? {}, last_error: "disarm_failed",
+        });
+        counts.disarm_failed += 1;
+      }
     }
     return;
   }

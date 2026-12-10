@@ -169,38 +169,32 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
   const breadcrumbScrollRef = useRef<HTMLDivElement>(null);
   const editorSectionRef = useRef<HTMLElement>(null);
   const listRequestRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
 
   const fetchFiles = useCallback(async (path: string) => {
     const safePath = clampPathToRoot(path, explorerRoot);
-    // Only the newest listing may write to the screen: an earlier folder's
-    // response that arrives late must not replace the one now on screen.
+    listAbortRef.current?.abort(); const controller = new AbortController(); listAbortRef.current = controller;
     const requestId = ++listRequestRef.current;
-    const isCurrent = () => requestId === listRequestRef.current;
+    const isCurrent = () => requestId === listRequestRef.current && !controller.signal.aborted;
     try {
-      setLoading(true);
-      setError(null);
-      const res = await fetch(`/api/instances/${instanceId}/sftp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'list', path: safePath }),
+      setLoading(true); setError(null);
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/sftp`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list', path: safePath }), signal: controller.signal,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!isCurrent()) return;
-      if (data.ok) {
-        setFiles(data.files || []);
-      } else {
-        setError(data.error || 'Failed to list directory');
-      }
+      if (res.ok !== false && data?.ok) { setFiles(data.files || []); }
+      else { setError(data?.error || `Failed to list directory (HTTP ${res.status})`); }
     } catch (err: unknown) {
       if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : 'Network error');
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
+    } finally { if (isCurrent()) setLoading(false); }
   }, [explorerRoot, instanceId]);
 
   useEffect(() => {
     fetchFiles(currentPath);
+    return () => { listAbortRef.current?.abort(); };
   }, [currentPath, fetchFiles]);
 
   useEffect(() => {
@@ -220,8 +214,7 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
     setDetailOpen(false);
     setPreviewContent('');
     setPreviewError(null);
-    setPreviewLoading(false);
-    setBinaryPreviewError(null);
+    setPreviewLoading(false); setBinaryPreviewError(null); setEditingFile(null);
   }, [currentPath]);
 
   const navigateTo = (path: string) => {
@@ -248,46 +241,28 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
 
   useEffect(() => {
     let isMounted = true;
-
     if (!selectedFile || !selectedPath || !isPreviewableTextFile(selectedFile)) {
-      setPreviewContent('');
-      setPreviewError(null);
-      setPreviewLoading(false);
-      return;
+      setPreviewContent(''); setPreviewError(null); setPreviewLoading(false); return;
     }
-
+    const controller = new AbortController();
     const fetchPreview = async () => {
       try {
-        setPreviewLoading(true);
-        setPreviewError(null);
-        const res = await fetch(`/api/instances/${instanceId}/sftp`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'read', path: selectedPath }),
+        setPreviewLoading(true); setPreviewError(null);
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/sftp`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'read', path: selectedPath }), signal: controller.signal,
         });
-        const data = await res.json();
-        if (!isMounted) return;
-
-        if (data.ok) {
-          setPreviewContent(data.content || '');
-        } else {
-          setPreviewContent('');
-          setPreviewError(data.error || 'Preview unavailable');
-        }
+        const data = await res.json().catch(() => null);
+        if (!isMounted || controller.signal.aborted) return;
+        if (res.ok !== false && data?.ok) { setPreviewContent(data.content || ''); }
+        else { setPreviewContent(''); setPreviewError(data?.error || 'Preview unavailable'); }
       } catch (err: unknown) {
-        if (!isMounted) return;
-        setPreviewContent('');
-        setPreviewError(err instanceof Error ? err.message : 'Preview unavailable');
-      } finally {
-        if (isMounted) setPreviewLoading(false);
-      }
+        if (!isMounted || controller.signal.aborted) return;
+        setPreviewContent(''); setPreviewError(err instanceof Error ? err.message : 'Preview unavailable');
+      } finally { if (isMounted && !controller.signal.aborted) setPreviewLoading(false); }
     };
-
     fetchPreview();
-
-    return () => {
-      isMounted = false;
-    };
+    return () => { isMounted = false; controller.abort(); };
   }, [instanceId, selectedFile, selectedPath]);
 
   useEffect(() => {
@@ -358,16 +333,16 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
   const currentFolderLabel = breadcrumbs[breadcrumbs.length - 1]?.label ?? '/';
 
   const formatSize = (bytes: number) => {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    const k = 1024; const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.min(sizes.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(k))));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   };
 
   const formatDate = (unixTime: number) => {
-    if (!unixTime) return '--';
+    if (!Number.isFinite(unixTime) || unixTime <= 0) return '--';
     const d = new Date(unixTime * 1000);
+    if (Number.isNaN(d.getTime())) return '--';
     return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
@@ -628,9 +603,9 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
                         <motion.div
                           key={file.name}
                           layoutId={`file-${file.name}`}
-                          onPointerDown={handleFilePointerDown}
-                          onClick={() => handleFileClick(file)}
-                          onDoubleClick={() => handleFileDoubleClick(file)}
+                          role="button" tabIndex={0} onPointerDown={handleFilePointerDown}
+                          onClick={() => handleFileClick(file)} onDoubleClick={() => handleFileDoubleClick(file)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleFileDoubleClick(file); } else if (e.key === ' ') { e.preventDefault(); handleFileClick(file); } }}
                           data-testid={`file-card-${file.name}`}
                           className={`group flex min-h-[120px] cursor-pointer flex-col gap-3 rounded-[14px] border bg-[var(--hg-glass)] backdrop-blur-xl p-4 text-left shadow-[var(--hg-shadow-sm)] transition-[background-color,border-color,transform] duration-150 sm:min-h-[168px] sm:gap-[18px] sm:p-[22px] ${
                             isSelected
@@ -688,9 +663,9 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
                           <motion.div
                             key={file.name}
                             layoutId={`file-list-${file.name}`}
-                            onPointerDown={handleFilePointerDown}
-                            onClick={() => handleFileClick(file)}
-                            onDoubleClick={() => handleFileDoubleClick(file)}
+                            role="button" tabIndex={0} onPointerDown={handleFilePointerDown}
+                            onClick={() => handleFileClick(file)} onDoubleClick={() => handleFileDoubleClick(file)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleFileDoubleClick(file); } else if (e.key === ' ') { e.preventDefault(); handleFileClick(file); } }}
                             data-testid={`file-row-${file.name}`}
                             className={`grid cursor-pointer grid-cols-[minmax(0,1fr)_72px] items-center gap-4 border-b border-[var(--border-subtle)] px-4 py-3 transition-colors last:border-b-0 sm:grid-cols-[minmax(0,1fr)_100px_160px] sm:px-10 sm:py-[18px] ${
                               isSelected

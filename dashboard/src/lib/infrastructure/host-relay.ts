@@ -105,6 +105,7 @@ async function adminCall(path: string, init: RequestInit): Promise<Response> {
       ...init,
       headers: { ...init.headers, authorization: `Bearer ${adminToken(config.secret)}` },
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
@@ -122,7 +123,12 @@ export async function hostRelayStatus(connectionId: string): Promise<HostRelaySt
     await response.body?.cancel().catch(() => undefined);
     throw new HostRelayError(response.status === 401 ? "unauthorized" : "unavailable", "Hivra's relay did not report this machine's status.");
   }
-  const body = (await response.json()) as Partial<HostRelayStatus>;
+  let body: Partial<HostRelayStatus>;
+  try {
+    body = (await response.json()) as Partial<HostRelayStatus>;
+  } catch {
+    throw new HostRelayError("unavailable", "Hivra's relay returned a malformed status response.");
+  }
   return {
     online: body.online === true,
     generation: typeof body.generation === "number" ? body.generation : null,
@@ -205,12 +211,14 @@ export async function execViaRelay(connectionId: string, ticket: string, request
   const config = requireConfig();
   let response: Response;
   try {
+    const safeTimeoutSec = Number.isFinite(request.timeoutSeconds) ? Math.max(1, Math.min(3600, request.timeoutSeconds)) : 60;
     response = await fetch(`${config.httpBase}/v1/hosts/${connectionId}/exec`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${adminToken(config.secret)}` },
       body: JSON.stringify({ ticket, request }),
       cache: "no-store",
-      signal: AbortSignal.timeout(request.timeoutSeconds * 1000 + 20_000),
+      redirect: "error",
+      signal: AbortSignal.timeout(safeTimeoutSec * 1000 + 20_000),
     });
   } catch {
     throw new HostRelayError("unavailable", "Hivra's relay could not be reached.");
@@ -227,32 +235,37 @@ export async function execViaRelay(connectionId: string, ticket: string, request
     await response.body?.cancel().catch(() => undefined);
     throw new HostRelayError("unavailable", "Your computer's bridge did not answer.");
   }
-  return (await response.json()) as BridgeExecReply;
+  try {
+    return (await response.json()) as BridgeExecReply;
+  } catch {
+    throw new HostRelayError("unavailable", "Your computer's bridge returned a malformed reply.");
+  }
 }
 
 /** A WebSocket as the byte stream ssh2 expects for `sock`. */
 class RelaySocket extends Duplex {
-  private waitingForDrain: (() => void) | null = null;
+  private waitingForDrain: ((error?: Error | null) => void) | null = null;
 
   constructor(private readonly ws: WebSocket) {
     super({ allowHalfOpen: false });
     ws.binaryType = "arraybuffer";
     ws.addEventListener("message", (event) => {
+      if (this.destroyed || this.readableEnded) return;
       const data = event.data;
       this.push(typeof data === "string" ? Buffer.from(data) : Buffer.from(data as ArrayBuffer));
     });
     ws.addEventListener("close", () => {
-      this.push(null);
-      this.releaseWriter();
+      if (!this.destroyed && !this.readableEnded) this.push(null);
+      this.releaseWriter(new HostRelayError("unavailable", "The relay session closed before buffered data drained."));
       if (!this.destroyed) this.destroy();
     });
     ws.addEventListener("error", () => this.destroy(new HostRelayError("unavailable", "The relay session ended unexpectedly.")));
   }
 
-  private releaseWriter() {
+  private releaseWriter(error?: Error | null) {
     const resume = this.waitingForDrain;
     this.waitingForDrain = null;
-    resume?.();
+    resume?.(error);
   }
 
   _read() {
@@ -264,17 +277,27 @@ class RelaySocket extends Duplex {
       callback(new HostRelayError("unavailable", "The relay session is closed."));
       return;
     }
-    this.ws.send(chunk);
+    try {
+      this.ws.send(chunk);
+    } catch (err) {
+      callback(err instanceof Error ? err : new HostRelayError("unavailable", "Failed to write to relay session."));
+      return;
+    }
     if (this.ws.bufferedAmount < HIGH_WATER_BYTES) {
       callback();
       return;
     }
     // Hold the writer until the socket drains below the mark.
-    this.waitingForDrain = () => callback();
+    this.waitingForDrain = (err?: Error | null) => callback(err);
     const poll = () => {
       if (!this.waitingForDrain) return;
-      if (this.ws.bufferedAmount < HIGH_WATER_BYTES || this.ws.readyState !== WebSocket.OPEN) this.releaseWriter();
-      else setTimeout(poll, 10);
+      if (this.ws.readyState !== WebSocket.OPEN) {
+        this.releaseWriter(new HostRelayError("unavailable", "The relay session closed while draining."));
+      } else if (this.ws.bufferedAmount < HIGH_WATER_BYTES) {
+        this.releaseWriter();
+      } else {
+        setTimeout(poll, 10);
+      }
     };
     setTimeout(poll, 10);
   }
@@ -289,7 +312,7 @@ class RelaySocket extends Duplex {
   }
 
   _destroy(error: Error | null, callback: (error?: Error | null) => void) {
-    this.releaseWriter();
+    this.releaseWriter(error ?? new HostRelayError("unavailable", "The relay session was destroyed."));
     try {
       if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) this.ws.close(1000, "done");
     } catch {
@@ -315,6 +338,7 @@ export async function openRelaySocket(connectionId: string, options: { timeoutMs
     const timer = setTimeout(() => resolve(false), options.timeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS);
     ws.addEventListener("open", () => { clearTimeout(timer); resolve(true); }, { once: true });
     ws.addEventListener("error", () => { clearTimeout(timer); resolve(false); }, { once: true });
+    ws.addEventListener("close", () => { clearTimeout(timer); resolve(false); }, { once: true });
   });
   if (opened) return new RelaySocket(ws);
   try {

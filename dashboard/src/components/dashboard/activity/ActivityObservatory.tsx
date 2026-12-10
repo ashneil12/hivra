@@ -254,8 +254,8 @@ export function ActivityObservatory({
             ? "Your session expired. Sign in again to load activity."
             : "Activity could not be loaded. Refresh to try again.",
         );
-      const body = await response.json();
-      const snapshot = body.data as ActivitySnapshot;
+      const body = (await response.json().catch(() => null)) as { data?: unknown } | null;
+      const snapshot = (body && typeof body === "object" ? body.data : null) as ActivitySnapshot | null;
       if (
         snapshot?.schemaVersion !== 1 ||
         !Array.isArray(snapshot.events) ||

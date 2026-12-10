@@ -1,6 +1,8 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { apiSuccess, apiError } from '@/lib/api-response';
+import { apiSuccess as _apiSuccess, apiError } from '@/lib/api-response';
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import { buildGoogleWorkspaceSetupCommand } from '@/lib/google-workspace-oauth';
 import { sshExec } from '@/lib/hetzner/ssh';
@@ -25,7 +27,13 @@ export async function POST(
       return apiError('Invalid instance ID format', 400);
     }
 
-    const parsed = GoogleWorkspaceSetupSchema.safeParse(await request.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return apiError('Invalid JSON request body.', 400);
+    }
+    const parsed = GoogleWorkspaceSetupSchema.safeParse(rawBody);
     if (!parsed.success) {
       return apiError('Missing credentials JSON string.', 400);
     }
@@ -45,7 +53,7 @@ export async function POST(
     
     // We increase timeout because setup might install dependencies if it's the first time
     const result = await sshExec(hostIp, execCommand, { timeoutMs: 60000, proxmoxHostConfig: access.proxmoxHostConfig ?? null });
-    const output = (result.stdout || '') + '\\n' + (result.stderr || '');
+    const output = (result.stdout || '') + '\n' + (result.stderr || '');
 
     if (!result.ok && output.includes('No such container')) {
       return apiError('Agent container is not running. Please start your instance first.', 503);
@@ -55,7 +63,12 @@ export async function POST(
     // The setup script prints the URL on its own line or within text.
     const urlMatch = output.match(/https?:\/\/[^\s\n"']+/);
     // The owner is sent to this address, so only an https one is returned.
-    const authUrl = urlMatch ? readHttpsAuthorizationUrl(urlMatch[0].replace(/[.,)]+$/, '')) : '';
+    const trimUrlPunct = (raw: string): string => {
+      let end = raw.length;
+      while (end > 0 && (raw[end - 1] === '.' || raw[end - 1] === ',' || raw[end - 1] === ')')) end -= 1;
+      return raw.slice(0, end);
+    };
+    const authUrl = urlMatch ? readHttpsAuthorizationUrl(trimUrlPunct(urlMatch[0])) : '';
 
     if (!authUrl) {
       log.error("authorization URL missing from command output", new Error("gws_setup_url_missing"), {

@@ -29,6 +29,7 @@ describe("/api/self-host/auth/setup", () => {
     process.env = {
       ...originalEnv,
       HIVRA_AUTH_MODE: "local",
+      NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000",
       HIVRA_LOCAL_JWT_SECRET: "hivra-test-local-jwt-secret-with-at-least-32-chars",
     };
   });

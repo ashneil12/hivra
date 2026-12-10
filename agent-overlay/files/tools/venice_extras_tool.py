@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import socket
+from pathlib import Path
 import urllib.parse
 from typing import Any, Dict, Optional, Tuple
 
@@ -48,14 +49,38 @@ class UnsafeURLError(ValueError):
     """An agent-supplied URL that may not be fetched from this VM."""
 
 
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+_IPV4_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def _extract_embedded_ipv4s(ip: ipaddress.IPv6Address) -> List[ipaddress.IPv4Address]:
+    embedded: List[ipaddress.IPv4Address] = []
+    if ip.ipv4_mapped is not None:
+        embedded.append(ip.ipv4_mapped)
+    if ip.sixtofour is not None:
+        embedded.append(ip.sixtofour)
+    if ip.teredo is not None:
+        embedded.extend(ip.teredo)
+    if ip in _NAT64_WELL_KNOWN or ip in _IPV4_TRANSLATED or (ip in _IPV4_COMPATIBLE and not ip.is_unspecified and not ip.is_loopback):
+        embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    if ip in _NAT64_LOCAL:
+        embedded.append(ipaddress.IPv4Address((int(ip) >> 32) & 0xFFFFFFFF))
+        embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return embedded
+
+
 def _ip_is_blocked(ip: Any) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_loopback or ip.is_unspecified or ip.is_link_local
+    if isinstance(ip, ipaddress.IPv6Address):
+        for v4 in _extract_embedded_ipv4s(ip):
+            if _ip_is_blocked(v4):
+                return True
+    return ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast
 
 
-def assert_fetchable_url(url: str) -> None:
-    """Raise UnsafeURLError unless *url* is http(s) and its host is allowed."""
+def _resolve_and_validate_url(url: str) -> Tuple[str, Optional[List[Any]]]:
+    """Validate *url* and return (host, validated_getaddrinfo_list_or_None)."""
     try:
         parsed = urllib.parse.urlsplit(url)
         port = parsed.port
@@ -67,21 +92,32 @@ def assert_fetchable_url(url: str) -> None:
     host = (parsed.hostname or "").rstrip(".")
     if not host:
         raise UnsafeURLError("URL has no host")
-    if host in _BLOCKED_FETCH_HOSTS or host == "localhost" or host.endswith(".localhost"):
-        raise UnsafeURLError(f"host {host!r} is not allowed")
     try:
-        literal = ipaddress.ip_address(host)
+        literal = ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
         literal = None
     if literal is not None:
-        if _ip_is_blocked(literal):
+        if host in _BLOCKED_FETCH_HOSTS or _ip_is_blocked(literal):
             raise UnsafeURLError(f"address {host} is not allowed")
-        return
-    # A public-looking name can still resolve to loopback or link-local, so check the addresses too.
+        return host, None
+    first_label = host.split(".", 1)[0]
+    if (
+        host in _BLOCKED_FETCH_HOSTS
+        or first_label in _BLOCKED_FETCH_HOSTS
+        or host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".internal")
+        or host.endswith(".local")
+        or "." not in host
+    ):
+        raise UnsafeURLError(f"host {host!r} is not allowed")
     try:
         infos = socket.getaddrinfo(host, port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise UnsafeURLError(f"could not resolve host {host!r}") from exc
+    if not infos:
+        raise UnsafeURLError(f"could not resolve host {host!r}")
+    validated_infos: List[Any] = []
     for info in infos:
         try:
             resolved = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
@@ -89,20 +125,43 @@ def assert_fetchable_url(url: str) -> None:
             continue
         if _ip_is_blocked(resolved):
             raise UnsafeURLError(f"host {host!r} resolves to a blocked address")
+        validated_infos.append(info)
+    if not validated_infos:
+        raise UnsafeURLError(f"could not resolve host {host!r}")
+    return host, validated_infos
+
+
+def assert_fetchable_url(url: str) -> None:
+    """Raise UnsafeURLError unless *url* is http(s) and its host is allowed."""
+    _resolve_and_validate_url(url)
 
 
 def fetch_url_bytes(url: str, *, timeout: int = _HTTP_TIMEOUT) -> Tuple[bytes, Optional[str]]:
     """GET an agent-supplied source file. Returns (body, content-type header or None).
 
-    Every redirect hop is re-checked against assert_fetchable_url, and the body is capped at
-    _MAX_FETCH_BYTES.
+    Every redirect hop is re-checked against assert_fetchable_url, DNS resolution is pinned to
+    the validated addresses to prevent DNS rebinding, and the body is capped at _MAX_FETCH_BYTES.
     """
     import requests
 
     current = url.strip()
     for _ in range(_MAX_FETCH_REDIRECTS + 1):
-        assert_fetchable_url(current)
-        resp = requests.get(current, timeout=timeout, allow_redirects=False, stream=True)
+        validated_host, validated_infos = _resolve_and_validate_url(current)
+        orig_getaddrinfo = socket.getaddrinfo
+        if validated_infos is not None:
+            def _pinned_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+                if isinstance(host, str) and host.rstrip(".").lower() == validated_host.lower():
+                    return [
+                        (fam, stype, proto, cname, (addr[0], int(port) if port is not None else addr[1], *addr[2:]))
+                        for fam, stype, proto, cname, addr in validated_infos
+                    ]
+                return orig_getaddrinfo(host, port, *args, **kwargs)
+            socket.getaddrinfo = _pinned_getaddrinfo  # type: ignore[assignment]
+        try:
+            resp = requests.get(current, timeout=timeout, allow_redirects=False, stream=True)
+        finally:
+            if validated_infos is not None:
+                socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
         try:
             if resp.status_code in (301, 302, 303, 307, 308):
                 location = resp.headers.get("location")
@@ -147,6 +206,18 @@ def check_venice_requirements() -> bool:
     return bool(key)
 
 
+def _venice_request(method: str, url: str, **kwargs: Any):
+    import requests
+
+    kwargs["allow_redirects"] = False
+    resp = getattr(requests, method)(url, **kwargs)
+    status_code = getattr(resp, "status_code", None)
+    if isinstance(status_code, int) and 300 <= status_code < 400:
+        raise RuntimeError(f"Venice API returned unexpected redirect ({status_code})")
+    resp.raise_for_status()
+    return resp
+
+
 def _headers(extra: Optional[dict] = None) -> dict:
     key, _ = _creds()
     h = {"Authorization": f"Bearer {key}", "User-Agent": "hermes-agent/venice-extras"}
@@ -167,8 +238,7 @@ def image_styles_tool() -> str:
     try:
         import requests
 
-        resp = requests.get(f"{base}/image/styles", headers=_headers(), timeout=30)
-        resp.raise_for_status()
+        resp = _venice_request("get", f"{base}/image/styles", headers=_headers(), timeout=30)
         data = resp.json()
         styles = data.get("data") if isinstance(data, dict) else data
         return json.dumps({"success": True, "styles": styles})
@@ -192,11 +262,10 @@ def text_parser_tool(url: str) -> str:
         import requests
 
         src_bytes, src_ctype = fetch_url_bytes(url.strip(), timeout=_HTTP_TIMEOUT)
-        filename = url.strip().rstrip("/").split("/")[-1] or "document"
+        filename = Path(urllib.parse.urlsplit(url.strip()).path).name or "document"
         ctype = (src_ctype or "application/octet-stream").split(";")[0]
         files = {"file": (filename, src_bytes, ctype)}
-        resp = requests.post(f"{base}/augment/text-parser", headers=_headers(), files=files, timeout=_HTTP_TIMEOUT)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/augment/text-parser", headers=_headers(), files=files, timeout=_HTTP_TIMEOUT)
         body = resp.json()
         text = body.get("text") if isinstance(body, dict) else None
         return json.dumps({"success": True, "text": text if text is not None else body, "source": url.strip()})
@@ -227,7 +296,7 @@ _VOICE_CATALOG = {
 def voice_clone_tool(action: str = "list", sample_url: Optional[str] = None, model: Optional[str] = None) -> str:
     """List built-in TTS voices (action='list') or clone a voice from a sample
     audio URL (action='create', requires sample_url + a cloning model)."""
-    action = (action or "list").strip().lower()
+    action = action.strip().lower() if isinstance(action, str) and action.strip() else ("list" if action is None else "")
     if action == "list":
         return json.dumps({"success": True, "voices": _VOICE_CATALOG})
     err = _need_key()
@@ -245,8 +314,7 @@ def voice_clone_tool(action: str = "list", sample_url: Optional[str] = None, mod
         ctype = (src_ctype or "audio/mpeg").split(";")[0]
         files = {"file": ("sample", src_bytes, ctype)}
         data = {"model": model} if (model and str(model).strip()) else {}
-        resp = requests.post(f"{base}/audio/voices", headers=_headers(), files=files, data=data, timeout=_HTTP_TIMEOUT)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/audio/voices", headers=_headers(), files=files, data=data, timeout=_HTTP_TIMEOUT)
         return json.dumps({"success": True, "voice": resp.json()})
     except Exception as exc:  # noqa: BLE001
         logger.debug("voice clone failed", exc_info=True)
@@ -270,14 +338,14 @@ def video_transcribe_tool(url: str, response_format: Optional[str] = None) -> st
     try:
         import requests
 
-        resp = requests.post(
+        resp = _venice_request(
+            "post",
             f"{base}/video/transcriptions",
             headers=_headers({"Content-Type": "application/json"}),
             json=payload,
             timeout=180,
         )
-        resp.raise_for_status()
-        body = resp.json() if "application/json" in resp.headers.get("content-type", "") else {"text": resp.text}
+        body = resp.json() if "application/json" in resp.headers.get("content-type", "").lower() else {"text": resp.text}
         transcript = (body.get("transcript") or body.get("text")) if isinstance(body, dict) else None
         return json.dumps({"success": True, "transcript": transcript if transcript is not None else body,
                            "lang": body.get("lang") if isinstance(body, dict) else None})
@@ -298,15 +366,14 @@ def audio_quote_tool(model: str, duration_seconds: Optional[int] = None, charact
         return json.dumps({"success": False, "error": "model is required (e.g. elevenlabs-music)", "error_type": "missing_model"})
     _, base = _creds()
     payload: Dict[str, Any] = {"model": str(model).strip()}
-    if isinstance(duration_seconds, int):
+    if isinstance(duration_seconds, int) and not isinstance(duration_seconds, bool):
         payload["duration_seconds"] = duration_seconds
-    if isinstance(character_count, int):
+    if isinstance(character_count, int) and not isinstance(character_count, bool):
         payload["character_count"] = character_count
     try:
         import requests
 
-        resp = requests.post(f"{base}/audio/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/audio/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
         return json.dumps({"success": True, "quote": resp.json()})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"success": False, "error": f"Venice audio quote failed: {exc}", "error_type": "api_error"})
@@ -326,8 +393,7 @@ def video_quote_tool(model: str, duration: Optional[str] = None) -> str:
     try:
         import requests
 
-        resp = requests.post(f"{base}/video/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/video/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
         return json.dumps({"success": True, "quote": resp.json()})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"success": False, "error": f"Venice video quote failed: {exc}", "error_type": "api_error"})
@@ -362,13 +428,14 @@ def crypto_rpc_tool(
     if err:
         return err
     _, base = _creds()
+    if network is not None and not isinstance(network, str):
+        return json.dumps({"success": False, "error": "network must be a string", "error_type": "invalid_network"})
     net = (network or "").strip()
     try:
         import requests
 
         if not net or net.lower() in ("list", "networks"):
-            resp = requests.get(f"{base}/crypto/rpc/networks", headers=_headers(), timeout=30)
-            resp.raise_for_status()
+            resp = _venice_request("get", f"{base}/crypto/rpc/networks", headers=_headers(), timeout=30)
             data = resp.json()
             if isinstance(data, dict):
                 nets = data.get("networks") or data.get("data")
@@ -399,13 +466,19 @@ def crypto_rpc_tool(
             "params": params if isinstance(params, list) else [],
             "id": 1,
         }
-        resp = requests.post(
-            f"{base}/crypto/rpc/{net}",
+        if not all(c.isalnum() or c in "-_" for c in net) or len(net) > 64:
+            return json.dumps({
+                "success": False,
+                "error": f"Invalid network name {net!r}. Use network='list' to see supported networks.",
+                "error_type": "invalid_network",
+            })
+        resp = _venice_request(
+            "post",
+            f"{base}/crypto/rpc/{urllib.parse.quote(net, safe='')}",
             headers=_headers({"Content-Type": "application/json"}),
             json=payload,
             timeout=_HTTP_TIMEOUT,
         )
-        resp.raise_for_status()
         return json.dumps({"success": True, "network": net, "result": resp.json()})
     except Exception as exc:  # noqa: BLE001
         logger.debug("crypto rpc failed", exc_info=True)

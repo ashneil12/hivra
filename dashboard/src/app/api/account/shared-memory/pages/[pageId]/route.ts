@@ -15,6 +15,8 @@ import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ pageId: string }> }
@@ -25,6 +27,7 @@ export async function GET(
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const { pageId } = await context.params;
+    if (!UUID_RE.test(pageId)) return apiError("Invalid page identifier", 400);
     const { data: org, error: orgError } = await supabaseAdmin
       .from("hivra_orgs")
       .select("id")
@@ -60,6 +63,7 @@ export async function DELETE(
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const { pageId } = await context.params;
+    if (!UUID_RE.test(pageId)) return apiError("Invalid page identifier", 400);
     let reason: string | null = null;
     try {
       const body = (await req.json()) as Record<string, unknown> | null;

@@ -57,6 +57,6 @@ export async function DELETE(
 
     return noStore(apiSuccess({ revoked: true, id }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to revoke key.", 500));
+    return noStore(apiError("Failed to revoke key.", 500));
   }
 }

@@ -25,7 +25,7 @@ describe("daily instance (restic) backup host script", () => {
     const attest = sourceScript.indexOf("attest_guest_ssh_pin 12 || exit 10");
     expect(attest).toBeGreaterThan(-1);
     expect(attest).toBeLessThan(sourceScript.indexOf('rsync_pull "$WEBUI_STATE_VOL"'));
-    expect(attest).toBeLessThan(sourceScript.indexOf('ssh $SSH_OPTS "hermes@$GUEST_IP"'));
+    expect(attest).toBeLessThan(sourceScript.indexOf('ssh "${SSH_OPTS[@]}" "hermes@$GUEST_IP"'));
     expect(sourceScript).toContain("qm guest exec \"$VMID\" -- /bin/cat /etc/ssh/ssh_host_ed25519_key.pub");
     expect(sourceScript).toContain("StrictHostKeyChecking=yes");
     expect(sourceScript).not.toContain("StrictHostKeyChecking=no");

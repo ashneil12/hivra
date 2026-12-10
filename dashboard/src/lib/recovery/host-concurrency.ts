@@ -37,12 +37,14 @@ export async function runByHostWithConcurrency<T>(
       return;
     }
     await new Promise<void>((resolve) => globalWaiters.push(resolve));
-    activeGlobal += 1;
   };
   const releaseGlobal = () => {
-    activeGlobal -= 1;
     const next = globalWaiters.shift();
-    if (next) next();
+    if (next) {
+      next();
+      return;
+    }
+    activeGlobal -= 1;
   };
 
   await Promise.all(

@@ -215,4 +215,24 @@ describe("/api/account/shared-memory/summarizer", () => {
     const json = await testRes.json();
     expect(json.data.dimensions).toBe(64);
   });
+
+  it("refuses to forward stored summarizer API key to a different provider on test", async () => {
+    mockGetSecretCfg.mockResolvedValueOnce({
+      provider: "openrouter",
+      model: "google/gemini-2.5-flash",
+      baseUrl: null,
+      apiKeyEncrypted: "enc:sk-or-stored-secret",
+      hasApiKey: true,
+      updatedAt: "2026-12-01T00:00:00Z",
+    });
+    const res = await POST(
+      makeReq({
+        action: "test",
+        provider: "anthropic",
+        model: "claude-3-5-haiku-latest",
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(mockSummarize).not.toHaveBeenCalled();
+  });
 });

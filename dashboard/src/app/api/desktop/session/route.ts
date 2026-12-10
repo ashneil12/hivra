@@ -13,6 +13,7 @@ import {
   redeemHandoffCode,
 } from "@/lib/desktop/browser-sign-in";
 import { log } from "@/lib/logger";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 
 const LOG_SOURCE = "desktop-browser-sign-in";
 
@@ -30,6 +31,12 @@ const BodySchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     if (!desktopBrowserSignInEnabled()) return apiError("Not found", 404);
+    const ip = getIP(request);
+    const limitResult = enforceRateLimit(`desktop_session_redeem:${ip}`, {
+      limit: 30,
+      windowMs: 60_000,
+    });
+    if (!limitResult.success) return apiError("Too many requests", 429);
     const secret = handoffSecret();
     if (!secret) return apiError("Sign-in is not configured", 503);
 

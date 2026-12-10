@@ -53,6 +53,6 @@ export async function POST(request: NextRequest) {
       intervalSeconds: session.intervalSeconds,
     }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to start CLI login.", 500));
+    return noStore(apiError("Failed to start CLI login.", 500));
   }
 }

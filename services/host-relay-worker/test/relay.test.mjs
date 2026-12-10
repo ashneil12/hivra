@@ -150,3 +150,13 @@ test('revoking an agent generation immediately settles an in-flight exec and cle
   const exec2Res = await exec2Promise;
   assert.equal(exec2Res.status, 200);
 });
+
+test("local bridge: JSON null body returns 400 instead of 500", async (t) => {
+  const mf = await relay(t);
+  const res = await mf.dispatchFetch(`${BASE}/v1/hosts/${HOST_A}/exec`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${hmacHex(SECRET, "admin|v1")}`, "content-type": "application/json" },
+    body: "null",
+  });
+  assert.equal(res.status, 400);
+});

@@ -39,7 +39,13 @@ export async function POST(request: NextRequest) {
     });
     if (!success) return apiError("Too Many Requests", 429, undefined, undefined, { route: ROUTE });
 
-    const parsed = ExchangeSchema.safeParse(await request.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return apiError("Invalid JSON body.", 400, undefined, undefined, { route: ROUTE });
+    }
+    const parsed = ExchangeSchema.safeParse(rawBody);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400, undefined, undefined, { route: ROUTE });
 
     const result = await exchangeWorkspaceCloudHandoffCode({
@@ -53,7 +59,9 @@ export async function POST(request: NextRequest) {
       return apiError(result.error, result.status, undefined, undefined, { route: ROUTE });
     }
 
-    return apiSuccess(result.bundle);
+    const res = apiSuccess(result.bundle);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (err) {
     return handleApiError(err);
   }

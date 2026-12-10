@@ -12,9 +12,9 @@ describe("mapHetznerStatus", () => {
     ["maps 'initializing' → 'provisioning'", "initializing", "provisioning"],
     ["maps 'starting' → 'provisioning'", "starting", "provisioning"],
     ["maps 'rebuilding' → 'redeploying'", "rebuilding", "redeploying"],
-    ["maps 'stopping' → 'error' (catch-all for non-tracked transition states)", "stopping", "error"],
+    ["maps 'stopping' → 'stopped' (transient stop state)", "stopping", "stopped"],
     ["maps 'deleting' → 'error'", "deleting", "error"],
-    ["maps 'migrating' → 'error'", "migrating", "error"],
+    ["maps 'migrating' → 'redeploying'", "migrating", "redeploying"],
     ["maps 'unknown' → 'error'", "unknown", "error"],
   ] as const)("%s", (_label, input, expected) => {
     expect(mapHetznerStatus(input)).toBe(expected);

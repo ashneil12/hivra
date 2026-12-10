@@ -2,7 +2,7 @@
 
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { createReadStream, existsSync, realpathSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -47,7 +47,7 @@ export function parseArgs(argv) {
   const [command = "doctor", ...rest] = argv;
   const allowedOptions = {
     // The native client supplies its state directory uniformly, including doctor.
-    doctor: ["state-dir"],
+    doctor: ["state-dir", "json"],
     init: ["state-dir", "email", "name"],
     start: ["state-dir", "public-url"],
     status: ["state-dir"],
@@ -61,6 +61,7 @@ export function parseArgs(argv) {
   if (!Object.hasOwn(allowedOptions, command)) {
     fail(`Unknown self-host command. Choose: ${Object.keys(allowedOptions).join(", ")}.`);
   }
+  const booleanOptions = new Set(["json"]);
   const options = {};
   for (let index = 0; index < rest.length; index += 1) {
     const entry = rest[index];
@@ -70,6 +71,10 @@ export function parseArgs(argv) {
       fail(`Unknown option for ${command}. Allowed options: ${allowedOptions[command].map(name => `--${name}`).join(", ")}.`);
     }
     if (Object.hasOwn(options, key)) fail(`Duplicate option --${key}; supply it exactly once.`);
+    if (booleanOptions.has(key)) {
+      options[key] = true;
+      continue;
+    }
     const value = rest[index + 1];
     if (!value || value.startsWith("--")) fail(`Missing value for --${key}`);
     options[key] = value;
@@ -660,10 +665,22 @@ export function withRequiredSelfHostedDefaults(values) {
 async function atomicPrivateWrite(target, contents, { exclusive = false } = {}) {
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   await chmod(path.dirname(target), 0o700);
-  if (exclusive && existsSync(target)) fail(`Private configuration already exists at ${target}.`);
   const temporary = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   await writeFile(temporary, contents, { mode: 0o600, flag: "wx" });
-  await rename(temporary, target);
+  try {
+    if (exclusive) {
+      await link(temporary, target);
+      await unlink(temporary);
+    } else {
+      await rename(temporary, target);
+    }
+  } catch (error) {
+    await rm(temporary, { force: true });
+    if (exclusive && error?.code === "EEXIST") {
+      fail(`Private configuration already exists at ${target}.`);
+    }
+    throw error;
+  }
   await chmod(target, 0o600);
 }
 
@@ -916,7 +933,10 @@ async function start(options) {
     env: safeChildEnvironment(environment),
     stdio: "inherit",
   });
-  const exitPromise = new Promise((resolve) => child.once("exit", (code) => resolve(code ?? 1)));
+  const exitPromise = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) => resolve(code ?? 1));
+  });
   try {
     await atomicPrivateWrite(dashboardProcessPath(stateDirectory), `${JSON.stringify({
       format: DASHBOARD_PROCESS_FORMAT,
@@ -968,8 +988,10 @@ async function status(options) {
   try {
     const response = await fetch(`${values.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/`, {
       headers: { apikey: values.NEXT_PUBLIC_SUPABASE_ANON_KEY },
+      redirect: "error",
       signal: AbortSignal.timeout(5_000),
     });
+    await response.body?.cancel().catch(() => {});
     database = response.status < 500 ? "up" : `unhealthy (${response.status})`;
   } catch {
     database = "down";
@@ -1019,8 +1041,10 @@ async function databaseIsReachable(values) {
   try {
     const response = await fetch(`${values.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/`, {
       headers: { apikey: values.NEXT_PUBLIC_SUPABASE_ANON_KEY },
+      redirect: "error",
       signal: AbortSignal.timeout(3_000),
     });
+    await response.body?.cancel().catch(() => {});
     return response.status < 500;
   } catch {
     return false;
@@ -1305,12 +1329,16 @@ async function ensureNoRetainedComputers(values) {
           apikey: values.SUPABASE_SERVICE_ROLE_KEY,
           authorization: `Bearer ${values.SUPABASE_SERVICE_ROLE_KEY}`,
         },
+        redirect: "error",
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
       fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
     }
-    if (!response.ok) fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
+    }
     const rows = await response.json().catch(() => null);
     if (!Array.isArray(rows)) fail(`Could not confirm the absence of ${label}; uninstall stopped before local data deletion.`);
     if (rows.length > 0) {
@@ -1378,6 +1406,7 @@ async function uninstall(options) {
 async function runDatabaseRestore(sqlFile, projectId) {
   const docker = executableOnPath("docker");
   if (!docker) fail("Docker-compatible CLI not found.");
+  const preamble = await databaseRestorePreamble(sqlFile);
   const child = spawn(docker, databaseRestorePsqlArgs(projectId), {
     cwd: dashboardRoot,
     env: process.env,
@@ -1394,13 +1423,17 @@ async function runDatabaseRestore(sqlFile, projectId) {
     child.stdin.on("error", reject);
     child.stdin.on("finish", resolve);
   });
-  child.stdin.write(await databaseRestorePreamble(sqlFile));
+  child.stdin.write(preamble);
   input.pipe(child.stdin);
-  const exitCode = await new Promise((resolve, reject) => {
+  const exitPromise = new Promise((resolve, reject) => {
     child.on("error", reject);
     child.on("exit", (code) => resolve(code ?? 1));
   });
-  await inputDone;
+  const [exitResult, inputResult] = await Promise.allSettled([exitPromise, inputDone]);
+  if (exitResult.status === "rejected") throw exitResult.reason;
+  const exitCode = exitResult.value;
+  if (exitCode !== 0) fail("The database restore failed; no SQL or row contents were printed.");
+  if (inputResult.status === "rejected") throw inputResult.reason;
   if (exitCode !== 0) fail("The database restore failed; no SQL or row contents were printed.");
 }
 
@@ -1572,8 +1605,13 @@ export async function main(argv = process.argv.slice(2)) {
   const { command, options } = parseArgs(argv);
   if (command === "doctor") {
     const checks = doctorChecks();
-    printDoctor(checks);
-    if (Object.values(checks).some((check) => !check.ok)) process.exitCode = 1;
+    const ok = Object.values(checks).every((check) => check.ok);
+    if (options.json) {
+      line(JSON.stringify({ ok, checks }, null, 2));
+    } else {
+      printDoctor(checks);
+    }
+    if (!ok) process.exitCode = 1;
     return;
   }
   if (command === "init") return initialize(options);
