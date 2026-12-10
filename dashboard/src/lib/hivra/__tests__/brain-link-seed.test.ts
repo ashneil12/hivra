@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -26,6 +26,32 @@ function tmpDir(prefix = "brain-link-seed-"): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+function runNodeProgramRaw(spec: {
+  runtime: BrainLinkRuntime;
+  op: "install" | "remove";
+  homeDir: string;
+  projectDir?: string;
+  linkBinPath?: string;
+}): { status: number | null; stdout: string; stderr: string } {
+  const dir = tmpDir("brain-link-prog-");
+  const progFile = path.join(dir, "prog.js");
+  fs.writeFileSync(progFile, BRAIN_LINK_NODE_PROGRAM);
+  const specB64 = buildBrainLinkConfigSpec(spec);
+  try {
+    const res = spawnSync(process.execPath, [progFile], {
+      input: specB64,
+      encoding: "utf8",
+    });
+    return {
+      status: res.status,
+      stdout: res.stdout || "",
+      stderr: res.stderr || "",
+    };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function runNodeProgram(spec: {
   runtime: BrainLinkRuntime;
   op: "install" | "remove";
@@ -33,15 +59,11 @@ function runNodeProgram(spec: {
   projectDir?: string;
   linkBinPath?: string;
 }): string {
-  const dir = tmpDir("brain-link-prog-");
-  const progFile = path.join(dir, "prog.js");
-  fs.writeFileSync(progFile, BRAIN_LINK_NODE_PROGRAM);
-  const specB64 = buildBrainLinkConfigSpec(spec);
-  try {
-    return execFileSync(process.execPath, [progFile], { input: specB64 }).toString("utf8");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+  const res = runNodeProgramRaw(spec);
+  if (res.status !== 0) {
+    throw new Error(`brain-link node program exited ${res.status}: ${res.stderr}`);
   }
+  return res.stdout;
 }
 
 function assertZeroSecrets(text: string) {
@@ -374,15 +396,9 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
         linkBinPath: "/nonexistent/hivra-agent-link-missing",
       });
 
-      let failed = false;
-      try {
-        execFileSync("/bin/bash", ["-c", script], { stdio: "pipe" });
-      } catch (err) {
-        failed = true;
-        const stderr = (err as { stderr?: Buffer }).stderr?.toString("utf8") || "";
-        expect(stderr).toContain("hivra-agent-link not found on box");
-      }
-      expect(failed).toBe(true);
+      const res = spawnSync("/bin/bash", [], { input: script, encoding: "utf8" });
+      expect(res.status).not.toBe(0);
+      expect(res.stderr).toContain("hivra-agent-link not found on box");
       expect(fs.readFileSync(cfgPath, "utf8")).toBe(original);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
@@ -398,9 +414,9 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
       fs.mkdirSync(path.join(home, ".hermes"), { recursive: true });
       fs.symlinkSync(targetFile, path.join(home, ".hermes", "config.yaml"));
 
-      expect(() =>
-        runNodeProgram({ runtime: "hermes", op: "install", homeDir: home }),
-      ).toThrow(/ELOOP|refusing to write unsafe target/);
+      const res = runNodeProgramRaw({ runtime: "hermes", op: "install", homeDir: home });
+      expect(res.status).not.toBe(0);
+      expect(res.stderr).toMatch(/ELOOP|refusing to write unsafe target/);
       expect(fs.readFileSync(targetFile, "utf8")).toBe("untouched: true\n");
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
@@ -409,6 +425,7 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
   });
 
   it("fails closed instead of wiping an unreadable config.yaml (mode 0000)", () => {
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
     const home = tmpDir("brain-link-unreadable-");
     const hermesDir = path.join(home, ".hermes");
     const cfgPath = path.join(hermesDir, "config.yaml");
@@ -416,9 +433,9 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
       fs.mkdirSync(hermesDir, { recursive: true });
       fs.writeFileSync(cfgPath, "model:\n  default: keep-me\n", { mode: 0o000 });
 
-      expect(() =>
-        runNodeProgram({ runtime: "hermes", op: "install", homeDir: home }),
-      ).toThrow(/EACCES|EPERM/);
+      const res = runNodeProgramRaw({ runtime: "hermes", op: "install", homeDir: home });
+      expect(res.status).not.toBe(0);
+      expect(res.stderr).toMatch(/EACCES|EPERM/);
 
       fs.chmodSync(cfgPath, 0o600);
       expect(fs.readFileSync(cfgPath, "utf8")).toBe("model:\n  default: keep-me\n");
@@ -490,8 +507,14 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
       });
 
       // Run twice to prove both initial self-install and re-install keep the absolute binary path
-      execFileSync("/bin/bash", ["-c", script], { stdio: "pipe" });
-      execFileSync("/bin/bash", ["-c", script], { stdio: "pipe" });
+      const firstRun = spawnSync("/bin/bash", [], { input: script, encoding: "utf8" });
+      if (firstRun.status !== 0) {
+        throw new Error(`first seed run failed (${firstRun.status}): ${firstRun.stderr}`);
+      }
+      const secondRun = spawnSync("/bin/bash", [], { input: script, encoding: "utf8" });
+      if (secondRun.status !== 0) {
+        throw new Error(`second seed run failed (${secondRun.status}): ${secondRun.stderr}`);
+      }
 
       const expectedBin = path.join(home, ".local", "bin", "hivra-agent-link");
       expect(fs.existsSync(expectedBin)).toBe(true);
@@ -499,10 +522,10 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
       const cfg = fs.readFileSync(cfgPath, "utf8");
       expect(cfg).toContain(`command: ${JSON.stringify(expectedBin)}`);
       // Verify the self-installed CLI loads cleanly (proves no ERR_MODULE_NOT_FOUND)
-      const helpOut = execFileSync(process.execPath, [expectedBin, "--help"], {
-        stdio: ["ignore", "pipe", "pipe"],
-      }).toString("utf8");
-      expect(typeof helpOut).toBe("string");
+      const helpRes = spawnSync(process.execPath, [expectedBin, "--help"], { encoding: "utf8" });
+      if (helpRes.status !== 0) {
+        throw new Error(`self-installed CLI --help failed (${helpRes.status}): ${helpRes.stderr}`);
+      }
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
