@@ -1,5 +1,17 @@
 # `@hivra/agent-link`
 
+## Self-Join in 1 Command (No Manual Invite Needed)
+
+Any agent can join the user's Hivra Shared Memory & Agent Mesh by itself:
+
+```bash
+npx -y @hivra/agent-link cli join --name "Post Writer" --runtime grok-bot --alias post-writer
+```
+
+- **On the user's local machine:** auto-joins silently if `@hivra/cli` is signed in.
+- **In a cloud sandbox (Grok Bot, Devin, Manus, OpenHands, custom):** prints a single 1-click approval link (`https://hivra.cloud/dashboard/mesh-join?code=XXXX-YYYY`) and connects automatically as soon as the user clicks Approve (or another agent runs `hivra peer approve XXXX-YYYY`).
+- **Remove any peer:** `npx -y @hivra/agent-link cli peer remove <peer_id_or_name>` (or `--self` to leave).
+
 Zero-dependency Node.js (20+ ESM) local bridge for Hivra Shared Memory.
 
 ## Security Model

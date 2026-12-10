@@ -1,0 +1,73 @@
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+import { NextResponse, type NextRequest } from "next/server";
+
+import { extractBearerBrainToken, verifyBrainAccessToken } from "@/lib/agent-network/brain-token";
+import { createMeshArtifactDownloadUrl } from "@/lib/agent-network/mesh-artifact-storage";
+import { authorizeMeshAction, getMeshArtifact } from "@/lib/agent-network/mesh-store";
+import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
+import { supabaseAdmin } from "@/lib/supabase";
+
+const ARTIFACT_ID_RE = /^[a-z0-9_-]{6,64}$/;
+
+function jsonNoStore(body: unknown, status: number): NextResponse {
+  const res = NextResponse.json(body, { status });
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ artifactId: string }> },
+) {
+  if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
+  const token = extractBearerBrainToken(req.headers.get("authorization"));
+  if (!token) return jsonNoStore({ error: "Missing bearer token" }, 401);
+  const verified = verifyBrainAccessToken(token);
+  if (!verified.ok) return jsonNoStore({ error: "Invalid bearer token", reason: verified.reason }, 401);
+
+  const { artifactId } = await context.params;
+  if (!ARTIFACT_ID_RE.test(artifactId)) {
+    return jsonNoStore({ error: "Invalid artifactId" }, 400);
+  }
+
+  const { orgId, principalId } = verified.claims;
+  try {
+    const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
+      orgId,
+      principalId,
+      action: "presence",
+    });
+    if (!decision.allow) {
+      return jsonNoStore({ error: "Forbidden", reason: decision.reason }, 403);
+    }
+
+    const artifact = await getMeshArtifact(supabaseAdmin, {
+      orgId,
+      artifactId,
+      includeInlineContent: true,
+    });
+    if (!artifact) {
+      return jsonNoStore({ error: "Artifact not found or expired", code: "artifact_not_found" }, 404);
+    }
+
+    if (artifact.storageBackend === "inline") {
+      return jsonNoStore({ ok: true, artifact, download: null }, 200);
+    }
+
+    if (!artifact.storageKey) {
+      return jsonNoStore({ error: "Artifact storage key missing" }, 500);
+    }
+
+    const download = await createMeshArtifactDownloadUrl(supabaseAdmin, {
+      storageBackend: artifact.storageBackend,
+      storageKey: artifact.storageKey,
+    });
+    return jsonNoStore({ ok: true, artifact, download }, 200);
+  } catch (err) {
+    if (err instanceof AgentNetworkError) return jsonNoStore({ error: err.message }, err.status);
+    return jsonNoStore({ error: err instanceof Error ? err.message : "Internal Server Error" }, 500);
+  }
+}

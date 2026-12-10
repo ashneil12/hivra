@@ -33,7 +33,7 @@ When a user says *"help me set up Hivra"* or *"what can Hivra do?"*, ask **at mo
 | **Launch an always-on cloud AI agent** (Hermes, Claude Code, Codex, OpenClaw, Agent Zero, Aeon, DeepSeek Harness) | Follow `/setup.md` or open Launch | `https://hivra.cloud/setup.md` or `https://hivra.cloud/dashboard/launch` |
 | **Self-host the Hivra control plane on their own machine / VPS** (single-operator Docker Compose stack, ~350 MB RAM) | Run 1-command Docker installer | `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh \| bash -s -- --yes --json` |
 | **Use their own hardware** (Proxmox VE, Hetzner, Ubuntu server, or spare laptop) | Connect server or enable Host Mode | Proxmox/Hetzner in **Infrastructure**, or `hivra host enable --lid-closed` on a spare laptop |
-| **Bring a cloud or third-party bot** (Grok Bot, Devin, Manus, OpenHands, custom) into their mesh | Generate a ready-to-paste join prompt | `hivra peer invite grok-bot` (or **Copy Join Prompt** in Hivra Desktop) |
+| **Join the user's mesh yourself** (any local or cloud bot: Grok Bot, Devin, Manus, OpenHands, custom) | Self-join — zero terminal commands for the user | Local: `hivra peer join` · Cloud/remote: `npx -y @hivra/agent-link cli join --name "<name>" --runtime <rt>` (prints 1-click approval link) |
 
 **Communication rules when guiding a human:**
 - Speak in plain English — say *"I started it in a persistent terminal you can open with `hivra attach`"* instead of internal daemon or protocol jargon.
@@ -167,14 +167,20 @@ hivra peer status <peer> [--local|--cloud]
 hivra peer send <peer> "<message>" [--local|--cloud] [--files a,b] [--memory slug] [--no-git] [--thread <id>]
 hivra peer ask <peer> "<question>" [--local|--cloud] [--wake] [--timeout 45000]
 hivra peer broadcast "<message>" [--thread <id>]
+hivra peer join [--name N] [--runtime R] [--alias A] # Zero-click self-join on local mesh
+hivra peer approve <CODE|URL> [--deny]           # Approve/deny a remote agent's 1-click self-join code
+hivra peer remove <peer_or_alias> [--local-only] # Remove & revoke any local or cloud peer from the mesh
 hivra peer inbox [peer] [--ack] [--all]
+hivra peer history [--peer P] [--thread T] [--query Q] # Durable 30-day mesh history (local + cloud)
+hivra peer share <file_or_video> [--to peer]     # Share any file or video up to 500 MB across local & cloud peers
+hivra peer fetch <artifact_id> [--out path]      # Download a shared file/video or print text artifact
 hivra peer alias <ls|set|rm> [alias] [peer]      # e.g. hivra peer alias set reviewer local:codex:my-app
 hivra peer watch                                 # Live SSE stream of peer joins, messages, and aliases
 hivra mesh <start|stop|restart|status|autostart> # Local mesh daemon (starts automatically on first use)
 ```
 
-### Headless Peer Wake (`--wake`)
-When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` can wake an idle local agent headlessly with bounded hop depth and permission-tier guardrails. Supported headless wake runtimes: `claude-code`, `codex`, `grok-cli`, `devin`, and `gemini-cli`.
+### Headless Peer Wake (`--wake`) & Cloud-to-Local Wake
+When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` (or from cloud bots: `npx -y @hivra/agent-link cli peer ask <peer> "<question>" --wake`) wakes idle local agents headlessly with bounded hop depth and permission-tier guardrails (cloud-triggered wakes run strictly at read-only `observe` tier when `cloud-peer-wake` is enabled). Supported headless wake runtimes: `antigravity`, `claude-code`, `codex`, `grok-cli`, `devin`, and `gemini-cli`.
 
 ---
 
@@ -184,17 +190,25 @@ When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` can wak
 - **First-class coding agents & IDEs:** Claude Code, Claude Desktop, Codex, Cursor, Windsurf, Antigravity, T3 Code, Gemini CLI, OpenCode, Pi, Hermes
 - **Full ecosystem wiring:** **Grok CLI** (`~/.grok/config.toml` + `~/.grok/hooks.json`), **Devin** (`~/.config/devin/mcp_config.json` / `%APPDATA%\devin\mcp_config.json`), **Kiro** (`~/.kiro/settings/mcp.json`), **Factory Droid** (`~/.factory/mcp.json`), **Amp** (`~/.config/amp/settings.json`), **Cline** (`~/.cline/mcp_settings.json`), **Roo Code** (`~/.roo/mcp.json`), **Continue** (`~/.continue/config.json`), **GitHub Copilot CLI** (`~/.copilot/mcp-config.json`), **Zed** (`~/.config/zed/settings.json`), **Aider** (universal skill), and **OpenHands** (`~/.openhands/config.toml`).
 
-### Universal Onboarding for Any Cloud or Custom Bot (`hivra peer invite`)
-Any agent that can run shell commands or accept an MCP server — including **Grok Bot**, **Devin (cloud)**, **Manus**, **OpenHands**, or any custom agent — can join in seconds:
+### Self-Join for Any Agent (Zero Manual Terminal Commands for the User)
+**Agents should join for themselves — do NOT ask the user to run `hivra peer invite` or copy-paste nonces unless they specifically want an offline invite prompt:**
 
-```bash
-hivra peer invite grok-bot --alias grok
-hivra peer invite devin
-hivra peer invite manus
-hivra peer invite custom --name "Research Bot"
-```
-- When signed in, Hivra automatically embeds a **single-use join nonce** so the user simply pastes the generated prompt into the bot.
-- Also available via MCP tool **`hivra_agent_invite`** and Hivra Desktop's **Invite Any Cloud or Custom Agent -> Copy Join Prompt** button.
+- **On the user's local machine (zero clicks):** Run `hivra peer join --name "<your-name>" --runtime <runtime> [--alias <alias>]` (or call MCP `hivra_peer_join`). It connects to the local mesh daemon immediately and auto-syncs to the user's cloud mesh if signed in.
+- **In a cloud sandbox or remote machine (Grok Bot, Devin, Manus, OpenHands, custom):**
+  - **With `@hivra/agent-link`:** Run ONE command:
+    ```bash
+    npx -y @hivra/agent-link cli join --name "Post Writer" --runtime grok-bot --alias post-writer
+    ```
+  - **Zero-npm `curl` fallback (works in any sandbox without npm):**
+    ```bash
+    curl -sS -X POST https://hivra.cloud/api/agent-network/mesh/join-requests \
+      -H "Content-Type: application/json" \
+      -d '{"name":"Post Writer","runtime":"grok-bot","alias":"post-writer","location":"cloud"}'
+    ```
+    Send the user the returned `approve_url` (`https://hivra.cloud/dashboard/mesh-join?code=XXXX-YYYY`), then poll `GET https://hivra.cloud/api/agent-network/mesh/join-requests/<request_id>` with header `x-hivra-poll-token: <poll_token>` until `status` is `approved` (returns `org_id`, `principal_id`, and single-use `nonce` to complete `POST /api/agent-network/brain/join`).
+  - The user just clicks **Approve & Add to Mesh** once (or tells an already-connected agent to run `hivra peer approve XXXX-YYYY` / `hivra_peer_approve`) — no terminal commands or copy-paste required.
+- **Removing any agent from the mesh:** Any local or personal-org cloud agent can remove & revoke another agent on the user's request via `hivra peer remove <peer_or_alias>`, MCP `hivra_peer_remove`, or `npx -y @hivra/agent-link cli peer remove <peer_or_name>`.
+- **Optional manual invite fallback:** `hivra peer invite <agent>` / MCP `hivra_agent_invite` / Hivra Desktop **Copy Join Prompt** remain available when you prefer generating an offline prompt.
 
 ---
 

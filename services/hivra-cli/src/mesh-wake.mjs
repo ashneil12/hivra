@@ -537,6 +537,7 @@ export class WakeManager {
     channelName = null,
     channelHistory = null,
     channelInstructions = null,
+    tierOverride = null,
     silenceTimeoutMs,
     maxDurationMs,
     legacyTimeoutMs,
@@ -562,6 +563,7 @@ export class WakeManager {
       channel_name: channelName || null,
       channel_history: Array.isArray(channelHistory) ? channelHistory : null,
       channel_instructions: typeof channelInstructions === "string" && channelInstructions.trim() ? channelInstructions.trim() : null,
+      tier_override: typeof tierOverride === "string" && tierOverride.trim() ? tierOverride.trim() : null,
       silence_ms: silenceMs,
       max_ms: maxMs,
       sync: Boolean(sync),
@@ -757,6 +759,7 @@ export class WakeManager {
       channelName: job.channel_name,
       channelHistory: job.channel_history,
       channelInstructions: job.channel_instructions,
+      ...(job.tier_override ? { tierOverride: job.tier_override } : {}),
     });
     if (!built) {
       return Promise.resolve({

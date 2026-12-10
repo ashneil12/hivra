@@ -1167,6 +1167,301 @@ it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call sh
   }
 });
 
+
+it("agent-link CLI supports peer history, thread, ask --wake, share video, fetch --out, and artifacts", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-link-mesh-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const stateDir = path.join(tmpDir, "state");
+  fs.mkdirSync(stateDir, { recursive: true });
+
+  const { ensureAgentKeyPair, saveConfig } = await import("../src/key-store.mjs");
+  const { publicKey } = ensureAgentKeyPair(stateDir);
+  saveConfig(stateDir, {
+    gatewayUrl: "http://127.0.0.1:49993",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000021",
+    publicKey,
+  });
+
+  const videoBytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x01, 0x02, 0x03, 0x04]);
+  const videoPath = path.join(tmpDir, "clip.mp4");
+  fs.writeFileSync(videoPath, videoBytes);
+
+  let sentDeliveryMode = null;
+  let storedVideo = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (u.endsWith("/api/agent-network/brain/challenge")) {
+      return new Response(JSON.stringify({ nonce: "n-link" }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/brain/token")) {
+      return new Response(JSON.stringify({ token: "tok-link", expiresIn: 3600 }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          peers: [
+            {
+              peerId: "local:antigravity:workspace",
+              principalId: "00000000-0000-4000-8000-000000000022",
+              runtime: "antigravity",
+              location: "local",
+              state: "idle",
+              capabilities: ["memory", "mesh_inbox", "cloud_wake"],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/mesh/messages") && method === "POST") {
+      const body = JSON.parse(init.body);
+      sentDeliveryMode = body.delivery_mode;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          message: {
+            messageId: "00000000-0000-4000-8000-000000000051",
+            threadId: body.thread_id || "t-ask",
+            deliveryMode: body.delivery_mode,
+            createdAt: "2026-12-09T23:00:00Z",
+          },
+        }),
+        { status: 201 },
+      );
+    }
+    if (u.includes("/api/agent-network/mesh/messages?thread=")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          messages: [
+            {
+              messageId: "00000000-0000-4000-8000-000000000052",
+              threadId: "t-ask",
+              inReplyTo: "00000000-0000-4000-8000-000000000051",
+              fromPeerId: "local:antigravity:workspace",
+              toPeerId: "cloud:grok-bot:post-writer",
+              kind: "answer",
+              bodyMd: "Video script locked and ready.",
+              createdAt: "2026-12-09T23:00:02Z",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes("/api/agent-network/mesh/messages?history=1")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          messages: [
+            {
+              messageId: "00000000-0000-4000-8000-000000000050",
+              threadId: "t-old",
+              fromPeerId: "local:antigravity:workspace",
+              toPeerId: "cloud:grok-bot:post-writer",
+              bodyMd: "Historical note from yesterday",
+              createdAt: "2026-12-08T10:00:00Z",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts") && method === "POST") {
+      const body = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          artifact: {
+            artifactId: "art_clip001",
+            name: body.name,
+            kind: body.kind,
+            contentType: body.content_type,
+            sizeBytes: body.size_bytes,
+          },
+          upload: {
+            method: "PUT",
+            url: "http://127.0.0.1:49993/upload/art_clip001",
+            headers: { "Content-Type": body.content_type },
+          },
+        }),
+        { status: 201 },
+      );
+    }
+    if (u.endsWith("/upload/art_clip001") && method === "PUT") {
+      const chunks = [];
+      for await (const c of init.body) chunks.push(Buffer.from(c));
+      storedVideo = Buffer.concat(chunks);
+      return new Response("", { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts/art_clip001/complete")) {
+      return new Response(JSON.stringify({ ok: true, artifact: { artifactId: "art_clip001", status: "ready" } }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts/art_clip001") && method === "GET") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          artifact: { artifactId: "art_clip001", name: "clip.mp4", sizeBytes: videoBytes.length, contentType: "video/mp4" },
+          download: { url: "http://127.0.0.1:49993/download/art_clip001", expiresInSeconds: 3600 },
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/download/art_clip001") && method === "GET") {
+      return new Response(storedVideo || videoBytes, { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/artifacts") && method === "GET") {
+      return new Response(JSON.stringify({ ok: true, artifacts: [{ artifactId: "art_clip001", name: "clip.mp4", kind: "video", sizeBytes: videoBytes.length }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const run = async (args) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(args, {
+      stateDir,
+      fetchImpl: mockFetch,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+    });
+    return { code, out, err };
+  };
+
+  const askRes = await run(["peer", "ask", "antigravity", "Status on video?", "--wake", "--timeout", "1000"]);
+  assert.equal(askRes.code, 0, askRes.err);
+  assert.equal(sentDeliveryMode, "wake_async");
+  assert.match(askRes.out, /Video script locked and ready/);
+
+  const histRes = await run(["peer", "history", "--query", "yesterday"]);
+  assert.equal(histRes.code, 0, histRes.err);
+  assert.match(histRes.out, /Historical note from yesterday/);
+
+  const shareRes = await run(["peer", "share", videoPath, "--to", "antigravity", "--wake"]);
+  assert.equal(shareRes.code, 0, shareRes.err);
+  assert.match(shareRes.out, /SHARED\s+art_clip001/);
+  assert.equal(Buffer.compare(storedVideo, videoBytes), 0);
+
+  const outFile = path.join(tmpDir, "fetched-clip.mp4");
+  const fetchRes = await run(["peer", "fetch", "art_clip001", "--out", outFile]);
+  assert.equal(fetchRes.code, 0, fetchRes.err);
+  assert.equal(Buffer.compare(fs.readFileSync(outFile), videoBytes), 0);
+
+  const listRes = await run(["peer", "artifacts"]);
+  assert.equal(listRes.code, 0, listRes.err);
+  assert.match(listRes.out, /art_clip001/);
+});
+
+
+it("agent-link CLI supports 1-command self-join (device approval) and peer remove", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-link-selfjoin-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const stateDir = path.join(tmpDir, "state");
+  fs.mkdirSync(stateDir, { recursive: true });
+
+  let pollCount = 0;
+  let joinedPublicKey = null;
+  let removedBody = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (u.endsWith("/api/agent-network/mesh/join-requests") && method === "POST") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          request_id: "00000000-0000-4000-8000-000000000077",
+          user_code: "K7M2-9P4Q",
+          poll_token: "a".repeat(64),
+          approve_url: "http://127.0.0.1:49995/dashboard/mesh-join?code=K7M2-9P4Q",
+          poll_interval_ms: 250,
+        }),
+        { status: 201 },
+      );
+    }
+    if (u.includes("/api/agent-network/mesh/join-requests/00000000-0000-4000-8000-000000000077")) {
+      pollCount += 1;
+      if (pollCount === 1) {
+        return new Response(JSON.stringify({ ok: true, status: "pending" }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          status: "approved",
+          org_id: "00000000-0000-4000-8000-000000000010",
+          principal_id: "00000000-0000-4000-8000-000000000021",
+          nonce: "join-nonce-1",
+          peer_id: "cloud:grok-bot:post-writer",
+          gateway_url: "http://127.0.0.1:49995",
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/brain/join") && method === "POST") {
+      joinedPublicKey = JSON.parse(init.body).publicKey;
+      return new Response(JSON.stringify({ joined: true }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/brain/challenge")) return new Response(JSON.stringify({ nonce: "ch-1" }), { status: 200 });
+    if (u.endsWith("/api/agent-network/brain/token")) return new Response(JSON.stringify({ token: "tok-1", expiresIn: 3600 }), { status: 200 });
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "POST") {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "GET") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          peers: [
+            {
+              peerId: "cloud:custom:old-bot",
+              principalId: "00000000-0000-4000-8000-000000000099",
+              runtime: "custom",
+              location: "cloud",
+              state: "idle",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/mesh/peers/remove") && method === "POST") {
+      removedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ ok: true, removed: true, revoked: true, peer_id: removedBody.peer_id }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  let joinOut = "";
+  let joinErr = "";
+  const joinCode = await runCli(
+    ["join", "--name", "Post Writer", "--runtime", "grok-bot", "--alias", "post-writer", "--cloud", "--gateway", "http://127.0.0.1:49995", "--timeout", "5000"],
+    {
+      stateDir,
+      fetchImpl: mockFetch,
+      stdout: { write: (s) => { joinOut += s; } },
+      stderr: { write: (s) => { joinErr += s; } },
+    },
+  );
+  assert.equal(joinCode, 0, joinErr);
+  assert.ok(joinedPublicKey, "expected Ed25519 key registration");
+  assert.match(joinOut, /Approve this agent in 1 click/);
+  assert.match(joinOut, /JOINED\s+cloud:grok-bot:post-writer/);
+
+  let rmOut = "";
+  let rmErr = "";
+  const rmCode = await runCli(["peer", "remove", "old-bot", "--reason", "retired"], {
+    stateDir,
+    fetchImpl: mockFetch,
+    stdout: { write: (s) => { rmOut += s; } },
+    stderr: { write: (s) => { rmErr += s; } },
+  });
+  assert.equal(rmCode, 0, rmErr);
+  assert.equal(removedBody?.peer_id, "cloud:custom:old-bot");
+  assert.equal(removedBody?.principal_id, "00000000-0000-4000-8000-000000000099");
+  assert.match(rmOut, /REMOVED\s+cloud:custom:old-bot/);
+});
+
 it("Wave 20b: loadConfig returns null on corrupt JSON and joinWithNonce sets redirect: error", async () => {
   const { loadConfig } = await import("../src/key-store.mjs");
   const { joinWithNonce } = await import("../src/gateway-client.mjs");

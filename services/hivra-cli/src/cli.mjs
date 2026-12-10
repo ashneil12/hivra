@@ -70,6 +70,7 @@ import {
 } from "./mesh-autostart.mjs";
 import { discoverLocalSessions } from "./mesh-sessions.mjs";
 import {
+  approveMeshJoinCode,
   askPeer,
   broadcastPeerMessage,
   cancelPeerWake,
@@ -78,10 +79,12 @@ import {
   ensureMeshDaemon,
   fetchPeerArtifact,
   getMeshChannel,
+  getPeerHistory,
   getPeerMessageReceipt,
   getPeerThread,
   getPeerWake,
   isMeshDaemonHealthy,
+  joinMeshLocally,
   listMeshChannels,
   listPeerAliases,
   listPeers,
@@ -89,6 +92,7 @@ import {
   listPeerWakes,
   postMeshChannel,
   readPeerInbox,
+  removePeer,
   removePeerAlias,
   replyToPeerMessage,
   reportPresence,
@@ -1363,6 +1367,28 @@ export async function runCli(
       return 0;
     }
 
+    if (sub === "history") {
+      const res = await getPeerHistory({
+        peerId: typeof flags.peer === "string" ? flags.peer : undefined,
+        threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+        query: typeof flags.query === "string" ? flags.query : typeof flags.q === "string" ? flags.q : undefined,
+        limit: flags.limit ? Number(flags.limit) : 50,
+        socketPath,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines:
+          res.messages?.length > 0
+            ? res.messages.map(
+                (m) =>
+                  `[${m.created_at}] (${m.thread_id}) ${m.from_peer_id} -> ${m.to_peer_id}: ${m.body}`,
+              )
+            : ["No mesh history messages found."],
+      });
+      return 0;
+    }
+
     if (sub === "thread") {
       const threadId = positionals[2];
       if (!threadId) throw new Error("Usage: hivra peer thread <thread-id> [--json]");
@@ -1396,8 +1422,10 @@ export async function runCli(
           fromPeerId,
           threadId: typeof flags.thread === "string" ? flags.thread : undefined,
           cwd: cwdResolved,
+          localOnly: Boolean(flags["local-only"]),
+          allowExternalPath: Boolean(isExistingFile && path.isAbsolute(targetArg)),
         },
-        { socketPath },
+        { socketPath, fetchImpl },
       );
       if (typeof flags.to === "string" && flags.to.trim()) {
         const art = shared.artifact;
@@ -1434,12 +1462,18 @@ export async function runCli(
 
     if (sub === "fetch") {
       const artifactId = positionals[2];
-      if (!artifactId) throw new Error("Usage: hivra peer fetch <artifact-id> [--json]");
-      const res = await fetchPeerArtifact(artifactId, { socketPath });
+      if (!artifactId) throw new Error("Usage: hivra peer fetch <artifact-id> [--out <path>] [--json]");
+      const res = await fetchPeerArtifact(artifactId, {
+        outputPath: typeof flags.out === "string" ? flags.out : undefined,
+        socketPath,
+        fetchImpl,
+      });
       emit(res, {
         json,
         stdout,
-        lines: [res.artifact?.content || ""],
+        lines: res.saved_path
+          ? [`SAVED  ${res.artifact?.artifact_id || artifactId} (${res.artifact?.name || "file"}, ${res.artifact?.size_bytes || 0} bytes) -> ${res.saved_path}`]
+          : [res.artifact?.content || ""],
       });
       return 0;
     }
@@ -1619,6 +1653,69 @@ export async function runCli(
         process.off("SIGINT", onStop);
         process.off("SIGTERM", onStop);
       }
+      return 0;
+    }
+
+    if (sub === "join") {
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
+      const res = await joinMeshLocally({
+        name: typeof flags.name === "string" ? flags.name : undefined,
+        runtime: typeof flags.runtime === "string" ? flags.runtime : "custom",
+        alias: typeof flags.alias === "string" ? flags.alias : undefined,
+        summary: typeof flags.summary === "string" ? flags.summary : "Online and ready",
+        cwd: cwdResolved,
+        sessionRef: typeof flags.session === "string" ? flags.session : undefined,
+        socketPath,
+        cliDir: stateDir,
+        fetchImpl,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `JOINED  ${res.peer_id}${res.alias ? ` (alias: ${res.alias})` : ""} — local mesh ready${res.cloud_enrolled ? " + cloud mesh synced" : ""}`,
+        ],
+      });
+      return 0;
+    }
+
+    if (sub === "approve") {
+      const codeArg = positionals[2];
+      if (!codeArg) throw new Error("Usage: hivra peer approve <code|approve_url> [--deny] [--json]");
+      const res = await approveMeshJoinCode(codeArg, {
+        deny: Boolean(flags.deny),
+        cliDir: stateDir,
+        fetchImpl,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          res.status === "denied"
+            ? `DENIED  join request ${codeArg}`
+            : `APPROVED  ${res.name || "Agent"} (${res.runtime || "agent"}) -> ${res.peer_id || ""}`,
+        ],
+      });
+      return 0;
+    }
+
+    if (sub === "remove" || sub === "rm" || sub === "kick") {
+      const targetArg = positionals[2];
+      if (!targetArg) throw new Error("Usage: hivra peer remove <peer_id_or_alias> [--local-only] [--no-revoke] [--reason <text>] [--json]");
+      const res = await removePeer(targetArg, {
+        localOnly: Boolean(flags["local-only"]),
+        revoke: !flags["no-revoke"],
+        reason: typeof flags.reason === "string" ? flags.reason : undefined,
+        location: flags.local ? "local" : flags.cloud ? "cloud" : undefined,
+        socketPath,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `REMOVED  ${res.peer_id}${res.cloud?.revoked ? " (cloud access revoked)" : ""}`,
+        ],
+      });
       return 0;
     }
 
