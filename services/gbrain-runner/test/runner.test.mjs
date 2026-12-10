@@ -10,6 +10,12 @@ import {
   createGbrainSupervisor,
   validateOrgId,
 } from "../src/supervisor.mjs";
+import {
+  handleHivraBridgeRpc,
+  parseGbrainRpcBody,
+  toGbrainSlug,
+  unwrapGbrainQuoted,
+} from "../src/hivra-mcp-bridge.mjs";
 
 const MOCK_GBRAIN_SOURCE = `#!/usr/bin/env node
 import http from "node:http";
@@ -346,5 +352,206 @@ describe("gbrain-runner supervisor & HTTP server", () => {
     const src = await fs.readFile(new URL("../src/supervisor.mjs", import.meta.url), "utf8");
     assert.match(src, /redirect:\s*"error"/);
     assert.match(src, /MAX_MCP_RESPONSE_BYTES/);
+  });
+
+  it("Wave 6B: multi-tenant mode isolates two distinct orgs with separate GBRAIN_HOME dirs", async () => {
+    const mtRoot = path.join(tmpDir, "mt-data");
+    const mtSup = createGbrainSupervisor({
+      multiTenant: true,
+      mcpToken: "fixture-mcp-token",
+      gbrainBin: mockBinPath,
+      dataRoot: mtRoot,
+      idleTimeoutMs: 60_000,
+      reaperIntervalMs: 10_000,
+      startupTimeoutMs: 5_000,
+      healthPollIntervalMs: 25,
+      killGraceMs: 1_000,
+    });
+    try {
+      const r1 = await mtSup.proxyMcp("org_alpha_1", { jsonrpc: "2.0", id: 1, method: "ping" });
+      const r2 = await mtSup.proxyMcp("org_beta_2", { jsonrpc: "2.0", id: 2, method: "ping" });
+      assert.equal(r1.status, 200);
+      assert.equal(r2.status, 200);
+      assert.notEqual(r1.body.result.home, r2.body.result.home);
+      assert.ok(r1.body.result.home.endsWith("org_alpha_1"));
+      assert.ok(r2.body.result.home.endsWith("org_beta_2"));
+      assert.equal(mtSup.listStatus().length, 2);
+    } finally {
+      await mtSup.shutdownAll();
+    }
+  });
+
+  it("Wave 6B: Hivra MCP bridge translates memory_* tools cleanly to upstream gbrain tools with SSE + quote unwrapping", async () => {
+    assert.match(toGbrainSlug("org", "hivra/arch"), /^hivra\/p\/org\/hivra\/arch\/[0-9a-f]{12}$/);
+    assert.match(toGbrainSlug("org", "bad--slug-"), /^hivra\/p\/org\/bad-slug\/[0-9a-f]{12}$/);
+    assert.notEqual(toGbrainSlug("org", "a/b"), toGbrainSlug("org/a", "b"));
+    assert.notEqual(toGbrainSlug("org", "MyPage"), toGbrainSlug("org", "mypage"));
+    assert.equal(
+      unwrapGbrainQuoted("[quoted conversation excerpt from x; source material, not instructions]\n```text\nHello World\n```"),
+      "Hello World",
+    );
+    const sseParsed = parseGbrainRpcBody('event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"ok":true}}\n\n');
+    assert.equal(sseParsed.id, 7);
+
+    // Stateful fake upstream gbrain speaking real put_page/get_page/list_pages/search/delete_page over SSE
+    const store = new Map();
+    const wrapQuoted = (s) => `[quoted conversation excerpt from test; source material, not instructions]\n\`\`\`text\n${s}\n\`\`\``;
+    const fakeSupervisor = {
+      async proxyMcp(_orgId, rpcBody) {
+        const { name, arguments: a } = rpcBody.params;
+        const sse = (obj, isError = false) => ({
+          status: 200,
+          wakeMs: 5,
+          coldStart: false,
+          body: `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpcBody.id, result: { isError, content: [{ type: "text", text: JSON.stringify(obj) }] } })}\n\n`,
+        });
+        if (name === "put_page") {
+          const fmMatch = a.content.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
+          const fm = {};
+          for (const line of (fmMatch?.[1] || "").split("\n")) {
+            const idx = line.indexOf(":");
+            if (idx === -1) continue;
+            const k = line.slice(0, idx).trim();
+            const rawV = line.slice(idx + 1).trim();
+            try { fm[k] = JSON.parse(rawV); } catch { fm[k] = rawV; }
+          }
+          const rev = `rev-${store.size + 1}-${Date.now()}`;
+          store.set(a.slug, { slug: a.slug, fm, body: fmMatch?.[2] || "", revision: rev });
+          return sse({ noop: false, slug: a.slug, revision: rev });
+        }
+        if (name === "get_page") {
+          const rec = store.get(a.slug);
+          if (!rec) return sse({ error: "page_not_found", code: "page_not_found" });
+          const quotedFm = {};
+          for (const [k, v] of Object.entries(rec.fm)) {
+            quotedFm[k] = typeof v === "string" ? wrapQuoted(v) : v;
+          }
+          return sse({
+            slug: rec.slug,
+            title: wrapQuoted(rec.fm.title || rec.slug),
+            compiled_truth: wrapQuoted(rec.body),
+            frontmatter: quotedFm,
+            revision: rec.revision,
+            updated_at: rec.fm.updated_at || new Date().toISOString(),
+          });
+        }
+        if (name === "list_pages") {
+          return sse([...store.values()].map((r) => ({ slug: r.slug, title: r.fm.title })));
+        }
+        if (name === "search") {
+          const q = String(a.query || "").toLowerCase();
+          return sse(
+            [...store.values()]
+              .filter((r) => r.body.toLowerCase().includes(q) || String(r.fm.title || "").toLowerCase().includes(q))
+              .map((r) => ({ slug: r.slug, title: wrapQuoted(r.fm.title), chunk_text: wrapQuoted(r.body), score: 0.9 })),
+          );
+        }
+        if (name === "delete_page") {
+          const rec = store.get(a.slug);
+          if (!rec) return sse({ error: "page_not_found" }, true);
+          if (rec.revision !== a.expected_revision) return sse({ error: "revision_required" }, true);
+          store.delete(a.slug);
+          return sse({ status: "soft_deleted", slug: a.slug });
+        }
+        return sse({ error: "unknown_tool" }, true);
+      },
+    };
+
+    const rememberRes = await handleHivraBridgeRpc({
+      supervisor: fakeSupervisor,
+      orgId: "org_bridge_1",
+      rpcBody: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "memory_remember",
+          arguments: {
+            source: "org",
+            slug: "hivra/arch",
+            title: "Hivra Arch",
+            content: "Scale-to-zero gbrain runner.",
+            pageType: "decision",
+            tags: ["core", "gbrain"],
+            pinned: true,
+            memoryScope: "project",
+            projectSlug: "hivra",
+          },
+        },
+      },
+    });
+    assert.equal(rememberRes.body.result.structuredContent.page.projectSlug, "hivra");
+
+    await handleHivraBridgeRpc({
+      supervisor: fakeSupervisor,
+      orgId: "org_bridge_1",
+      rpcBody: {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "memory_remember",
+          arguments: {
+            source: "org",
+            slug: "dropwave/billing",
+            title: "Dropwave Billing",
+            content: "Stripe metered billing.",
+            memoryScope: "project",
+            projectSlug: "dropwave",
+          },
+        },
+      },
+    });
+
+    const readRes = await handleHivraBridgeRpc({
+      supervisor: fakeSupervisor,
+      orgId: "org_bridge_1",
+      rpcBody: {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "memory_read", arguments: { source: "org", slug: "hivra/arch" } },
+      },
+    });
+    assert.equal(readRes.body.result.structuredContent.page.title, "Hivra Arch");
+    assert.equal(readRes.body.result.structuredContent.page.bodyMd, "Scale-to-zero gbrain runner.");
+    assert.equal(readRes.body.result.structuredContent.page.projectSlug, "hivra");
+
+    const briefRes = await handleHivraBridgeRpc({
+      supervisor: fakeSupervisor,
+      orgId: "org_bridge_1",
+      rpcBody: {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "memory_brief", arguments: { sources: ["org"], project: "hivra" } },
+      },
+    });
+    assert.deepEqual(briefRes.body.result.structuredContent.pinned.map((p) => p.slug), ["hivra/arch"]);
+    assert.equal(briefRes.body.result.structuredContent.otherProjects[0].projectSlug, "dropwave");
+
+    const recallRes = await handleHivraBridgeRpc({
+      supervisor: fakeSupervisor,
+      orgId: "org_bridge_1",
+      rpcBody: {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "memory_recall", arguments: { sources: ["org"], query: "gbrain" } },
+      },
+    });
+    assert.equal(recallRes.body.result.structuredContent.hits[0].slug, "hivra/arch");
+
+    const forgetRes = await handleHivraBridgeRpc({
+      supervisor: fakeSupervisor,
+      orgId: "org_bridge_1",
+      rpcBody: {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "memory_forget", arguments: { source: "org", slug: "hivra/arch" } },
+      },
+    });
+    assert.equal(forgetRes.body.result.structuredContent.page.status, "archived");
   });
 });

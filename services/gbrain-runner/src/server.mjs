@@ -8,6 +8,7 @@ import {
   createGbrainSupervisor,
   validateOrgId,
 } from "./supervisor.mjs";
+import { handleHivraBridgeRpc, isHivraBridgeTool } from "./hivra-mcp-bridge.mjs";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -147,7 +148,14 @@ export function createGbrainRunnerServer({ supervisor, secret } = {}) {
 
         if (action === "mcp") {
           const rpcBody = await readJsonBody(req);
-          const result = await activeSupervisor.proxyMcp(orgId, rpcBody);
+          const isBridgeCall =
+            rpcBody &&
+            typeof rpcBody === "object" &&
+            rpcBody.method === "tools/call" &&
+            isHivraBridgeTool(rpcBody.params?.name);
+          const result = isBridgeCall
+            ? await handleHivraBridgeRpc({ supervisor: activeSupervisor, orgId, rpcBody })
+            : await activeSupervisor.proxyMcp(orgId, rpcBody);
           const headers = {
             "X-Gbrain-Wake-Ms": String(result.wakeMs),
             "X-Gbrain-Cold-Start": result.coldStart ? "true" : "false",
