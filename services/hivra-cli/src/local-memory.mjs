@@ -186,6 +186,7 @@ export function serializeGbrainMarkdownPage(meta, body) {
   if (meta.headSha) fm.push(`head_sha: ${JSON.stringify(meta.headSha)}`);
   if (meta.dirtyHash) fm.push(`dirty_hash: ${JSON.stringify(meta.dirtyHash)}`);
   if (meta.receiptDigest) fm.push(`receipt_digest: ${JSON.stringify(meta.receiptDigest)}`);
+  if (meta.verdict) fm.push(`verdict: ${JSON.stringify(meta.verdict)}`);
   fm.push("---", "");
   return `${fm.join("\n")}${String(body || "").trim()}\n`;
 }
@@ -242,6 +243,7 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
       headSha: typeof meta.head_sha === "string" ? meta.head_sha : null,
       dirtyHash: typeof meta.dirty_hash === "string" ? meta.dirty_hash : null,
       receiptDigest: typeof meta.receipt_digest === "string" ? meta.receipt_digest : null,
+      verdict: typeof meta.verdict === "string" ? meta.verdict : null,
     },
     body,
   };
@@ -526,6 +528,7 @@ export function getLocalMemoryStats({ localMemoryDir, homeDir = os.homedir(), en
   const all = Object.values(index.pages || {});
   const verifiedCount = all.filter((p) => p.trust === "verified").length;
   const checkpointCount = all.filter((p) => p.source === "checkpoint" || p.slug.startsWith("checkpoint/")).length;
+  const verifiedCheckpointCount = all.filter((p) => (p.source === "checkpoint" || p.slug.startsWith("checkpoint/")) && p.trust === "verified").length;
   const pinnedCount = all.filter((p) => p.pinned).length;
   const handoffCount = all.filter((p) => p.source === "handoff" || (Array.isArray(p.tags) && p.tags.includes("handoff"))).length;
   return {
@@ -534,6 +537,7 @@ export function getLocalMemoryStats({ localMemoryDir, homeDir = os.homedir(), en
     pageCount: all.length,
     verifiedCount,
     checkpointCount,
+    verifiedCheckpointCount,
     pinnedCount,
     handoffCount,
     updatedAt: index.updatedAt || null,
@@ -666,6 +670,7 @@ export function rememberLocalMemory({
       headSha: evidence?.headSha ?? (isAppend ? existing?.headSha : null) ?? null,
       dirtyHash: evidence?.dirtyHash ?? (isAppend ? existing?.dirtyHash : null) ?? null,
       receiptDigest: cleanReceipt,
+      verdict: evidence?.verdict ?? (isAppend ? existing?.verdict : null) ?? null,
     };
 
     const markdown = serializeGbrainMarkdownPage(nextMeta, nextBody);
@@ -855,6 +860,7 @@ export function createVerifiedCheckpoint({
   verifiedChecks = [],
   nextSteps = [],
   receiptDigest = "",
+  goalContract = null,
   localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -868,9 +874,10 @@ export function createVerifiedCheckpoint({
   const repoSlug = git?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
   const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
   const slug = `checkpoint/${repoSlug}`;
+  const contractFailed = Boolean(goalContract?.checked && !goalContract.passed);
 
   const lines = [
-    `# Verified Checkpoint — ${repoName}`,
+    `# ${contractFailed ? "RED / INCOMPLETE Checkpoint" : "Verified Checkpoint"} — ${repoName}`,
     "",
     `- **Captured at:** ${new Date().toISOString()}`,
   ];
@@ -892,11 +899,26 @@ export function createVerifiedCheckpoint({
     lines.push("", "## Current Goal [NOTE — Untrusted Prose]", `- [NOTE] ${scrubSecretsFromText(String(goal).trim())}`);
   }
 
+  if (goalContract?.checked) {
+    lines.push(
+      "",
+      "## Goal Contract",
+      `- [${contractFailed ? "RED / INCOMPLETE" : "VERIFIED"}] ${scrubSecretsFromText(goalContract.summary)}`,
+      ...(Array.isArray(goalContract.failures) && goalContract.failures.length > 0
+        ? goalContract.failures.map((f) => `- [INCOMPLETE] ${scrubSecretsFromText(f)}`)
+        : []),
+    );
+  }
+
   const cleanChecks = (Array.isArray(verifiedChecks) ? verifiedChecks : [verifiedChecks])
     .map((c) => scrubSecretsFromText(String(c || "").trim()))
     .filter(Boolean);
   if (cleanChecks.length > 0) {
-    lines.push("", "## Verified Ground Truth (Observed)", ...cleanChecks.map((c) => `- [VERIFIED] ${c}`));
+    lines.push(
+      "",
+      contractFailed ? "## Sub-Checks Observed (Goal Incomplete)" : "## Verified Ground Truth (Observed)",
+      ...cleanChecks.map((c) => `- [${contractFailed ? "NOTE" : "VERIFIED"}] ${c}`),
+    );
   }
 
   const cleanConstraints = (Array.isArray(constraints) ? constraints : [constraints])
@@ -917,10 +939,11 @@ export function createVerifiedCheckpoint({
     lines.push("", `## Receipt Digest\n\`${String(receiptDigest).trim()}\``);
   }
 
-  const hasVerifiedTruth = cleanChecks.length > 0;
+  const hasVerifiedTruth = cleanChecks.length > 0 && !contractFailed;
+  const verdict = contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "GREEN / VERIFIED" : "UNVERIFIED";
   const canonicalProj = resolveCanonicalProjectSlug({ cwd: resolvedCwd, homeDir, env }) || repoSlug;
   const page = rememberLocalMemory({
-    title: `${hasVerifiedTruth ? "Verified" : "Unverified"} Checkpoint: ${repoName}`,
+    title: `${contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "Verified" : "Unverified"} Checkpoint: ${repoName}`,
     slug,
     content: lines.join("\n"),
     mode: "replace",
@@ -929,7 +952,11 @@ export function createVerifiedCheckpoint({
     memoryScope: "project",
     project: canonicalProj,
     trust: hasVerifiedTruth ? "verified" : "note",
-    tags: hasVerifiedTruth ? ["checkpoint", "verified", repoSlug] : ["checkpoint", "unverified", repoSlug],
+    tags: contractFailed
+      ? ["checkpoint", "incomplete", "red", repoSlug]
+      : hasVerifiedTruth
+        ? ["checkpoint", "verified", repoSlug]
+        : ["checkpoint", "unverified", repoSlug],
     evidence: git
       ? {
           repo: repoSlug,
@@ -937,8 +964,9 @@ export function createVerifiedCheckpoint({
           headSha: git.headSha,
           dirtyHash: git.dirtyHash,
           receiptDigest: receiptDigest || null,
+          verdict,
         }
-      : { repo: repoSlug, receiptDigest: receiptDigest || null },
+      : { repo: repoSlug, receiptDigest: receiptDigest || null, verdict },
     localMemoryDir: dir,
     homeDir,
     env,
@@ -1080,6 +1108,7 @@ export function inspectActiveRepoCheckpoint({
     };
   }
   if (cp.trust !== "verified") {
+    const isIncomplete = (cp.tags || []).includes("incomplete") || String(cp.verdict || "").includes("INCOMPLETE");
     return {
       exists: true,
       slug: cpSlug,
@@ -1087,10 +1116,12 @@ export function inspectActiveRepoCheckpoint({
       repoSlug,
       git,
       page: cp,
-      status: "unverified",
-      statusLabel: git
-        ? `UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded (${git.headSha})`
-        : "UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded",
+      status: isIncomplete ? "incomplete" : "unverified",
+      statusLabel: isIncomplete
+        ? `RED / INCOMPLETE · goal contract failed${git ? ` (${git.headSha})` : ""} (complete full scope before claiming done)`
+        : git
+          ? `UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded (${git.headSha})`
+          : "UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded",
     };
   }
   const matchesTree = git

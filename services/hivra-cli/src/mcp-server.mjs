@@ -1,6 +1,7 @@
 import path from "node:path";
 import readline from "node:readline";
 import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
+import { goalContractRequiresShell, normalizeGoalContract } from "./goal-contract.mjs";
 import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { discoverLocalSessions } from "./mesh-sessions.mjs";
@@ -754,6 +755,8 @@ export const MCP_TOOLS = [
         run: { type: "array", items: { type: "string" }, description: "Commands to execute locally and record real exit status/output as [VERIFIED]." },
         constraints: { type: "array", items: { type: "string" }, description: "Pinned constraints not to break." },
         next: { type: "array", items: { type: "string" }, description: "Next concrete steps for a fresh chat." },
+        expect: { type: "array", items: { type: "string" }, description: "Goal-contract assertions (e.g. 'node check.mjs >= 1004', '1004/1004'). Rejects and stamps RED / INCOMPLETE if unmet." },
+        goal_contract: { type: "object", description: "Structured goal contract ({ expectedCount, minCount, actualCount, unit, expectedState, actualState, command, jsonPath, expectContains, expectations })." },
         cwd: { type: "string", description: "Optional repo directory (defaults to current working directory)." },
       },
       additionalProperties: false,
@@ -2308,8 +2311,10 @@ export async function callHubTool(
         if (!isFeatureEnabled("shared-memory", cliDir)) {
           return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
         }
-        if (Array.isArray(args?.run) && args.run.length > 0 && sessionBridge.readAgentPolicy(bridgeOpts).tier === "observe") {
-          return toolResult({ ok: false, error: 'Running local shell commands via checkpoint "run" requires permission tier "workspace-coop" or "fleet-operator" (currently "observe").' }, true);
+        const normalizedExpectContract = normalizeGoalContract(args?.goal_contract ?? null, args?.expect ?? []);
+        const needsShell = (Array.isArray(args?.run) && args.run.length > 0) || goalContractRequiresShell(normalizedExpectContract);
+        if (needsShell && sessionBridge.readAgentPolicy(bridgeOpts).tier === "observe") {
+          return toolResult({ ok: false, error: 'Running local shell commands via checkpoint "run" or "expect" requires permission tier "workspace-coop" or "fleet-operator" (currently "observe").' }, true);
         }
         const res = await runMemoryCommand(
           "checkpoint",
@@ -2319,6 +2324,8 @@ export async function callHubTool(
             ...(Array.isArray(args?.run) ? { run: args.run } : {}),
             ...(Array.isArray(args?.constraints) ? { constraints: args.constraints } : {}),
             ...(Array.isArray(args?.next) ? { next: args.next } : {}),
+            ...(args?.expect !== undefined ? { expect: args.expect } : {}),
+            ...(args?.goal_contract && typeof args.goal_contract === "object" ? { goalContract: args.goal_contract } : {}),
           },
           { cliDir, cwd: typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd(), homeDir, env, fetchImpl },
         );
@@ -2967,6 +2974,8 @@ export async function callHubTool(
           cuaBackend: cuaBackend || undefined,
           recordCheckpoint: Boolean(args?.record_checkpoint),
           checkpointGoal: typeof args?.checkpoint_goal === "string" ? args.checkpoint_goal : "",
+          goalContractOverride: args?.goal_contract && typeof args.goal_contract === "object" ? args.goal_contract : null,
+          expect: args?.expect ?? [],
           homeDir,
           env,
           envOverride: typeof args?.env_override === "string" && args.env_override.trim() ? { env: args.env_override.trim() } : null,
