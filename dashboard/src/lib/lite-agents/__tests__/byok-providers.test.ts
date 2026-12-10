@@ -259,7 +259,7 @@ describe("lite BYOK providers & verification", () => {
       ),
     );
     const gemRes = await verifyLiteByokCredentials(
-      { providerId: "gemini", apiKey: "AIzaTestKey1234567890" },
+      { providerId: "gemini", apiKey: "AIza-test-000000000000" },
       { fetchFn: gemListMock as unknown as typeof fetch },
     );
     expect(gemRes.ok).toBe(true);
@@ -283,7 +283,7 @@ describe("lite BYOK providers & verification", () => {
         }),
       );
     const gemProbe = await verifyLiteByokCredentials(
-      { providerId: "gemini", model: "gemini-4-carbon", apiKey: "AIzaTestKey1234567890" },
+      { providerId: "gemini", model: "gemini-4-carbon", apiKey: "AIza-test-000000000000" },
       { fetchFn: gemProbeMock as unknown as typeof fetch },
     );
     expect(gemProbe.ok).toBe(true);
@@ -301,7 +301,7 @@ describe("lite BYOK providers & verification", () => {
         }),
       );
     const oa6Probe = await verifyLiteByokCredentials(
-      { providerId: "openai", model: "gpt-6.1-sol", apiKey: "sk-proj-testkey123456" },
+      { providerId: "openai", model: "gpt-6.1-sol", apiKey: "sk-proj-000000000000" },
       { fetchFn: oa6ProbeMock as unknown as typeof fetch },
     );
     expect(oa6Probe.ok).toBe(true);
@@ -319,7 +319,7 @@ describe("lite BYOK providers & verification", () => {
         }),
       );
     const dsProbe = await verifyLiteByokCredentials(
-      { providerId: "deepseek", model: "deepseek-reasoner", apiKey: "sk-deepseek-test123456" },
+      { providerId: "deepseek", model: "deepseek-reasoner", apiKey: "sk-ds-000000000000" },
       { fetchFn: dsProbeMock as unknown as typeof fetch },
     );
     expect(dsProbe.ok).toBe(true);
@@ -337,7 +337,7 @@ describe("lite BYOK providers & verification", () => {
         }),
       );
     const orProbe = await verifyLiteByokCredentials(
-      { providerId: "openrouter", model: "google/gemini-4-carbon", apiKey: "sk-or-v1-test1234567890" },
+      { providerId: "openrouter", model: "google/gemini-4-carbon", apiKey: "sk-or-v1-000000000000" },
       { fetchFn: orProbeMock as unknown as typeof fetch },
     );
     expect(orProbe.ok).toBe(true);
@@ -354,7 +354,7 @@ describe("lite BYOK providers & verification", () => {
         }),
       );
     const orAnthropicProbe = await verifyLiteByokCredentials(
-      { providerId: "openrouter", model: "anthropic/claude-sonnet-5.5", apiKey: "sk-or-v1-test1234567890" },
+      { providerId: "openrouter", model: "anthropic/claude-sonnet-5.5", apiKey: "sk-or-v1-000000000000" },
       { fetchFn: orAnthropicMock as unknown as typeof fetch },
     );
     expect(orAnthropicProbe.ok).toBe(true);
@@ -371,7 +371,7 @@ describe("lite BYOK providers & verification", () => {
         }),
       );
     const veniceProbe = await verifyLiteByokCredentials(
-      { providerId: "venice", model: "deepseek-v4-1-flash", apiKey: "venice-testkey123456" },
+      { providerId: "venice", model: "deepseek-v4-1-flash", apiKey: "vn-test-000000000000" },
       { fetchFn: veniceMock as unknown as typeof fetch },
     );
     expect(veniceProbe.ok).toBe(true);

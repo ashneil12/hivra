@@ -4918,7 +4918,7 @@ test('Gemini 4, OpenAI GPT-6/o3, and DeepSeek Reasoner unhobbling: thought_signa
 
   // 1. Gemini 4 Argon: omits temperature, scales max_tokens >= 16000, sets reasoning_effort, replays thought_signature
   await call('user_gemini', 'PATCH', `/v1/agents/${agentId}`, {
-    ownKey: { providerId: 'gemini', model: 'gemini-4-argon', apiKey: 'AIzaTestKey1234567890' },
+    ownKey: { providerId: 'gemini', model: 'gemini-4-argon', apiKey: 'AIza-test-000000000000' },
   });
   const gemRes = await call('user_gemini', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
     content: 'Remember I prefer Gemini 4 Argon.',
@@ -4934,7 +4934,7 @@ test('Gemini 4, OpenAI GPT-6/o3, and DeepSeek Reasoner unhobbling: thought_signa
 
   // 2. OpenAI GPT-6.1 Sol: uses max_completion_tokens >= 16000, omits temperature, sets reasoning_effort, handles content_filter refusal
   await call('user_gemini', 'PATCH', `/v1/agents/${agentId}`, {
-    ownKey: { providerId: 'openai', model: 'gpt-6.1-sol', apiKey: 'sk-proj-testkey1234567890' },
+    ownKey: { providerId: 'openai', model: 'gpt-6.1-sol', apiKey: 'sk-proj-000000000000' },
   });
   const oaRes = await call('user_gemini', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
     content: 'Trigger refusal',
@@ -4949,7 +4949,7 @@ test('Gemini 4, OpenAI GPT-6/o3, and DeepSeek Reasoner unhobbling: thought_signa
 
   // 3. DeepSeek Reasoner: omits temperature, scales max_tokens >= 16000, omits reasoning_effort, replays reasoning_content on tool-call turn
   await call('user_gemini', 'PATCH', `/v1/agents/${agentId}`, {
-    ownKey: { providerId: 'deepseek', model: 'deepseek-reasoner', apiKey: 'sk-deepseek-test12345678' },
+    ownKey: { providerId: 'deepseek', model: 'deepseek-reasoner', apiKey: 'sk-ds-000000000000' },
   });
   const dsRes = await call('user_gemini', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
     content: 'Remember I use DeepSeek Reasoner.',
@@ -5070,7 +5070,7 @@ test('Gemini SSE parallel tool calls avoid index collisions, preserve thought_si
 
   // 2. Gemini SSE streaming parallel tool calls preserve both distinct calls & thought_signatures despite index:0 reset + empty trailing extra_content
   await call('user_sse', 'PATCH', `/v1/agents/${agentId}`, {
-    ownKey: { providerId: 'gemini', model: 'gemini-4-argon', apiKey: 'AIzaTestKey1234567890' },
+    ownKey: { providerId: 'gemini', model: 'gemini-4-argon', apiKey: 'AIza-test-000000000000' },
   });
   const msgPath = `/v1/agents/${agentId}/sessions/${sessionId}/messages`;
   const streamRes = await mf.dispatchFetch(`${BASE}${msgPath}`, signed('user_sse', 'POST', msgPath, { content: 'Save A and B', stream: true }));
