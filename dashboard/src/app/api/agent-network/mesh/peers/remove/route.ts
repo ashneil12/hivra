@@ -46,6 +46,9 @@ export async function POST(req: NextRequest) {
   const brainToken = extractBearerBrainToken(req.headers.get("authorization"));
   const verifiedBrain = brainToken ? verifyBrainAccessToken(brainToken) : null;
 
+  if (verifiedBrain && !verifiedBrain.ok) {
+    return jsonNoStore({ error: "Invalid or expired brain access token" }, 401);
+  }
   if (verifiedBrain?.ok) {
     orgId = verifiedBrain.claims.orgId;
     actorPrincipalId = verifiedBrain.claims.principalId;
@@ -65,7 +68,12 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
     actorUserId = orgRow?.personal_owner_user_id ? String(orgRow.personal_owner_user_id) : null;
   } else {
-    const resolved = await resolveHubUserId(req);
+    let resolved = null;
+    try {
+      resolved = await resolveHubUserId(req);
+    } catch {
+      return jsonNoStore({ error: "Unauthorized" }, 401);
+    }
     if (!resolved) return jsonNoStore({ error: "Unauthorized" }, 401);
     if (!hasCliScope(resolved, "hosts:write")) {
       return jsonNoStore({ error: "Token lacks hosts:write scope" }, 403);
@@ -96,7 +104,7 @@ export async function POST(req: NextRequest) {
       : "Removed from agent mesh";
 
   const targetPeerId = rawPeerId || null;
-  let targetPrincipalId = UUID_PATTERN.test(rawPrincipalId) ? rawPrincipalId : null;
+  let targetPrincipalId = UUID_PATTERN.test(rawPrincipalId) ? rawPrincipalId.toLowerCase() : null;
 
   if (!targetPeerId && !targetPrincipalId) {
     return jsonNoStore({ error: "peer_id or principal_id is required" }, 400);
@@ -107,21 +115,19 @@ export async function POST(req: NextRequest) {
       const peers = await listMeshPresence(supabaseAdmin, orgId);
       const match = peers.find((p) => p.peerId === targetPeerId);
       if (match) {
-        targetPrincipalId = match.principalId;
+        targetPrincipalId = match.principalId.toLowerCase();
       }
     }
 
-    // In multi-user team orgs, an agent cannot revoke another agent's principal (only self or human owner).
-    if (
-      actorPrincipalId &&
-      orgKind !== "personal" &&
-      targetPrincipalId &&
-      targetPrincipalId !== actorPrincipalId
-    ) {
-      return jsonNoStore(
-        { error: "Only organization owners can remove other principals in team organizations" },
-        403,
-      );
+    // In multi-user team orgs, an agent can only remove its own presence/principal (never another principal).
+    if (actorPrincipalId && orgKind !== "personal") {
+      if (targetPrincipalId && targetPrincipalId !== actorPrincipalId.toLowerCase()) {
+        return jsonNoStore(
+          { error: "Only organization owners can remove other principals in team organizations" },
+          403,
+        );
+      }
+      targetPrincipalId = actorPrincipalId.toLowerCase();
     }
 
     const removedPresenceCount = await removeMeshPresence(supabaseAdmin, {
@@ -142,7 +148,7 @@ export async function POST(req: NextRequest) {
         });
         revoked = true;
       } catch (err) {
-        if (!(err instanceof AgentNetworkError && err.status === 404)) {
+        if (!(err instanceof AgentNetworkError && (err.status === 404 || err.status === 409))) {
           throw err;
         }
       }

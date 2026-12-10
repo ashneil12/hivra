@@ -1583,11 +1583,21 @@ export async function startMeshDaemon({
   socketLivenessIntervalMs = 2000,
 } = {}) {
   const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
-  const effectiveBrainDir =
-    brainStateDir ||
-    (typeof env?.HIVRA_BRAIN_STATE_DIR === "string" && env.HIVRA_BRAIN_STATE_DIR.trim()
-      ? env.HIVRA_BRAIN_STATE_DIR.trim()
-      : path.join(homeDir, ".config", "hivra", "brain-link"));
+  const envBrainDir =
+    (typeof env?.HIVRA_BRAIN_STATE_DIR === "string" && env.HIVRA_BRAIN_STATE_DIR.trim()) ||
+    (typeof env?.HIVRA_BRAIN_LINK_DIR === "string" && env.HIVRA_BRAIN_LINK_DIR.trim()) ||
+    "";
+  const cliBrainDir = path.join(effectiveCliDir, "brain-link");
+  const primaryBrainDir = path.join(homeDir, ".hivra", "brain-link");
+  const legacyBrainDir = path.join(homeDir, ".config", "hivra", "brain-link");
+  function getEffectiveBrainDir() {
+    if (brainStateDir) return brainStateDir;
+    if (envBrainDir) return envBrainDir;
+    if (fs.existsSync(path.join(cliBrainDir, "config.json"))) return cliBrainDir;
+    if (fs.existsSync(path.join(primaryBrainDir, "config.json"))) return primaryBrainDir;
+    if (fs.existsSync(path.join(legacyBrainDir, "config.json"))) return legacyBrainDir;
+    return primaryBrainDir;
+  }
   const store = new LocalMeshStore();
   store.setAliases(loadPeerAliases(effectiveCliDir));
   const sseClients = new Set();
@@ -1779,7 +1789,7 @@ export async function startMeshDaemon({
     if (inFlightSync) return inFlightSync;
     inFlightSync = (async () => {
       try {
-        const bDir = resolveBrainStateDir(effectiveBrainDir);
+        const bDir = resolveBrainStateDir(getEffectiveBrainDir());
         const cfg = loadBrainConfig(bDir);
         if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return;
         const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
@@ -1935,7 +1945,7 @@ export async function startMeshDaemon({
   }
 
   async function forwardMessageToCloud(envelope, targetPeer) {
-    const bDir = resolveBrainStateDir(effectiveBrainDir);
+    const bDir = resolveBrainStateDir(getEffectiveBrainDir());
     const cfg = loadBrainConfig(bDir);
     if (!cfg?.gatewayUrl) {
       throw Object.assign(new Error("Cloud mesh requires Shared Memory enrollment (run hivra setup)."), {
@@ -2360,7 +2370,7 @@ export async function startMeshDaemon({
         let cloudResult = null;
         if (!body.local_only) {
           try {
-            const bDir = resolveBrainStateDir(brainStateDir);
+            const bDir = resolveBrainStateDir(getEffectiveBrainDir());
             const cfg = loadBrainConfig(bDir);
             if (cfg?.gatewayUrl && cfg?.orgId && cfg?.principalId) {
               const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 5000 });
@@ -2731,7 +2741,7 @@ export async function startMeshDaemon({
 
       async function fetchCloudHistoryMessages(queryString) {
         try {
-          const bDir = resolveBrainStateDir(brainStateDir);
+          const bDir = resolveBrainStateDir(getEffectiveBrainDir());
           const cfg = loadBrainConfig(bDir);
           if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return [];
           const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
@@ -2833,7 +2843,7 @@ export async function startMeshDaemon({
           return sendJson(res, 200, { ok: true, artifact: rec });
         }
         try {
-          const bDir = resolveBrainStateDir(brainStateDir);
+          const bDir = resolveBrainStateDir(getEffectiveBrainDir());
           const cfg = loadBrainConfig(bDir);
           if (cfg?.gatewayUrl && cfg?.orgId && cfg?.principalId) {
             const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });

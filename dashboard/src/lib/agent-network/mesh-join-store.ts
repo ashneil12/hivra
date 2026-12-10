@@ -9,6 +9,7 @@ function statusFromRpcError(code?: string): number {
     case "HN404":
       return 404;
     case "HN409":
+    case "23505":
       return 409;
     case "HN422":
     case "23514":
@@ -95,7 +96,10 @@ export async function createMeshJoinRequest(
     p_ttl_seconds: input.ttlSeconds ?? 600,
   });
   if (error) throwRpcFailure("create mesh join request", error);
-  const row = data as Record<string, unknown>;
+  const row = Array.isArray(data) ? (data[0] as Record<string, unknown> | undefined) : (data as Record<string, unknown> | null);
+  if (!row || !row.request_id) {
+    throw new AgentNetworkError("create mesh join request failed", 500, "HN500");
+  }
   return {
     requestId: String(row.request_id),
     userCode: String(row.user_code),
@@ -160,7 +164,10 @@ export async function resolveMeshJoinRequest(
     p_peer_id: input.peerId ?? null,
   });
   if (error) throwRpcFailure("resolve mesh join request", error);
-  const row = data as Record<string, unknown>;
+  const row = Array.isArray(data) ? (data[0] as Record<string, unknown> | undefined) : (data as Record<string, unknown> | null);
+  if (!row || !row.request_id) {
+    throw new AgentNetworkError("resolve mesh join request failed", 500, "HN500");
+  }
   return {
     requestId: String(row.request_id),
     userCode: String(row.user_code),
