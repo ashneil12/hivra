@@ -77,6 +77,10 @@ const AgentAllowedSites = dynamic(() => import("./AgentAllowedSites").then((m) =
 const AgentAccessLog = dynamic(() => import("./AgentAccessLog").then((m) => m.AgentAccessLog), { ssr: false });
 const ProviderResizePanel = dynamic(() => import("./ProviderResizePanel").then((m) => m.ProviderResizePanel), { ssr: false });
 const HivraPrivateAccessPanel = dynamic(() => import("./HivraPrivateAccessPanel").then((m) => m.HivraPrivateAccessPanel), { ssr: false });
+const ConfigurationCustomServicesPanel = dynamic(
+  () => import("@/app/dashboard/instances/[id]/console/tabs/ConfigurationCustomServicesPanel").then((m) => m.ConfigurationCustomServicesPanel),
+  { ssr: false },
+);
 const GvisorComputerManage = dynamic(() => import("./GvisorComputerManage").then((m) => m.GvisorComputerManage), { ssr: false });
 const ComputerContractPanel = dynamic(() => import("./ComputerContractPanel").then((m) => m.ComputerContractPanel), { ssr: false });
 const ComputerAgentsPanel = dynamic(() => import("./ComputerAgentsPanel").then((m) => m.ComputerAgentsPanel), { ssr: false });
@@ -997,6 +1001,9 @@ function HivraManageContent({
           {/* Commands this owner's agents ask to run on the owner's own computer.
               Shows nothing unless the server's local-bridge flag is on (404). */}
           {isComputerOnly ? null : <LocalBridgePanel />}
+          {agent.type === "hermes" && manage?.variant === "dashboard-agent" && (!agent.computer_substrate || agent.computer_substrate === "proxmox-kvm") ? (
+            <ConfigurationCustomServicesPanel instanceId={agent.id} workspaceRoot="/home/bux" />
+          ) : null}
         </div>
       </ManagePanel>
 

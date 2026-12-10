@@ -1,3 +1,11 @@
+import {
+  resolveOwnedHermesTargetForUser,
+  targetGatewayBaseUrl,
+  targetStoredServices,
+  targetWorkspaceRoot,
+  type CustomServicesTarget,
+} from "./custom-services-targets";
+export { resolveOwnedHermesTargetForUser, type CustomServicesTarget };
 import "server-only";
 
 import { z } from "zod";
@@ -8,13 +16,17 @@ import {
   buildCustomServiceEndpointUrl,
   buildStarterServiceFile,
   createStoredCustomService,
+  CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
   CUSTOM_SERVICE_STARTERS,
   getPublicCustomServices,
   getStoredCustomServices,
+  getStoredCustomServicesFromList,
+  HIVRA_AGENT_CUSTOM_SERVICE_ROOT,
   MAX_CUSTOM_SERVICES_PER_INSTANCE,
   mintCustomServiceToken,
   toPublicCustomService,
   validateCustomServiceInput,
+  type CustomServiceWorkspaceRoot,
   type PublicCustomService,
   type StoredCustomService,
 } from "@/lib/custom-services";
@@ -29,11 +41,18 @@ import { resolveInstanceIpv4 } from "@/lib/services/instance-orchestrator";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   applyCustomServicesChange,
+  applyHivraAgentCustomServicesChange,
   CUSTOM_SERVICES_SELECT,
   getInstanceSshOptions,
+  HIVRA_AGENT_CUSTOM_SERVICES_SELECT,
+  isSupportedProxmoxHivraHermesRow,
   loadOwnedCustomServicesInstance,
+  loadOwnedHivraAgentForCustomServices,
+  probeHivraAgentCustomServices,
   resolveGatewayBaseUrl,
+  resolveHivraAgentGatewayBaseUrl,
   type CustomServicesInstanceRow,
+  type HivraAgentCustomServicesRow,
 } from "@/app/api/instances/[id]/custom-services/_shared";
 
 const StrictPortSchema = z.preprocess((val) => {
@@ -137,7 +156,7 @@ export async function listHermesInstancesForUser(
     return { ok: false, status: 500, error: "Database unavailable." };
   }
 
-  const [{ data, error }, tierCheck] = await Promise.all([
+  const [{ data, error }, hivraAgentsResult, tierCheck] = await Promise.all([
     supabaseAdmin
       .from("hermes_instances")
       .select(PUBLIC_INSTANCE_SELECT)
@@ -145,22 +164,63 @@ export async function listHermesInstancesForUser(
       .neq("status", "deleted")
       .order("created_at", { ascending: false })
       .limit(100),
+    supabaseAdmin
+      .from("hivra_agents")
+      .select(HIVRA_AGENT_CUSTOM_SERVICES_SELECT)
+      .eq("user_id", userId)
+      .eq("type", "hermes")
+      .neq("status", "deleted")
+      .order("created_at", { ascending: false })
+      .limit(100),
     isProTierUser(userId),
   ]);
 
-  if (error) {
+  if (error || hivraAgentsResult?.error) {
     return { ok: false, status: 500, error: "Failed to list Hermes instances." };
   }
 
+  const seen = new Set<string>();
+  const instances: PublicHermesInstanceSummary[] = [];
+
+  const agentRows = Array.isArray(hivraAgentsResult?.data)
+    ? (hivraAgentsResult.data as unknown as HivraAgentCustomServicesRow[])
+    : [];
+  for (const row of agentRows) {
+    if (!isSupportedProxmoxHivraHermesRow(row)) continue;
+    const id = String(row.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const stored = getStoredCustomServicesFromList(row.custom_services, {
+      workspaceRoot: HIVRA_AGENT_CUSTOM_SERVICE_ROOT,
+    });
+    instances.push({
+      id,
+      name: typeof row.name === "string" && row.name.trim() ? row.name : id,
+      status: typeof row.status === "string" ? row.status : "unknown",
+      lifecycleState: null,
+      provider: "hivra",
+      backend: "hivra-agent",
+      gatewayUrl: resolveHivraAgentGatewayBaseUrl(row),
+      cpuLimit: typeof row.cpu === "number" ? row.cpu : null,
+      ramLimit: typeof row.ram === "number" ? row.ram : null,
+      customServicesCount: stored.length,
+      createdAt: typeof row.created_at === "string" ? row.created_at : null,
+      updatedAt: typeof row.provisioned_at === "string" ? row.provisioned_at : null,
+    });
+  }
+
   const rows = Array.isArray(data) ? (data as unknown as Record<string, unknown>[]) : [];
-  const instances: PublicHermesInstanceSummary[] = rows.map((row) => {
+  for (const row of rows) {
+    const id = String(row.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
     const config =
       row.config && typeof row.config === "object" && !Array.isArray(row.config)
         ? (row.config as Record<string, unknown>)
         : null;
-    return {
-      id: String(row.id),
-      name: typeof row.name === "string" && row.name.trim() ? row.name : String(row.id),
+    instances.push({
+      id,
+      name: typeof row.name === "string" && row.name.trim() ? row.name : id,
       status: typeof row.status === "string" ? row.status : "unknown",
       lifecycleState: typeof row.lifecycle_state === "string" ? row.lifecycle_state : null,
       provider: typeof row.provider === "string" ? row.provider : null,
@@ -173,8 +233,8 @@ export async function listHermesInstancesForUser(
       customServicesCount: getPublicCustomServices(config).length,
       createdAt: typeof row.created_at === "string" ? row.created_at : null,
       updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
-    };
-  });
+    });
+  }
 
   return {
     ok: true,
@@ -185,6 +245,7 @@ export async function listHermesInstancesForUser(
     },
   };
 }
+
 
 export async function resolveOwnedHermesInstanceForUser(
   userId: string,
@@ -266,46 +327,38 @@ export async function listCustomServicesForUser(
     instanceName: string;
     instanceStatus: string;
     gatewayBaseUrl: string | null;
+    workspaceRoot: CustomServiceWorkspaceRoot;
     maxServices: number;
     services: CustomServicePublicWithUrl[];
     liveStatus?: Record<string, CustomServiceProbeResult>;
     probeError?: string;
   }>
 > {
-  const resolvedInstance = await resolveOwnedHermesInstanceForUser(userId, instanceIdOrName, {
+  const resolvedTarget = await resolveOwnedHermesTargetForUser(userId, instanceIdOrName, {
     allowNameLookup: options.allowNameLookup,
   });
-  if (!resolvedInstance.ok) return resolvedInstance;
-  const instance = resolvedInstance.data;
+  if (!resolvedTarget.ok) return resolvedTarget;
+  const target = resolvedTarget.data;
+  const workspaceRoot = targetWorkspaceRoot(target);
 
   const tierCheck = await isProTierUser(userId);
-  const services = getPublicCustomServices(instance.config);
-  const gatewayBaseUrl = resolveGatewayBaseUrl(instance);
+  const services = targetStoredServices(target).map((svc) =>
+    toPublicCustomService(svc, workspaceRoot),
+  );
+  const gatewayBaseUrl = targetGatewayBaseUrl(target);
 
   let liveStatus: Record<string, CustomServiceProbeResult> | undefined;
   let probeError: string | undefined;
 
   if (options.probe) {
-    if (instance.status !== "running") {
-      probeError = `Computer is ${instance.status}; start it before checking live status.`;
+    if (target.row.status !== "running") {
+      probeError = `Computer is ${target.row.status}; start it before checking live status.`;
     } else if (services.length > 0 && supabaseAdmin) {
-      const ipv4 = await resolveInstanceIpv4(instance, supabaseAdmin);
-      if (!ipv4) {
-        probeError = "Computer has no reachable IPv4 address.";
-      } else {
-        const sshOptions = getInstanceSshOptions(instance);
-        const probeResult = await sshExec(
-          ipv4,
-          buildCustomServicesProbeScript({
-            containerName: `agent-${instance.id}`,
-            services,
-          }),
-          { timeoutMs: 20_000, ...(sshOptions ?? {}) },
-        );
+      if (target.kind === "hivra_agent") {
+        const probeResult = await probeHivraAgentCustomServices(target.row, services);
         if (probeResult.ok) {
-          const parsed = parseCustomServicesProbeOutput(probeResult.stdout);
           liveStatus = Object.fromEntries(
-            Object.entries(parsed).map(([slug, entry]) => [
+            Object.entries(probeResult.liveStatus).map(([slug, entry]) => [
               slug,
               {
                 listening: entry.listening,
@@ -315,7 +368,38 @@ export async function listCustomServicesForUser(
             ]),
           );
         } else {
-          probeError = "Could not reach the computer to check live service status.";
+          probeError = probeResult.error;
+        }
+      } else {
+        const instance = target.row;
+        const ipv4 = await resolveInstanceIpv4(instance, supabaseAdmin);
+        if (!ipv4) {
+          probeError = "Computer has no reachable IPv4 address.";
+        } else {
+          const sshOptions = getInstanceSshOptions(instance);
+          const probeResult = await sshExec(
+            ipv4,
+            buildCustomServicesProbeScript({
+              containerName: `agent-${instance.id}`,
+              services,
+            }),
+            { timeoutMs: 20_000, ...(sshOptions ?? {}) },
+          );
+          if (probeResult.ok) {
+            const parsed = parseCustomServicesProbeOutput(probeResult.stdout);
+            liveStatus = Object.fromEntries(
+              Object.entries(parsed).map(([slug, entry]) => [
+                slug,
+                {
+                  listening: entry.listening,
+                  loopbackOnly: entry.loopbackOnly === true,
+                  logTail: redactSensitiveCommandOutput(entry.logTail, 2000),
+                },
+              ]),
+            );
+          } else {
+            probeError = "Could not reach the computer to check live service status.";
+          }
         }
       }
     }
@@ -327,10 +411,11 @@ export async function listCustomServicesForUser(
       eligible: tierCheck.ok,
       eligibilityReason: tierCheck.ok ? null : (tierCheck.reason ?? "tier_below_pro"),
       tier: tierCheck.tier ?? null,
-      instanceId: instance.id,
-      instanceName: instance.name ?? instance.id,
-      instanceStatus: instance.status,
+      instanceId: target.row.id,
+      instanceName: target.row.name ?? target.row.id,
+      instanceStatus: target.row.status,
       gatewayBaseUrl,
+      workspaceRoot,
       maxServices: MAX_CUSTOM_SERVICES_PER_INSTANCE,
       services: services.map((svc) => ({
         ...svc,
@@ -367,14 +452,15 @@ export async function createCustomServiceForUser(
     };
   }
 
-  const resolvedInstance = await resolveOwnedHermesInstanceForUser(userId, instanceIdOrName, {
+  const resolvedTarget = await resolveOwnedHermesTargetForUser(userId, instanceIdOrName, {
     allowNameLookup: options.allowNameLookup,
   });
-  if (!resolvedInstance.ok) return resolvedInstance;
-  const instance = resolvedInstance.data;
+  if (!resolvedTarget.ok) return resolvedTarget;
+  const target = resolvedTarget.data;
+  const workspaceRoot = targetWorkspaceRoot(target);
 
-  const existing = getStoredCustomServices(instance.config);
-  const validation = validateCustomServiceInput(input, existing);
+  const existing = targetStoredServices(target);
+  const validation = validateCustomServiceInput(input, existing, { workspaceRoot });
   if (!validation.ok) {
     return { ok: false, status: 400, error: validation.error };
   }
@@ -384,26 +470,32 @@ export async function createCustomServiceForUser(
   const starterFile = input.scaffoldStarter
     ? buildStarterServiceFile(input.scaffoldStarter)
     : undefined;
+  const scaffold = starterFile
+    ? {
+        workingDir: stored.workingDir ?? workspaceRoot,
+        filename: starterFile.filename,
+        content: starterFile.content,
+      }
+    : undefined;
 
-  const applied = await applyCustomServicesChange({
-    instance,
-    nextStoredServices,
-    allowSupervisorUpgrade: true,
-    ...(starterFile
-      ? {
-          scaffold: {
-            workingDir: stored.workingDir ?? "/workspace",
-            filename: starterFile.filename,
-            content: starterFile.content,
-          },
-        }
-      : {}),
-  });
+  const applied =
+    target.kind === "hivra_agent"
+      ? await applyHivraAgentCustomServicesChange({
+          agent: target.row,
+          nextStoredServices,
+          ...(scaffold ? { scaffold } : {}),
+        })
+      : await applyCustomServicesChange({
+          instance: target.row,
+          nextStoredServices,
+          allowSupervisorUpgrade: true,
+          ...(scaffold ? { scaffold } : {}),
+        });
   if (!applied.ok) {
     return { ok: false, status: applied.status, error: applied.error };
   }
 
-  const gatewayBaseUrl = resolveGatewayBaseUrl(instance);
+  const gatewayBaseUrl = targetGatewayBaseUrl(target);
   const endpointUrl = buildCustomServiceEndpointUrl(gatewayBaseUrl, stored.slug);
   const healthUrl = endpointUrl ? `${endpointUrl}/health` : null;
 
@@ -413,26 +505,41 @@ export async function createCustomServiceForUser(
     if (delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
-    const ipv4 = await resolveInstanceIpv4(instance, supabaseAdmin);
-    if (ipv4) {
-      const sshOptions = getInstanceSshOptions(instance);
-      const probeResult = await sshExec(
-        ipv4,
-        buildCustomServicesProbeScript({
-          containerName: `agent-${instance.id}`,
-          services: [toPublicCustomService(stored)],
-        }),
-        { timeoutMs: 15_000, ...(sshOptions ?? {}) },
-      ).catch(() => null);
-      if (probeResult?.ok) {
-        const parsedProbe = parseCustomServicesProbeOutput(probeResult.stdout);
-        const entry = parsedProbe[stored.slug];
-        if (entry) {
-          liveStatus = {
-            listening: entry.listening,
-            loopbackOnly: entry.loopbackOnly === true,
-            logTail: redactSensitiveCommandOutput(entry.logTail, 2000),
-          };
+    if (target.kind === "hivra_agent") {
+      const probeResult = await probeHivraAgentCustomServices(target.row, [
+        toPublicCustomService(stored, workspaceRoot),
+      ]);
+      const entry = probeResult.ok ? probeResult.liveStatus[stored.slug] : undefined;
+      if (entry) {
+        liveStatus = {
+          listening: entry.listening,
+          loopbackOnly: entry.loopbackOnly === true,
+          logTail: redactSensitiveCommandOutput(entry.logTail, 2000),
+        };
+      }
+    } else {
+      const instance = target.row;
+      const ipv4 = await resolveInstanceIpv4(instance, supabaseAdmin);
+      if (ipv4) {
+        const sshOptions = getInstanceSshOptions(instance);
+        const probeResult = await sshExec(
+          ipv4,
+          buildCustomServicesProbeScript({
+            containerName: `agent-${instance.id}`,
+            services: [toPublicCustomService(stored, workspaceRoot)],
+          }),
+          { timeoutMs: 15_000, ...(sshOptions ?? {}) },
+        ).catch(() => null);
+        if (probeResult?.ok) {
+          const parsedProbe = parseCustomServicesProbeOutput(probeResult.stdout);
+          const entry = parsedProbe[stored.slug];
+          if (entry) {
+            liveStatus = {
+              listening: entry.listening,
+              loopbackOnly: entry.loopbackOnly === true,
+              logTail: redactSensitiveCommandOutput(entry.logTail, 2000),
+            };
+          }
         }
       }
     }
@@ -442,7 +549,7 @@ export async function createCustomServiceForUser(
     ok: true,
     data: {
       service: {
-        ...toPublicCustomService(stored),
+        ...toPublicCustomService(stored, workspaceRoot),
         endpointUrl,
       },
       authToken: token,
@@ -492,39 +599,41 @@ export async function updateCustomServiceForUser(
     }
   }
 
-  const resolvedInstance = await resolveOwnedHermesInstanceForUser(userId, instanceIdOrName, {
+  const resolvedTarget = await resolveOwnedHermesTargetForUser(userId, instanceIdOrName, {
     allowNameLookup: options.allowNameLookup,
   });
-  if (!resolvedInstance.ok) return resolvedInstance;
-  const instance = resolvedInstance.data;
+  if (!resolvedTarget.ok) return resolvedTarget;
+  const target = resolvedTarget.data;
+  const workspaceRoot = targetWorkspaceRoot(target);
 
-  const existing = getStoredCustomServices(instance.config);
-  const target = findTargetService(existing, serviceIdOrSlug);
-  if (!target) {
+  const existing = targetStoredServices(target);
+  const targetService = findTargetService(existing, serviceIdOrSlug);
+  if (!targetService) {
     return { ok: false, status: 404, error: "Custom service not found" };
   }
 
   const mergedInput = {
-    name: input.name ?? target.name,
-    slug: input.slug ?? target.slug,
-    port: input.port ?? target.port,
+    name: input.name ?? targetService.name,
+    slug: input.slug ?? targetService.slug,
+    port: input.port ?? targetService.port,
     startCommand:
-      input.startCommand === undefined ? target.startCommand : input.startCommand,
+      input.startCommand === undefined ? targetService.startCommand : input.startCommand,
     workingDir:
-      input.workingDir === undefined ? target.workingDir : input.workingDir,
-    enabled: input.enabled ?? target.enabled,
+      input.workingDir === undefined ? targetService.workingDir : input.workingDir,
+    enabled: input.enabled ?? targetService.enabled,
   };
 
   const validation = validateCustomServiceInput(mergedInput, existing, {
-    excludeId: target.id,
+    excludeId: targetService.id,
+    workspaceRoot,
   });
   if (!validation.ok) {
     return { ok: false, status: 400, error: validation.error };
   }
 
   let rotatedToken: string | undefined;
-  let authTokenEncrypted = target.authTokenEncrypted;
-  let tokenPrefix = target.tokenPrefix;
+  let authTokenEncrypted = targetService.authTokenEncrypted;
+  let tokenPrefix = targetService.tokenPrefix;
   if (input.rotateToken) {
     const minted = mintCustomServiceToken();
     rotatedToken = minted.token;
@@ -534,10 +643,10 @@ export async function updateCustomServiceForUser(
 
   const nextRestartNonce = input.restart
     ? Date.now().toString(36)
-    : target.restartNonce;
+    : targetService.restartNonce;
 
   const updatedService: StoredCustomService = {
-    id: target.id,
+    id: targetService.id,
     slug: validation.value.slug,
     name: validation.value.name,
     port: validation.value.port,
@@ -547,24 +656,30 @@ export async function updateCustomServiceForUser(
     ...(nextRestartNonce ? { restartNonce: nextRestartNonce } : {}),
     authTokenEncrypted,
     tokenPrefix,
-    createdAt: target.createdAt,
+    createdAt: targetService.createdAt,
     updatedAt: new Date().toISOString(),
   };
 
   const nextStoredServices = existing.map((svc) =>
-    svc.id === target.id ? updatedService : svc,
+    svc.id === targetService.id ? updatedService : svc,
   );
 
-  const applied = await applyCustomServicesChange({
-    instance,
-    nextStoredServices,
-    allowSupervisorUpgrade: true,
-  });
+  const applied =
+    target.kind === "hivra_agent"
+      ? await applyHivraAgentCustomServicesChange({
+          agent: target.row,
+          nextStoredServices,
+        })
+      : await applyCustomServicesChange({
+          instance: target.row,
+          nextStoredServices,
+          allowSupervisorUpgrade: true,
+        });
   if (!applied.ok) {
     return { ok: false, status: applied.status, error: applied.error };
   }
 
-  const gatewayBaseUrl = resolveGatewayBaseUrl(instance);
+  const gatewayBaseUrl = targetGatewayBaseUrl(target);
   const endpointUrl = buildCustomServiceEndpointUrl(gatewayBaseUrl, updatedService.slug);
   const healthUrl = endpointUrl ? `${endpointUrl}/health` : null;
 
@@ -572,7 +687,7 @@ export async function updateCustomServiceForUser(
     ok: true,
     data: {
       service: {
-        ...toPublicCustomService(updatedService),
+        ...toPublicCustomService(updatedService, workspaceRoot),
         endpointUrl,
       },
       endpointUrl,
@@ -590,27 +705,33 @@ export async function deleteCustomServiceForUser(
   serviceIdOrSlug: string,
   options: { allowNameLookup?: boolean } = {},
 ): Promise<ServiceResult<{ deletedId: string; deletedSlug: string }>> {
-  const resolvedInstance = await resolveOwnedHermesInstanceForUser(userId, instanceIdOrName, {
+  const resolvedTarget = await resolveOwnedHermesTargetForUser(userId, instanceIdOrName, {
     allowNameLookup: options.allowNameLookup,
   });
-  if (!resolvedInstance.ok) return resolvedInstance;
-  const instance = resolvedInstance.data;
+  if (!resolvedTarget.ok) return resolvedTarget;
+  const target = resolvedTarget.data;
 
-  const existing = getStoredCustomServices(instance.config);
-  const target = findTargetService(existing, serviceIdOrSlug);
-  if (!target) {
+  const existing = targetStoredServices(target);
+  const targetService = findTargetService(existing, serviceIdOrSlug);
+  if (!targetService) {
     return { ok: false, status: 404, error: "Custom service not found" };
   }
 
-  const nextStoredServices = existing.filter((svc) => svc.id !== target.id);
-  const applied = await applyCustomServicesChange({
-    instance,
-    nextStoredServices,
-    allowSupervisorUpgrade: false,
-  });
+  const nextStoredServices = existing.filter((svc) => svc.id !== targetService.id);
+  const applied =
+    target.kind === "hivra_agent"
+      ? await applyHivraAgentCustomServicesChange({
+          agent: target.row,
+          nextStoredServices,
+        })
+      : await applyCustomServicesChange({
+          instance: target.row,
+          nextStoredServices,
+          allowSupervisorUpgrade: false,
+        });
   if (!applied.ok) {
     return { ok: false, status: applied.status, error: applied.error };
   }
 
-  return { ok: true, data: { deletedId: target.id, deletedSlug: target.slug } };
+  return { ok: true, data: { deletedId: targetService.id, deletedSlug: targetService.slug } };
 }
