@@ -5195,3 +5195,120 @@ test("queryLocalGbrain enforces Wave 5 project scoping, excludes ephemeral pages
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("Headless wake does not clamp pre-first-byte silence to 3s, surfaces maxMs time budget, and SessionStart is idempotent on resume", async () => {
+  const { buildPeerWakeCommand } = await import("../src/mesh-daemon.mjs");
+  const built = buildPeerWakeCommand(
+    { runtime: "claude-code", repo_root: process.cwd() },
+    "Check the failing migration",
+    { maxMs: 90_000 },
+  );
+  assert.ok(built);
+  assert.ok(built.args.join(" ").includes("Time budget: 90s wall-clock ceiling"));
+
+  // Pre-first-byte thinking > 3s must NOT be prematurely killed when silenceTimeoutMs is 6000ms
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-wake-slow-start-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+
+  const spawnImpl = () => {
+    const child = new EventEmitter();
+    child.pid = 99123;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = () => {
+      child.emit("close", null, "SIGTERM");
+      return true;
+    };
+    const t = setTimeout(() => {
+      child.stdout.write(JSON.stringify({ type: "result", result: "SLOW_THINK_OK" }) + "\n");
+      child.stdout.end();
+      child.emit("close", 0, null);
+    }, 3400);
+    t.unref?.();
+    return child;
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    homeDir: tmpDir,
+    spawnImpl,
+    wakePollIntervalMs: 100,
+    wakeKillGraceMs: 200,
+  });
+
+  try {
+    await reportPresence(
+      { peer_id: "local:claude-code:slowstart", runtime: "claude-code", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+    const wakeRes = await askPeer(
+      {
+        fromPeerId: "local:lead:slowstart",
+        toPeerId: "local:claude-code:slowstart",
+        question: "Think deeply before replying",
+        wake: true,
+        silenceTimeoutMs: 6000,
+        maxDurationMs: 12_000,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    assert.equal(wakeRes.routed, "local_wake");
+    assert.equal(wakeRes.answer?.body, "SLOW_THINK_OK");
+
+    const { runAgentHook, sendPeerMessage } = await import("../src/mesh-client.mjs");
+    const startupRes = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { source: "startup", cwd: tmpDir, session_id: "sess-resume-test" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+      env: { ...process.env, HOME: tmpDir, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(startupRes.emitted, true);
+    assert.ok(startupRes.additionalContext.includes("ONLINE AGENTS"));
+
+    const emptyResumeRes = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { source: "resume", cwd: tmpDir, session_id: "sess-resume-test" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+      env: { ...process.env, HOME: tmpDir, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(emptyResumeRes.emitted, false);
+
+    const targetPeerId = (await listPeers({ socketPath })).find((p) => p.session_ref === "sess-resume-test")?.peer_id;
+    assert.ok(targetPeerId);
+    await sendPeerMessage(
+      { fromPeerId: "local:lead:slowstart", toPeerId: targetPeerId, body: "URGENT_DELTA_AFTER_RESUME" },
+      { socketPath },
+    );
+    const resumeWithMail = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { source: "resume", cwd: tmpDir, session_id: "sess-resume-test" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+      env: { ...process.env, HOME: tmpDir, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(resumeWithMail.emitted, true);
+    assert.ok(resumeWithMail.additionalContext.includes("URGENT_DELTA_AFTER_RESUME"));
+    assert.equal(resumeWithMail.additionalContext.includes("ONLINE AGENTS"), false);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

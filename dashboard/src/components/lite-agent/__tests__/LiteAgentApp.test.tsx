@@ -2162,10 +2162,10 @@ describe("LiteAgentApp", () => {
           baseUrl: "https://api.anthropic.com/v1",
           keyPreview: "sk-ant-...8877",
           models: [
-            { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", badge: "Recommended" },
+            { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", badge: "Recommended" },
             { id: "claude-opus-4-7", label: "Claude Opus 4.7", badge: "Flagship" },
           ],
-          defaultModel: "claude-sonnet-4-6",
+          defaultModel: "claude-sonnet-5-5",
           source: "live",
         });
       }
@@ -2220,14 +2220,14 @@ describe("LiteAgentApp", () => {
         providerId: "anthropic",
         wire: "anthropic",
         baseUrl: "https://api.anthropic.com/v1",
-        model: "claude-sonnet-4-6",
+        model: "claude-sonnet-5-5",
         apiKey: "sk-ant-api03-valid8877",
         saveToVault: true,
       },
     });
 
     expect(await screen.findByText("In Vault")).toBeInTheDocument();
-    expect(screen.getByText("Anthropic · Claude Sonnet 4.6 (own key)")).toBeInTheDocument();
+    expect(screen.getByText("Anthropic · Claude Sonnet 5.5 (own key)")).toBeInTheDocument();
 
     // Switch model WITHOUT re-pasting the API key
     const activeModelSelect = screen.getByLabelText(/^Model$/i);

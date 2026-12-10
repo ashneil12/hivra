@@ -4526,3 +4526,282 @@ test('Wave 20a: Telegram channel registration never follows 302 redirects and ne
   assert.equal(calls.some((c) => c.host === 'evil.example.test'), false, 'must not follow 302 redirect');
 });
 
+
+
+test('Anthropic Claude 5.5 unhobbling: omits temperature, scales max_tokens, sets effort + caching, preserves thinking blocks, keeps tools with tool_choice none, marks is_error, and handles refusal', async (t) => {
+  const anthBodies = [];
+  let round = 0;
+  const { call } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'api.anthropic.com' && pathname === '/v1/messages') {
+        anthBodies.push(body);
+        round += 1;
+        if (round === 1) {
+          return {
+            body: {
+              model: 'claude-opus-5-5',
+              stop_reason: 'tool_use',
+              usage: {
+                input_tokens: 400,
+                output_tokens: 120,
+                cache_creation_input_tokens: 350,
+                cache_read_input_tokens: 0,
+              },
+              content: [
+                { type: 'thinking', thinking: 'Checking notes first.', signature: 'sig_abc_123' },
+                { type: 'redacted_thinking', data: 'redacted_blob_xyz' },
+                { type: 'tool_use', id: 'toolu_bad_note', name: 'remember', input: { note: '' } },
+              ],
+            },
+          };
+        }
+        if (round === 2) {
+          return {
+            body: {
+              model: 'claude-opus-5-5',
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'toolu_r2', name: 'remember', input: { note: 'Fact 2' } },
+              ],
+            },
+          };
+        }
+        if (round === 3) {
+          return {
+            body: {
+              model: 'claude-opus-5-5',
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'toolu_r3', name: 'remember', input: { note: 'Fact 3' } },
+              ],
+            },
+          };
+        }
+        if (round === 4) {
+          return {
+            body: {
+              model: 'claude-opus-5-5',
+              stop_reason: 'end_turn',
+              content: [{ type: 'text', text: 'Saved your notes.' }],
+            },
+          };
+        }
+        return {
+          body: {
+            model: 'claude-opus-5-5',
+            stop_reason: 'refusal',
+            content: [],
+          },
+        };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-api03-opus55test99' },
+  });
+
+  const r1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Save three notes for me',
+  });
+  assert.equal(r1.status, 200);
+  assert.equal(r1.body.reply.content, 'Saved your notes.');
+  assert.equal(anthBodies.length, 4);
+
+  // Round 1: no temperature, thinking-sized max_tokens, effort low, ephemeral caching
+  assert.equal('temperature' in anthBodies[0], false);
+  assert.ok(anthBodies[0].max_tokens >= 16000, `expected >=16000 max_tokens, got ${anthBodies[0].max_tokens}`);
+  assert.deepEqual(anthBodies[0].output_config, { effort: 'low' });
+  assert.deepEqual(anthBodies[0].cache_control, { type: 'ephemeral' });
+  assert.deepEqual(anthBodies[0].tools[anthBodies[0].tools.length - 1].cache_control, { type: 'ephemeral' });
+
+  // Round 2: thinking + redacted_thinking preserved verbatim ahead of tool_use; error tool_result sets is_error: true
+  const asstMsg = anthBodies[1].messages.find((m) => m.role === 'assistant');
+  assert.equal(asstMsg.content[0].type, 'thinking');
+  assert.equal(asstMsg.content[0].signature, 'sig_abc_123');
+  assert.equal(asstMsg.content[1].type, 'redacted_thinking');
+  assert.equal(asstMsg.content[1].data, 'redacted_blob_xyz');
+  const errUserMsg = anthBodies[1].messages[anthBodies[1].messages.length - 1];
+  const errToolBlock = errUserMsg.content.find((b) => b.type === 'tool_result');
+  assert.equal(errToolBlock.is_error, true);
+
+  // Round 4 (final wrap-up round): tools kept in position 0 with tool_choice none, and tool_result is never polluted with harness wrap-up prose
+  assert.equal(anthBodies[3].tools.length, anthBodies[0].tools.length);
+  assert.deepEqual(anthBodies[3].tool_choice, { type: 'none' });
+  const finalUserMsg = anthBodies[3].messages[anthBodies[3].messages.length - 1];
+  const finalToolBlock = finalUserMsg.content.find((b) => b.type === 'tool_result');
+  assert.equal(String(finalToolBlock.content).includes('Final tool round finished'), false);
+  assert.ok(finalUserMsg.content.some((b) => b.type === 'text' && b.text.includes('Tool budget for this turn reached')));
+
+  // Round 5: stop_reason refusal handled gracefully instead of 502 error
+  const r2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Declined prompt test',
+  });
+  assert.equal(r2.status, 200);
+  assert.match(r2.body.reply.content, /can't fulfill/i);
+});
+
+test('background worker auto-polls detached cloud jobs without burning LLM rounds until completion', async (t) => {
+  const CLOUD_ID = '55555555-5555-4555-8555-555555555555';
+  let coordCalls = 0;
+  let workerLlmCalls = 0;
+  let pollCount = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      LITE_JOB_POLL_DELAY_MS: '80',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        if (body.action === 'start_detached_job') {
+          return {
+            body: {
+              ok: true,
+              status: 'running',
+              jobId: 'job-abcdef0123456789',
+              targetKind: 'cloud_computer',
+              targetId: CLOUD_ID,
+            },
+          };
+        }
+        if (body.action === 'poll_detached_job') {
+          pollCount += 1;
+          if (pollCount === 1) {
+            return { body: { ok: true, jobId: body.jobId, state: 'running', output: 'still building...' } };
+          }
+          if (pollCount === 2) {
+            return { status: 503, body: { ok: false, error: 'transient_bridge_unavailable' } };
+          }
+          return { body: { ok: true, jobId: body.jobId, state: 'finished', exitCode: 0, output: 'BUILD_ALL_GREEN' } };
+        }
+      }
+      const sys = body.messages?.[0]?.content ?? '';
+      if (!sys.includes('focused background worker')) {
+        coordCalls += 1;
+        if (coordCalls === 1) {
+          return {
+            body: {
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [{
+                    id: 'disp_1',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({ title: 'Run detached build', instructions: 'Start build and report result' }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        return reply('Sent a worker out to run the build.');
+      }
+      workerLlmCalls += 1;
+      if (workerLlmCalls === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'job_1',
+                  type: 'function',
+                  function: {
+                    name: 'start_background_job',
+                    arguments: JSON.stringify({ targetId: CLOUD_ID, targetKind: 'cloud_computer', argv: ['npm', 'run', 'build'] }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      const hasCompletion = body.messages.some((m) => typeof m.content === 'string' && m.content.includes('BUILD_ALL_GREEN'));
+      assert.equal(hasCompletion, true, 'worker should receive auto-polled detached job completion');
+      return reply('Build finished cleanly with BUILD_ALL_GREEN.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Run my detached build',
+  });
+  assert.equal(sent.status, 200);
+
+  let finalTask = null;
+  for (let i = 0; i < 40; i++) {
+    const list = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+    finalTask = list.body.tasks[0];
+    if (finalTask?.status === 'completed') break;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+
+  assert.equal(finalTask?.status, 'completed');
+  assert.match(finalTask.result, /BUILD_ALL_GREEN/);
+  assert.equal(pollCount, 3, 'harness auto-polled running, retried transient 503, then got finished');
+  assert.equal(workerLlmCalls, 2, 'LLM only ran start + final summary, zero polling turns burned');
+});
+
+test('date-stamped Claude 4.0 keeps temperature and omits output_config.effort while claude-mythos-preview gets gen5+ caps', async (t) => {
+  const seenRequests = [];
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: (host, body) => {
+      if (host === 'api.anthropic.com') {
+        seenRequests.push(body);
+        return {
+          body: {
+            id: 'msg_legacy_40',
+            type: 'message',
+            role: 'assistant',
+            model: body.model,
+            stop_reason: 'end_turn',
+            content: [{ type: 'text', text: 'Legacy 4.0 reply ok.' }],
+            usage: { input_tokens: 100, output_tokens: 10 },
+          },
+        };
+      }
+      return reply('fallback');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const patchLegacy = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: {
+      providerId: 'anthropic',
+      wire: 'anthropic',
+      baseUrl: 'https://api.anthropic.com/v1',
+      model: 'claude-sonnet-4-20250514',
+      apiKey: 'sk-ant-api03-legacy40testkey1234',
+    },
+  });
+  assert.equal(patchLegacy.status, 200);
+  const r1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Say hello',
+  });
+  assert.equal(r1.status, 200);
+  assert.equal(seenRequests.length, 1);
+  assert.equal(typeof seenRequests[0].temperature, 'number', 'Claude 4.0 supports temperature');
+  assert.equal(seenRequests[0].output_config, undefined, 'Claude 4.0 must not receive output_config.effort');
+
+  const patchMythos = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { model: 'claude-mythos-preview' },
+  });
+  assert.equal(patchMythos.status, 200);
+  const r2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Say hi from mythos',
+  });
+  assert.equal(r2.status, 200);
+  assert.equal(seenRequests.length, 2);
+  assert.equal(seenRequests[1].temperature, undefined, 'claude-mythos-preview must omit temperature');
+  assert.deepEqual(seenRequests[1].output_config, { effort: 'low' });
+  assert.ok(seenRequests[1].max_tokens >= 16_000, 'claude-mythos-preview scales max_tokens >= 16000');
+});

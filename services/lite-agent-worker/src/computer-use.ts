@@ -704,12 +704,15 @@ function isSyntheticVisionFrameMessage(msg: { role: string; content: unknown }):
   );
 }
 
-export function removeStaleVisionFramesInMessages<T extends { role: string; content: unknown }>(messages: T[]): void {
+export function removeStaleVisionFramesInMessages<T extends { role: string; content: unknown }>(messages: T[]): boolean {
+  let removed = false;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (isSyntheticVisionFrameMessage(messages[i])) {
       messages.splice(i, 1);
+      removed = true;
     }
   }
+  return removed;
 }
 
 export function replaceVisionFramesForCheckpoint<T extends { role: string; content: unknown }>(messages: T[]): T[] {

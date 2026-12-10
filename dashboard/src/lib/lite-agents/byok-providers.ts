@@ -335,6 +335,26 @@ function shouldUseOpenAiMaxCompletionTokens(model: string): boolean {
   return base.startsWith("o1") || base.startsWith("o3") || base.startsWith("o4") || base.startsWith("gpt-5");
 }
 
+const ANTHROPIC_VERSION_RE =
+  /^claude-(?:(opus|sonnet|haiku|fable|mythos)-)?(\d{1,2})(?:[-.](\d{1,2})(?!\d))?(?:$|[-.\[@:])/i;
+const ANTHROPIC_NEXTGEN_FAMILY_RE = /^claude-(fable|mythos)(?:$|[-.\[@:])/i;
+
+function isAlwaysOnThinkingAnthropicModel(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  const base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
+  const match = ANTHROPIC_VERSION_RE.exec(base);
+  if (!match) return ANTHROPIC_NEXTGEN_FAMILY_RE.test(base);
+  const family = (match[1] ?? "").toLowerCase();
+  const major = Number.parseInt(match[2] ?? "0", 10);
+  const minor = match[3] !== undefined ? Number.parseInt(match[3], 10) : 0;
+  return (
+    major >= 5 ||
+    family === "fable" ||
+    family === "mythos" ||
+    (family === "opus" && major === 4 && minor >= 7)
+  );
+}
+
 function shouldKeepDiscoveredModel(providerId: LiteByokProviderId, id: string): boolean {
   const lower = id.toLowerCase();
   if (!lower || lower.length > 140) return false;
@@ -665,7 +685,14 @@ export async function verifyLiteByokCredentials(
     const useMaxCompletion = wire === "openai" && shouldUseOpenAiMaxCompletionTokens(probeModel);
     const probeBody =
       wire === "anthropic"
-        ? { model: probeModel, max_tokens: 1, messages: [{ role: "user", content: "hi" }] }
+        ? isAlwaysOnThinkingAnthropicModel(probeModel)
+          ? {
+              model: probeModel,
+              max_tokens: 16,
+              output_config: { effort: "low" },
+              messages: [{ role: "user", content: "hi" }],
+            }
+          : { model: probeModel, max_tokens: 1, messages: [{ role: "user", content: "hi" }] }
         : {
             model: probeModel,
             ...(useMaxCompletion ? { max_completion_tokens: 1 } : { max_tokens: 1 }),

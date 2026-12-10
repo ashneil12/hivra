@@ -328,6 +328,7 @@ export async function execLiteCodingAgent(input: {
   mode?: unknown;
   prompt: unknown;
   workdir?: unknown;
+  maxTurns?: unknown;
   ownerApproved?: unknown;
   approvalId?: unknown;
 }): Promise<LiteComputeExecResult> {
@@ -336,6 +337,7 @@ export async function execLiteCodingAgent(input: {
     mode: input.mode,
     prompt: input.prompt,
     workdir: input.workdir,
+    maxTurns: input.maxTurns,
   });
   if (!invocation.ok) {
     return { ok: false, status: 400, error: invocation.error };

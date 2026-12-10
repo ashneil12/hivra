@@ -19,12 +19,31 @@ function trimSlashes(url) {
  * Calls memory_brief + best-effort cloud mesh presence/peers/inbox with a short timeout.
  * If offline, unconfigured, empty, or on any error, emits NO stdout and never throws.
  */
+function resolveHookSource({ source, stdinText }) {
+  if (typeof source === "string" && source.trim()) {
+    return source.trim().toLowerCase();
+  }
+  if (typeof stdinText === "string" && stdinText.trim()) {
+    try {
+      const parsed = JSON.parse(stdinText);
+      if (typeof parsed?.source === "string" && parsed.source.trim()) {
+        return parsed.source.trim().toLowerCase();
+      }
+    } catch {
+      // Ignore malformed stdin JSON.
+    }
+  }
+  return "";
+}
+
 export async function runSessionStartHook({
   stateDir,
   cliDir,
   timeoutMs = DEFAULT_SESSION_HOOK_TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
   stdout = process.stdout,
+  source,
+  stdinText,
 } = {}) {
   try {
     if (process.env.HIVRA_CAPTURE_HOOK_SKIP === "1" || isCaptureDisabledByCliConfig(cliDir)) {
@@ -36,27 +55,32 @@ export async function runSessionStartHook({
       return { ok: false, emitted: false };
     }
 
+    const hookSource = resolveHookSource({ source, stdinText });
+    const isResume = hookSource === "resume";
+
     const deadlineMs = Date.now() + Math.max(200, Number(timeoutMs) || DEFAULT_SESSION_HOOK_TIMEOUT_MS);
     const remainingMs = () => Math.max(0, deadlineMs - Date.now());
     const parts = [];
 
-    const activeProject = resolveCanonicalProjectSlug({ cwd: process.cwd() });
-    const resp = await callTool({
-      stateDir: dir,
-      name: "memory_brief",
-      arguments: activeProject ? { project: activeProject } : {},
-      fetchImpl,
-      timeoutMs: Math.max(150, remainingMs()),
-    });
+    if (!isResume) {
+      const activeProject = resolveCanonicalProjectSlug({ cwd: process.cwd() });
+      const resp = await callTool({
+        stateDir: dir,
+        name: "memory_brief",
+        arguments: activeProject ? { project: activeProject } : {},
+        fetchImpl,
+        timeoutMs: Math.max(150, remainingMs()),
+      });
 
-    if (resp && !resp.error && resp.result && !resp.result.isError) {
-      const content = Array.isArray(resp.result.content) ? resp.result.content : [];
-      const text = content
-        .filter((item) => item && item.type === "text" && typeof item.text === "string")
-        .map((item) => item.text)
-        .join("\n")
-        .trim();
-      if (text) parts.push(text);
+      if (resp && !resp.error && resp.result && !resp.result.isError) {
+        const content = Array.isArray(resp.result.content) ? resp.result.content : [];
+        const text = content
+          .filter((item) => item && item.type === "text" && typeof item.text === "string")
+          .map((item) => item.text)
+          .join("\n")
+          .trim();
+        if (text) parts.push(text);
+      }
     }
 
     // Best-effort cloud mesh presence + online siblings + unread peer inbox (strictly within shared deadline)
@@ -101,10 +125,12 @@ export async function runSessionStartHook({
         if (peersRes?.ok) {
           const pData = await peersRes.json().catch(() => ({}));
           allPeers = pData?.peers || pData?.data?.peers || [];
-          const peers = allPeers.filter((p) => (p.peerId || p.peer_id) !== selfPeerId).slice(0, 12);
-          if (peers.length > 0) {
-            const rosterBlock = formatOnlineAgentsContext({ selfPeer, siblings: peers, mode: "cloud" });
-            if (rosterBlock) parts.push(rosterBlock);
+          if (!isResume) {
+            const peers = allPeers.filter((p) => (p.peerId || p.peer_id) !== selfPeerId).slice(0, 12);
+            if (peers.length > 0) {
+              const rosterBlock = formatOnlineAgentsContext({ selfPeer, siblings: peers, mode: "cloud" });
+              if (rosterBlock) parts.push(rosterBlock);
+            }
           }
         }
 

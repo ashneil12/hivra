@@ -89,6 +89,19 @@ export type ByokUserContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
 
+export type AnthropicEffort = "low" | "medium" | "high" | "max";
+
+export type AnthropicThinkingBlock =
+  | { type: "thinking"; thinking: string; signature: string }
+  | { type: "redacted_thinking"; data: string };
+
+export interface AnthropicModelCapabilities {
+  supportsTemperature: boolean;
+  alwaysOnThinking: boolean;
+  supportsEffort: boolean;
+  minThinkingMaxTokens: number;
+}
+
 export interface ByokToolCall {
   id: string;
   type: "function";
@@ -98,15 +111,24 @@ export interface ByokToolCall {
 export type ByokChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string | ByokUserContentPart[] }
-  | { role: "assistant"; content: string | null; tool_calls?: ByokToolCall[] }
+  | {
+      role: "assistant";
+      content: string | null;
+      tool_calls?: ByokToolCall[];
+      anthropic_thinking?: AnthropicThinkingBlock[];
+    }
   | { role: "tool"; content: string; tool_call_id: string };
 
 export interface ByokCompletionResult {
   content: string | null;
   toolCalls: ByokToolCall[];
+  thinkingBlocks?: AnthropicThinkingBlock[];
+  stopReason?: string | null;
   returnedModel?: string | null;
   inputTokens?: number | null;
   outputTokens?: number | null;
+  cacheCreationInputTokens?: number | null;
+  cacheReadInputTokens?: number | null;
 }
 
 export type ByokUpstreamErrorCode =
@@ -254,10 +276,52 @@ export function supportsOpenAiTemperature(model: string): boolean {
   return !(base.startsWith("o1") || base.startsWith("o3") || base.startsWith("o4"));
 }
 
+const CLAUDE_VERSION_RE =
+  /^claude-(?:(opus|sonnet|haiku|fable|mythos)-)?(\d{1,2})(?:[-.](\d{1,2})(?!\d))?(?:$|[-.\[@:])/i;
+const CLAUDE_NEXTGEN_FAMILY_RE = /^claude-(fable|mythos)(?:$|[-.\[@:])/i;
+
+export function resolveAnthropicModelCapabilities(model: string): AnthropicModelCapabilities {
+  const trimmed = model.trim().toLowerCase();
+  const base = trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1) : trimmed;
+  const match = CLAUDE_VERSION_RE.exec(base);
+  if (!match) {
+    if (CLAUDE_NEXTGEN_FAMILY_RE.test(base)) {
+      return {
+        supportsTemperature: false,
+        alwaysOnThinking: true,
+        supportsEffort: true,
+        minThinkingMaxTokens: 16_000,
+      };
+    }
+    return {
+      supportsTemperature: true,
+      alwaysOnThinking: false,
+      supportsEffort: false,
+      minThinkingMaxTokens: 0,
+    };
+  }
+  const family = (match[1] ?? "").toLowerCase();
+  const major = Number.parseInt(match[2] ?? "0", 10);
+  const minor = match[3] !== undefined ? Number.parseInt(match[3], 10) : 0;
+
+  const isGen5Plus = major >= 5 || family === "fable" || family === "mythos";
+  const isOpus47Plus = family === "opus" && major === 4 && minor >= 7;
+  const supportsTemperature = !(isGen5Plus || isOpus47Plus);
+  const alwaysOnThinking = isGen5Plus;
+  const supportsEffort =
+    isGen5Plus ||
+    (major === 4 && minor >= 6 && (family === "opus" || family === "sonnet"));
+
+  return {
+    supportsTemperature,
+    alwaysOnThinking,
+    supportsEffort,
+    minThinkingMaxTokens: alwaysOnThinking ? 16_000 : isOpus47Plus ? 8_000 : 0,
+  };
+}
+
 export function supportsAnthropicTemperature(model: string): boolean {
-  const lower = model.trim().toLowerCase();
-  // Claude Opus 4.7+ rejects explicit temperature overrides on /v1/messages
-  return !lower.startsWith("claude-opus-4-7");
+  return resolveAnthropicModelCapabilities(model).supportsTemperature;
 }
 
 export function formatByokKeyPreview(apiKey: string): string {
@@ -662,10 +726,12 @@ function mapAnthropicErrorTypeToStatus(errType: string | undefined): number {
 // ── Anthropic Messages API Translation & Execution ───────────────────────────
 
 type AnthropicContentBlock =
+  | { type: "thinking"; thinking: string; signature: string }
+  | { type: "redacted_thinking"; data: string }
   | { type: "text"; text: string }
   | { type: "image"; source: { type: "base64"; media_type: string; data: string } | { type: "url"; url: string } }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string };
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
 
 interface AnthropicMessage {
   role: "user" | "assistant";
@@ -743,7 +809,12 @@ export function buildAnthropicMessagesPayload(input: {
   temperature?: number;
   maxTokens: number;
   stream: boolean;
+  effort?: AnthropicEffort;
+  enableCaching?: boolean;
+  preserveToolsWhenDisabled?: boolean;
+  qa?: boolean;
 }): Record<string, unknown> {
+  const caps = resolveAnthropicModelCapabilities(input.model);
   const systemParts: string[] = [];
   const converted: AnthropicMessage[] = [];
   const toolIdMap = new Map<string, string>();
@@ -779,12 +850,14 @@ export function buildAnthropicMessagesPayload(input: {
       const matchesPriorToolUse = Boolean(
         prevAssistant?.content.some((b) => b.type === "tool_use" && b.id === mappedId),
       );
+      const isError = typeof msg.content === "string" && msg.content.trimStart().toLowerCase().startsWith("error:");
       if (matchesPriorToolUse) {
         pushMergedAnthropicMessage(converted, "user", [
           {
             type: "tool_result",
             tool_use_id: mappedId,
             content: msg.content,
+            ...(isError ? { is_error: true } : {}),
           },
         ]);
       } else {
@@ -794,8 +867,17 @@ export function buildAnthropicMessagesPayload(input: {
       }
       continue;
     }
-    // assistant
+    // assistant: replay preserved thinking blocks unmodified ahead of text/tool_use
     const blocks: AnthropicContentBlock[] = [];
+    if (Array.isArray(msg.anthropic_thinking)) {
+      for (const tb of msg.anthropic_thinking) {
+        if (tb.type === "thinking" && typeof tb.signature === "string" && tb.signature.length > 0) {
+          blocks.push({ type: "thinking", thinking: tb.thinking, signature: tb.signature });
+        } else if (tb.type === "redacted_thinking" && typeof tb.data === "string" && tb.data.length > 0) {
+          blocks.push({ type: "redacted_thinking", data: tb.data });
+        }
+      }
+    }
     if (typeof msg.content === "string" && msg.content.length > 0) {
       blocks.push({ type: "text", text: msg.content });
     }
@@ -819,8 +901,19 @@ export function buildAnthropicMessagesPayload(input: {
     converted.unshift({ role: "user", content: [{ type: "text", text: "Continue." }] });
   }
 
-  const anthropicTools: Array<{ name: string; description: string; input_schema: unknown }> = [];
-  if (input.withTools && Array.isArray(input.toolDefs)) {
+  // Keep tools stable at position 0 when disabling tools on a wrap-up round so
+  // prompt caches and preserved-thinking prefixes stay valid.
+  const shouldEmitTools =
+    Array.isArray(input.toolDefs) &&
+    input.toolDefs.length > 0 &&
+    (input.withTools || input.preserveToolsWhenDisabled === true);
+  const anthropicTools: Array<{
+    name: string;
+    description: string;
+    input_schema: unknown;
+    cache_control?: { type: "ephemeral" };
+  }> = [];
+  if (shouldEmitTools && Array.isArray(input.toolDefs)) {
     for (const rawTool of input.toolDefs) {
       if (!rawTool || typeof rawTool !== "object") continue;
       const fn = (rawTool as { function?: Record<string, unknown> }).function;
@@ -833,23 +926,40 @@ export function buildAnthropicMessagesPayload(input: {
     }
   }
 
-  const safeMaxTokens =
+  const baseMaxTokens =
     Number.isFinite(input.maxTokens) && input.maxTokens >= 1 ? Math.trunc(input.maxTokens) : 1500;
+  // Thinking tokens count toward max_tokens; give always-on thinking models headroom
+  // unless running a tiny QA probe.
+  const safeMaxTokens =
+    !input.qa && caps.minThinkingMaxTokens > 0
+      ? Math.max(baseMaxTokens, caps.minThinkingMaxTokens)
+      : baseMaxTokens;
   const includeTemp =
     typeof input.temperature === "number" &&
     Number.isFinite(input.temperature) &&
-    supportsAnthropicTemperature(input.model);
+    caps.supportsTemperature;
+  const enableCaching = input.enableCaching !== false && !input.qa;
+  if (enableCaching && anthropicTools.length > 0) {
+    anthropicTools[anthropicTools.length - 1].cache_control = { type: "ephemeral" };
+  }
 
   return {
     model: input.model,
     max_tokens: safeMaxTokens,
+    ...(enableCaching ? { cache_control: { type: "ephemeral" } } : {}),
     ...(systemParts.length > 0 ? { system: systemParts.join("\n\n") } : {}),
     messages: converted,
     ...(anthropicTools.length > 0
-      ? { tools: anthropicTools, tool_choice: { type: "auto" } }
+      ? {
+          tools: anthropicTools,
+          tool_choice: input.withTools ? { type: "auto" } : { type: "none" },
+        }
       : {}),
     ...(includeTemp
       ? { temperature: Math.min(1, Math.max(0, input.temperature as number)) }
+      : {}),
+    ...(input.effort && caps.supportsEffort && !input.qa
+      ? { output_config: { effort: input.effort } }
       : {}),
     stream: input.stream,
   };
@@ -875,6 +985,8 @@ export async function callAnthropicMessages(input: {
   temperature?: number;
   maxTokens: number;
   timeoutMs: number;
+  effort?: AnthropicEffort;
+  preserveToolsWhenDisabled?: boolean;
   qa?: boolean;
 }): Promise<ByokCompletionResult> {
   const endpoint = resolveMessagesEndpoint(input.baseUrl);
@@ -899,6 +1011,9 @@ export async function callAnthropicMessages(input: {
           ...(typeof input.temperature === "number" && !input.qa ? { temperature: input.temperature } : {}),
           maxTokens: input.maxTokens,
           stream: false,
+          ...(input.effort ? { effort: input.effort } : {}),
+          ...(input.preserveToolsWhenDisabled ? { preserveToolsWhenDisabled: true } : {}),
+          ...(input.qa ? { qa: true } : {}),
         }),
       ),
     });
@@ -911,10 +1026,19 @@ export async function callAnthropicMessages(input: {
       type?: unknown;
       error?: { type?: unknown; message?: unknown };
       model?: unknown;
-      usage?: { input_tokens?: unknown; output_tokens?: unknown };
+      stop_reason?: unknown;
+      usage?: {
+        input_tokens?: unknown;
+        output_tokens?: unknown;
+        cache_creation_input_tokens?: unknown;
+        cache_read_input_tokens?: unknown;
+      };
       content?: Array<{
         type?: unknown;
         text?: unknown;
+        thinking?: unknown;
+        signature?: unknown;
+        data?: unknown;
         id?: unknown;
         name?: unknown;
         input?: unknown;
@@ -934,8 +1058,17 @@ export async function callAnthropicMessages(input: {
     const blocks = Array.isArray(body.content) ? body.content : [];
     const textParts: string[] = [];
     const toolCalls: ByokToolCall[] = [];
+    const thinkingBlocks: AnthropicThinkingBlock[] = [];
     for (const block of blocks) {
-      if (block.type === "text" && typeof block.text === "string") {
+      if (block.type === "thinking" && typeof block.signature === "string" && block.signature.length > 0) {
+        thinkingBlocks.push({
+          type: "thinking",
+          thinking: typeof block.thinking === "string" ? block.thinking : "",
+          signature: block.signature,
+        });
+      } else if (block.type === "redacted_thinking" && typeof block.data === "string" && block.data.length > 0) {
+        thinkingBlocks.push({ type: "redacted_thinking", data: block.data });
+      } else if (block.type === "text" && typeof block.text === "string") {
         textParts.push(block.text);
       } else if (block.type === "tool_use" && typeof block.name === "string") {
         const id = typeof block.id === "string" && block.id ? block.id : `toolu_${toolCalls.length}`;
@@ -953,15 +1086,26 @@ export async function callAnthropicMessages(input: {
         });
       }
     }
-    if (textParts.length === 0 && toolCalls.length === 0) {
+    const stopReason = typeof body.stop_reason === "string" ? body.stop_reason : null;
+    if (textParts.length === 0 && toolCalls.length === 0 && stopReason !== "refusal") {
       throw new Error(`model ${input.id} sent no message`);
     }
     return {
       content: textParts.length > 0 ? textParts.join("") : null,
       toolCalls,
+      ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+      stopReason,
       returnedModel: typeof body.model === "string" ? body.model : null,
       inputTokens: typeof body.usage?.input_tokens === "number" ? body.usage.input_tokens : null,
       outputTokens: typeof body.usage?.output_tokens === "number" ? body.usage.output_tokens : null,
+      cacheCreationInputTokens:
+        typeof body.usage?.cache_creation_input_tokens === "number"
+          ? body.usage.cache_creation_input_tokens
+          : null,
+      cacheReadInputTokens:
+        typeof body.usage?.cache_read_input_tokens === "number"
+          ? body.usage.cache_read_input_tokens
+          : null,
     };
   } finally {
     clearTimeout(timer);
@@ -979,6 +1123,8 @@ export async function callAnthropicMessagesStream(input: {
   temperature?: number;
   maxTokens: number;
   timeoutMs: number;
+  effort?: AnthropicEffort;
+  preserveToolsWhenDisabled?: boolean;
   onDelta: (delta: string) => void;
   signal?: AbortSignal;
 }): Promise<ByokCompletionResult> {
@@ -1009,6 +1155,8 @@ export async function callAnthropicMessagesStream(input: {
           ...(typeof input.temperature === "number" ? { temperature: input.temperature } : {}),
           maxTokens: input.maxTokens,
           stream: true,
+          ...(input.effort ? { effort: input.effort } : {}),
+          ...(input.preserveToolsWhenDisabled ? { preserveToolsWhenDisabled: true } : {}),
         }),
       ),
     });
@@ -1022,8 +1170,25 @@ export async function callAnthropicMessagesStream(input: {
       const rawBody = await response.text().catch(() => "");
       let body: {
         type?: unknown;
+        model?: unknown;
+        stop_reason?: unknown;
+        usage?: {
+          input_tokens?: unknown;
+          output_tokens?: unknown;
+          cache_creation_input_tokens?: unknown;
+          cache_read_input_tokens?: unknown;
+        };
         error?: { type?: unknown; message?: unknown };
-        content?: Array<{ type?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown }>;
+        content?: Array<{
+          type?: unknown;
+          text?: unknown;
+          thinking?: unknown;
+          signature?: unknown;
+          data?: unknown;
+          id?: unknown;
+          name?: unknown;
+          input?: unknown;
+        }>;
       };
       try {
         body = JSON.parse(rawBody) as typeof body;
@@ -1039,9 +1204,19 @@ export async function callAnthropicMessagesStream(input: {
       const blocks = Array.isArray(body.content) ? body.content : [];
       const textParts: string[] = [];
       const toolCalls: ByokToolCall[] = [];
+      const thinkingBlocks: AnthropicThinkingBlock[] = [];
       for (const block of blocks) {
-        if (block.type === "text" && typeof block.text === "string") textParts.push(block.text);
-        else if (block.type === "tool_use" && typeof block.name === "string") {
+        if (block.type === "thinking" && typeof block.signature === "string" && block.signature.length > 0) {
+          thinkingBlocks.push({
+            type: "thinking",
+            thinking: typeof block.thinking === "string" ? block.thinking : "",
+            signature: block.signature,
+          });
+        } else if (block.type === "redacted_thinking" && typeof block.data === "string" && block.data.length > 0) {
+          thinkingBlocks.push({ type: "redacted_thinking", data: block.data });
+        } else if (block.type === "text" && typeof block.text === "string") {
+          textParts.push(block.text);
+        } else if (block.type === "tool_use" && typeof block.name === "string") {
           toolCalls.push({
             id: typeof block.id === "string" && block.id ? block.id : `toolu_${toolCalls.length}`,
             type: "function",
@@ -1056,7 +1231,23 @@ export async function callAnthropicMessagesStream(input: {
       }
       const joined = textParts.join("");
       if (toolCalls.length === 0 && joined) input.onDelta(joined);
-      return { content: joined || null, toolCalls };
+      return {
+        content: joined || null,
+        toolCalls,
+        ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+        stopReason: typeof body.stop_reason === "string" ? body.stop_reason : null,
+        returnedModel: typeof body.model === "string" ? body.model : null,
+        inputTokens: typeof body.usage?.input_tokens === "number" ? body.usage.input_tokens : null,
+        outputTokens: typeof body.usage?.output_tokens === "number" ? body.usage.output_tokens : null,
+        cacheCreationInputTokens:
+          typeof body.usage?.cache_creation_input_tokens === "number"
+            ? body.usage.cache_creation_input_tokens
+            : null,
+        cacheReadInputTokens:
+          typeof body.usage?.cache_read_input_tokens === "number"
+            ? body.usage.cache_read_input_tokens
+            : null,
+      };
     }
 
     reader = response.body.getReader();
@@ -1067,9 +1258,20 @@ export async function callAnthropicMessagesStream(input: {
     let buffer = "";
     let fullContent = "";
     let sawTerminal = false;
+    let stopReason: string | null = null;
+    let returnedModel: string | null = null;
+    let inputTokens: number | null = null;
+    let outputTokens: number | null = null;
+    let cacheCreationInputTokens: number | null = null;
+    let cacheReadInputTokens: number | null = null;
     const toolAcc = new Map<
       number,
       { id: string; name: string; rawArgs: string; initialInput?: Record<string, unknown> }
+    >();
+    const thinkingAcc = new Map<
+      number,
+      | { type: "thinking"; thinking: string; signature: string }
+      | { type: "redacted_thinking"; data: string }
     >();
 
     const handleEventPayload = (payload: string) => {
@@ -1089,12 +1291,51 @@ export async function callAnthropicMessagesStream(input: {
         );
         throw classifyByokUpstreamError(input.id, mappedStatus, JSON.stringify({ error: { message: msg } }));
       }
+      if (eventType === "message_start") {
+        const msgRec = parsed.message as
+          | {
+              model?: unknown;
+              usage?: {
+                input_tokens?: unknown;
+                output_tokens?: unknown;
+                cache_creation_input_tokens?: unknown;
+                cache_read_input_tokens?: unknown;
+              };
+            }
+          | undefined;
+        if (typeof msgRec?.model === "string") returnedModel = msgRec.model;
+        if (typeof msgRec?.usage?.input_tokens === "number") inputTokens = msgRec.usage.input_tokens;
+        if (typeof msgRec?.usage?.output_tokens === "number") outputTokens = msgRec.usage.output_tokens;
+        if (typeof msgRec?.usage?.cache_creation_input_tokens === "number") {
+          cacheCreationInputTokens = msgRec.usage.cache_creation_input_tokens;
+        }
+        if (typeof msgRec?.usage?.cache_read_input_tokens === "number") {
+          cacheReadInputTokens = msgRec.usage.cache_read_input_tokens;
+        }
+        return;
+      }
       if (eventType === "content_block_start") {
         const idx = typeof parsed.index === "number" ? parsed.index : 0;
         const block = parsed.content_block as
-          | { type?: unknown; id?: unknown; name?: unknown; input?: unknown }
+          | {
+              type?: unknown;
+              id?: unknown;
+              name?: unknown;
+              input?: unknown;
+              thinking?: unknown;
+              signature?: unknown;
+              data?: unknown;
+            }
           | undefined;
-        if (block?.type === "tool_use" && typeof block.name === "string") {
+        if (block?.type === "thinking") {
+          thinkingAcc.set(idx, {
+            type: "thinking",
+            thinking: typeof block.thinking === "string" ? block.thinking : "",
+            signature: typeof block.signature === "string" ? block.signature : "",
+          });
+        } else if (block?.type === "redacted_thinking" && typeof block.data === "string" && block.data.length > 0) {
+          thinkingAcc.set(idx, { type: "redacted_thinking", data: block.data });
+        } else if (block?.type === "tool_use" && typeof block.name === "string") {
           const initialInput =
             block.input &&
             typeof block.input === "object" &&
@@ -1114,7 +1355,7 @@ export async function callAnthropicMessagesStream(input: {
       if (eventType === "content_block_delta") {
         const idx = typeof parsed.index === "number" ? parsed.index : 0;
         const delta = parsed.delta as
-          | { type?: unknown; text?: unknown; partial_json?: unknown }
+          | { type?: unknown; text?: unknown; partial_json?: unknown; thinking?: unknown; signature?: unknown }
           | undefined;
         if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
           fullContent += delta.text;
@@ -1122,13 +1363,36 @@ export async function callAnthropicMessagesStream(input: {
         } else if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const slot = toolAcc.get(idx);
           if (slot) slot.rawArgs += delta.partial_json;
+        } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
+          const slot = thinkingAcc.get(idx);
+          if (slot && slot.type === "thinking") slot.thinking += delta.thinking;
+        } else if (delta?.type === "signature_delta" && typeof delta.signature === "string") {
+          const slot = thinkingAcc.get(idx);
+          if (slot && slot.type === "thinking") slot.signature += delta.signature;
         }
         return;
       }
       if (eventType === "message_delta") {
         const delta = parsed.delta as { stop_reason?: unknown } | undefined;
         if (typeof delta?.stop_reason === "string" && delta.stop_reason.length > 0) {
+          stopReason = delta.stop_reason;
           sawTerminal = true;
+        }
+        const usage = parsed.usage as
+          | {
+              output_tokens?: unknown;
+              input_tokens?: unknown;
+              cache_creation_input_tokens?: unknown;
+              cache_read_input_tokens?: unknown;
+            }
+          | undefined;
+        if (typeof usage?.output_tokens === "number") outputTokens = usage.output_tokens;
+        if (typeof usage?.input_tokens === "number") inputTokens = usage.input_tokens;
+        if (typeof usage?.cache_creation_input_tokens === "number") {
+          cacheCreationInputTokens = usage.cache_creation_input_tokens;
+        }
+        if (typeof usage?.cache_read_input_tokens === "number") {
+          cacheReadInputTokens = usage.cache_read_input_tokens;
         }
         return;
       }
@@ -1199,7 +1463,24 @@ export async function callAnthropicMessagesStream(input: {
         },
       }));
 
-    return { content: fullContent || null, toolCalls };
+    const thinkingBlocks: AnthropicThinkingBlock[] = [...thinkingAcc.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, slot]) => slot)
+      .filter((slot) =>
+        slot.type === "redacted_thinking" ? slot.data.length > 0 : slot.signature.length > 0,
+      );
+
+    return {
+      content: fullContent || null,
+      toolCalls,
+      ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+      stopReason,
+      returnedModel,
+      inputTokens,
+      outputTokens,
+      cacheCreationInputTokens,
+      cacheReadInputTokens,
+    };
   } finally {
     clearTimeout(timer);
     if (input.signal) input.signal.removeEventListener("abort", onAbort);
@@ -1307,9 +1588,16 @@ export async function verifyStoredOwnKey(
       ).toString();
       const useMaxCompletion =
         ownKey.wire === "openai" && shouldUseOpenAiMaxCompletionTokens(ownKey.model);
+      const anthProbeCaps =
+        ownKey.wire === "anthropic" ? resolveAnthropicModelCapabilities(ownKey.model) : null;
       const probeBody =
         ownKey.wire === "anthropic"
-          ? { model: ownKey.model, max_tokens: 1, messages: [{ role: "user", content: "hi" }] }
+          ? {
+              model: ownKey.model,
+              max_tokens: anthProbeCaps && anthProbeCaps.minThinkingMaxTokens > 0 ? 16 : 1,
+              ...(anthProbeCaps?.supportsEffort ? { output_config: { effort: "low" } } : {}),
+              messages: [{ role: "user", content: "hi" }],
+            }
           : {
               model: ownKey.model,
               ...(useMaxCompletion ? { max_completion_tokens: 1 } : { max_tokens: 1 }),

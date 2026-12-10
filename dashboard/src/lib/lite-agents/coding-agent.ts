@@ -7,6 +7,10 @@ export type CodingAgentMode = (typeof CODING_AGENT_MODES)[number];
 export const CODING_CLI_MISSING_MARKER = "HIVRA_CODING_CLI_MISSING:";
 const MAX_PROMPT_CHARS = 4000;
 const MAX_WORKDIR_CHARS = 1024;
+export const DEFAULT_CLAUDE_EDIT_MAX_TURNS = 32;
+export const DEFAULT_CLAUDE_READ_ONLY_MAX_TURNS = 20;
+const MIN_CLAUDE_MAX_TURNS = 1;
+const MAX_CLAUDE_MAX_TURNS = 100;
 
 const STATIC_CODING_AGENT_LAUNCHER = [
   "set -e",
@@ -14,7 +18,7 @@ const STATIC_CODING_AGENT_LAUNCHER = [
   '  if [ -w /tmp ]; then export HOME=/tmp; fi',
   "fi",
   'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"',
-  'CLI="$1"; MODE="$2"; WORKDIR="$3"; PROMPT="$4"',
+  'CLI="$1"; MODE="$2"; WORKDIR="$3"; PROMPT="$4"; MAX_TURNS="$5"',
   'if [ -n "$WORKDIR" ]; then',
   '  cd -- "$WORKDIR" || { echo "Working directory not found: $WORKDIR" >&2; exit 2; }',
   "fi",
@@ -33,9 +37,11 @@ const STATIC_CODING_AGENT_LAUNCHER = [
   "fi",
   'if [ "$CLI" = "claude" ]; then',
   '  if [ "$MODE" = "edit" ]; then',
-  '    exec claude -p --output-format text --permission-mode acceptEdits --max-turns 12 -- "$PROMPT"',
+  '    TURNS="${MAX_TURNS:-32}"',
+  '    exec claude -p --output-format text --permission-mode acceptEdits --max-turns "$TURNS" -- "$PROMPT"',
   "  else",
-  '    exec claude -p --output-format text --permission-mode plan --max-turns 8 -- "$PROMPT"',
+  '    TURNS="${MAX_TURNS:-20}"',
+  '    exec claude -p --output-format text --permission-mode plan --max-turns "$TURNS" -- "$PROMPT"',
   "  fi",
   "else",
   '  if [ "$MODE" = "edit" ]; then',
@@ -54,11 +60,29 @@ export function normalizeCodingAgentMode(raw: unknown): CodingAgentMode {
   return raw === "edit" ? "edit" : "read_only";
 }
 
+export function normalizeCodingAgentMaxTurns(raw: unknown, mode: CodingAgentMode): number {
+  const fallback =
+    mode === "edit" ? DEFAULT_CLAUDE_EDIT_MAX_TURNS : DEFAULT_CLAUDE_READ_ONLY_MAX_TURNS;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return fallback;
+    return Math.max(MIN_CLAUDE_MAX_TURNS, Math.min(MAX_CLAUDE_MAX_TURNS, Math.trunc(raw)));
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return fallback;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.max(MIN_CLAUDE_MAX_TURNS, Math.min(MAX_CLAUDE_MAX_TURNS, Math.trunc(parsed)));
+  }
+  return fallback;
+}
+
 export function buildCodingAgentInvocation(input: {
   cli: unknown;
   mode?: unknown;
   prompt: unknown;
   workdir?: unknown;
+  maxTurns?: unknown;
 }):
   | {
       ok: true;
@@ -66,6 +90,7 @@ export function buildCodingAgentInvocation(input: {
       mode: CodingAgentMode;
       workdir: string;
       prompt: string;
+      maxTurns: number;
       argv: string[];
     }
   | { ok: false; error: string } {
@@ -94,13 +119,26 @@ export function buildCodingAgentInvocation(input: {
     }
   }
 
+  const maxTurns = normalizeCodingAgentMaxTurns(input.maxTurns, mode);
+
   return {
     ok: true,
     cli,
     mode,
     workdir,
     prompt,
-    argv: ["/bin/sh", "-c", STATIC_CODING_AGENT_LAUNCHER, "_", cli, mode, workdir, prompt],
+    maxTurns,
+    argv: [
+      "/bin/sh",
+      "-c",
+      STATIC_CODING_AGENT_LAUNCHER,
+      "_",
+      cli,
+      mode,
+      workdir,
+      prompt,
+      String(maxTurns),
+    ],
   };
 }
 

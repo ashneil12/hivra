@@ -78,4 +78,40 @@ describe("lite-agents coding-agent CLI invocation builder", () => {
       error: "invalid_coding_prompt",
     });
   });
+
+  it("sets generous default turn budgets and clamps optional maxTurns passed as positional argv $5", () => {
+    const editInv = buildCodingAgentInvocation({ cli: "claude", mode: "edit", prompt: "Fix bug" });
+    expect(editInv.ok).toBe(true);
+    if (editInv.ok) {
+      expect(editInv.maxTurns).toBe(32);
+      expect(editInv.argv[8]).toBe("32");
+      expect(editInv.argv[2]).toContain('--max-turns "$TURNS"');
+    }
+
+    const roInv = buildCodingAgentInvocation({ cli: "claude", mode: "read_only", prompt: "Audit" });
+    expect(roInv.ok).toBe(true);
+    if (roInv.ok) {
+      expect(roInv.maxTurns).toBe(20);
+      expect(roInv.argv[8]).toBe("20");
+    }
+
+    const customInv = buildCodingAgentInvocation({
+      cli: "claude",
+      mode: "edit",
+      prompt: "Refactor",
+      maxTurns: 250,
+    });
+    expect(customInv.ok).toBe(true);
+    if (customInv.ok) {
+      expect(customInv.maxTurns).toBe(100);
+      expect(customInv.argv[8]).toBe("100");
+    }
+
+    // Blank strings and booleans fall back to defaults instead of coercing to 1
+    for (const bad of ["   ", false, true, []]) {
+      const inv = buildCodingAgentInvocation({ cli: "claude", mode: "edit", prompt: "Fix", maxTurns: bad });
+      expect(inv.ok).toBe(true);
+      if (inv.ok) expect(inv.maxTurns).toBe(32);
+    }
+  });
 });

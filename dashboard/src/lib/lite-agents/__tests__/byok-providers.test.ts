@@ -180,4 +180,66 @@ describe("lite BYOK providers & verification", () => {
     expect(sentBody.max_completion_tokens).toBe(1);
     expect(sentBody.max_tokens).toBeUndefined();
   });
+
+  it("uses thinking-safe probe parameters for Claude 5+ / Opus 4.7+ models when /models returns 404", async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    const res = await verifyLiteByokCredentials(
+      {
+        providerId: "anthropic",
+        model: "claude-sonnet-5-5",
+        apiKey: "sk-ant-api03-testkey9988",
+      },
+      { fetchFn: fetchMock as unknown as typeof fetch },
+    );
+    expect(res.ok).toBe(true);
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    const sentBody = JSON.parse(String(init.body));
+    expect(sentBody.model).toBe("claude-sonnet-5-5");
+    expect(sentBody.max_tokens).toBe(16);
+    expect(sentBody.output_config).toEqual({ effort: "low" });
+
+    // Date-stamped Claude 4.0 must NOT parse 20250514 as minor >= 7; dot-separated 4.7 and mythos MUST use thinking-safe probe
+    for (const [model, expectSafe] of [
+      ["claude-sonnet-4-20250514", false],
+      ["claude-opus-4-20250514", false],
+      ["claude-opus-4.7", true],
+      ["claude-opus-4-8[1m]", true],
+      ["claude-opus-4-7@20260416", true],
+      ["claude-opus-4.7:thinking", true],
+      ["claude-mythos-preview", true],
+    ] as const) {
+      const probeMock = jest
+        .fn()
+        .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      const r = await verifyLiteByokCredentials(
+        { providerId: "anthropic", model, apiKey: "sk-ant-api03-testkey9988" },
+        { fetchFn: probeMock as unknown as typeof fetch },
+      );
+      expect(r.ok).toBe(true);
+      const [, pInit] = probeMock.mock.calls[1] as unknown as [string, RequestInit];
+      const body = JSON.parse(String(pInit.body));
+      if (expectSafe) {
+        expect(body.max_tokens).toBe(16);
+        expect(body.output_config).toEqual({ effort: "low" });
+      } else {
+        expect(body.max_tokens).toBe(1);
+        expect(body.output_config).toBeUndefined();
+      }
+    }
+  });
 });

@@ -1559,3 +1559,71 @@ it("large-file-transfer uploads via chunked TUS protocol and downloads via strea
     fsMod.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+
+it("runSessionStartHook skips duplicate memory_brief and roster on source=resume while still delivering unread peer messages", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const { ensureAgentKeyPair, saveConfig } = await import("../src/key-store.mjs");
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-link-resume-"));
+  try {
+    const kp = ensureAgentKeyPair(dir);
+    saveConfig(dir, {
+      gatewayUrl: "https://gateway.example.test",
+      orgId: "org_1",
+      principalId: "00000000-0000-4000-8000-000000000011",
+      publicKey: kp.publicKey,
+    });
+
+    let memoryBriefCalls = 0;
+    const fetchImpl = async (url, init = {}) => {
+      const u = new URL(String(url));
+      if (u.pathname.endsWith("/brain/challenge")) {
+        return new Response(JSON.stringify({ nonce: "n-resume" }), { status: 200 });
+      }
+      if (u.pathname.endsWith("/brain/token")) {
+        return new Response(JSON.stringify({ token: "hvra_brain_v1.x.y", accessToken: "hvra_brain_v1.x.y", expiresIn: 3600 }), { status: 200 });
+      }
+      if (u.pathname.includes("/mcp") || init.body?.includes("memory_brief")) {
+        memoryBriefCalls += 1;
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "MEM_BRIEF_BODY" }] } }),
+          { status: 200 },
+        );
+      }
+      if (u.pathname.endsWith("/mesh/presence") && init.method === "POST") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (u.pathname.endsWith("/mesh/presence")) {
+        return new Response(
+          JSON.stringify({ ok: true, peers: [{ peerId: "local:codex:other", runtime: "codex", location: "local" }] }),
+          { status: 200 },
+        );
+      }
+      if (u.pathname.endsWith("/mesh/messages")) {
+        return new Response(
+          JSON.stringify({ ok: true, messages: [{ fromPeerId: "local:codex:other", bodyMd: "UNREAD_ON_RESUME" }] }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    let out = "";
+    const res = await runSessionStartHook({
+      stateDir: dir,
+      stdinText: JSON.stringify({ source: "resume" }),
+      fetchImpl,
+      stdout: { write: (s) => { out += s; } },
+    });
+    assert.equal(res.emitted, true);
+    assert.equal(memoryBriefCalls, 0);
+    const ctx = JSON.parse(out).hookSpecificOutput.additionalContext;
+    assert.equal(ctx.includes("MEM_BRIEF_BODY"), false);
+    assert.equal(ctx.includes("LOCAL AGENTS"), false);
+    assert.ok(ctx.includes("UNREAD_ON_RESUME"));
+  } finally {
+    fsMod.rmSync(dir, { recursive: true, force: true });
+  }
+});
