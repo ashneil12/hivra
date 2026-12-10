@@ -1816,6 +1816,7 @@ function readDelegationBanner(homeDir = os.homedir()) {
 function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking = false, stopHookActive = false, cursorLoopCount = 0, allowStopRetry = false, denyTool = false }) {
   if (!combinedContext) return null;
   if (event === "pre-compact") return null;
+  const isGemini = runtime === "gemini-cli" || runtime === "gemini";
   if (event === "done") {
     if (!allowStopRetry && (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0))) {
       return null;
@@ -1823,11 +1824,24 @@ function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking 
     if (runtime === "cursor") {
       return blocking ? { followup_message: combinedContext } : null;
     }
+    if (isGemini) {
+      return blocking ? { decision: "deny", reason: combinedContext } : { systemMessage: combinedContext };
+    }
     return blocking ? { decision: "block", reason: combinedContext } : { systemMessage: combinedContext };
   }
   if (denyTool && event === "working") {
     if (runtime === "cursor") {
       return { permission: "deny", user_message: combinedContext, agent_message: combinedContext };
+    }
+    if (isGemini) {
+      return {
+        decision: "deny",
+        reason: combinedContext,
+        hookSpecificOutput: {
+          hookEventName: "BeforeTool",
+          additionalContext: combinedContext,
+        },
+      };
     }
     return {
       decision: "block",
@@ -1842,8 +1856,13 @@ function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking 
   if (runtime === "cursor") {
     return { additional_context: combinedContext };
   }
-  const hookEventName =
-    event === "session-start"
+  const hookEventName = isGemini
+    ? event === "session-start"
+      ? "SessionStart"
+      : event === "prompt"
+        ? "BeforeAgent"
+        : "BeforeTool"
+    : event === "session-start"
       ? "SessionStart"
       : event === "prompt"
         ? "UserPromptSubmit"
@@ -1903,7 +1922,8 @@ export async function runAgentHook({
     localMemoryDir ||
     (brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(brainStateDir, "local-memory") : undefined);
 
-  const normalizedRuntime = runtime === "claude" ? "claude-code" : String(runtime || "custom").toLowerCase();
+  const rawRt = String(runtime || "custom").toLowerCase();
+  const normalizedRuntime = rawRt === "claude" ? "claude-code" : rawRt === "gemini" ? "gemini-cli" : rawRt;
   const effectiveCwd = typeof stdinPayload?.cwd === "string" && stdinPayload.cwd.trim() ? stdinPayload.cwd.trim() : cwd;
   const rawSessionRef =
     stdinPayload?.session_id ?? stdinPayload?.thread_id ?? stdinPayload?.["thread-id"] ?? stdinPayload?.conversation_id;
@@ -2212,6 +2232,7 @@ export async function runAgentHook({
         let responseText = String(
           stdinPayload?.last_assistant_message ||
             stdinPayload?.["last-assistant-message"] ||
+            stdinPayload?.prompt_response ||
             stdinPayload?.response ||
             stdinPayload?.assistant_message ||
             "",

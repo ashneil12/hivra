@@ -193,6 +193,10 @@ function sendJson(res, status, body) {
 const AGY_READONLY_HIVRA_MCP_SETTINGS = JSON.stringify({
   permissions: {
     allow: [
+      "mcp(hivra/hivra_guide)",
+      "mcp(hivra/hivra_status)",
+      "mcp(hivra/hivra_tool_search)",
+      "mcp(hivra/hivra_move_status)",
       "mcp(hivra/hivra_peer_fetch_artifact)",
       "mcp(hivra/hivra_peer_inbox)",
       "mcp(hivra/hivra_peer_thread)",
@@ -376,11 +380,19 @@ export function buildPeerWakeCommand(
   }
 
   if (runtime === "gemini-cli" || runtime === "gemini") {
+    const args = [];
+    if (validSession) {
+      args.push("--resume", peer.session_ref);
+    }
+    if (streamJson) {
+      args.push("--output-format", "stream-json");
+    }
+    args.push("-p", safePrompt);
     return {
       bin: "gemini",
-      args: ["-p", safePrompt],
+      args,
       cwd: peer?.repo_root || process.cwd(),
-      streamJson: false,
+      streamJson: Boolean(streamJson),
     };
   }
 

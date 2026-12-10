@@ -242,4 +242,140 @@ describe("lite BYOK providers & verification", () => {
       }
     }
   });
+
+  it("filters non-chat Gemini models and uses thinking-safe probes for Gemini 4, OpenAI GPT-6, and DeepSeek Reasoner", async () => {
+    const gemListMock = jest.fn(async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: "models/gemini-4-argon" },
+            { id: "models/gemini-4-custom-preview" },
+            { id: "gemini-embedding-001" },
+            { id: "imagen-3.0-generate-002" },
+            { id: "gemini-2.5-flash-tts" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const gemRes = await verifyLiteByokCredentials(
+      { providerId: "gemini", apiKey: "AIza-test-000000000000" },
+      { fetchFn: gemListMock as unknown as typeof fetch },
+    );
+    expect(gemRes.ok).toBe(true);
+    if (gemRes.ok) {
+      expect(gemRes.defaultModel).toBe("gemini-4-argon");
+      expect(gemRes.models.filter((m) => m.id === "gemini-4-argon")).toHaveLength(1);
+      expect(gemRes.models.some((m) => m.id === "models/gemini-4-argon")).toBe(false);
+      expect(gemRes.models.some((m) => m.id === "gemini-4-custom-preview")).toBe(true);
+      expect(gemRes.models.some((m) => m.id === "gemini-embedding-001")).toBe(false);
+      expect(gemRes.models.some((m) => m.id === "imagen-3.0-generate-002")).toBe(false);
+      expect(gemRes.models.some((m) => m.id === "gemini-2.5-flash-tts")).toBe(false);
+    }
+
+    const gemProbeMock = jest
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const gemProbe = await verifyLiteByokCredentials(
+      { providerId: "gemini", model: "gemini-4-carbon", apiKey: "AIza-test-000000000000" },
+      { fetchFn: gemProbeMock as unknown as typeof fetch },
+    );
+    expect(gemProbe.ok).toBe(true);
+    const gemBody = JSON.parse(String((gemProbeMock.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(gemBody.max_tokens).toBe(16);
+    expect(gemBody.reasoning_effort).toBe("low");
+
+    const oa6ProbeMock = jest
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const oa6Probe = await verifyLiteByokCredentials(
+      { providerId: "openai", model: "gpt-6.1-sol", apiKey: "sk-proj-000000000000" },
+      { fetchFn: oa6ProbeMock as unknown as typeof fetch },
+    );
+    expect(oa6Probe.ok).toBe(true);
+    const oa6Body = JSON.parse(String((oa6ProbeMock.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(oa6Body.max_completion_tokens).toBe(16);
+    expect(oa6Body.reasoning_effort).toBe("low");
+
+    const dsProbeMock = jest
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const dsProbe = await verifyLiteByokCredentials(
+      { providerId: "deepseek", model: "deepseek-reasoner", apiKey: "sk-ds-000000000000" },
+      { fetchFn: dsProbeMock as unknown as typeof fetch },
+    );
+    expect(dsProbe.ok).toBe(true);
+    const dsBody = JSON.parse(String((dsProbeMock.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(dsBody.max_tokens).toBe(16);
+    expect(dsBody.reasoning_effort).toBeUndefined();
+
+    const orProbeMock = jest
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const orProbe = await verifyLiteByokCredentials(
+      { providerId: "openrouter", model: "google/gemini-4-carbon", apiKey: "sk-or-v1-000000000000" },
+      { fetchFn: orProbeMock as unknown as typeof fetch },
+    );
+    expect(orProbe.ok).toBe(true);
+    const orBody = JSON.parse(String((orProbeMock.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(orBody.max_tokens).toBe(16);
+
+    const orAnthropicMock = jest
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const orAnthropicProbe = await verifyLiteByokCredentials(
+      { providerId: "openrouter", model: "anthropic/claude-sonnet-5.5", apiKey: "sk-or-v1-000000000000" },
+      { fetchFn: orAnthropicMock as unknown as typeof fetch },
+    );
+    expect(orAnthropicProbe.ok).toBe(true);
+    const orAnthropicBody = JSON.parse(String((orAnthropicMock.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(orAnthropicBody.max_tokens).toBe(16);
+
+    const veniceMock = jest
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const veniceProbe = await verifyLiteByokCredentials(
+      { providerId: "venice", model: "deepseek-v4-1-flash", apiKey: "vn-test-000000000000" },
+      { fetchFn: veniceMock as unknown as typeof fetch },
+    );
+    expect(veniceProbe.ok).toBe(true);
+    const veniceBody = JSON.parse(String((veniceMock.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(veniceBody.max_tokens).toBe(1);
+  });
 });

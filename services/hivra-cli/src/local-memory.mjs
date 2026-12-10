@@ -1378,11 +1378,13 @@ function extractPayloadText(stdinPayload) {
       ? stdinPayload.last_assistant_message
       : typeof stdinPayload["last-assistant-message"] === "string"
         ? stdinPayload["last-assistant-message"]
-        : typeof stdinPayload.assistant_message === "string"
-          ? stdinPayload.assistant_message
-          : typeof stdinPayload.response === "string"
-            ? stdinPayload.response
-            : "";
+        : typeof stdinPayload.prompt_response === "string"
+          ? stdinPayload.prompt_response
+          : typeof stdinPayload.assistant_message === "string"
+            ? stdinPayload.assistant_message
+            : typeof stdinPayload.response === "string"
+              ? stdinPayload.response
+              : "";
   if (!response.trim() && typeof stdinPayload.transcript_path === "string" && stdinPayload.transcript_path.trim()) {
     response = readLastAssistantFromTranscript(stdinPayload.transcript_path.trim());
   }

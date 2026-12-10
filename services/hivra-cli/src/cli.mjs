@@ -33,6 +33,7 @@ import {
   detectCodingAgents,
   formatCodexTomlBlock,
   installHivraForAgents,
+  normalizeMcpProfile,
   uninstallAgentHooks,
   uninstallHivraForAgents,
 } from "./agent-installer.mjs";
@@ -436,7 +437,7 @@ function helpText() {
     "",
     "Quick start:",
     "  hivra login [--url <url>] [--tier observe|workspace-coop|fleet-operator] [--no-agents] [--no-browser]",
-    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--tier ...] [--accept-memory-consent] [--dry-run] [--json]",
+    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--tier ...] [--profile full|core] [--accept-memory-consent] [--dry-run] [--json]",
     "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
@@ -460,7 +461,7 @@ function helpText() {
     "",
     "Coding agents:",
     "  hivra agents status [--json]",
-    "  hivra agents install [--hub <url> --code <hvx_...>] [--tier workspace-coop] [--agent <list|all>] [--config <path>] [--dry-run] [--json]",
+    "  hivra agents install [--hub <url> --code <hvx_...>] [--tier workspace-coop] [--profile full|core] [--agent <list|all>] [--config <path>] [--dry-run] [--json]",
     "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
     "  hivra agents invite [grok-bot|devin|manus|openhands|custom] [--name <label>] [--alias <alias>] [--json]",
     "",
@@ -508,7 +509,7 @@ function helpText() {
     "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
     "  hivra browser <status|goto|screenshot> [url] [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
     "  hivra mcp",
-    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity|opencode|grok]",
+    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity|gemini-cli|opencode|grok] [--profile full|core]",
   ].join("\n");
 }
 
@@ -909,7 +910,16 @@ export async function runCli(
     );
   }
 
+  const parseMcpProfileFlag = (rawFlags) => {
+    if (!Object.prototype.hasOwnProperty.call(rawFlags, "profile")) return undefined;
+    if (typeof rawFlags.profile !== "string" || !rawFlags.profile.trim()) {
+      throw new Error('Missing value for --profile. Expected "full" or "core".');
+    }
+    return normalizeMcpProfile(rawFlags.profile);
+  };
+
   if (cmd === "setup") {
+    const mcpProfile = parseMcpProfileFlag(flags);
     const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
     const includeMcp = flagBool(flags["no-mcp"]) ? false : true;
     const enableHooks = flagBool(flags["no-hooks"]) ? false : true;
@@ -943,6 +953,7 @@ export async function runCli(
       homeDir,
       stateDir,
       tier,
+      profile: mcpProfile,
       includeMcp,
       installHooks: enableHooks,
       dryRun,
@@ -2467,6 +2478,7 @@ export async function runCli(
   }
 
   if (cmd === "agents" && sub === "install") {
+    const mcpProfile = parseMcpProfileFlag(flags);
     let authResult = null;
     const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : "";
     const code = typeof flags.code === "string" ? flags.code.trim() : "";
@@ -2487,6 +2499,7 @@ export async function runCli(
       homeDir,
       stateDir,
       tier,
+      profile: mcpProfile,
       dryRun: flagBool(flags["dry-run"]),
     });
     const payload = { ...result, ...(authResult ? { auth: authResult } : {}) };
@@ -4650,17 +4663,18 @@ export async function runCli(
 
   if (cmd === "mcp-config") {
     const clientName = String(typeof flags.client === "string" ? flags.client : "t3-code").trim().toLowerCase();
-    const entry = defaultMcpServerEntry({ stateDir });
-    const escToml = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const mcpProfile = parseMcpProfileFlag(flags);
+    const entry = defaultMcpServerEntry({ stateDir, profile: mcpProfile });
     let snippet;
     if (clientName === "codex" || clientName === "grok" || clientName === "grok-cli") {
-      snippet = `[mcp_servers.hivra]\ncommand = "${escToml(entry.command)}"\nargs = [${entry.args.map((a) => `"${escToml(a)}"`).join(", ")}]\n`;
+      snippet = `${formatCodexTomlBlock(entry)}\n`;
     } else if (clientName === "opencode") {
       snippet = `${JSON.stringify({
         mcp: {
           hivra: {
             type: "local",
             command: [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])],
+            ...(entry.env && Object.keys(entry.env).length > 0 ? { environment: entry.env } : {}),
             enabled: true,
           },
         },

@@ -4805,3 +4805,286 @@ test('date-stamped Claude 4.0 keeps temperature and omits output_config.effort w
   assert.deepEqual(seenRequests[1].output_config, { effort: 'low' });
   assert.ok(seenRequests[1].max_tokens >= 16_000, 'claude-mythos-preview scales max_tokens >= 16000');
 });
+
+
+
+test('Gemini 4, OpenAI GPT-6/o3, and DeepSeek Reasoner unhobbling: thought_signature & reasoning_content replay, thinking-sized max_tokens, temperature omission, reasoning_effort, and content_filter refusal', async (t) => {
+  const geminiBodies = [];
+  const openAiBodies = [];
+  const deepSeekBodies = [];
+  let geminiRound = 0;
+  let deepSeekRound = 0;
+
+  const { call } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'generativelanguage.googleapis.com' && pathname === '/v1beta/openai/chat/completions') {
+        geminiBodies.push(body);
+        geminiRound += 1;
+        if (geminiRound === 1) {
+          return {
+            body: {
+              id: 'gem_1',
+              model: 'gemini-4-argon',
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_gem_1',
+                        type: 'function',
+                        function: { name: 'remember', arguments: JSON.stringify({ note: 'Prefers Gemini 4 Argon.' }) },
+                        extra_content: { google: { thought_signature: 'sig_gem_argon_xyz' } },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          };
+        }
+        return {
+          body: {
+            id: 'gem_2',
+            model: 'gemini-4-argon',
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'Saved with Gemini 4 Argon.' } }],
+          },
+        };
+      }
+
+      if (host === 'api.openai.com' && pathname === '/v1/chat/completions') {
+        openAiBodies.push(body);
+        return {
+          body: {
+            id: 'oa_1',
+            model: 'gpt-6.1-sol',
+            choices: [{ index: 0, finish_reason: 'content_filter', message: { role: 'assistant', content: null, refusal: 'Policy refusal' } }],
+          },
+        };
+      }
+
+      if (host === 'api.deepseek.com' && pathname === '/v1/chat/completions') {
+        deepSeekBodies.push(body);
+        deepSeekRound += 1;
+        if (deepSeekRound === 1) {
+          return {
+            body: {
+              id: 'ds_1',
+              model: 'deepseek-reasoner',
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    reasoning_content: 'Need to store preference via remember tool.',
+                    tool_calls: [
+                      {
+                        id: 'call_ds_1',
+                        type: 'function',
+                        function: { name: 'remember', arguments: JSON.stringify({ note: 'Uses DeepSeek Reasoner.' }) },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          };
+        }
+        return {
+          body: {
+            id: 'ds_2',
+            model: 'deepseek-reasoner',
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'Saved with DeepSeek.' } }],
+          },
+        };
+      }
+
+      return { status: 404, body: { error: { message: `unexpected ${host}${pathname}` } } };
+    },
+  });
+
+  const created = await call('user_gemini', 'POST', '/v1/agents', { name: 'MultiHarness' });
+  assert.equal(created.status, 201);
+  const agentId = created.body.agent.id;
+  const sess = await call('user_gemini', 'POST', `/v1/agents/${agentId}/sessions`, { title: 'Test' });
+  assert.equal(sess.status, 201);
+  const sessionId = sess.body.session.id;
+
+  // 1. Gemini 4 Argon: omits temperature, scales max_tokens >= 16000, sets reasoning_effort, replays thought_signature
+  await call('user_gemini', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'gemini', model: 'gemini-4-argon', apiKey: 'AIza-test-000000000000' },
+  });
+  const gemRes = await call('user_gemini', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Remember I prefer Gemini 4 Argon.',
+  });
+  assert.equal(gemRes.status, 200);
+  assert.equal(gemRes.body.reply.content, 'Saved with Gemini 4 Argon.');
+  assert.equal(geminiBodies.length, 2);
+  assert.equal('temperature' in geminiBodies[0], false);
+  assert.ok(geminiBodies[0].max_tokens >= 16_000);
+  assert.equal(geminiBodies[0].reasoning_effort, 'low');
+  const gemAssistantRound2 = geminiBodies[1].messages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls));
+  assert.equal(gemAssistantRound2?.tool_calls?.[0]?.extra_content?.google?.thought_signature, 'sig_gem_argon_xyz');
+
+  // 2. OpenAI GPT-6.1 Sol: uses max_completion_tokens >= 16000, omits temperature, sets reasoning_effort, handles content_filter refusal
+  await call('user_gemini', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'openai', model: 'gpt-6.1-sol', apiKey: 'sk-proj-000000000000' },
+  });
+  const oaRes = await call('user_gemini', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Trigger refusal',
+  });
+  assert.equal(oaRes.status, 200);
+  assert.match(oaRes.body.reply.content, /can't fulfill/i);
+  assert.equal(openAiBodies.length, 1);
+  assert.equal('temperature' in openAiBodies[0], false);
+  assert.equal('max_tokens' in openAiBodies[0], false);
+  assert.ok(openAiBodies[0].max_completion_tokens >= 16_000);
+  assert.equal(openAiBodies[0].reasoning_effort, 'low');
+
+  // 3. DeepSeek Reasoner: omits temperature, scales max_tokens >= 16000, omits reasoning_effort, replays reasoning_content on tool-call turn
+  await call('user_gemini', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'deepseek', model: 'deepseek-reasoner', apiKey: 'sk-ds-000000000000' },
+  });
+  const dsRes = await call('user_gemini', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Remember I use DeepSeek Reasoner.',
+  });
+  assert.equal(dsRes.status, 200);
+  assert.equal(dsRes.body.reply.content, 'Saved with DeepSeek.');
+  assert.equal(deepSeekBodies.length, 2);
+  assert.equal('temperature' in deepSeekBodies[0], false);
+  assert.equal('reasoning_effort' in deepSeekBodies[0], false);
+  assert.ok(deepSeekBodies[0].max_tokens >= 16_000);
+  const dsAssistantRound2 = deepSeekBodies[1].messages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls));
+  assert.equal(dsAssistantRound2?.reasoning_content, 'Need to store preference via remember tool.');
+});
+
+test('Gemini SSE parallel tool calls avoid index collisions, preserve thought_signature across empty chunks, and LITE_MODELS honors OpenAI reasoning caps', async (t) => {
+  const geminiBodies = [];
+  const liteOpenAiBodies = [];
+
+  const { mf, call } = await worker(t, {
+    bindings: {
+      LITE_MODELS: JSON.stringify([
+        { id: 'o3-lite', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.1-sol', keySecret: 'KEY_PRIMARY' },
+      ]),
+    },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'api.openai.com' && pathname === '/v1/chat/completions') {
+        liteOpenAiBodies.push(body);
+        return {
+          body: {
+            id: 'oa_lite_1',
+            model: 'gpt-6.1-sol',
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'LITE_OA_OK' } }],
+          },
+        };
+      }
+      if (host === 'generativelanguage.googleapis.com' && pathname === '/v1beta/openai/chat/completions') {
+        geminiBodies.push(body);
+        if (geminiBodies.length === 1) {
+          const chunks = [
+            {
+              choices: [{
+                delta: {
+                  tool_calls: [
+                    { index: 0, id: 'call_p1', type: 'function', function: { name: 'remember', arguments: '{"note":"A"}' }, extra_content: { google: { thought_signature: 'sig-p1' } } },
+                  ],
+                },
+              }],
+            },
+            {
+              choices: [{
+                delta: {
+                  tool_calls: [
+                    { index: 0, id: 'call_p1', extra_content: { google: {} } },
+                  ],
+                },
+              }],
+            },
+            {
+              choices: [{
+                delta: {
+                  tool_calls: [
+                    { index: 0, id: 'call_p2', type: 'function', function: { name: 'remember', arguments: '{"no' } },
+                  ],
+                },
+              }],
+            },
+            {
+              choices: [{
+                delta: {
+                  tool_calls: [
+                    { index: 0, function: { arguments: 'te":"B"}' } },
+                  ],
+                },
+              }],
+            },
+            {
+              choices: [{
+                delta: {
+                  tool_calls: [
+                    { index: 0, id: 'call_p2', extra_content: {} },
+                  ],
+                },
+              }],
+            },
+            { choices: [{ finish_reason: 'tool_calls', delta: {} }] },
+          ];
+          return {
+            rawBody: [...chunks.map((c) => `data: ${JSON.stringify(c)}`), 'data: [DONE]', ''].join('\n'),
+          };
+        }
+        return {
+          rawBody: [
+            `data: ${JSON.stringify({ choices: [{ delta: { content: 'Both saved.' } }] })}`,
+            `data: ${JSON.stringify({ choices: [{ finish_reason: 'stop', delta: {} }] })}`,
+            'data: [DONE]',
+            '',
+          ].join('\n'),
+        };
+      }
+      return { status: 404, body: { error: { message: 'unexpected host ' + host } } };
+    },
+  });
+
+  const created = await call('user_sse', 'POST', '/v1/agents', { name: 'SSE Agent' });
+  assert.equal(created.status, 201);
+  const agentId = created.body.agent.id;
+  const sess = await call('user_sse', 'POST', `/v1/agents/${agentId}/sessions`, {});
+  const sessionId = sess.body.session.id;
+
+  // 1. LITE_MODELS OpenAI gpt-6.1-sol omits temperature & uses max_completion_tokens
+  const liteRes = await call('user_sse', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Ping' });
+  assert.equal(liteRes.status, 200);
+  assert.equal(liteOpenAiBodies.length, 1);
+  assert.equal('temperature' in liteOpenAiBodies[0], false);
+  assert.equal('max_tokens' in liteOpenAiBodies[0], false);
+  assert.ok(liteOpenAiBodies[0].max_completion_tokens >= 16_000);
+  assert.equal(liteOpenAiBodies[0].reasoning_effort, 'low');
+
+  // 2. Gemini SSE streaming parallel tool calls preserve both distinct calls & thought_signatures despite index:0 reset + empty trailing extra_content
+  await call('user_sse', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'gemini', model: 'gemini-4-argon', apiKey: 'AIza-test-000000000000' },
+  });
+  const msgPath = `/v1/agents/${agentId}/sessions/${sessionId}/messages`;
+  const streamRes = await mf.dispatchFetch(`${BASE}${msgPath}`, signed('user_sse', 'POST', msgPath, { content: 'Save A and B', stream: true }));
+  assert.equal(streamRes.status, 200);
+  const sseText = await streamRes.text();
+  assert.match(sseText, /Both saved/);
+  assert.equal(geminiBodies.length, 2);
+  const round2Assistant = geminiBodies[1].messages.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls));
+  assert.equal(round2Assistant?.tool_calls?.length, 2);
+  assert.equal(round2Assistant.tool_calls[0].id, 'call_p1');
+  assert.equal(round2Assistant.tool_calls[0].function.name, 'remember');
+  assert.equal(round2Assistant.tool_calls[0].extra_content?.google?.thought_signature, 'sig-p1');
+  assert.equal(round2Assistant.tool_calls[1].id, 'call_p2');
+  assert.equal(round2Assistant.tool_calls[1].function.name, 'remember');
+  assert.equal(round2Assistant.tool_calls[1].function.arguments, '{"note":"B"}');
+  assert.equal(round2Assistant.tool_calls[1].extra_content, undefined, 'trailing parallel Gemini tool_call must stay verbatim when tool_calls[0] already has a real signature');
+});

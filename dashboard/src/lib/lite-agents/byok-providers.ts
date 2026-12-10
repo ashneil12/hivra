@@ -16,6 +16,13 @@ import {
   type LiteByokVaultKeySummary,
   type LiteByokWire,
 } from "./byok-presets";
+import {
+  isAlwaysOnThinkingAnthropicModel,
+  mergeCuratedAndLiveModels,
+  parseModelsListPayload,
+  resolveOpenAiProbeOptions,
+  shouldUseOpenAiMaxCompletionTokens,
+} from "./byok-probe";
 
 export {
   LITE_BYOK_PROVIDER_PRESETS,
@@ -39,7 +46,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const HEADER_UNSAFE_RE = /[\r\n\u0000]/;
 const ANTHROPIC_API_VERSION = "2023-06-01";
 const VERIFY_TIMEOUT_MS = 10_000;
-const MAX_RETURNED_MODELS = 60;
 
 const UNSAFE_HOST_SUFFIXES = [
   ".localhost",
@@ -329,118 +335,6 @@ export async function upsertOwnerByokVaultKey(
   return { ok: true, vaultKeyId: (data as { id: string }).id, keyPreview };
 }
 
-function shouldUseOpenAiMaxCompletionTokens(model: string): boolean {
-  const lower = model.trim().toLowerCase();
-  const base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
-  return base.startsWith("o1") || base.startsWith("o3") || base.startsWith("o4") || base.startsWith("gpt-5");
-}
-
-const ANTHROPIC_VERSION_RE =
-  /^claude-(?:(opus|sonnet|haiku|fable|mythos)-)?(\d{1,2})(?:[-.](\d{1,2})(?!\d))?(?:$|[-.\[@:])/i;
-const ANTHROPIC_NEXTGEN_FAMILY_RE = /^claude-(fable|mythos)(?:$|[-.\[@:])/i;
-
-function isAlwaysOnThinkingAnthropicModel(model: string): boolean {
-  const lower = model.trim().toLowerCase();
-  const base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
-  const match = ANTHROPIC_VERSION_RE.exec(base);
-  if (!match) return ANTHROPIC_NEXTGEN_FAMILY_RE.test(base);
-  const family = (match[1] ?? "").toLowerCase();
-  const major = Number.parseInt(match[2] ?? "0", 10);
-  const minor = match[3] !== undefined ? Number.parseInt(match[3], 10) : 0;
-  return (
-    major >= 5 ||
-    family === "fable" ||
-    family === "mythos" ||
-    (family === "opus" && major === 4 && minor >= 7)
-  );
-}
-
-function shouldKeepDiscoveredModel(providerId: LiteByokProviderId, id: string): boolean {
-  const lower = id.toLowerCase();
-  if (!lower || lower.length > 140) return false;
-  if (providerId === "openai") {
-    if (
-      lower.includes("embedding") ||
-      lower.includes("whisper") ||
-      lower.includes("tts") ||
-      lower.includes("dall-e") ||
-      lower.includes("moderation") ||
-      lower.includes("babbage") ||
-      lower.includes("davinci") ||
-      lower.includes("audio") ||
-      lower.includes("realtime") ||
-      lower.includes("transcribe") ||
-      lower.includes("image") ||
-      lower.includes("sora")
-    ) {
-      return false;
-    }
-    return lower.startsWith("gpt-") || lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4") || lower.startsWith("chatgpt-");
-  }
-  if (providerId === "anthropic") {
-    return lower.startsWith("claude-");
-  }
-  return true;
-}
-
-function mergeCuratedAndLiveModels(
-  preset: LiteByokProviderPreset,
-  liveModels: LiteByokModelOption[],
-): LiteByokModelOption[] {
-  const seen = new Set<string>();
-  const merged: LiteByokModelOption[] = [];
-  const liveById = new Map(liveModels.map((m) => [m.id, m]));
-
-  for (const curated of preset.models) {
-    if (seen.has(curated.id)) continue;
-    seen.add(curated.id);
-    const live = liveById.get(curated.id);
-    merged.push({
-      id: curated.id,
-      label: curated.label || live?.label || curated.id,
-      ...(curated.badge ? { badge: curated.badge } : {}),
-    });
-  }
-
-  for (const live of liveModels) {
-    if (seen.has(live.id)) continue;
-    seen.add(live.id);
-    merged.push(live);
-    if (merged.length >= MAX_RETURNED_MODELS) break;
-  }
-
-  return merged;
-}
-
-function parseModelsListPayload(
-  providerId: LiteByokProviderId,
-  payload: unknown,
-): { valid: boolean; models: LiteByokModelOption[] } {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return { valid: false, models: [] };
-  }
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return { valid: false, models: [] };
-  const out: LiteByokModelOption[] = [];
-  const seen = new Set<string>();
-  for (const item of data) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as { id?: unknown; display_name?: unknown; name?: unknown };
-    const id = typeof rec.id === "string" ? rec.id.trim() : "";
-    if (!id || seen.has(id) || !shouldKeepDiscoveredModel(providerId, id)) continue;
-    seen.add(id);
-    const label =
-      typeof rec.display_name === "string" && rec.display_name.trim()
-        ? rec.display_name.trim()
-        : typeof rec.name === "string" && rec.name.trim()
-          ? rec.name.trim()
-          : id;
-    out.push({ id, label });
-    if (out.length >= MAX_RETURNED_MODELS) break;
-  }
-  return { valid: true, models: out };
-}
-
 function scrubSecrets(text: string): string {
   return text
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{8,}/gi, "Bearer [redacted]")
@@ -683,6 +577,7 @@ export async function verifyLiteByokCredentials(
       wire === "anthropic" ? `${cleanBaseUrl}/messages` : `${cleanBaseUrl}/chat/completions`,
     );
     const useMaxCompletion = wire === "openai" && shouldUseOpenAiMaxCompletionTokens(probeModel);
+    const openAiProbe = wire === "openai" ? resolveOpenAiProbeOptions(preset.id, probeModel) : null;
     const probeBody =
       wire === "anthropic"
         ? isAlwaysOnThinkingAnthropicModel(probeModel)
@@ -695,7 +590,10 @@ export async function verifyLiteByokCredentials(
           : { model: probeModel, max_tokens: 1, messages: [{ role: "user", content: "hi" }] }
         : {
             model: probeModel,
-            ...(useMaxCompletion ? { max_completion_tokens: 1 } : { max_tokens: 1 }),
+            ...(useMaxCompletion
+              ? { max_completion_tokens: openAiProbe?.tokenCap ?? 1 }
+              : { max_tokens: openAiProbe?.tokenCap ?? 1 }),
+            ...(openAiProbe?.reasoningEffort ? { reasoning_effort: openAiProbe.reasoningEffort } : {}),
             messages: [{ role: "user", content: "hi" }],
             stream: false,
           };

@@ -205,6 +205,60 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
     return { activity: true, structured: true, phase: "model", sessionRef: convId };
   }
 
+  // Gemini CLI: gemini --output-format stream-json -p ...
+  if (rt === "gemini-cli" || rt === "gemini") {
+    const sessionRef = typeof parsed.session_id === "string" && parsed.session_id.trim() ? parsed.session_id.trim() : undefined;
+    if (parsed.type === "init") {
+      return { activity: true, structured: true, phase: "starting", sessionRef };
+    }
+    if (parsed.type === "tool_use" || parsed.type === "tool_result") {
+      return { activity: true, structured: true, phase: "tool", sessionRef };
+    }
+    if (parsed.type === "message" && parsed.role === "assistant" && typeof parsed.content === "string") {
+      return {
+        activity: true,
+        structured: true,
+        phase: "model",
+        sessionRef,
+        ...(parsed.delta === true ? { deltaText: parsed.content } : { assistantText: parsed.content }),
+      };
+    }
+    const formatStreamErr = (errObj, fallback) => {
+      if (typeof errObj === "string" && errObj.trim()) return errObj.trim();
+      if (errObj && typeof errObj === "object") {
+        if (typeof errObj.message === "string" && errObj.message.trim()) return errObj.message.trim();
+        try {
+          const serialized = JSON.stringify(errObj);
+          if (serialized && serialized !== "{}") return serialized;
+        } catch {
+          // ignore unserializable error
+        }
+      }
+      return fallback;
+    };
+    if (parsed.type === "error") {
+      if (String(parsed.severity || "").toLowerCase() === "warning") {
+        return { activity: true, structured: true, phase: "model", sessionRef };
+      }
+      const errMsg = formatStreamErr(parsed.error ?? parsed.message, "gemini_stream_error");
+      return { activity: true, structured: true, phase: "done", sessionRef, errorText: errMsg };
+    }
+    if (parsed.type === "result") {
+      const status = String(parsed.status || "").toLowerCase();
+      const isErr = status === "error" || status === "failed";
+      const rawResponse = typeof parsed.response === "string" ? parsed.response : typeof parsed.result === "string" ? parsed.result : undefined;
+      const errorText = isErr ? formatStreamErr(parsed.error, rawResponse || "gemini_result_error") : undefined;
+      return {
+        activity: true,
+        structured: true,
+        phase: "done",
+        sessionRef,
+        ...(errorText ? { errorText } : rawResponse ? { finalText: rawResponse } : {}),
+      };
+    }
+    return { activity: true, structured: true, phase: "model", sessionRef };
+  }
+
   return { activity: true, structured: true };
 }
 
@@ -847,6 +901,8 @@ export class WakeManager {
       let capturedSessionRef = job.session_ref || null;
       let finalResultText = null;
       let lastAssistantText = null;
+      let priorTurnFallback = null;
+      let sawToolSinceLastText = false;
       const agyDeltas = [];
       let agyDeltasLen = 0;
       let streamErrorText = null;
@@ -936,16 +992,37 @@ export class WakeManager {
           capturedSessionRef = ev.sessionRef;
           job.session_ref = ev.sessionRef;
         }
+        if (ev.phase === "tool") {
+          sawToolSinceLastText = true;
+        }
         if (typeof ev.finalText === "string" && ev.finalText.trim()) {
           finalResultText = ev.finalText;
         }
         if (typeof ev.assistantText === "string" && ev.assistantText.trim()) {
           lastAssistantText = ev.assistantText;
+          agyDeltas.length = 0;
+          agyDeltasLen = 0;
+          sawToolSinceLastText = false;
         }
-        if (typeof ev.deltaText === "string" && agyDeltasLen < this.maxBodyChars) {
-          const take = ev.deltaText.slice(0, this.maxBodyChars - agyDeltasLen);
-          agyDeltas.push(take);
-          agyDeltasLen += take.length;
+        if (typeof ev.deltaText === "string") {
+          if (sawToolSinceLastText) {
+            const prevText =
+              (typeof lastAssistantText === "string" && lastAssistantText.trim()) ||
+              (agyDeltas.length > 0 ? agyDeltas.join("").trim() : "");
+            if (prevText) priorTurnFallback = prevText;
+            lastAssistantText = null;
+            agyDeltas.length = 0;
+            agyDeltasLen = 0;
+            sawToolSinceLastText = false;
+          } else if (lastAssistantText) {
+            priorTurnFallback = lastAssistantText.trim() || priorTurnFallback;
+            lastAssistantText = null;
+          }
+          if (agyDeltasLen < this.maxBodyChars) {
+            const take = ev.deltaText.slice(0, this.maxBodyChars - agyDeltasLen);
+            agyDeltas.push(take);
+            agyDeltasLen += take.length;
+          }
         }
         if (ev.errorText) {
           streamErrorText = ev.errorText;
@@ -1098,7 +1175,8 @@ export class WakeManager {
           extracted =
             (typeof finalResultText === "string" && finalResultText.trim()) ||
             (typeof lastAssistantText === "string" && lastAssistantText.trim()) ||
-            (agyDeltas.length > 0 ? agyDeltas.join("").trim() : "");
+            (agyDeltas.length > 0 ? agyDeltas.join("").trim() : "") ||
+            (typeof priorTurnFallback === "string" ? priorTurnFallback.trim() : "");
         } else {
           extracted = Buffer.concat(plainStdoutChunks).toString("utf8").trim();
         }

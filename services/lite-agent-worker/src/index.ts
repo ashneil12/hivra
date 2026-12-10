@@ -24,15 +24,15 @@ import {
   callAnthropicMessages,
   callAnthropicMessagesStream,
   classifyByokUpstreamError,
+  inferByokProviderFromBaseUrl,
   inspectOwnKeyFromStorage,
   isSafePublicHttpsUrl,
   parseOwnKeyInput,
   parseSafePublicHttpsUrl,
   readOwnKeyFromStorage,
   resolveOpenAiChatEndpoint,
+  resolveOpenAiWireCapabilities,
   serializeOwnKeyForStorage,
-  shouldUseOpenAiMaxCompletionTokens,
-  supportsOpenAiTemperature,
   verifyStoredOwnKey,
   type AnthropicEffort,
   type AnthropicThinkingBlock,
@@ -365,6 +365,7 @@ export interface OpenAiModelProvider {
   model: string;
   apiKey: string;
   isOwnKey?: boolean;
+  providerId?: ByokProviderId;
 }
 
 export interface AnthropicModelProvider {
@@ -426,7 +427,15 @@ export function configuredModels(env: Env): OpenAiModelProvider[] {
     if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl) || typeof model !== "string" || !model) continue;
     const apiKey = typeof keySecret === "string" ? env[keySecret] : undefined;
     if (typeof apiKey !== "string" || !apiKey) continue;
-    out.push({ kind: "openai", id: typeof id === "string" && id ? id : model, baseUrl: trimTrailingSlashes(baseUrl), model, apiKey });
+    const normalizedBase = trimTrailingSlashes(baseUrl);
+    out.push({
+      kind: "openai",
+      id: typeof id === "string" && id ? id : model,
+      baseUrl: normalizedBase,
+      model,
+      apiKey,
+      providerId: inferByokProviderFromBaseUrl(normalizedBase),
+    });
   }
   return out;
 }
@@ -443,30 +452,113 @@ type ChatMessage =
       content: string | null;
       tool_calls?: ToolCall[];
       anthropic_thinking?: AnthropicThinkingBlock[];
+      reasoning_content?: string;
+      extra_content?: Record<string, unknown>;
     }
   | { role: "tool"; content: string; tool_call_id: string };
 
 function stripThinkingBlocks(messages: ChatMessage[]): void {
   for (const msg of messages) {
-    if (msg.role === "assistant" && msg.anthropic_thinking) {
-      delete msg.anthropic_thinking;
+    if (msg.role !== "assistant") continue;
+    if (msg.anthropic_thinking) delete msg.anthropic_thinking;
+    if (msg.reasoning_content !== undefined) delete msg.reasoning_content;
+    if (msg.extra_content !== undefined) delete msg.extra_content;
+    if (Array.isArray(msg.tool_calls)) {
+      for (const tc of msg.tool_calls) {
+        if (tc.extra_content !== undefined) delete tc.extra_content;
+      }
     }
   }
 }
 
-function messagesForOpenAiWire(messages: ChatMessage[]): ChatMessage[] {
-  let hasThinking = false;
+const GEMINI_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+function hasGeminiThoughtSignature(extra: Record<string, unknown> | undefined): boolean {
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return false;
+  const google = extra.google;
+  if (!google || typeof google !== "object" || Array.isArray(google)) return false;
+  const sig = (google as Record<string, unknown>).thought_signature;
+  return typeof sig === "string" && sig.trim().length > 0;
+}
+
+function mergeExtraContent(
+  existing: Record<string, unknown> | undefined,
+  incoming: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = Object.keys(incoming);
+  if (keys.length === 0) return existing ?? incoming;
+  const merged: Record<string, unknown> = existing ? { ...existing } : {};
+  for (const key of keys) {
+    const val = incoming[key];
+    if (val === undefined || val === null) continue;
+    if (typeof val === "object" && !Array.isArray(val)) {
+      const subObj = val as Record<string, unknown>;
+      if (Object.keys(subObj).length === 0) continue;
+      const prevSub =
+        merged[key] && typeof merged[key] === "object" && !Array.isArray(merged[key])
+          ? (merged[key] as Record<string, unknown>)
+          : undefined;
+      merged[key] = mergeExtraContent(prevSub, subObj);
+      continue;
+    }
+    if (typeof val === "string" && val.length === 0 && typeof merged[key] === "string" && (merged[key] as string).length > 0) {
+      continue;
+    }
+    merged[key] = val;
+  }
+  return merged;
+}
+
+function messagesForOpenAiWire(
+  messages: ChatMessage[],
+  options?: { preserveToolExtraContent?: boolean; preserveAssistantReasoningContent?: boolean },
+): ChatMessage[] {
+  const keepExtra = options?.preserveToolExtraContent === true;
+  const keepReasoning = options?.preserveAssistantReasoningContent === true;
+  let needsTransform = false;
   for (const msg of messages) {
-    if (msg.role === "assistant" && msg.anthropic_thinking) {
-      hasThinking = true;
+    if (msg.role !== "assistant") continue;
+    if (
+      msg.anthropic_thinking ||
+      (!keepReasoning && msg.reasoning_content !== undefined) ||
+      (keepReasoning && msg.reasoning_content !== undefined && (!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0)) ||
+      (!keepExtra && msg.extra_content !== undefined) ||
+      (!keepExtra && Array.isArray(msg.tool_calls) && msg.tool_calls.some((tc) => tc.extra_content !== undefined)) ||
+      (keepExtra && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0 && !hasGeminiThoughtSignature(msg.tool_calls[0].extra_content))
+    ) {
+      needsTransform = true;
       break;
     }
   }
-  if (!hasThinking) return messages;
+  if (!needsTransform) return messages;
   return messages.map((msg) => {
-    if (msg.role !== "assistant" || !msg.anthropic_thinking) return msg;
-    const { anthropic_thinking: _omitted, ...rest } = msg;
-    return rest;
+    if (msg.role !== "assistant") return msg;
+    const { anthropic_thinking: _anth, reasoning_content, extra_content, tool_calls, ...base } = msg;
+    const cleanedToolCalls = Array.isArray(tool_calls)
+      ? keepExtra
+        ? tool_calls.map((tc, tcIndex) => {
+            if (tcIndex !== 0 || hasGeminiThoughtSignature(tc.extra_content)) return tc;
+            const prevGoogle =
+              tc.extra_content?.google && typeof tc.extra_content.google === "object" && !Array.isArray(tc.extra_content.google)
+                ? (tc.extra_content.google as Record<string, unknown>)
+                : {};
+            return {
+              ...tc,
+              extra_content: {
+                ...(tc.extra_content ?? {}),
+                google: { ...prevGoogle, thought_signature: GEMINI_SKIP_THOUGHT_SIGNATURE },
+              },
+            };
+          })
+        : tool_calls.map(({ extra_content: _tcExtra, ...tcBase }) => tcBase)
+      : undefined;
+    const hasToolCalls = Array.isArray(cleanedToolCalls) && cleanedToolCalls.length > 0;
+    return {
+      ...base,
+      ...(cleanedToolCalls ? { tool_calls: cleanedToolCalls } : {}),
+      ...(keepReasoning && hasToolCalls && typeof reasoning_content === "string" ? { reasoning_content } : {}),
+      ...(keepExtra && extra_content ? { extra_content } : {}),
+    };
   });
 }
 
@@ -478,6 +570,7 @@ interface ToolCall {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
+  extra_content?: Record<string, unknown>;
 }
 
 const TOOLS = [
@@ -512,6 +605,8 @@ interface CompletionChoice {
   content: string | null;
   toolCalls: ToolCall[];
   thinkingBlocks?: AnthropicThinkingBlock[];
+  reasoningContent?: string;
+  assistantExtraContent?: Record<string, unknown>;
   stopReason?: string | null;
   model?: string;
   receipt?: QaReceipt;
@@ -899,8 +994,8 @@ const COMPUTE_TOOLS = [
           },
           cli: {
             type: "string",
-            enum: ["claude", "codex", "auto"],
-            description: "Which coding CLI to invoke ('claude' for Claude Code, 'codex' for Codex CLI, or 'auto' to pick whichever is installed).",
+            enum: ["claude", "codex", "agy", "gemini", "auto"],
+            description: "Which coding CLI to invoke ('claude', 'codex', 'agy' for Antigravity, 'gemini' for Gemini CLI, or 'auto' to pick whichever is installed).",
           },
           prompt: {
             type: "string",
@@ -1144,13 +1239,14 @@ async function callModel(
 ): Promise<CompletionChoice> {
   const effectiveMaxTokens = qa ? 128 : maxTokens;
   if (provider.kind === "managed-bridge") {
+    const emitBridgeTools = !qa && toolDefs.length > 0 && (withTools || options?.preserveToolsWhenDisabled === true);
     const res = await callManagedInferenceBridge(provider.bridge, {
       account: provider.owner,
       agentId: provider.agentId,
       provider: provider.modelProvider,
       ...(provider.preferredModel ? { model: provider.preferredModel } : {}),
       messages: messagesForOpenAiWire(messages),
-      ...(withTools ? { tools: toolDefs } : {}),
+      ...(emitBridgeTools ? { tools: toolDefs, toolChoice: withTools ? "auto" : "none" } : {}),
       ...(typeof temperature === "number" && !qa ? { temperature } : {}),
       maxTokens: effectiveMaxTokens,
     });
@@ -1170,6 +1266,7 @@ async function callModel(
     return {
       content: res.content,
       toolCalls: res.toolCalls,
+      ...(res.stopReason !== undefined ? { stopReason: res.stopReason } : {}),
       model: res.model,
       ...(res.billing ? { billing: res.billing } : {}),
     };
@@ -1213,12 +1310,23 @@ async function callModel(
   const chatEndpoint = provider.isOwnKey
     ? resolveOpenAiChatEndpoint(provider.baseUrl)
     : `${provider.baseUrl}/chat/completions`;
-  const useMaxCompletion = Boolean(provider.isOwnKey && shouldUseOpenAiMaxCompletionTokens(provider.model));
+  const openAiProviderId = provider.providerId ?? inferByokProviderFromBaseUrl(provider.baseUrl);
+  const openAiCaps = resolveOpenAiWireCapabilities(provider.model, openAiProviderId);
+  const useMaxCompletion = openAiCaps.useMaxCompletionTokens;
+  const safeMaxTokens =
+    !qa && openAiCaps.minReasoningMaxTokens > 0
+      ? Math.max(effectiveMaxTokens, openAiCaps.minReasoningMaxTokens)
+      : effectiveMaxTokens;
   const allowTemp =
     typeof temperature === "number" &&
     Number.isFinite(temperature) &&
     !qa &&
-    (!provider.isOwnKey || supportsOpenAiTemperature(provider.model));
+    openAiCaps.supportsTemperature;
+  const reasoningEffort =
+    !qa && openAiCaps.supportsReasoningEffort && options?.effort
+      ? (options.effort === "max" ? "high" : options.effort)
+      : undefined;
+  const emitTools = !qa && toolDefs.length > 0 && (withTools || options?.preserveToolsWhenDisabled === true);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
   try {
@@ -1229,10 +1337,14 @@ async function callModel(
       headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
       body: JSON.stringify({
         model: provider.model,
-        messages: messagesForOpenAiWire(messages),
-        ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
+        messages: messagesForOpenAiWire(messages, {
+          preserveToolExtraContent: openAiCaps.preserveToolExtraContent,
+          preserveAssistantReasoningContent: openAiCaps.preserveAssistantReasoningContent,
+        }),
+        ...(emitTools ? { tools: toolDefs, tool_choice: withTools ? "auto" : "none" } : {}),
         ...(allowTemp ? { temperature } : {}),
-        ...(useMaxCompletion ? { max_completion_tokens: effectiveMaxTokens } : { max_tokens: effectiveMaxTokens }),
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        ...(useMaxCompletion ? { max_completion_tokens: safeMaxTokens } : { max_tokens: safeMaxTokens }),
         stream: false,
       }),
     });
@@ -1246,13 +1358,46 @@ async function callModel(
     const body = (await response.json()) as {
       model?: unknown;
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
-      choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+      choices?: Array<{
+        finish_reason?: string | null;
+        message?: {
+          content?: string | null;
+          refusal?: string | null;
+          reasoning_content?: string | null;
+          extra_content?: Record<string, unknown>;
+          tool_calls?: ToolCall[];
+        };
+      }>;
     };
-    const message = body.choices?.[0]?.message;
+    const firstChoice = body.choices?.[0];
+    const message = firstChoice?.message;
     if (!message) throw new Error(`model ${provider.id} sent no message`);
+    const stopReason =
+      firstChoice?.finish_reason === "content_filter" ||
+      (typeof message.refusal === "string" && message.refusal.trim().length > 0)
+        ? "refusal"
+        : typeof firstChoice?.finish_reason === "string"
+          ? firstChoice.finish_reason
+          : null;
+    const assistantExtraContent =
+      openAiCaps.preserveToolExtraContent &&
+      message.extra_content &&
+      typeof message.extra_content === "object" &&
+      !Array.isArray(message.extra_content)
+        ? message.extra_content
+        : undefined;
+    const reasoningContent =
+      openAiCaps.preserveAssistantReasoningContent &&
+      typeof message.reasoning_content === "string" &&
+      message.reasoning_content.length > 0
+        ? message.reasoning_content
+        : undefined;
     return {
       content: message.content ?? null,
       toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+      ...(reasoningContent ? { reasoningContent } : {}),
+      ...(assistantExtraContent ? { assistantExtraContent } : {}),
+      ...(stopReason ? { stopReason } : {}),
       model: provider.id,
       ...(qa ? { receipt: {
         requestedModel: provider.model,
@@ -1282,13 +1427,14 @@ async function callModelStream(
     return callModel(provider, messages, withTools, false, toolDefs, temperature, maxTokens, options);
   }
   if (provider.kind === "managed-bridge") {
+    const emitBridgeTools = toolDefs.length > 0 && (withTools || options?.preserveToolsWhenDisabled === true);
     const res = await callManagedInferenceBridgeStream(provider.bridge, {
       account: provider.owner,
       agentId: provider.agentId,
       provider: provider.modelProvider,
       ...(provider.preferredModel ? { model: provider.preferredModel } : {}),
       messages: messagesForOpenAiWire(messages),
-      ...(withTools ? { tools: toolDefs } : {}),
+      ...(emitBridgeTools ? { tools: toolDefs, toolChoice: withTools ? "auto" : "none" } : {}),
       ...(typeof temperature === "number" ? { temperature } : {}),
       maxTokens,
       onDelta,
@@ -1310,6 +1456,7 @@ async function callModelStream(
     return {
       content: res.content,
       toolCalls: res.toolCalls,
+      ...(res.stopReason !== undefined ? { stopReason: res.stopReason } : {}),
       model: res.model,
       ...(res.billing ? { billing: res.billing } : {}),
     };
@@ -1344,11 +1491,22 @@ async function callModelStream(
   const chatEndpoint = provider.isOwnKey
     ? resolveOpenAiChatEndpoint(provider.baseUrl)
     : `${provider.baseUrl}/chat/completions`;
-  const useMaxCompletion = Boolean(provider.isOwnKey && shouldUseOpenAiMaxCompletionTokens(provider.model));
+  const openAiProviderId = provider.providerId ?? inferByokProviderFromBaseUrl(provider.baseUrl);
+  const openAiCaps = resolveOpenAiWireCapabilities(provider.model, openAiProviderId);
+  const useMaxCompletion = openAiCaps.useMaxCompletionTokens;
+  const safeMaxTokens =
+    openAiCaps.minReasoningMaxTokens > 0
+      ? Math.max(maxTokens, openAiCaps.minReasoningMaxTokens)
+      : maxTokens;
   const allowTemp =
     typeof temperature === "number" &&
     Number.isFinite(temperature) &&
-    (!provider.isOwnKey || supportsOpenAiTemperature(provider.model));
+    openAiCaps.supportsTemperature;
+  const reasoningEffort =
+    openAiCaps.supportsReasoningEffort && options?.effort
+      ? (options.effort === "max" ? "high" : options.effort)
+      : undefined;
+  const emitTools = toolDefs.length > 0 && (withTools || options?.preserveToolsWhenDisabled === true);
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   if (signal) signal.addEventListener("abort", onAbort, { once: true });
@@ -1362,10 +1520,14 @@ async function callModelStream(
       headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
       body: JSON.stringify({
         model: provider.model,
-        messages: messagesForOpenAiWire(messages),
-        ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
+        messages: messagesForOpenAiWire(messages, {
+          preserveToolExtraContent: openAiCaps.preserveToolExtraContent,
+          preserveAssistantReasoningContent: openAiCaps.preserveAssistantReasoningContent,
+        }),
+        ...(emitTools ? { tools: toolDefs, tool_choice: withTools ? "auto" : "none" } : {}),
         ...(allowTemp ? { temperature } : {}),
-        ...(useMaxCompletion ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        ...(useMaxCompletion ? { max_completion_tokens: safeMaxTokens } : { max_tokens: safeMaxTokens }),
         stream: true,
       }),
     });
@@ -1379,13 +1541,50 @@ async function callModelStream(
     const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
     if (!contentType.includes("text/event-stream") || !response.body) {
       const body = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+        choices?: Array<{
+          finish_reason?: string | null;
+          message?: {
+            content?: string | null;
+            refusal?: string | null;
+            reasoning_content?: string | null;
+            extra_content?: Record<string, unknown>;
+            tool_calls?: ToolCall[];
+          };
+        }>;
       };
-      const message = body.choices?.[0]?.message;
+      const firstChoice = body.choices?.[0];
+      const message = firstChoice?.message;
       if (!message) throw new Error(`model ${provider.id} sent no message`);
       const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      const stopReason =
+        firstChoice?.finish_reason === "content_filter" ||
+        (typeof message.refusal === "string" && message.refusal.trim().length > 0)
+          ? "refusal"
+          : typeof firstChoice?.finish_reason === "string"
+            ? firstChoice.finish_reason
+            : null;
+      const assistantExtraContent =
+        openAiCaps.preserveToolExtraContent &&
+        message.extra_content &&
+        typeof message.extra_content === "object" &&
+        !Array.isArray(message.extra_content)
+          ? message.extra_content
+          : undefined;
+      const reasoningContent =
+        openAiCaps.preserveAssistantReasoningContent &&
+        typeof message.reasoning_content === "string" &&
+        message.reasoning_content.length > 0
+          ? message.reasoning_content
+          : undefined;
       if (toolCalls.length === 0 && message.content) onDelta(message.content);
-      return { content: message.content ?? null, toolCalls, model: provider.id };
+      return {
+        content: message.content ?? null,
+        toolCalls,
+        ...(reasoningContent ? { reasoningContent } : {}),
+        ...(assistantExtraContent ? { assistantExtraContent } : {}),
+        ...(stopReason ? { stopReason } : {}),
+        model: provider.id,
+      };
     }
 
     reader = response.body.getReader();
@@ -1395,8 +1594,20 @@ async function callModelStream(
     let totalStreamBytes = 0;
     let buffer = "";
     let fullContent = "";
+    let fullReasoning = "";
+    let assistantExtraContent: Record<string, unknown> | undefined;
+    let stopReason: string | null = null;
+    let fullRefusal = "";
     let sawTerminal = false;
-    const toolAcc = new Map<number, { id: string; type: "function"; function: { name: string; arguments: string } }>();
+    const toolAcc = new Map<number, ToolCall>();
+    const toolSlotById = new Map<string, number>();
+    const wireIndexToSlot = new Map<number, number>();
+    let lastToolSlotIdx: number | null = null;
+    const allocateUnusedSlot = (): number => {
+      let next = toolAcc.size;
+      while (toolAcc.has(next)) next += 1;
+      return next;
+    };
 
     const handleLine = (rawLine: string) => {
       const line = rawLine.trim();
@@ -1412,9 +1623,13 @@ async function callModelStream(
           finish_reason?: string | null;
           delta?: {
             content?: string | null;
+            refusal?: string | null;
+            reasoning_content?: string | null;
+            extra_content?: Record<string, unknown>;
             tool_calls?: Array<{
               index?: number;
               id?: string;
+              extra_content?: Record<string, unknown>;
               function?: { name?: string; arguments?: string };
             }>;
           };
@@ -1429,24 +1644,78 @@ async function callModelStream(
       if (!choice0) return;
       if (typeof choice0.finish_reason === "string" && choice0.finish_reason.length > 0) {
         sawTerminal = true;
+        stopReason = choice0.finish_reason === "content_filter" ? "refusal" : choice0.finish_reason;
       }
       const delta = choice0.delta;
       if (!delta) return;
+      if (typeof delta.refusal === "string" && delta.refusal.length > 0) {
+        fullRefusal += delta.refusal;
+      }
+      if (openAiCaps.preserveAssistantReasoningContent && typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0) {
+        fullReasoning += delta.reasoning_content;
+      }
+      if (
+        openAiCaps.preserveToolExtraContent &&
+        delta.extra_content &&
+        typeof delta.extra_content === "object" &&
+        !Array.isArray(delta.extra_content)
+      ) {
+        const merged = mergeExtraContent(assistantExtraContent, delta.extra_content);
+        if (Object.keys(merged).length > 0) assistantExtraContent = merged;
+      }
       if (typeof delta.content === "string" && delta.content.length > 0) {
         fullContent += delta.content;
         if (toolAcc.size === 0) onDelta(delta.content);
       }
       if (Array.isArray(delta.tool_calls)) {
         for (const tc of delta.tool_calls) {
-          const idx = typeof tc.index === "number" ? tc.index : 0;
+          const wireIdx: number | null =
+            typeof tc.index === "number" && Number.isInteger(tc.index) && tc.index >= 0
+              ? tc.index
+              : null;
+          const tcId = typeof tc.id === "string" && tc.id.length > 0 ? tc.id : null;
+
+          let idx: number;
+          if (tcId && toolSlotById.has(tcId)) {
+            idx = toolSlotById.get(tcId)!;
+            if (wireIdx !== null) wireIndexToSlot.set(wireIdx, idx);
+          } else if (wireIdx !== null) {
+            const mapped = wireIndexToSlot.get(wireIdx) ?? wireIdx;
+            const existing = toolAcc.get(mapped);
+            if (existing && tcId && existing.id && existing.id !== tcId) {
+              idx = allocateUnusedSlot();
+              wireIndexToSlot.set(wireIdx, idx);
+            } else {
+              idx = mapped;
+              if (!wireIndexToSlot.has(wireIdx)) wireIndexToSlot.set(wireIdx, idx);
+            }
+          } else if (tcId || lastToolSlotIdx === null) {
+            idx = allocateUnusedSlot();
+          } else {
+            idx = lastToolSlotIdx;
+          }
+
           let slot = toolAcc.get(idx);
           if (!slot) {
-            slot = { id: tc.id ?? `call_${idx}`, type: "function", function: { name: "", arguments: "" } };
+            slot = { id: tcId ?? `call_${idx}`, type: "function", function: { name: "", arguments: "" } };
             toolAcc.set(idx, slot);
           }
-          if (tc.id) slot.id = tc.id;
+          if (tcId) {
+            slot.id = tcId;
+            toolSlotById.set(tcId, idx);
+          }
+          lastToolSlotIdx = idx;
           if (tc.function?.name) slot.function.name += tc.function.name;
           if (tc.function?.arguments) slot.function.arguments += tc.function.arguments;
+          if (
+            openAiCaps.preserveToolExtraContent &&
+            tc.extra_content &&
+            typeof tc.extra_content === "object" &&
+            !Array.isArray(tc.extra_content)
+          ) {
+            const merged = mergeExtraContent(slot.extra_content, tc.extra_content);
+            if (Object.keys(merged).length > 0) slot.extra_content = merged;
+          }
         }
       }
     };
@@ -1482,7 +1751,15 @@ async function callModelStream(
     const toolCalls: ToolCall[] = [...toolAcc.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([, tc]) => tc);
-    return { content: fullContent || null, toolCalls, model: provider.id };
+    const finalStopReason = fullRefusal.trim().length > 0 ? "refusal" : stopReason;
+    return {
+      content: fullContent || null,
+      toolCalls,
+      ...(fullReasoning ? { reasoningContent: fullReasoning } : {}),
+      ...(assistantExtraContent ? { assistantExtraContent } : {}),
+      ...(finalStopReason ? { stopReason: finalStopReason } : {}),
+      model: provider.id,
+    };
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener("abort", onAbort);
@@ -1861,7 +2138,11 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
 }
 
 function serializeTaskCheckpoint(checkpoint: DurableTaskCheckpoint): string {
-  const copied = checkpoint.messages.map((m) => ({ ...m }));
+  const copied = checkpoint.messages.map((m) =>
+    m.role === "assistant" && Array.isArray(m.tool_calls)
+      ? { ...m, tool_calls: m.tool_calls.map((tc) => ({ ...tc })) }
+      : { ...m },
+  );
   const deOrphaned = stripOrphanLeadingTools(copied);
   const hadOrphanStrip = deOrphaned.length !== copied.length;
   const cloned = replaceVisionFramesForCheckpoint(deOrphaned);
@@ -2753,7 +3034,15 @@ export class LiteAgent extends DurableObject<Env> {
       if (ownKey.wire === "anthropic") {
         return [{ kind: "anthropic", id: "own-key", baseUrl: ownKey.baseUrl, model: ownKey.model, apiKey: ownKey.apiKey, isOwnKey: true }];
       }
-      return [{ kind: "openai", id: "own-key", baseUrl: ownKey.baseUrl, model: ownKey.model, apiKey: ownKey.apiKey, isOwnKey: true }];
+      return [{
+        kind: "openai",
+        id: "own-key",
+        baseUrl: ownKey.baseUrl,
+        model: ownKey.model,
+        apiKey: ownKey.apiKey,
+        isOwnKey: true,
+        providerId: ownKey.providerId,
+      }];
     }
     const bridge = resolveInferenceConfig(this.env);
     if (bridge) {
@@ -3204,7 +3493,7 @@ export class LiteAgent extends DurableObject<Env> {
           | {
               kind: "coding_agent";
               targetId: string;
-              cli: "claude" | "codex" | "auto";
+              cli: "claude" | "codex" | "agy" | "gemini" | "auto";
               mode: "read_only" | "edit";
               prompt: string;
               workdir?: string;
@@ -3375,8 +3664,17 @@ export class LiteAgent extends DurableObject<Env> {
       const vibe = normalizeAgentVibe(this.get("vibe"));
       const persona = this.get("persona") ?? "";
       const taskStartedAtMs = checkpoint?.startedAtMs ?? Date.now();
-      const activeThinkingModel =
-        provider.kind === "anthropic" ? provider.model : undefined;
+      const activeThinkingModel = (() => {
+        if (provider.kind === "anthropic") return `anthropic:${provider.model}`;
+        if (provider.kind === "openai") {
+          const openAiProviderId = provider.providerId ?? inferByokProviderFromBaseUrl(provider.baseUrl);
+          const openAiCaps = resolveOpenAiWireCapabilities(provider.model, openAiProviderId);
+          if (openAiCaps.preserveToolExtraContent || openAiCaps.preserveAssistantReasoningContent) {
+            return `${openAiProviderId ?? "openai"}:${provider.model}`;
+          }
+        }
+        return undefined;
+      })();
       const currentToolNamesSignature = `${memoryMode}:${workerToolDefs
         .map((t) => ((t as { function?: { name?: string } }).function?.name ?? ""))
         .join(",")}`;
@@ -3770,6 +4068,8 @@ export class LiteAgent extends DurableObject<Env> {
           content: choice.content,
           tool_calls: choice.toolCalls,
           ...(choice.thinkingBlocks?.length ? { anthropic_thinking: choice.thinkingBlocks } : {}),
+          ...(choice.reasoningContent ? { reasoning_content: choice.reasoningContent } : {}),
+          ...(choice.assistantExtraContent ? { extra_content: choice.assistantExtraContent } : {}),
         });
         const isLastDurableToolRound = round === MAX_DURABLE_TASK_ROUNDS - 1;
         let waitingOnDetachedJob = false;
@@ -4827,7 +5127,7 @@ export class LiteAgent extends DurableObject<Env> {
           ? args.targetKind
           : "";
       const cli =
-        args.cli === "claude" || args.cli === "codex" || args.cli === "auto"
+        args.cli === "claude" || args.cli === "codex" || args.cli === "agy" || args.cli === "gemini" || args.cli === "auto"
           ? args.cli
           : "";
       const mode: "read_only" | "edit" = args.mode === "edit" ? "edit" : "read_only";
@@ -4841,7 +5141,7 @@ export class LiteAgent extends DurableObject<Env> {
           ? args.reason.trim().slice(0, 120)
           : "";
       if (!targetId || !targetKind || !cli || !prompt) {
-        return "error: targetId, targetKind ('cloud_computer', 'gvisor_sandbox', or 'home_computer'), cli ('claude', 'codex', or 'auto'), and non-empty prompt are required";
+        return "error: targetId, targetKind ('cloud_computer', 'gvisor_sandbox', or 'home_computer'), cli ('claude', 'codex', 'agy', 'gemini', or 'auto'), and non-empty prompt are required";
       }
 
       if (targetKind === "cloud_computer" || targetKind === "gvisor_sandbox") {
@@ -4868,7 +5168,7 @@ export class LiteAgent extends DurableObject<Env> {
       }
 
       if (targetKind !== "home_computer") return "error: unsupported targetKind";
-      const cliLabel = cli === "claude" ? "Claude Code" : cli === "codex" ? "Codex CLI" : "Coding CLI";
+      const cliLabel = cli === "claude" ? "Claude Code" : cli === "codex" ? "Codex CLI" : cli === "agy" ? "Antigravity CLI" : cli === "gemini" ? "Gemini CLI" : "Coding CLI";
       const modeLabel = mode === "edit" ? "edit" : "read-only";
       const promptPreview = prompt.replace(/\s+/g, " ").slice(0, 320);
       const taskId = this.enqueueHomeExecApprovalTask(ctx.sessionId, {
@@ -5794,6 +6094,8 @@ export class LiteAgent extends DurableObject<Env> {
         content: choice.content,
         tool_calls: choice.toolCalls,
         ...(choice.thinkingBlocks?.length ? { anthropic_thinking: choice.thinkingBlocks } : {}),
+        ...(choice.reasoningContent ? { reasoning_content: choice.reasoningContent } : {}),
+        ...(choice.assistantExtraContent ? { extra_content: choice.assistantExtraContent } : {}),
       });
       if (choice.toolCalls.some((c) => c.function.name === "see_screen" || c.function.name === "drive_screen")) {
         usedScreenTools = true;

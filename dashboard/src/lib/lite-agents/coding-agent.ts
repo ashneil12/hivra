@@ -1,4 +1,4 @@
-export const CODING_AGENT_CLIS = ["claude", "codex", "auto"] as const;
+export const CODING_AGENT_CLIS = ["claude", "codex", "agy", "gemini", "auto"] as const;
 export type CodingAgentCli = (typeof CODING_AGENT_CLIS)[number];
 
 export const CODING_AGENT_MODES = ["read_only", "edit"] as const;
@@ -27,6 +27,10 @@ const STATIC_CODING_AGENT_LAUNCHER = [
   '    CLI="claude"',
   "  elif command -v codex >/dev/null 2>&1; then",
   '    CLI="codex"',
+  "  elif command -v agy >/dev/null 2>&1; then",
+  '    CLI="agy"',
+  "  elif command -v gemini >/dev/null 2>&1; then",
+  '    CLI="gemini"',
   "  else",
   '    echo "HIVRA_CODING_CLI_MISSING:auto" >&2',
   "    exit 127",
@@ -43,6 +47,18 @@ const STATIC_CODING_AGENT_LAUNCHER = [
   '    TURNS="${MAX_TURNS:-20}"',
   '    exec claude -p --output-format text --permission-mode plan --max-turns "$TURNS" -- "$PROMPT"',
   "  fi",
+  'elif [ "$CLI" = "agy" ]; then',
+  '  if [ "$MODE" = "edit" ]; then',
+  '    exec agy --output-format text --mode accept-edits --print="$PROMPT"',
+  "  else",
+  '    exec agy --output-format text --mode plan --print="$PROMPT"',
+  "  fi",
+  'elif [ "$CLI" = "gemini" ]; then',
+  '  if [ "$MODE" = "edit" ]; then',
+  '    exec gemini --approval-mode auto_edit --output-format text --prompt="$PROMPT"',
+  "  else",
+  '    exec gemini --approval-mode plan --output-format text --prompt="$PROMPT"',
+  "  fi",
   "else",
   '  if [ "$MODE" = "edit" ]; then',
   '    exec codex exec --skip-git-repo-check --sandbox workspace-write -- "$PROMPT"',
@@ -53,7 +69,7 @@ const STATIC_CODING_AGENT_LAUNCHER = [
 ].join("\n");
 
 export function normalizeCodingAgentCli(raw: unknown): CodingAgentCli | null {
-  return raw === "claude" || raw === "codex" || raw === "auto" ? raw : null;
+  return raw === "claude" || raw === "codex" || raw === "agy" || raw === "gemini" || raw === "auto" ? raw : null;
 }
 
 export function normalizeCodingAgentMode(raw: unknown): CodingAgentMode {
@@ -155,5 +171,11 @@ export function detectMissingCodingCliHint(stderr: string, exitCode: number | nu
   if (after === "codex") {
     return "OpenAI Codex CLI ('codex') is not installed on that machine yet. Install it with 'npm install -g @openai/codex' and sign in with 'codex login' once.";
   }
-  return "Neither Claude Code ('claude') nor Codex ('codex') CLI is installed on that machine yet. Install either one and sign in once to delegate coding tasks.";
+  if (after === "agy") {
+    return "Antigravity CLI ('agy') is not installed on that machine yet. Install it and sign in with 'agy login' once.";
+  }
+  if (after === "gemini") {
+    return "Gemini CLI ('gemini') is not installed on that machine yet. Install it with 'npm install -g @google/gemini-cli' and sign in once.";
+  }
+  return "Neither Claude Code ('claude'), Codex ('codex'), Antigravity ('agy'), nor Gemini ('gemini') CLI is installed on that machine yet. Install any one and sign in once to delegate coding tasks.";
 }
