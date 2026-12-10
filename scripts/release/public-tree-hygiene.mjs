@@ -40,6 +40,39 @@ const internalWorkingPaths = [
   /^docs\/release\/PREPARATION-2026-09-21\.md$/,
 ];
 
+// Managed-hosting / commercial-only paths that belong exclusively in private
+// ashneil12/hivra-cloud and must never be committed to public ashneil12/hivra.
+const privateManagedPaths = [
+  /^(?:LITEPAPER|TOKENOMICS|WHITEPAPER)\.md$/,
+  /^apps\/macos\/HivraMac(?:\/|$)/,
+  /^docs\/litepaper\/(?!assets\/)/,
+  /^docs\/release\/REPO-SPLIT-CUTOVER\.md$/,
+  /^dashboard\/public\/restricted(?:\/|$)/,
+  /^dashboard\/src\/app\/(?:LITEPAPER|TOKENOMICS|WHITEPAPER)\.md(?:\/|$)/,
+  /^dashboard\/src\/app\/(?:blog|pricing|compare|checkout|token|tokenomics)(?:\/|$)/,
+  /^dashboard\/src\/app\/docs\/litepaper(?:\/|$)/,
+  /^dashboard\/src\/app\/api\/(?:billing|ops|token-geo)(?:\/|$)/,
+  /^dashboard\/src\/app\/api\/webhooks\/(?:apple|clerk|stripe)(?:\/|$)/,
+  /^dashboard\/src\/app\/dashboard\/ops(?:\/|$)/,
+  /^dashboard\/src\/components\/ops(?:\/|$)/,
+  /^dashboard\/scripts\/(?:fleet-|stage-litepaper|verify-token-geo)/,
+  /^dashboard\/__tests__\/litepaper-lab\.test\.ts$/,
+  /^scripts\/sync-from-public\.sh$/,
+  /^scripts\/ci\/apply-self-hosted-workflows(?:\.test)?\.mjs$/,
+  /^scripts\/release\/check-managed-hosting-controls(?:\.test)?\.mjs$/,
+];
+
+const privateManagedOriginPattern = /(?:github\.com[:\/]|^)ashneil12\/hivra-cloud(?:\.git)?$/i;
+
+export function isPrivateManagedRepository(root) {
+  try {
+    const originUrl = git(root, ['remote', 'get-url', 'origin']).trim();
+    return privateManagedOriginPattern.test(originUrl);
+  } catch {
+    return false;
+  }
+}
+
 const uuidExemptPaths = new Set([
   // Holder capacity PGlite fixtures use deterministic synthetic UUID-shaped ids.
   'dashboard/src/lib/billing/__tests__/classic-holder-idle.pglite.ts',
@@ -198,7 +231,10 @@ const sensitivePaths = [
 
 const privateKeyMarker = new RegExp([
   '-----BEGIN ', '(?:[A-Z0-9 ]+ )?', 'PRIVATE KEY-----', '\\r?\\n',
-  '(?:[A-Za-z0-9+/=]{20,}\\r?\\n)+', '-----END ', '(?:[A-Z0-9 ]+ )?', 'PRIVATE KEY-----',
+  '(?:[A-Za-z0-9-]+:[^\\r\\n]*\\r?\\n)*(?:\\r?\\n)?',
+  '(?:[A-Za-z0-9+/=]{20,}\\r?\\n)+',
+  '(?:[A-Za-z0-9+/=]{1,76}\\r?\\n)?',
+  '-----END ', '(?:[A-Z0-9 ]+ )?', 'PRIVATE KEY-----',
 ].join(''));
 const puttyPrivateKeyMarker = new RegExp([
   'PuTTY-User-Key-File-', '\\d+:', '[\\s\\S]{0,500}', 'Private-Lines:', '\\s*[1-9]',
@@ -292,6 +328,7 @@ export function inspectPublicTree(root, options = {}) {
     if (!match) throw new Error('Git returned an unsupported index entry.');
     return { mode: match[1], file: match[2] };
   });
+  const allowPrivateManagedPaths = options.allowPrivateManagedPaths ?? isPrivateManagedRepository(root);
   const findings = [];
 
   for (const { mode, file } of entries) {
@@ -302,6 +339,10 @@ export function inspectPublicTree(root, options = {}) {
     }
     if (internalWorkingPaths.some((pattern) => pattern.test(normalized))) {
       findings.push({ category: 'internal-working-material', path: normalized });
+      continue;
+    }
+    if (!allowPrivateManagedPaths && privateManagedPaths.some((pattern) => pattern.test(normalized))) {
+      findings.push({ category: 'private-managed-only-path', path: normalized });
       continue;
     }
     if (isEnvironmentFile(normalized) || sensitivePaths.some((pattern) => pattern.test(normalized))) {

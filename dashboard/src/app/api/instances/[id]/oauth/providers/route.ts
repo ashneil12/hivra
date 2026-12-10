@@ -2,7 +2,9 @@ import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
 
 import { agentWebApi } from "@/lib/agent-web-api";
-import { apiError, apiSuccess } from "@/lib/api-response";
+import { apiError, apiSuccess as _apiSuccess } from "@/lib/api-response";
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { readHermesOAuthProxyError } from "@/lib/hermes-oauth-proxy";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { getInstanceBackend } from "@/lib/instance-backend";
@@ -142,8 +144,13 @@ export async function GET(
       );
     }
 
-    const data = await response.json();
-    return apiSuccess(data);
+    const data = await response.json().catch(() => null);
+    if (data === null) {
+      return apiError("Provider returned an invalid JSON response", 502);
+    }
+    const res = apiSuccess(data);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (error) {
     if (isTimeoutLikeError(error)) {
       return degradedProviderCatalog("timeout");

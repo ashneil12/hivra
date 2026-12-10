@@ -1,4 +1,5 @@
 import { auth } from '@clerk/nextjs/server';
+import { readBoundedFormData } from "@/lib/mcp/bounded-body";
 import { apiError, apiSuccess } from '@/lib/api-response';
 import { enforceAuthenticatedRouteRateLimit } from '@/lib/authenticated-rate-limit';
 import {
@@ -197,10 +198,12 @@ async function requestModelCropSuggestion(
       },
     }),
     // A stalled upstream must not hold the upload request open; the caller's catch returns the centred crop.
+    redirect: 'error',
     signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(buildOpenAiFailureMessage(response.status));
   }
 
@@ -237,7 +240,11 @@ export async function POST(request: Request) {
       return rateLimitError;
     }
 
-    const formData = await request.formData();
+    const boundedForm = await readBoundedFormData(request, 1280 * 1024);
+    if (!boundedForm.ok) {
+      return apiError(boundedForm.error, boundedForm.status);
+    }
+    const formData = boundedForm.formData;
     const file = formData.get('file');
 
     if (!(file instanceof File)) {

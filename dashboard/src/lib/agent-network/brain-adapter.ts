@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { Agent } from "undici";
 
 import type { PlanKey } from "@/lib/subscription/plans";
 
@@ -138,10 +137,7 @@ export interface BrainAdapterGetEpisodeViewInput {
   limit?: number;
 }
 
-export interface BrainAdapterZoomEpisodeInput {
-  orgId: string;
-  nodeId: string;
-}
+export interface BrainAdapterZoomEpisodeInput { orgId: string; nodeId: string; principalId?: string; }
 
 export interface BrainAdapterProposeLessonInput {
   orgId: string;
@@ -387,9 +383,7 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
 
     async zoomEpisode(input) {
       return zoomBrainEpisode(db, {
-        orgId: input.orgId,
-        nodeId: input.nodeId,
-      });
+        orgId: input.orgId, nodeId: input.nodeId, principalId: input.principalId });
     },
 
     async getPendingLocalCliSummaries(input) {
@@ -477,19 +471,26 @@ export interface GbrainHttpAdapterConfig {
 }
 
 export function validateGbrainEndpoint(endpoint: string): string {
-  if (typeof endpoint !== "string" || !endpoint.trim()) throw new Error("gbrain endpoint is not configured");
+  if (typeof endpoint !== "string" || !endpoint.trim()) {
+    throw new Error("gbrain endpoint is not configured");
+  }
   let parsed: URL;
   try {
     parsed = new URL(endpoint.trim());
   } catch {
     throw new Error("gbrain endpoint must be a valid HTTP(S) URL");
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error(`gbrain endpoint protocol "${parsed.protocol}" is not allowed`);
-  if (parsed.username || parsed.password) throw new Error("gbrain endpoint must not include embedded credentials");
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`gbrain endpoint protocol "${parsed.protocol}" is not allowed`);
+  }
   const allowPrivateNetwork = isLocalAuthMode();
-  if (!allowPrivateNetwork && parsed.protocol !== "https:") throw new Error("gbrain endpoint must use https:// in managed hosting");
+  if (!allowPrivateNetwork && parsed.protocol !== "https:") {
+    throw new Error("gbrain endpoint must use https:// in managed hosting");
+  }
   const safety = checkOutboundUrlSafety(parsed.toString(), { allowPrivateNetwork });
-  if (!safety.ok) throw new Error(`gbrain endpoint is not allowed (${safety.reason})`);
+  if (!safety.ok) {
+    throw new Error(`gbrain endpoint is not allowed (${safety.reason})`);
+  }
   return parsed.toString();
 }
 
@@ -647,17 +648,20 @@ function unwrapMcpPayload(rpcResult: unknown): unknown {
  * Tier B adapter speaking to a dedicated private `gbrain` MCP HTTP endpoint
  * using a server-held org credential (never forwards agent box tokens).
  */
-const localGbrainAgent = new Agent();
 export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): BrainBackendAdapter {
   const endpoint = validateGbrainEndpoint(config.endpoint);
   const bearerToken = typeof config.bearerToken === "string" ? config.bearerToken.trim() : "";
-  if (!bearerToken) throw new Error("gbrain bearerToken is required");
-  const localOpts = isLocalAuthMode() ? ({ dispatcher: localGbrainAgent } as RequestInit) : undefined;
-  const fetchFn: typeof fetch = config.fetchImpl ?? ((input, init) => ssrfSafeFetch(String(input), localOpts ? { ...init, ...localOpts } : init));
+  if (!bearerToken) {
+    throw new Error("gbrain bearerToken is required");
+  }
+  const allowPrivateNetwork = isLocalAuthMode();
+  const fetchFn: typeof fetch = config.fetchImpl ?? ((input, init) => ssrfSafeFetch(String(input), init, { allowPrivateNetwork }));
   let requestCounter = 0;
 
   async function callGbrainTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!GBRAIN_ALLOWED_TOOLS.has(toolName as never)) throw new Error(`Disallowed gbrain tool: ${toolName}`);
+    if (!GBRAIN_ALLOWED_TOOLS.has(toolName as never)) {
+      throw new Error(`Disallowed gbrain tool: ${toolName}`);
+    }
     const id = ++requestCounter;
     const response = await fetchFn(endpoint, {
       method: "POST",
@@ -679,14 +683,15 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`gbrain HTTP error ${response.status} calling ${toolName}`);
     }
 
-    const payload = (await response.json()) as {
+    const payload = (await response.json().catch(() => null)) as {
       result?: unknown;
       error?: { code?: number; message?: string };
-    };
-
+    } | null;
+    if (!payload || typeof payload !== "object") throw new Error(`gbrain returned invalid JSON calling ${toolName}`);
     if (payload.error) {
       throw new Error(`gbrain RPC error (${payload.error.code ?? "unknown"}): ${payload.error.message ?? "failed"}`);
     }
@@ -875,6 +880,7 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
             return zoomBrainEpisode(config.overlayDb!, {
               orgId: input.orgId,
               nodeId: input.nodeId,
+              principalId: input.principalId,
             });
           },
           async getPendingLocalCliSummaries(input) {

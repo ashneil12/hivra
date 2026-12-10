@@ -7,31 +7,41 @@ export function normalizeLocation(raw, peerId = "") {
   return String(peerId || "").trim().toLowerCase().startsWith("cloud:") ? "cloud" : "local";
 }
 
+function cleanRosterField(value, maxLen = 200) {
+  return String(value ?? "")
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
 export function normalizePeerRecord(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const peerId = String(raw.peer_id ?? raw.peerId ?? "").trim();
+  const peerId = cleanRosterField(raw.peer_id ?? raw.peerId ?? "", 160);
   if (!peerId) return null;
   const location = normalizeLocation(raw.location, peerId);
-  const repoRoot = raw.repo_root ?? raw.repoRoot ?? undefined;
-  const repoLabel =
+  const rawRepoRoot = raw.repo_root ?? raw.repoRoot ?? undefined;
+  const repoRoot = rawRepoRoot ? cleanRosterField(rawRepoRoot, 512) : undefined;
+  const rawRepoLabel =
     raw.repo_label ??
     raw.repoLabel ??
     (repoRoot ? path.basename(String(repoRoot)) : undefined);
+  const repoLabel = rawRepoLabel ? cleanRosterField(rawRepoLabel, 160) : undefined;
   return {
     ...raw,
     peer_id: peerId,
-    alias: typeof raw.alias === "string" && raw.alias.trim() ? raw.alias.trim().toLowerCase() : undefined,
-    principal_id: String(raw.principal_id ?? raw.principalId ?? "local"),
-    runtime: String(raw.runtime || "custom").toLowerCase(),
+    alias: typeof raw.alias === "string" && cleanRosterField(raw.alias, 64) ? cleanRosterField(raw.alias, 64).toLowerCase() : undefined,
+    principal_id: cleanRosterField(raw.principal_id ?? raw.principalId ?? "local", 120) || "local",
+    runtime: cleanRosterField(raw.runtime || "custom", 64).toLowerCase() || "custom",
     location,
-    host_label: raw.host_label ?? raw.hostLabel ?? undefined,
-    computer_id: raw.computer_id ?? raw.computerId ?? undefined,
+    host_label: raw.host_label ?? raw.hostLabel ? cleanRosterField(raw.host_label ?? raw.hostLabel, 120) : undefined,
+    computer_id: raw.computer_id ?? raw.computerId ? cleanRosterField(raw.computer_id ?? raw.computerId, 120) : undefined,
     repo_root: repoRoot,
     repo_label: repoLabel || undefined,
-    git_branch: raw.git_branch ?? raw.gitBranch ?? undefined,
-    state: String(raw.state || "idle"),
-    summary: String(raw.summary || "").trim(),
-    updated_at: String(raw.updated_at ?? raw.updatedAt ?? ""),
+    git_branch: raw.git_branch ?? raw.gitBranch ? cleanRosterField(raw.git_branch ?? raw.gitBranch, 120) : undefined,
+    state: cleanRosterField(raw.state || "idle", 40) || "idle",
+    summary: cleanRosterField(raw.summary || "", 160),
+    updated_at: cleanRosterField(raw.updated_at ?? raw.updatedAt ?? "", 64),
   };
 }
 
@@ -231,6 +241,11 @@ export function resolvePeerMatch(peers = [], needle = "", { location, command } 
       candidates: byExactField,
       error: formatAmbiguousPeerError(needle, byExactField, { location: requestedLocation, command }),
     };
+  }
+
+  // Canonical peer_ids (local:... / cloud:...) must never substring-match a different peer.
+  if (/^(local|cloud):/i.test(key)) {
+    return { status: "none", peer: null, candidates: [] };
   }
 
   // 3. Partial match across peer_id, host_label, computer_id, repo_label

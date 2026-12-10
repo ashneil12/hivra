@@ -9,6 +9,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 
+import { hasStrictJsonContentType, isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
 import { encryptApiKey, formatKeyPreview } from "@/lib/crypto";
@@ -30,12 +31,13 @@ export async function GET() {
   if (!isComposioConnectFlagOn()) return apiSuccess({ enabled: false, hasKey: false, keyPreview: null });
   if (!supabaseAdmin) return apiError("Database not configured", 500);
 
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("user_api_keys")
     .select("key_preview")
     .eq("user_id", userId)
     .eq("provider", COMPOSIO_PROVIDER)
     .maybeSingle();
+  if (error) return apiError("Failed to check your Composio key.", 500, { failureType: "composio_key_read_failed" });
 
   const response = apiSuccess({
     enabled: true,
@@ -49,6 +51,8 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const { userId } = await auth();
   if (!userId) return apiError("Unauthorized", 401);
+  if (!isSameOriginMutationRequest(request)) return apiError("Forbidden", 403);
+  if (!hasStrictJsonContentType(request)) return apiError("Content-Type must be application/json.", 415);
   if (!isComposioConnectFlagOn()) {
     return apiError("Composio Connect is not enabled.", 501, { failureType: "composio_disabled" }, { enabled: false });
   }
@@ -100,9 +104,10 @@ export async function POST(request: NextRequest) {
   return response;
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
   const { userId } = await auth();
   if (!userId) return apiError("Unauthorized", 401);
+  if (!isSameOriginMutationRequest(request)) return apiError("Forbidden", 403);
   if (!supabaseAdmin) return apiError("Database not configured", 500);
 
   const { error } = await supabaseAdmin

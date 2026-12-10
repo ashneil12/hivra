@@ -22,4 +22,9 @@ describe("public site fonts", () => {
   it("sets headings in the display face", () => {
     expect(css).toContain(".site :where(h1,h2,h3,h4){font-family:var(--font-display)");
   });
+
+  it("keeps the sticky header opaque enough to prevent scrolled headings from bleeding through", () => {
+    expect(css).toContain("background:var(--hg-bg);background:color-mix(in srgb,var(--hg-bg) 96%,transparent)");
+    expect(css).toContain(".site[data-variant=\"home\"] .header{background:var(--hg-bg);background:color-mix(in srgb,var(--hg-bg) 96%,transparent)}");
+  });
 });

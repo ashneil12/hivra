@@ -131,23 +131,32 @@ async function runRemote(hostIp: string, script: string, label: string, timeoutM
 }
 
 async function resolveInstance(target: string): Promise<InstanceRow> {
-  const { data, error } = await supabase
-    .from("hermes_instances")
-    .select("id, name, user_id, status, backend, provider, subdomain, gateway_url, api_key_encrypted, api_server_key_encrypted, host_id, hetzner_server_id, ipv4_address")
-    .neq("status", "deleted");
-
-  if (error) {
-    throw new Error(`Failed to load instances: ${error.message}`);
+  const SELECT_COLS = "id, name, user_id, status, backend, provider, subdomain, gateway_url, api_key_encrypted, api_server_key_encrypted, host_id, hetzner_server_id, ipv4_address";
+  if (!isIpAddress(target)) {
+    const { data, error } = await supabase
+      .from("hermes_instances")
+      .select(SELECT_COLS)
+      .eq("id", target)
+      .neq("status", "deleted")
+      .maybeSingle();
+    if (error) throw new Error(`Failed to load instance: ${error.message}`);
+    if (!data) throw new Error(`No instance found for id ${target}`);
+    return data as InstanceRow;
   }
 
-  const instances = (data || []) as InstanceRow[];
-
-  if (!isIpAddress(target)) {
-    const instance = instances.find((row) => row.id === target);
-    if (!instance) {
-      throw new Error(`No instance found for id ${target}`);
-    }
-    return instance;
+  const instances: InstanceRow[] = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("hermes_instances")
+      .select(SELECT_COLS)
+      .neq("status", "deleted")
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(`Failed to load instances: ${error.message}`);
+    const page = (data || []) as InstanceRow[];
+    instances.push(...page);
+    if (page.length < PAGE) break;
   }
 
   const matches = instances.filter((row) =>
@@ -175,16 +184,14 @@ async function getHostIp(instance: InstanceRow): Promise<string> {
 }
 
 function buildCaddyUpdateScript(instanceId: string, caddyfile: string): string {
-  const escaped = caddyfile.replace(/'/g, "'\\''");
+  const b64 = Buffer.from(caddyfile, "utf8").toString("base64");
   const backupName = `Caddyfile.bak.${nowStamp()}`;
   return [
     `set -euo pipefail`,
     `INSTANCE_DIR=${JSON.stringify(`/opt/hermes/instances/${instanceId}`)}`,
     `cd "$INSTANCE_DIR"`,
     `if [ -f Caddyfile ]; then cp -a Caddyfile ${JSON.stringify(backupName)}; fi`,
-    `cat > Caddyfile << 'CADDYEOF'`,
-    `${escaped}`,
-    `CADDYEOF`,
+    `printf '%s' '${b64}' | base64 -d > Caddyfile`,
     buildHostCaddyReloadScript(),
     `echo "caddyfile_backup=${backupName}"`,
   ].join("\n");

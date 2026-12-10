@@ -77,6 +77,9 @@ async function handle(req: NextRequest) {
   // forces a real stage+scan (no push); `?action=run-one` forces a full apply. Mirrors
   // daily-instance-backups' dark mode.
   if (!shouldStage) {
+    if (!action) {
+      await recordCronHeartbeat(HEARTBEAT, { ok: true, detail: "Disabled by configuration" });
+    }
     return apiSuccess({
       ok: true,
       mode: "disabled",
@@ -108,7 +111,7 @@ async function handle(req: NextRequest) {
       failureType: "config_snapshot_target_query_failed",
       instanceId,
     });
-    return apiError(`target query failed: ${error.message}`, 500);
+    return apiError("Config snapshot target query failed", 500);
   }
   const row = data as TargetRow | null;
   if (!row) return apiError(`tracked instance not found: ${instanceId}`, 404);
@@ -135,17 +138,18 @@ async function handle(req: NextRequest) {
     { timeoutMs: HOST_STAGE_TIMEOUT_MS }
   );
   if (!stageResult.ok) {
+    const safeError = redactHostOutput(stageResult.error ?? stageResult.stderr ?? "host staging failed", 500);
     await reportOpsEvent({
       source: "cron.daily_config_snapshot_failed",
       severity: "warn",
       title: "Config snapshot: host staging failed",
       message:
         `daily-config-snapshot staging failed for instance ${instanceId} on ${row.proxmox_node}/` +
-        `${row.proxmox_vmid}: ${stageResult.error ?? stageResult.stderr ?? "unknown error"}`,
+        `${row.proxmox_vmid}: ${safeError}`,
       route: ROUTE,
       metadata: { instance_id: instanceId, proxmox_node: row.proxmox_node, proxmox_vmid: row.proxmox_vmid },
     });
-    return apiError(stageResult.error ?? stageResult.stderr ?? "host staging failed", 500, undefined, {
+    return apiError(safeError, 500, undefined, {
       stderr: redactHostOutput(stageResult.stderr, 4000),
     });
   }
@@ -155,7 +159,13 @@ async function handle(req: NextRequest) {
   try {
     files = redactStagedFiles(parseStagedFiles(stageResult.stdout));
   } catch (err) {
-    return apiError(`failed to parse staged files: ${err instanceof Error ? err.message : String(err)}`, 500);
+    log.error("config snapshot failed to parse staged files", err, {
+      source: LOG_SOURCE,
+      route: ROUTE,
+      failureType: "config_snapshot_parse_failed",
+      instanceId,
+    });
+    return apiError("Failed to parse staged config snapshot files", 500);
   }
   files.push(
     buildMetadataFile({ instanceId, proxmoxNode: row.proxmox_node, proxmoxVmid: row.proxmox_vmid })

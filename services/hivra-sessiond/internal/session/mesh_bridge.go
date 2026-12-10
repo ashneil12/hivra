@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/osc"
@@ -31,8 +32,36 @@ func resolveMeshSocketPath() string {
 	return filepath.Join(home, ".local", "state", "hivra", "run", "mesh.sock")
 }
 
+type meshStatusJob struct {
+	sessionID string
+	blockID   string
+	cwd       string
+	rec       osc.StatusRecord
+}
+
+var (
+	meshQueueOnce sync.Once
+	meshQueue     chan meshStatusJob
+)
+
+func enqueueStatusToMesh(sessionID, blockID, cwd string, rec osc.StatusRecord) {
+	meshQueueOnce.Do(func() {
+		meshQueue = make(chan meshStatusJob, 64)
+		go func() {
+			for job := range meshQueue {
+				forwardStatusToMesh(job.sessionID, job.blockID, job.cwd, job.rec)
+			}
+		}()
+	})
+	select {
+	case meshQueue <- meshStatusJob{sessionID: sessionID, blockID: blockID, cwd: cwd, rec: rec}:
+	default:
+		// Drop oldest/overflow event under extreme burst rather than spawning unbounded goroutines.
+	}
+}
+
 // forwardStatusToMesh publishes OSC 7501 program status transitions to the local
-// Hivra Agent Mesh socket asynchronously (fire-and-forget, 100ms timeout).
+// Hivra Agent Mesh socket synchronously within the bounded FIFO worker (100ms timeout).
 func forwardStatusToMesh(sessionID, blockID, cwd string, rec osc.StatusRecord) {
 	sock := resolveMeshSocketPath()
 	if sock == "" {
@@ -74,13 +103,19 @@ func forwardStatusToMesh(sessionID, blockID, cwd string, rec osc.StatusRecord) {
 	if err != nil {
 		return
 	}
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		},
+	}
+	defer tr.CloseIdleConnections()
 	client := &http.Client{
-		Timeout: 100 * time.Millisecond,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
-			},
+		Timeout:   100 * time.Millisecond,
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
 	}
 	req, err := http.NewRequest(http.MethodPost, "http://hivra.local/v1/presence", bytes.NewReader(raw))

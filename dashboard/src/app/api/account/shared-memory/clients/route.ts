@@ -40,7 +40,7 @@ async function loadConnectedAppsSafe(userId: string): Promise<string[]> {
   }
 }
 
-export async function GET() {
+async function handleGET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -79,6 +79,10 @@ export async function GET() {
         keyRegisteredAt: string | null;
       }
     >();
+
+    if (principalsRes.error) {
+      return apiError("Failed to load external client principal states", 500);
+    }
 
     if (Array.isArray(principalsRes.data)) {
       for (const row of principalsRes.data as Array<{
@@ -122,7 +126,7 @@ export async function GET() {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -220,4 +224,16 @@ export async function POST(req: NextRequest) {
     }
     return handleApiError(err);
   }
+}
+
+export async function GET() {
+  const res = await handleGET();
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest) {
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

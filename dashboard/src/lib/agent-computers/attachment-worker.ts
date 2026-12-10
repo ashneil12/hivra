@@ -419,28 +419,20 @@ Promise<AttachmentWorkProgress> {
     return { kind, id, state: operation.phase === "completed" ? "completed" : operation.phase === "failed" ? "failed" : "cancelled" };
   }
   const letGo = letGoOf(ownerId, kind, id, deps);
-  // A step that let its computer go waits for it, then takes it back and
-  // finishes by what the computer shows (T3).
+  const state = await deps.store.readState(ownerId, operation.attachmentId);
+  if (!state || state.phase !== "attached" || !state.installation) return held("state_unavailable");
+  let computer = await deps.loadComputer(ownerId, state.sourceId);
+  if (!computer) return held("computer_unavailable");
   if (operation.leaseReleased) {
-    if (!computerBack(operation)) return { kind, id, state: "interrupted", reason: operation.interruptReason ?? "computer_not_running" };
+    if (!computerBack(operation) || !isAgentAwake(computer)) {
+      return { kind, id, state: "interrupted", reason: operation.interruptReason ?? "computer_not_running" };
+    }
     if (!await deps.store.resume(ownerId, kind, id)) return held("resume_unconfirmed");
     operation = await deps.store.readOperation(ownerId, id);
     if (!operation || operation.phase !== "dispatched" || operation.leaseReleased) return held("state_unavailable");
   }
   if (operation.phase === "dispatched" && operation.desiredState === "deleted") return await letGo("pending_delete");
-  const state = await deps.store.readState(ownerId, operation.attachmentId);
-  if (!state || state.phase !== "attached" || !state.installation) return held("state_unavailable");
-  const computer = await deps.loadComputer(ownerId, state.sourceId);
-  if (!computer) return held("computer_unavailable");
-  const hostTarget = target(computer, id, state.computerId, state.installation.architecture);
-  const ids = stagedIds(state);
-  if (!hostTarget || !ids) return held("state_unavailable");
-  const token = await deps.store.readInstanceToken(ownerId, operation.attachmentId);
 
-  // The program ran in the VM and ended refused: the step fails with that
-  // reason and frees the computer. A Change access refuses before it stops
-  // Codex; a Remove may already have stopped Codex and removed part of it, and
-  // running Remove again (it converges) finishes it once the cause is gone.
   const refusedStep = async (refusal: AttachedAgentRefusal): Promise<AttachmentWorkProgress> => {
     const code = refusal === "step_refused" ? (kind === "detach" ? "remove_refused" : "change_refused") : refusal;
     return await deps.store.failOperation(ownerId, id, code, { version: 1, operationId: id,
@@ -453,10 +445,22 @@ Promise<AttachmentWorkProgress> {
     if (operation.desiredState !== "running" || operation.computerStatus !== "running") {
       return await deps.store.cancelOperation(ownerId, id) ? { kind, id, state: "cancelled" } : held("cancel_unconfirmed");
     }
+    if (!isAgentAwake(computer) && computer.status === "running") {
+      const waitMs = Math.min(ATTACH_WAKE_WAIT_MS, deps.deadline - deps.now() - ATTACH_WAKE_RESERVE_MS);
+      if (!(waitMs > 0) || !(await deps.wake(computer.id, waitMs).catch(() => ({ ok: false }))).ok) return held("computer_asleep");
+      const awake = await deps.loadComputer(ownerId, state.sourceId);
+      if (!awake || !isAgentAwake(awake)) return held("computer_asleep");
+      computer = awake;
+    }
     if (!fits(deps, kind === "detach" ? "remove" : "access")) return held("budget_exhausted");
     if (!await deps.store.dispatchOperation(ownerId, id)) return held("dispatch_unconfirmed");
     fresh = true;
   }
+
+  const hostTarget = target(computer, id, state.computerId, state.installation.architecture);
+  const ids = stagedIds(state);
+  if (!hostTarget || !ids) return held("state_unavailable");
+  const token = await deps.store.readInstanceToken(ownerId, operation.attachmentId);
 
   if (!fresh && !fits(deps, kind === "detach" ? "remove" : "state")) return held("budget_exhausted");
   if (kind === "detach") {

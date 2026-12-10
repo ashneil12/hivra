@@ -17,7 +17,7 @@
 // signed URLs, cross-origin traffic, and mutations never reach CacheStorage.
 // Bump this whenever the /offline page or SW push/caching logic changes: an installed PWA keeps
 // the shell it cached under the old marker until the marker changes.
-self.HERMES_SW_BUILD = "2026-12-02T00:00Z-pwa-push-app";
+self.HERMES_SW_BUILD = "2026-12-05T05:00Z-pwa-auto-update";
 
 // Cache name is keyed off the build marker so a deploy that bumps
 // HERMES_SW_BUILD lands in a fresh cache and the old one is purged on activate.

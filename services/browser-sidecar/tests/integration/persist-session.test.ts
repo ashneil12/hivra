@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { Page } from "playwright";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "../../src/playwright/session-manager.js";
@@ -26,28 +25,29 @@ describe.skipIf(!ENABLED)("persistent context survives restart", () => {
     const logger = silentLogger() as unknown as Logger;
     const m1 = new SessionManager(config, logger);
     const m2 = new SessionManager(config, logger);
-    const server = createServer((_request, response) => {
-      response.writeHead(200, { "Content-Type": "text/html" });
-      response.end("<!doctype html><title>Owned persistence fixture</title>");
-    });
+    // Both browser processes use the same origin. Playwright serves only the
+    // fixture document; Chromium reads and writes the real profile directory.
+    const openFixture = async (page: Page) => {
+      const url = "https://persistence.example.test/";
+      await page.route(url, (route) => route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><title>Owned persistence fixture</title>",
+      }));
+      await page.goto(url);
+    };
 
     try {
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", resolve);
-      });
-      const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       // First boot — write a localStorage value on a real page.
       const { session_id: sid1 } = await m1.start("test");
       const s1 = m1.get(sid1)!;
-      await s1.page.goto(origin);
+      await openFixture(s1.page);
       await s1.page.evaluate(() => localStorage.setItem("hermes-test", "persisted"));
       await m1.shutdown();
 
       // Second boot — read it back.
       const { session_id: sid2 } = await m2.start("test");
       const s2 = m2.get(sid2)!;
-      await s2.page.goto(origin);
+      await openFixture(s2.page);
       const value = await s2.page.evaluate(() => localStorage.getItem("hermes-test"));
       expect(value).toBe("persisted");
       await m2.shutdown();
@@ -55,10 +55,6 @@ describe.skipIf(!ENABLED)("persistent context survives restart", () => {
       // Reap both owned browser contexts even when an assertion/navigation fails.
       await m1.shutdown();
       await m2.shutdown();
-      await new Promise<void>((resolve, reject) => {
-        if (!server.listening) return resolve();
-        server.close((error) => error ? reject(error) : resolve());
-      });
       await rm(dir, { recursive: true, force: true });
     }
   }, 90_000);

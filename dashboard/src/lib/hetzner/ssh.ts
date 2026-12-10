@@ -62,7 +62,12 @@ export interface ProxmoxSshHostConfig {
 }
 
 function normalizeProxmoxTargetId(value: string | null | undefined): string | null {
-    const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const raw = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_") ?? "";
+    let start = 0;
+    let end = raw.length;
+    while (start < end && raw.charCodeAt(start) === 95) start += 1;
+    while (end > start && raw.charCodeAt(end - 1) === 95) end -= 1;
+    const normalized = raw.slice(start, end);
     return normalized || null;
 }
 
@@ -440,7 +445,7 @@ export async function refreshManagedHostFingerprint(
 
     const capturedFingerprint = await captureFingerprint(ip, timeoutMs);
     await persistFingerprint(ip, capturedFingerprint);
-    managedFingerprintCache.set(ip, capturedFingerprint);
+    if (managedFingerprintCache.size >= FINGERPRINT_CACHE_MAX_ENTRIES && !managedFingerprintCache.has(ip)) { const oldest = managedFingerprintCache.keys().next().value; if (oldest !== undefined) managedFingerprintCache.delete(oldest); } managedFingerprintCache.set(ip, capturedFingerprint);
     return capturedFingerprint;
 }
 
@@ -484,7 +489,7 @@ export async function ensureManagedHostFingerprint(
 
     const capturedFingerprint = await captureFingerprint(ip, timeoutMs);
     await persistFingerprint(ip, capturedFingerprint);
-    managedFingerprintCache.set(ip, capturedFingerprint);
+    if (managedFingerprintCache.size >= FINGERPRINT_CACHE_MAX_ENTRIES && !managedFingerprintCache.has(ip)) { const oldest = managedFingerprintCache.keys().next().value; if (oldest !== undefined) managedFingerprintCache.delete(oldest); } managedFingerprintCache.set(ip, capturedFingerprint);
     return capturedFingerprint;
 }
 
@@ -883,16 +888,21 @@ export async function sshExec(
                         stderrChunks.push(data);
                     });
 
-                    stream.on("close", (code: number | null) => {
+                    stream.on("close", (code: number | null, signal?: string) => {
                         const stdout = Buffer.concat(stdoutChunks).toString("utf8");
                         const stderr = Buffer.concat(stderrChunks).toString("utf8");
 
-                        if (code !== 0 && code !== null) {
+                        if (code !== 0 || signal) {
+                            const reason = signal
+                                ? `Command terminated by signal ${signal}`
+                                : code === null || code === undefined
+                                    ? "Command exited without status"
+                                    : `Command exited with code ${code}`;
                             finish({
                                 ok: false,
                                 stdout,
                                 stderr,
-                                error: `Command exited with code ${code}${stderr ? `: ${stderr.slice(0, 500)}` : ""}`,
+                                error: `${reason}${stderr ? `: ${stderr.slice(0, 500)}` : ""}`,
                             });
                         } else {
                             finish({ ok: true, stdout, stderr });
@@ -912,53 +922,23 @@ export async function sshExec(
 
             conn.on("error", (err) => {
                 const errorMessage = `SSH connection error: ${err.message}`;
-
                 if (allowFingerprintRefresh && isSshHostVerificationFailure(err.message)) {
-                    if (settled) return;
-                    settled = true;
-                    if (timerObj.current !== undefined) clearTimeout(timerObj.current);
-                    conn.destroy();
                     clearManagedHostFingerprintCache(ip);
-
-                    void (async () => {
-                        try {
-                            const refreshedFingerprint = await refreshManagedHostFingerprint(ip, {}, timeoutMs);
-                            if (refreshedFingerprint) {
-                                const retryConfig = buildConnectConfig(ip, timeoutMs, {
-                                    expectedFingerprint: refreshedFingerprint,
-                                });
-                                resolve(await executeAttempt(retryConfig, false));
-                                return;
-                            }
-                        } catch (refreshErr) {
-                            resolve({
-                                ok: false,
-                                stdout: "",
-                                stderr: "",
-                                error: `${errorMessage}. Fingerprint refresh failed: ${
-                                    refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
-                                }`,
-                                stage,
-                            });
-                            return;
-                        }
-
-                        resolve({
-                            ok: false,
-                            stdout: "",
-                            stderr: "",
-                            error: errorMessage,
-                            stage,
-                        });
-                    })();
-                    return;
                 }
-
                 finish({
                     ok: false,
                     stdout: "",
                     stderr: "",
                     error: errorMessage,
+                });
+            });
+
+            conn.on("close", () => {
+                finish({
+                    ok: false,
+                    stdout: "",
+                    stderr: "",
+                    error: "SSH connection closed unexpectedly",
                 });
             });
 
@@ -994,8 +974,12 @@ export function createSshShell(
             const conn = new Client();
 
             conn.on("ready", () => {
-                // Suppress the ugly Ubuntu MOTD permanently so our splash screen isn't pushed away
-                conn.exec("touch ~/.hushlogin", () => {
+                conn.exec("touch ~/.hushlogin", (execErr, execStream) => {
+                    if (!execErr && execStream) {
+                        execStream.resume?.();
+                        execStream.stderr?.resume?.();
+                        execStream.on?.("error", () => {});
+                    }
                     conn.shell({ term: "xterm-256color" }, (err, stream) => {
                         if (err) {
                             onError(err);

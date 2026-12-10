@@ -325,6 +325,8 @@ class ConfigTests(unittest.TestCase):
 class ControlSocketTests(BridgeCase):
     def test_revoked_exits_with_status_3(self):
         client, server, _ = connected_pair()
+        self.addCleanup(server.sock.close)
+        self.addCleanup(client.close)
         server.send_frame(0x1, json.dumps({"type": "closing", "reason": "revoked"}).encode())
         original = hc.WebSocket
         hc.WebSocket = lambda *args, **kwargs: client
@@ -335,6 +337,8 @@ class ControlSocketTests(BridgeCase):
 
     def test_an_exec_over_the_socket_gets_a_reply(self):
         client, server, _ = connected_pair()
+        self.addCleanup(server.sock.close)
+        self.addCleanup(client.close)
         ticket = make_ticket(["uname", "-s"])
         server.send_frame(0x1, json.dumps({"type": "exec", "id": "abc", "ticket": ticket, "request": {"argv": ["uname", "-s"]}}).encode())
         result = {}
@@ -361,6 +365,171 @@ class ControlSocketTests(BridgeCase):
         self.bridge.current = process
         self.bridge.stop_running()
         self.assertIsNotNone(process.wait(timeout=5))
+
+
+
+
+class CrossPlatformCuaBridgeTests(BridgeCase):
+    def test_child_env_preserves_linux_gui_session_vars_and_strips_secrets(self):
+        sample = {
+            "PATH": "/usr/bin",
+            "HOME": "/home/alice",
+            "DISPLAY": ":0",
+            "XAUTHORITY": "/home/alice/.Xauthority",
+            "WAYLAND_DISPLAY": "wayland-1",
+            "XDG_RUNTIME_DIR": "/run/user/1000",
+            "XDG_SESSION_TYPE": "wayland",
+            "HYPRLAND_INSTANCE_SIGNATURE": "abc123",
+            "SWAYSOCK": "/run/user/1000/sway-ipc.sock",
+            "YDOTOOL_SOCKET": "/tmp/.ydotool_socket",
+            "OPENAI_API_KEY": "sk-secret",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret",
+        }
+        filtered = hb.child_env(sample, is_windows=False)
+        self.assertEqual(filtered["WAYLAND_DISPLAY"], "wayland-1")
+        self.assertEqual(filtered["HYPRLAND_INSTANCE_SIGNATURE"], "abc123")
+        self.assertEqual(filtered["YDOTOOL_SOCKET"], "/tmp/.ydotool_socket")
+        self.assertEqual(filtered["DISPLAY"], ":0")
+        self.assertNotIn("OPENAI_API_KEY", filtered)
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", filtered)
+
+    def test_child_env_windows_preserves_os_vars_case_insensitively_and_strips_secrets(self):
+        sample = {
+            "Path": r"C:\Windows\System32",
+            "SystemRoot": r"C:\Windows",
+            "ComSpec": r"C:\Windows\System32\cmd.exe",
+            "USERPROFILE": r"C:\Users\Alice",
+            "TEMP": r"C:\Users\Alice\AppData\Local\Temp",
+            "ANTHROPIC_API_KEY": "sk-ant-secret",
+        }
+        filtered = hb.child_env(sample, is_windows=True)
+        self.assertEqual(filtered["SystemRoot"], r"C:\Windows")
+        self.assertEqual(filtered["Path"], r"C:\Windows\System32")
+        self.assertEqual(filtered["TEMP"], r"C:\Users\Alice\AppData\Local\Temp")
+        self.assertNotIn("ANTHROPIC_API_KEY", filtered)
+
+    def test_resolve_exec_argv_maps_windows_python3_to_verified_python_without_cwd_hijack(self):
+        original = ["python3", "-c", "print(1)"]
+        resolved = hb.resolve_exec_argv(original, is_windows=True, executable=r"C:\Python312\python.exe")
+        self.assertEqual(resolved[0], r"C:\Python312\python.exe")
+        self.assertEqual(original[0], "python3")
+        resolved_from_pythonw = hb.resolve_exec_argv(
+            original,
+            is_windows=True,
+            executable=r"C:\Python312\pythonw.exe",
+            exists=lambda p: p == r"C:\Python312\python.exe",
+        )
+        self.assertEqual(resolved_from_pythonw[0], r"C:\Python312\python.exe")
+        resolved_posix = hb.resolve_exec_argv(original, is_windows=False, executable="/usr/bin/python3")
+        self.assertEqual(resolved_posix[0], "python3")
+
+    def test_parent_of_secret_folder_is_refused_in_allowed_folders(self):
+        cfg_path = os.path.join(self.root, "bridge.json")
+        fake_home = os.path.join(self.root, "home")
+        library_dir = os.path.join(fake_home, "Library")
+        os.makedirs(os.path.join(library_dir, "Keychains"))
+        raw = {
+            "relay": "wss://relay.example.test",
+            "connectionId": CONNECTION,
+            "generation": 1,
+            "secret": SECRET,
+            "bridgeKey": BRIDGE_KEY,
+            "ownerId": OWNER,
+            "computerId": CONNECTION,
+            "allowedFolders": [library_dir],
+        }
+        fd = os.open(cfg_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(raw, handle)
+        prev_home = os.environ.get("HOME")
+        os.environ["HOME"] = fake_home
+        try:
+            with self.assertRaises(hc.ConnectorError):
+                hb.load_bridge_config(cfg_path)
+        finally:
+            if prev_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = prev_home
+
+    def test_threaded_runner_enforces_cap_and_does_not_deadlock_on_grandchild_pipe(self):
+        proc = subprocess.Popen(
+            [hb.sys.executable, "-c", "import sys; sys.stdout.write('x' * 500); sys.stderr.write('err')"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        )
+        started = time.monotonic()
+        res = hb._run_command_threaded(proc, {"timeoutSeconds": 5}, started, started + 5, 100)
+        self.assertEqual(res["exitCode"], 0)
+        self.assertTrue(res["truncated"])
+        self.assertLessEqual(len(res["stdout"]) + len(res["stderr"]), 100)
+
+        # Grandchild holding stdout open must not deadlock _run_command_threaded past DRAIN_GRACE_SECONDS
+        bg = subprocess.Popen(
+            ["sh", "-c", "sleep 3 & echo fast"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        t0 = time.monotonic()
+        res_bg = hb._run_command_threaded(bg, {"timeoutSeconds": 2}, t0, t0 + 2, 4096)
+        self.assertLess(time.monotonic() - t0, 1.5)
+        self.assertEqual(res_bg["exitCode"], 0)
+        self.assertIn("fast", res_bg["stdout"])
+
+    def test_fit_reply_terminates_when_metadata_alone_exceeds_limit(self):
+        oversized = {"id": "x" * (hb.MAX_REPLY_BYTES + 1024), "stdout": "abc", "stderr": "def", "truncated": False}
+        out = hb.fit_reply(oversized)
+        self.assertTrue(out["truncated"])
+        self.assertEqual(out["stdout"], "")
+        self.assertEqual(out["stderr"], "")
+
+
+    def test_fit_reply_terminates_and_handle_exec_rejects_oversized_id(self):
+        reply = {"type": "exec_result", "id": "x" * (hb.MAX_REPLY_BYTES + 100), "stdout": "abc", "stderr": "def", "truncated": False}
+        fitted = hb.fit_reply(reply)
+        self.assertTrue(fitted["truncated"])
+        self.assertEqual(fitted["stdout"], "")
+        self.assertEqual(fitted["stderr"], "")
+
+        config = {
+            "relay": "ws://127.0.0.1:1",
+            "connectionId": "comp-w10",
+            "ownerId": "owner-w10",
+            "computerId": "comp-w10",
+            "bridgeKey": "k" * 32,
+            "allowedFolders": [self.work],
+            "logPath": os.path.join(self.work, "log.jsonl"),
+        }
+        bridge = hb.Bridge(config)
+        out = bridge.handle_exec({"type": "exec", "id": "y" * 5000, "ticket": "bad", "request": {"argv": ["echo"]}})
+        self.assertEqual(out["id"], "")
+        self.assertFalse(out["ok"])
+
+    def test_post_exit_drain_does_not_falsely_flag_truncated(self):
+        req = {"argv": [hb.sys.executable, "-c", "import sys; sys.stdout.write('a' * 600)"], "cwd": None, "timeoutSeconds": 5, "maxOutputBytes": 1000}
+        res = hb.run_command(req, self.work)
+        self.assertEqual(len(res["stdout"]), 600)
+        self.assertFalse(res["truncated"])
+
+    def test_handle_exec_survives_unwritable_or_symlink_log_path(self):
+        target = os.path.join(self.work, "real-target.txt")
+        with open(target, "w") as fh:
+            fh.write("untouched")
+        symlink_log = os.path.join(self.work, "symlink-log.jsonl")
+        os.symlink(target, symlink_log)
+        config = {
+            "relay": "ws://127.0.0.1:1",
+            "connectionId": "comp-w10",
+            "ownerId": "owner-w10",
+            "computerId": "comp-w10",
+            "bridgeKey": "k" * 32,
+            "allowedFolders": [self.work],
+            "logPath": symlink_log,
+        }
+        bridge = hb.Bridge(config)
+        out = bridge.handle_exec({"type": "exec", "id": "req-1", "ticket": "bad", "request": {"argv": ["echo"]}})
+        self.assertFalse(out["ok"])
+        with open(target) as fh:
+            self.assertEqual(fh.read(), "untouched")
 
 
 if __name__ == "__main__":

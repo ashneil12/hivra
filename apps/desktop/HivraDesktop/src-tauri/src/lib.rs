@@ -9,6 +9,7 @@
 //! The app's own pages (`ui/`) are the only ones that can call into the app.
 //! Hivra's web pages get no access to it (see capabilities/default.json).
 
+mod bundled_cli;
 mod host_mode;
 mod sign_in;
 
@@ -163,7 +164,7 @@ fn flush_window_bounds(app: &AppHandle) {
     if !shell.window_bounds_dirty.swap(false, Ordering::AcqRel) {
         return;
     }
-    let snapshot = *shell.window_bounds.lock().unwrap();
+    let snapshot = *shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner());
     save_window_bounds(app, snapshot);
 }
 
@@ -289,6 +290,8 @@ fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
     }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(4)
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_nodelay(true)
@@ -302,7 +305,13 @@ fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
 }
 
 fn build_http_client() -> reqwest::Client {
-    try_build_http_client().unwrap_or_else(|_| reqwest::Client::new())
+    try_build_http_client().unwrap_or_else(|_| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
 }
 
 fn connection() -> Url {
@@ -432,6 +441,7 @@ fn is_linux_handler_registered(app: &AppHandle) -> bool {
         return false;
     }
     let mimeapps_path = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
         .map(|dir| dir.join("mimeapps.list"));
@@ -576,18 +586,23 @@ async fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
         let url = request
             .browser_url(&shell.connection, intent)
             .ok_or("This connection can't open browser sign-in.")?;
-        *shell.pending.lock().unwrap() = Some((request, intent));
+        *shell.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((request, intent));
         url
     };
     let open_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         open_app
             .opener()
             .open_url(url.as_str(), None::<&str>)
             .map_err(|_| "Couldn't open your browser.".to_string())
     })
     .await
-    .map_err(|_| "Couldn't open your browser.".to_string())?
+    .map_err(|_| "Couldn't open your browser.".to_string())
+    .and_then(|inner| inner);
+    if res.is_err() {
+        *app.state::<Shell>().pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    res
 }
 
 fn reopen_url(
@@ -601,7 +616,7 @@ fn reopen_url(
 async fn reopen_browser(app: AppHandle) -> Result<(), String> {
     let url = {
         let shell = app.state::<Shell>();
-        let pending = shell.pending.lock().unwrap();
+        let pending = shell.pending.lock().unwrap_or_else(|e| e.into_inner());
         reopen_url(&pending, &shell.connection)
     };
     if let Some(url) = url {
@@ -620,12 +635,13 @@ async fn reopen_browser(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn cancel_sign_in(app: AppHandle) {
-    *app.state::<Shell>().pending.lock().unwrap() = None;
+    *app.state::<Shell>().pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[tauri::command]
 fn use_embedded_sign_in(app: AppHandle) {
     let shell = app.state::<Shell>();
+    *shell.pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shell.embedded.store(true, Ordering::Release);
     if let Ok(url) = shell.connection.join("/sign-in") {
         navigate(&app, url);
@@ -712,12 +728,13 @@ fn confirm_and_enable_host(app: &AppHandle, host_req: host_mode::HostEnableDeepL
 }
 
 fn handle_link(app: &AppHandle, url: &Url) {
-    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+    let allowed = app.state::<Shell>().connection.clone();
+    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link_with_allowed(url, Some(&allowed)) {
         show(app);
         confirm_and_connect_agents(app, agents_req);
         return;
     }
-    if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+    if let Some(host_req) = host_mode::parse_host_enable_deep_link_with_allowed(url, Some(&allowed)) {
         show(app);
         confirm_and_enable_host(app, host_req);
         return;
@@ -725,7 +742,7 @@ fn handle_link(app: &AppHandle, url: &Url) {
     let Some(callback) = sign_in::callback(url) else { return };
     show(app);
     let shell = app.state::<Shell>();
-    let pending = take_matching_pending(&mut shell.pending.lock().unwrap(), &callback.state);
+    let pending = take_matching_pending(&mut shell.pending.lock().unwrap_or_else(|e| e.into_inner()), &callback.state);
     let Some((request, _)) = pending else {
         // Never log the callback itself: its code is a sign-in credential.
         eprintln!("hivra: ignored an out-of-date browser sign-in callback");
@@ -914,6 +931,7 @@ fn detect_system_dark_mode() -> bool {
     {
         let gtk_theme = std::env::var("GTK_THEME").ok();
         let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
         let gtk3_ini = config_dir
@@ -955,7 +973,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let bounds = load_window_bounds(app);
     let connection_origin = {
         let shell = app.state::<Shell>();
-        *shell.window_bounds.lock().unwrap() = bounds;
+        *shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner()) = bounds;
         shell.connection.origin().ascii_serialization()
     };
     let handle = app.clone();
@@ -980,11 +998,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     .and_then(|w| w.url().ok())
                     .is_some_and(|current| same_origin(&current, &shell.connection));
                 if current_is_trusted {
-                    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+                    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link_with_allowed(url, Some(&shell.connection)) {
                         confirm_and_connect_agents(&handle, agents_req);
                         return false;
                     }
-                    if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+                    if let Some(host_req) = host_mode::parse_host_enable_deep_link_with_allowed(url, Some(&shell.connection)) {
                         confirm_and_enable_host(&handle, host_req);
                         return false;
                     }
@@ -1087,7 +1105,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         WindowEvent::Resized(size) => {
             let maximized = event_window.is_maximized().unwrap_or(false);
             let shell = event_handle.state::<Shell>();
-            let mut stored = shell.window_bounds.lock().unwrap();
+            let mut stored = shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner());
             let mut next = *stored;
             next.maximized = maximized;
             if !maximized && size.width > 0 && size.height > 0 {
@@ -1160,15 +1178,15 @@ async fn host_mode_enable(
     host: State<'_, Arc<host_mode::HostModeManager>>,
     name: Option<String>,
     lid_closed: Option<bool>,
-    settings: Option<host_mode::HostSettings>,
+    settings: Option<host_mode::HostSettingsPatch>,
 ) -> Result<host_mode::HostModeStatus, String> {
     let manager = Arc::clone(&*host);
     let lid_closed = lid_closed
-        .or_else(|| settings.as_ref().map(|s| s.lid_closed_awake))
-        .unwrap_or(true);
+        .or_else(|| settings.as_ref().and_then(|s| s.lid_closed_awake))
+        .unwrap_or_else(|| manager.status().settings.lid_closed_awake);
     tokio::task::spawn_blocking(move || {
         if let Some(next_settings) = settings {
-            let _ = manager.update_settings(next_settings);
+            let _ = manager.merge_settings(next_settings);
         }
         manager.enable(name, lid_closed)
     })
@@ -1189,9 +1207,9 @@ async fn host_mode_disable(
 #[tauri::command]
 fn host_mode_update_settings(
     host: State<'_, Arc<host_mode::HostModeManager>>,
-    settings: host_mode::HostSettings,
+    settings: host_mode::HostSettingsPatch,
 ) -> host_mode::HostModeStatus {
-    host.update_settings(settings)
+    host.merge_settings(settings)
 }
 
 #[tauri::command]
@@ -1264,6 +1282,23 @@ async fn install_hivra_cli() -> Result<serde_json::Value, String> {
         .map_err(|e| format!("CLI install task failed: {e}"))
 }
 
+fn apply_host_mode_toggle<E, D>(
+    enabled: bool,
+    enable_fn: E,
+    disable_fn: D,
+) -> Result<(), String>
+where
+    E: FnOnce() -> Result<host_mode::HostModeStatus, String>,
+    D: FnOnce() -> host_mode::HostModeStatus,
+{
+    if enabled {
+        enable_fn()?;
+    } else {
+        let _ = disable_fn();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn set_feature_flag(
     host: State<'_, Arc<host_mode::HostModeManager>>,
@@ -1273,47 +1308,58 @@ async fn set_feature_flag(
     let canonical = host_mode::validate_feature_id(&feature)?;
     if canonical == "host-mode" {
         let manager = Arc::clone(&*host);
-        let _ = tokio::task::spawn_blocking(move || {
-            if enabled {
-                let _ = manager.enable(None, true);
-            } else {
-                let _ = manager.disable();
-            }
+        tokio::task::spawn_blocking(move || {
+            apply_host_mode_toggle(
+                enabled,
+                || manager.enable(None, manager.status().settings.lid_closed_awake),
+                || manager.disable(),
+            )
         })
-        .await;
+        .await
+        .map_err(|e| format!("Host Mode worker failed: {e}"))??;
     }
 
     let args = host_mode::build_feature_toggle_args(canonical, enabled)?;
     let cli_res = tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
         .await
         .ok()
-        .and_then(|r| r.ok());
+        .and_then(|r| r.ok())
+        .filter(|val| val.get("ok") != Some(&serde_json::Value::Bool(false)));
 
     if let Some(res) = cli_res {
+        let status = tauri::async_runtime::spawn_blocking(host_mode::detect_cli_install_status)
+            .await
+            .map_err(|e| format!("CLI status probe failed: {e}"))?;
         return Ok(serde_json::json!({
             "ok": true,
             "feature": canonical,
             "enabled": enabled,
             "appliedVia": "cli",
             "result": res,
-            "status": host_mode::detect_cli_install_status(),
+            "status": status,
         }));
     }
 
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| "Could not determine user home directory".to_string())?;
-    let mut flags = host_mode::read_feature_flags_at(&home);
-    host_mode::set_feature_flag_in_struct(&mut flags, canonical, enabled)?;
-    host_mode::write_feature_flags_at(&home, &flags)?;
+    let canonical_owned = canonical.to_string();
+    let status = tauri::async_runtime::spawn_blocking(move || -> Result<host_mode::CliInstallStatus, String> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "Could not determine user home directory".to_string())?;
+        let mut flags = host_mode::read_feature_flags_at(&home);
+        host_mode::set_feature_flag_in_struct(&mut flags, &canonical_owned, enabled)?;
+        host_mode::write_feature_flags_at(&home, &flags)?;
+        Ok(host_mode::detect_cli_install_status())
+    })
+    .await
+    .map_err(|e| format!("Feature flag update task failed: {e}"))??;
 
     Ok(serde_json::json!({
         "ok": true,
         "feature": canonical,
         "enabled": enabled,
         "appliedVia": "local-config",
-        "status": host_mode::detect_cli_install_status(),
+        "status": status,
     }))
 }
 
@@ -1347,6 +1393,87 @@ async fn generate_agent_invite(agent: String, label: Option<String>) -> Result<s
     tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
         .await
         .map_err(|e| format!("Invite task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_memory_engine_status() -> Result<serde_json::Value, String> {
+    let args = vec!["mem".to_string(), "status".to_string(), "--json".to_string()];
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Memory status task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn enable_cloud_memory_sync(already_enrolled: Option<bool>) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_cloud_memory_sync_args(already_enrolled.unwrap_or(false));
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Cloud memory sync task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn manage_local_gbrain(
+    action: String,
+    postgres: Option<bool>,
+    dry_run: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_local_gbrain_args(
+        &action,
+        postgres.unwrap_or(false),
+        dry_run.unwrap_or(false),
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Local gbrain task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn create_memory_checkpoint(
+    goal: Option<String>,
+    verified: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_checkpoint_args(goal.as_deref(), verified.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Checkpoint task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn scan_local_memories(
+    sources: Option<Vec<String>>,
+    include_transcripts: Option<bool>,
+    custom_path: Option<String>,
+    max_pages: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::prepare_memory_backfill_args(
+        sources.as_deref(),
+        include_transcripts.unwrap_or(false),
+        custom_path.as_deref(),
+        true,
+        max_pages,
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Memory scan task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn import_local_memories(
+    sources: Option<Vec<String>>,
+    include_transcripts: Option<bool>,
+    custom_path: Option<String>,
+    max_pages: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::prepare_memory_backfill_args(
+        sources.as_deref(),
+        include_transcripts.unwrap_or(false),
+        custom_path.as_deref(),
+        false,
+        max_pages,
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Memory import task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1416,7 +1543,13 @@ pub fn run() {
             run_hivra_doctor,
             set_mesh_autostart,
             set_peer_alias,
-            generate_agent_invite
+            generate_agent_invite,
+            get_memory_engine_status,
+            enable_cloud_memory_sync,
+            manage_local_gbrain,
+            create_memory_checkpoint,
+            scan_local_memories,
+            import_local_memories
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1430,6 +1563,11 @@ pub fn run() {
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
             build_window(&handle)?;
+            if let Ok(Some(startup_urls)) = handle.deep_link().get_current() {
+                for url in startup_urls {
+                    handle_link(&handle, &url);
+                }
+            }
             let probe_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let cache_handle = probe_handle.clone();
@@ -1439,7 +1577,14 @@ pub fn run() {
                 {
                     probe_handle.state::<Shell>().set_cached_supported(cached);
                 }
-                if run_probe(probe_handle.clone()).await == ProbeState::Unreachable
+                let probe_state = run_probe(probe_handle.clone()).await;
+                let on_host_mode = probe_handle
+                    .get_webview_window("main")
+                    .and_then(|w| w.url().ok())
+                    .map(|u| u.path().ends_with("host-mode.html"))
+                    .unwrap_or(false);
+                if probe_state == ProbeState::Unreachable
+                    && !on_host_mode
                     && !probe_handle.state::<Shell>().has_loaded_remote.load(Ordering::Acquire)
                 {
                     navigate(&probe_handle, local_page("index.html?offline=1"));
@@ -1768,5 +1913,23 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
         assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-in").unwrap(), &connection));
         assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-up/verify").unwrap(), &connection));
         assert!(!should_reset_embedded(&Url::parse("https://accounts.google.com/o/oauth2").unwrap(), &connection));
+    }
+
+    #[test]
+    fn apply_host_mode_toggle_propagates_enable_errors() {
+        let err = apply_host_mode_toggle(
+            true,
+            || Err("Could not bind LAN discovery socket: permission denied".to_string()),
+            || unreachable!("disable should not run when enabling"),
+        )
+        .unwrap_err();
+        assert!(err.contains("permission denied"));
+
+        let ok = apply_host_mode_toggle(
+            false,
+            || unreachable!("enable should not run when disabling"),
+            || host_mode::HostModeManager::new().status(),
+        );
+        assert!(ok.is_ok());
     }
 }

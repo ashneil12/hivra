@@ -361,4 +361,12 @@ describe("update-report release fields", () => {
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
   });
+
+  it("refuses to let a running (non-redeploying) instance halt a release even with matching attemptStamp", async () => {
+    const stamp = "2026-10-02T01:00:00Z";
+    const memory = setup({}, { status: "running", lifecycle_state: "running", release_channel: "canary", last_lifecycle_transition_at: stamp });
+    const res = await report(`s=failed&t=manual&r=spoofed&i=${D1}&ti=${D2}&k=failed&a=${encodeURIComponent(stamp)}`);
+    expect(res.status).toBe(200);
+    expect(memory.tables.hermes_releases.find((r) => r.id === "rel-2")?.halted).toBe(false);
+  });
 });

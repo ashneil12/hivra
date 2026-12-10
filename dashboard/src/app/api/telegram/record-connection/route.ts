@@ -17,30 +17,37 @@ import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { posthogClient } from "@/lib/posthog";
 import { log } from "@/lib/logger";
 
-const ID_RE = /^[a-zA-Z0-9-]+$/;
+const ID_RE = /^[a-zA-Z0-9-]{1,64}$/;
 const TARGET_KINDS = new Set(["hivra", "hermes"]);
 const CHANNELS = new Set(["telegram"]);
 
-async function userOwnsTarget(userId: string, targetKind: string, targetId: string): Promise<boolean> {
-  if (!supabaseAdmin) return false;
+async function checkTargetOwnership(
+  userId: string,
+  targetKind: string,
+  targetId: string,
+): Promise<{ owned: boolean; error?: unknown }> {
+  if (!supabaseAdmin) return { owned: false };
   if (targetKind === "hivra") {
-    const { data } = await supabaseAdmin
+    const { data, error } = await supabaseAdmin
       .from("hivra_agents")
       .select("id")
       .eq("id", targetId)
       .eq("user_id", userId)
       .neq("status", "deleted")
       .maybeSingle();
-    return Boolean(data);
+    if (error) return { owned: false, error };
+    return { owned: Boolean(data) };
   }
   // hermes
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("hermes_instances")
     .select("id")
     .eq("id", targetId)
     .eq("user_id", userId)
+    .neq("status", "deleted")
     .maybeSingle();
-  return Boolean(data);
+  if (error) return { owned: false, error };
+  return { owned: Boolean(data) };
 }
 
 export async function POST(req: NextRequest) {
@@ -49,7 +56,11 @@ export async function POST(req: NextRequest) {
     if (!userId) return apiError("Unauthorized", 401);
     if (!supabaseAdmin) return apiError("Database not configured", 500);
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return apiError("Invalid JSON body", 400);
+    }
+    const body = rawBody as Record<string, unknown>;
     const channel = String(body.channel ?? "");
     const targetKind = String(body.targetKind ?? "");
     const targetId = String(body.targetId ?? "");
@@ -58,7 +69,11 @@ export async function POST(req: NextRequest) {
     if (!TARGET_KINDS.has(targetKind)) return apiError("Invalid target kind", 400);
     if (!ID_RE.test(targetId)) return apiError("Invalid target id", 400);
 
-    if (!(await userOwnsTarget(userId, targetKind, targetId))) {
+    const ownership = await checkTargetOwnership(userId, targetKind, targetId);
+    if (ownership.error) {
+      return apiError("Could not verify agent ownership", 500);
+    }
+    if (!ownership.owned) {
       return apiError("Agent not found", 404);
     }
 

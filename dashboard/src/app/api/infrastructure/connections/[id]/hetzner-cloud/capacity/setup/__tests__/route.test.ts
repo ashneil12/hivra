@@ -39,3 +39,9 @@ it.each(["auth", "origin", "metadata", "type", "extra", "oversized"])("rejects %
   expect((await POST(req, context)).status).toBeGreaterThanOrEqual(400);
   expect(advanceProviderComputerSetup).not.toHaveBeenCalled();
 });
+
+it("returns 500 for unexpected non-setup errors instead of 409", async () => {
+  (advanceProviderComputerSetup as jest.Mock).mockRejectedValueOnce(new Error("db connection lost"));
+  const res = await POST(request(), context);
+  expect(res.status).toBe(500);
+});

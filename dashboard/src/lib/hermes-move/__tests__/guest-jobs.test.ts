@@ -99,6 +99,7 @@ describe("secrets and sizes", () => {
     expect(pack).not.toMatch(/-pass pass:/);
     expect(jobBody(s.upload)).toContain('curl -K "$cfg"');
     expect(jobBody(s.unpack)).toContain('curl -K "$D/dl/$name.curl"');
+    expect(jobBody(s.unpack)).toContain('xargs -a "$D/parts.tsv" -n 3 -P 6');
   });
   it("pack pauses the update stack and restart-old lifts it", () => {
     const s = allScripts();
@@ -114,6 +115,53 @@ describe("secrets and sizes", () => {
     expect(success).not.toContain("resume_updates");
   });
   it("status dir", () => expect(MOVE_STATUS_DIR(MOVE)).toBe(`/var/lib/hivra-move/${MOVE}`));
+  it("pack measures only packable bytes and streams encryption directly into parts", () => {
+    const body = jobBody(allScripts().pack);
+    expect(body).toContain('python3 -I "$D/pack_tool.py" size "$STATE_SRC" "$WS_SRC"');
+    expect(body).toContain('RAW * 2 + 536870912');
+    expect(body).toContain('tar -C "$W" -cf - hermes-home.zip "$WS_NAME"');
+    expect(body).not.toContain('$W/bundle.tar');
+    expect(body).not.toContain('$D/bundle.enc');
+    const dir = mkdtempSync(join(tmpdir(), "gj-size-"));
+    try {
+      const home = join(dir, "home");
+      const ws = join(dir, "ws");
+      mkdirSync(join(home, "cache", "uv"), { recursive: true });
+      mkdirSync(join(home, ".cache", "hf"), { recursive: true });
+      mkdirSync(join(home, "installs"), { recursive: true });
+      mkdirSync(join(ws, "node_modules"), { recursive: true });
+      writeFileSync(join(home, "config.yaml"), "a".repeat(120));
+      writeFileSync(join(home, "cache", "uv", "big.bin"), "x".repeat(50_000));
+      writeFileSync(join(home, ".cache", "hf", "big.bin"), "x".repeat(50_000));
+      writeFileSync(join(home, "installs", "big.bin"), "x".repeat(50_000));
+      writeFileSync(join(ws, "keep.txt"), "b".repeat(80));
+      writeFileSync(join(ws, "node_modules", "big.js"), "x".repeat(50_000));
+      const packPy = join(dir, "pack.py");
+      writeFileSync(packPy, MOVE_PACK_PY);
+      const res = py([packPy, "size", home, ws]);
+      expect(res.status).toBe(0);
+      expect(Number(res.stdout.trim())).toBe(200);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("unpack streams decryption directly into tar, moves zip without duplicating, and checks 2x headroom", () => {
+    const body = jobBody(allScripts().unpack);
+    expect(body).toContain('SUM * 2 + 1073741824');
+    expect(body).toContain('| tar -C "$W" -xf -)');
+    expect(body).toContain('mv "$W/hermes-home.zip" "$IMPORT_DIR/hermes-home.zip"');
+    expect(body).not.toContain('$W/bundle.tar');
+    expect(body).not.toContain('$D/bundle.enc');
+  });
+  it("unpack enables Hermes webapp and updates to the latest release before starting", () => {
+    const body = jobBody(allScripts().unpack);
+    const webappIdx = body.indexOf("hermes_cfg webapp.enabled true || true");
+    const verifyIdx = body.indexOf('st running verifying');
+    const updateIdx = body.indexOf('"$HBIN" update --yes');
+    const startIdx = body.indexOf("systemctl start bux-hermes");
+    expect(webappIdx).toBeGreaterThan(-1);
+    expect(verifyIdx).toBeGreaterThan(webappIdx);
+    expect(updateIdx).toBeGreaterThan(verifyIdx);
+    expect(startIdx).toBeGreaterThan(updateIdx);
+  });
 });
 
 describe("old agent's compose project", () => {

@@ -47,8 +47,9 @@ jest.mock("@/lib/authenticated-rate-limit", () => ({
   enforceAuthenticatedRouteRateLimit: (...args: unknown[]) => mockRateLimit(...args),
 }));
 
+const mockResolveUserSharedMemoryBackend = jest.fn().mockResolvedValue(null);
 jest.mock("@/lib/agent-network/lite-brain-bridge", () => ({
-  resolveUserSharedMemoryBackend: jest.fn().mockResolvedValue(null),
+  resolveUserSharedMemoryBackend: (...args: unknown[]) => mockResolveUserSharedMemoryBackend(...args),
 }));
 
 jest.mock("@/lib/lite-agents/compute-bridge", () => ({
@@ -60,7 +61,7 @@ jest.mock("@/lib/lite-agents/compute-targets", () => ({
 }));
 
 jest.mock("@/lib/supabase", () => ({
-  supabaseAdmin: null,
+  supabaseAdmin: {},
 }));
 
 jest.mock("@/lib/logger", () => ({
@@ -281,5 +282,29 @@ describe("lite-agents proxy route tier limit enforcement", () => {
     const body = await res.text();
     expect(body).toContain('event: delta\ndata: {"delta":"Hi!"}');
     expect(mockCallLiteWorker).not.toHaveBeenCalled();
+  });
+
+  it("clears stale sharedMemoryConnected and sharedMemoryBackend on GET /agents/:id when shared memory is paused or off", async () => {
+    mockResolveEntitlement.mockResolvedValue({ allowed: true, tier: "free", maxAgents: 1, dailyCronQuota: 3 });
+    mockResolveUserSharedMemoryBackend.mockResolvedValue(null);
+    mockCallLiteWorker.mockResolvedValue({
+      status: 200,
+      body: {
+        agent: {
+          id: AGENT,
+          name: "Pip",
+          sharedMemoryConnected: true,
+          sharedMemoryBackend: "hivra_pg",
+        },
+      },
+    });
+
+    const res = await GET(makeReq("GET"), {
+      params: Promise.resolve({ path: ["agents", AGENT] }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.agent.sharedMemoryConnected).toBe(false);
+    expect(json.agent.sharedMemoryBackend).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Check, Copy, X } from "lucide-react";
 
+import { useDebouncedTimer } from "@/hooks/primitives";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { useMediaQuery } from "@/lib/client/media-query";
 import { SafePortal } from "@/components/ui/SafePortal";
@@ -80,12 +81,13 @@ const codeBox: React.CSSProperties = {
 function CopyButton({ value, label }: { value: string; label: string }) {
   const coarse = useMediaQuery(COARSE_POINTER_QUERY);
   const [copied, setCopied] = useState(false);
+  const copyTimer = useDebouncedTimer();
   const onCopy = useCallback(async () => {
     if (await copyTextToClipboard(value)) {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
+      copyTimer.schedule(() => setCopied(false), 1400);
     }
-  }, [value]);
+  }, [value, copyTimer]);
   return (
     <button
       type="button"
@@ -202,29 +204,37 @@ export function ConnectDesktopModal({ instanceId, onClose }: ConnectDesktopModal
   // A backdrop press closes only when it also started on the backdrop, so a
   // text selection dragged out of a code box does not.
   const backdropPressRef = useRef(false);
+  const revokeTimer = useDebouncedTimer();
 
   useEffect(() => setOs(detectOS()), []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    setData(null);
     (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/desktop-connection`);
-        const body = await res.json();
-        if (cancelled) return;
-        if (!res.ok || !body?.success) {
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/desktop-connection`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const body = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (!res.ok || !body?.success || !body?.data) {
           setError(body?.error || "Could not load desktop connection details.");
         } else {
+          setError(null);
           setData(body.data as DesktopConnectionData);
         }
       } catch {
-        if (!cancelled) setError("Could not load desktop connection details.");
+        if (!controller.signal.aborted) setError("Could not load desktop connection details.");
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [instanceId]);
 
@@ -251,8 +261,8 @@ export function ConnectDesktopModal({ instanceId, onClose }: ConnectDesktopModal
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
-  }, [data, os]);
+    revokeTimer.schedule(() => URL.revokeObjectURL(url), 1000);
+  }, [data, os, revokeTimer]);
 
   const osLabel = OS_OPTIONS.find((o) => o.id === os)?.label;
   const shell = os === "windows" ? "PowerShell" : "Terminal";

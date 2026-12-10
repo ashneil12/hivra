@@ -68,7 +68,7 @@ async function main() {
     sessions,
     startedAt,
     tierOk: tierResult.ok,
-    cdpProbe: cdpEnabled ? cdpBrowserProbe(Number(process.env.AGENT_CDP_PORT || 9223)) : undefined,
+    cdpProbe: cdpEnabled ? cdpBrowserProbe(Number(process.env.AGENT_CDP_PROXY_PORT || process.env.AGENT_CDP_PORT || 9224)) : undefined,
   });
   registerSessionRoutes(app, { sessions });
   registerNavigationRoutes(app, { sessions });
@@ -79,13 +79,20 @@ async function main() {
   registerCookieRoutes(app, { sessions });
   registerNovncVerifyRoute(app, { config, logger });
 
+  let shuttingDown = false;
   const shutdown = async (sig: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     logger.info({ sig }, "shutting down");
     try {
       await app.close();
+    } catch (err) {
+      logger.error({ err: (err as Error).message }, "app close error during shutdown");
+    }
+    try {
       await sessions.shutdown();
     } catch (err) {
-      logger.error({ err: (err as Error).message }, "shutdown error");
+      logger.error({ err: (err as Error).message }, "sessions shutdown error");
     }
     process.exit(0);
   };

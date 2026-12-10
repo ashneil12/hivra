@@ -81,7 +81,7 @@ if (spec.kind === "claude") {
   // Distinguish "missing" (fine — start fresh) from "present but unparseable"
   // (REFUSE — overwriting would wipe oauthAccount / projects / other servers).
   let raw = null;
-  try { raw = fs.readFileSync(p, "utf8"); } catch (e) {}
+  try { raw = fs.readFileSync(p, "utf8"); } catch (e) { if (e && e.code !== "ENOENT") { console.error("failed to read ~/.claude.json: " + (e.message || e)); process.exit(1); } }
   let j = {};
   if (raw != null) {
     try { j = JSON.parse(raw); }
@@ -116,7 +116,7 @@ if (spec.kind === "codex") {
   const p = path.join(HOME, ".codex", "config.toml");
   fs.mkdirSync(path.dirname(p), { recursive: true });
   let t = "";
-  try { t = fs.readFileSync(p, "utf8"); } catch (e) {}
+  try { t = fs.readFileSync(p, "utf8"); } catch (e) { if (e && e.code !== "ENOENT") { console.error("failed to read ~/.codex/config.toml: " + (e.message || e)); process.exit(1); } }
   // Names are validated to [A-Za-z0-9_-] upstream (TOOL_MCP_NAME_RE), none of
   // which are regex-special here, so the name is safe to interpolate raw.
   // Strip any existing [mcp_servers.<name>] and [mcp_servers.<name>.<sub>] sections.

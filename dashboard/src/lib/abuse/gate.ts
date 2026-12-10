@@ -133,14 +133,7 @@ function evaluateExistingAssessment(
 ): GateOutcome | null {
   if (!row) return null;
 
-  // Card-on-file always passes: they cleared the gate once, that's enough
-  // until a manual review knocks them back. (We don't auto-revoke today;
-  // that'd be a follow-up if we see card-bypass abuse.)
-  if (row.card_satisfied_at) {
-    return { allow: true };
-  }
-
-  // Hard block sticks until manually cleared.
+  // Hard block always takes precedence over prior card_satisfied_at until manually cleared.
   if (row.decision === "block") {
     return {
       allow: false,
@@ -149,6 +142,10 @@ function evaluateExistingAssessment(
       reason: "blocked",
       assessment: row,
     };
+  }
+
+  if (row.card_satisfied_at) {
+    return { allow: true };
   }
 
   // require_card without card_satisfied_at → a plan is needed (no card check)

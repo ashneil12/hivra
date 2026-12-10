@@ -22,7 +22,10 @@ const decoder = new TextDecoder();
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const encoded = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_");
+  let end = encoded.length;
+  while (end > 0 && encoded.charCodeAt(end - 1) === 61) end -= 1;
+  return encoded.slice(0, end);
 }
 
 function stringToBase64Url(value: string): string {
@@ -131,7 +134,12 @@ export function readCookieValue(cookieHeader: string | null, name: string): stri
     if (separator < 0) continue;
     if (entry.slice(0, separator).trim() !== name) continue;
     const value = entry.slice(separator + 1).trim();
-    return value ? decodeURIComponent(value) : null;
+    if (!value) return null;
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return null;
+    }
   }
   return null;
 }

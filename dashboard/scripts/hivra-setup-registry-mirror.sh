@@ -46,11 +46,19 @@ proxy:
 EOF
   systemctl enable --now docker-registry
   systemctl restart docker-registry
-  if command -v iptables >/dev/null 2>&1; then
-    iptables -C INPUT -p tcp -d "$GW" --dport 5000 -s "$SUBNET" -j ACCEPT 2>/dev/null \
-      || iptables -I INPUT -p tcp -d "$GW" --dport 5000 -s "$SUBNET" -j ACCEPT
-    iptables -C INPUT -p tcp -d "$GW" --dport 5000 -j DROP 2>/dev/null \
-      || iptables -A INPUT -p tcp -d "$GW" --dport 5000 -j DROP
+  if command -v nft >/dev/null 2>&1; then
+    nft -f - <<NFT
+table inet hivra_registry_mirror {
+  chain input {
+    type filter hook input priority -5; policy accept;
+    ip daddr ${GW} tcp dport 5000 ip saddr ${SUBNET} accept
+    ip daddr ${GW} tcp dport 5000 drop
+  }
+}
+NFT
+  elif command -v iptables >/dev/null 2>&1; then
+    iptables -C INPUT -p tcp -d "$GW" --dport 5000 ! -s "$SUBNET" -j DROP 2>/dev/null \
+      || iptables -I INPUT 1 -p tcp -d "$GW" --dport 5000 ! -s "$SUBNET" -j DROP
   fi
   curl -fsS --max-time 5 "http://${GW}:5000/v2/" >/dev/null
   echo "[mirror] native docker-registry pull-through mirror is live at http://${GW}:5000 (allowed: ${SUBNET})"
@@ -62,10 +70,15 @@ docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
 
 docker run -d   --name "$CONTAINER_NAME"   --restart unless-stopped   -p "${GW}:5000:5000"   -e REGISTRY_PROXY_REMOTEURL=https://registry-1.docker.io   -e REGISTRY_STORAGE_DELETE_ENABLED=true   -v "${CACHE_DIR}:/var/lib/registry"   registry:2 >/dev/null
 
-# Restrict host port 5000 strictly to the private guest subnet.
+# Restrict host port 5000 strictly to the private guest subnet (DOCKER-USER intercepts
+# Docker PREROUTING DNAT traffic that bypasses INPUT).
 if command -v iptables >/dev/null 2>&1; then
-  iptables -C INPUT -p tcp -d "$GW" --dport 5000 -s "$SUBNET" -j ACCEPT 2>/dev/null     || iptables -I INPUT -p tcp -d "$GW" --dport 5000 -s "$SUBNET" -j ACCEPT
-  iptables -C INPUT -p tcp -d "$GW" --dport 5000 -j DROP 2>/dev/null     || iptables -A INPUT -p tcp -d "$GW" --dport 5000 -j DROP
+  if iptables -L DOCKER-USER -n >/dev/null 2>&1; then
+    iptables -C DOCKER-USER -p tcp --dport 5000 ! -s "$SUBNET" -j DROP 2>/dev/null \
+      || iptables -I DOCKER-USER 1 -p tcp --dport 5000 ! -s "$SUBNET" -j DROP
+  fi
+  iptables -C INPUT -p tcp -d "$GW" --dport 5000 ! -s "$SUBNET" -j DROP 2>/dev/null \
+    || iptables -I INPUT 1 -p tcp -d "$GW" --dport 5000 ! -s "$SUBNET" -j DROP
 fi
 
 curl -fsS --max-time 5 "http://${GW}:5000/v2/" >/dev/null

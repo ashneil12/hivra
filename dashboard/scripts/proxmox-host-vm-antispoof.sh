@@ -300,8 +300,56 @@ case "$MODE" in
     else
       grep -q 'type filter hook prerouting priority dstnat; policy accept;' <<<"$listing" \
         || { log "DRIFT: chain prerouting is not hooked at priority dstnat (-300) with policy accept"; problems=1; }
-      expected="$(printf '%s\n' "$rendered" | grep -E '^[[:space:]]+iifname ' | sed 's/^[[:space:]]*//' | sort)"
-      live="$(printf '%s\n' "$listing" | grep -E '^[[:space:]]+iifname ' | sed 's/^[[:space:]]*//' | sort)"
+      canonicalize_antispoof() {
+        python3 -c '
+import re, sys
+text = sys.stdin.read()
+lines = []
+cur_set = None
+in_elements = False
+buf = []
+for raw in text.splitlines():
+    s = raw.strip()
+    m_set = re.match(r"^set\s+([A-Za-z0-9_]+)\s+\{", s)
+    if m_set:
+        cur_set = m_set.group(1)
+        in_elements = False
+        buf = []
+        continue
+    if cur_set is not None:
+        if s.startswith("elements = {"):
+            in_elements = True
+            rest = s[len("elements = {"):]
+            if "}" in rest:
+                buf.append(rest.split("}", 1)[0])
+                elems = sorted(e.strip() for e in ",".join(buf).split(",") if e.strip())
+                lines.append(f"set {cur_set} elements = {{ " + ", ".join(elems) + " }")
+                in_elements = False
+                buf = []
+            else:
+                buf.append(rest)
+            continue
+        if in_elements:
+            if "}" in s:
+                buf.append(s.split("}", 1)[0])
+                elems = sorted(e.strip() for e in ",".join(buf).split(",") if e.strip())
+                lines.append(f"set {cur_set} elements = {{ " + ", ".join(elems) + " }")
+                in_elements = False
+                buf = []
+            else:
+                buf.append(s)
+            continue
+        if s == "}":
+            cur_set = None
+            continue
+    if s.startswith("iifname "):
+        lines.append(s)
+for line in sorted(lines):
+    print(line)
+'
+      }
+      expected="$(printf '%s\n' "$rendered" | canonicalize_antispoof)"
+      live="$(printf '%s\n' "$listing" | canonicalize_antispoof)"
       if [ "$expected" != "$live" ]; then
         log "DRIFT: live rules differ from the guest configs"
         diff <(printf '%s\n' "$expected") <(printf '%s\n' "$live") | sed 's/^/  /' || true

@@ -23,7 +23,10 @@ export async function validateConsoleAccess(params: Promise<{ id: string }>) {
 
   // Same soft-delete filter as the instance route (getInstanceOrError): a
   // deleted row must not reach the SSH-backed console routes.
-  const { data: instance, error: instanceError } = await supabaseAdmin!
+  if (!supabaseAdmin) {
+    return { errorResponse: apiError('Database not configured', 503) };
+  }
+  const { data: instance, error: instanceError } = await supabaseAdmin
     .from('hermes_instances')
     .select('*')
     .eq('id', id)

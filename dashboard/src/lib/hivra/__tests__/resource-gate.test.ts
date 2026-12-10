@@ -348,6 +348,16 @@ describe("a move launch that replaces a Hermes instance", () => {
     await expect(validateAgentResources(input)).resolves.toMatchObject({ ok: false, status: 403 });
     await expect(validateAgentResources({ ...input, excludeInstanceIds: ["old_hermes"] })).resolves.toEqual({ ok: true });
   });
+
+  it("honors explicit zero instance_limit instead of falling back to plan maxAgents", async () => {
+    slotCount = 0;
+    (resolveEffectiveSubscription as jest.Mock).mockResolvedValueOnce({
+      plan: "operator", source: "stripe", total_cpu_budget: 2, total_ram_budget: 4096, instance_limit: 0,
+    });
+    (supabaseAdmin!.from as jest.Mock).mockImplementation(() => buildTableStub([]).stub);
+    const input = { userId: "user_zero", type: "hermes", browser: false, mode: "launch" as const, cpu: 1, ram: 2 };
+    await expect(validateAgentResources(input)).resolves.toMatchObject({ ok: false, status: 403 });
+  });
 });
 
 describe("isLaunchQuotaExceededError", () => {
@@ -356,5 +366,48 @@ describe("isLaunchQuotaExceededError", () => {
     expect(isLaunchQuotaExceededError({ code: "23505", message: "duplicate key value violates unique constraint" })).toBe(false);
     expect(isLaunchQuotaExceededError(null)).toBe(false);
     expect(isLaunchQuotaExceededError("launch_quota_exceeded")).toBe(false);
+  });
+});
+
+describe("validateAgentResources replaceAllowance (1:1 move on grandfathered pool)", () => {
+  it("allows 1:1 replacement when a stopped grandfathered instance leaves remaining pool smaller than requested size, and rejects upsizing", async () => {
+    (resolveEffectiveSubscription as jest.Mock).mockResolvedValue({
+      plan: "operator",
+      source: "stripe",
+      status: "active",
+      total_cpu_budget: 2,
+      total_ram_budget: 4096,
+      instance_limit: 3,
+    });
+    (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) =>
+      table === "hivra_agents"
+        ? buildTableStub([]).stub
+        : buildTableStub([{ id: "stopped_other", status: "stopped", cpu_limit: 0.5, ram_limit: 1024 }]).stub,
+    );
+
+    const allowed = await validateAgentResources({
+      userId: "user_1",
+      type: "hermes",
+      cpu: 2,
+      ram: 4,
+      browser: false,
+      mode: "launch",
+      excludeInstanceIds: ["moving_id"],
+      replaceAllowance: { cpu: 2, ram: 4 },
+    });
+    expect(allowed).toEqual({ ok: true });
+
+    const upsize = await validateAgentResources({
+      userId: "user_1",
+      type: "hermes",
+      cpu: 4,
+      ram: 8,
+      browser: false,
+      mode: "launch",
+      excludeInstanceIds: ["moving_id"],
+      replaceAllowance: { cpu: 2, ram: 4 },
+    });
+    expect(upsize.ok).toBe(false);
+    if (!upsize.ok) expect(upsize.status).toBe(403);
   });
 });

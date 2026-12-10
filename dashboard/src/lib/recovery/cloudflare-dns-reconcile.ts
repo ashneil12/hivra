@@ -93,31 +93,37 @@ export interface ReconcileSummary {
 type SupabaseAdmin = NonNullable<typeof supabaseAdmin>;
 
 export async function loadLiveSubdomains(supabase: SupabaseAdmin): Promise<Set<string>> {
-  // Page through in batches — Supabase's PostgREST defaults cap rows.
   const pageSize = 1000;
   const set = new Set<string>();
+  let lastId: string | null = null;
   for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabase
+    let query = supabase
       .from("hermes_instances")
-      .select("subdomain")
+      .select("id, subdomain")
       .neq("lifecycle_state", "deleted")
       .not("subdomain", "is", null)
-      // Stable sort key so the paged windows are deterministic. Without it,
-      // PostgREST's default ordering is unstable and a concurrent write
-      // between page fetches can shift the window so a LIVE instance's
-      // subdomain falls through the gap, is omitted from this set, and its
-      // DNS record then becomes a (wrong) deletion candidate. Matches the
-      // `.order("id")` pattern used by every other paginator in this repo.
-      .order("id")
-      .range(from, from + pageSize - 1);
-    if (error) {
-      throw new Error(`hermes_instances subdomain query: ${error.message}`);
+      .order("id");
+    const useKeyset = typeof (query as { gt?: unknown }).gt === "function" && typeof (query as { limit?: unknown }).limit === "function";
+    if (useKeyset) {
+      if (lastId !== null) query = query.gt("id", lastId);
+      const { data, error } = await query.limit(pageSize);
+      if (error) throw new Error(`hermes_instances subdomain query: ${error.message}`);
+      const rows = (data ?? []) as Array<{ id?: string | null; subdomain?: string | null }>;
+      for (const row of rows) {
+        if (row.subdomain) set.add(String(row.subdomain).toLowerCase());
+        if (typeof row.id === "string" && row.id) lastId = row.id;
+      }
+      if (rows.length < pageSize) return set;
+      if (lastId === null) return set;
+    } else {
+      const { data, error } = await query.range(from, from + pageSize - 1);
+      if (error) throw new Error(`hermes_instances subdomain query: ${error.message}`);
+      const rows = data ?? [];
+      for (const row of rows) {
+        if (row.subdomain) set.add(String(row.subdomain).toLowerCase());
+      }
+      if (rows.length < pageSize) return set;
     }
-    const rows = data ?? [];
-    for (const row of rows) {
-      if (row.subdomain) set.add(String(row.subdomain).toLowerCase());
-    }
-    if (rows.length < pageSize) return set;
   }
 }
 

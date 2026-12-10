@@ -131,4 +131,28 @@ describe("recordBoxOutcome", () => {
     expect(release.id).toBeTruthy();
     expect((await loadReleases(db, REPO))[0].halted).toBe(false);
   });
+
+  it("ignores ineligible channel failures and caps halt votes to one per user_id", async () => {
+    const { db } = setup();
+    const release = await register(db);
+    await promoteRelease(db, release.id, { to: "canary", actor: "ops:test" });
+
+    // Stable box cannot halt a canary-only release
+    const ineligible = await recordBoxOutcome(db, { instanceId: BOX_A, userId: "user-attacker", channel: "stable", kind: "failed", targetDigest: DIGEST });
+    expect(ineligible.halted).toBe(false);
+    expect((await loadReleases(db, REPO))[0].halted).toBe(false);
+
+    // Promote to full; 3 healthy boxes + 3 failures from ONE user_id must only count as 1 failed voter (no halt)
+    await promoteRelease(db, release.id, { to: "pilot", pilotInstanceId: PILOT, actor: "ops:test" });
+    await promoteRelease(db, release.id, { to: "ten_percent", actor: "ops:test" });
+    await promoteRelease(db, release.id, { to: "full", actor: "ops:test" });
+    for (let i = 0; i < 10; i += 1) {
+      await recordBoxOutcome(db, { instanceId: `00000000-0000-4000-8000-00000000001${i}`, userId: `user-ok-${i}`, channel: "stable", kind: "updated", targetDigest: DIGEST });
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const r = await recordBoxOutcome(db, { instanceId: `00000000-0000-4000-8000-00000000002${i}`, userId: "user-sybil", channel: "stable", kind: "failed", targetDigest: DIGEST });
+      expect(r.halted).toBe(false);
+    }
+    expect((await loadReleases(db, REPO))[0].halted).toBe(false);
+  });
 });

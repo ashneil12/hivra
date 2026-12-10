@@ -199,7 +199,11 @@ function tidy(raw: string): { value: string; notes: string[] } {
   const notes: string[] = [];
   let value = raw.trim();
   if (value !== raw) notes.push("Leading or trailing spaces were ignored. Make sure they are not in the config you paste into.");
-  const unquoted = value.replace(/^["'`]+|["'`]+$/g, "");
+  let qs = 0;
+  let qe = value.length;
+  while (qs < qe && (value[qs] === '"' || value[qs] === "'" || value[qs] === "`")) qs += 1;
+  while (qe > qs && (value[qe - 1] === '"' || value[qe - 1] === "'" || value[qe - 1] === "`")) qe -= 1;
+  const unquoted = value.slice(qs, qe);
   if (unquoted !== value) {
     notes.push("Quotes around the token were ignored. Quotes are right inside a config file and wrong in a chat setup prompt.");
     value = unquoted;
@@ -267,7 +271,11 @@ export function checkDiscordToken(raw: string): TokenCheck {
   let value = tidied;
   if (/^bot\s+/i.test(value)) {
     notes.push("The word Bot in front is how an HTTP request names the token. It is not part of the token.");
-    value = value.replace(/^bot\s+/i, "").replace(/^["'`]+|["'`]+$/g, "");
+    const stripped = value.replace(/^bot\s+/i, "");
+    let qs = 0, qe = stripped.length;
+    while (qs < qe && "\"'`".includes(stripped[qs]!)) qs += 1;
+    while (qe > qs && "\"'`".includes(stripped[qe - 1]!)) qe -= 1;
+    value = stripped.slice(qs, qe);
   }
   const wrong = (headline: string, ...details: string[]): TokenCheck => ({ level: "wrong", headline, details: [...notes, ...details] });
 

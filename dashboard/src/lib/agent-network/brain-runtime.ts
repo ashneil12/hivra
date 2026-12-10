@@ -33,13 +33,13 @@ export function resolveBrainBackendAdapter(
       typeof config.gbrainPoolProfile?.hostingMode === "string"
         ? config.gbrainPoolProfile.hostingMode
         : null;
+    const rawManagedEndpoint = env.HIVRA_GBRAIN_MANAGED_ENDPOINT?.trim() ?? "";
     const managedOrigin = (() => {
-      const raw = env.HIVRA_GBRAIN_MANAGED_ENDPOINT?.trim();
-      if (!raw) return null;
+      if (!rawManagedEndpoint) return null;
       try {
-        return new URL(raw).origin;
+        return new URL(rawManagedEndpoint).origin;
       } catch {
-        return null;
+        return "__invalid__";
       }
     })();
     const endpointOrigin = (() => {
@@ -51,11 +51,12 @@ export function resolveBrainBackendAdapter(
     })();
     // Never forward the platform-wide HIVRA_GBRAIN_BEARER_TOKEN to BYO/user-controlled endpoints.
     const mayUsePlatformToken =
-      hostingMode !== "byo_self_hosted" &&
-      (managedOrigin ? endpointOrigin === managedOrigin : true);
+      hostingMode === "managed_pool" &&
+      managedOrigin !== null &&
+      endpointOrigin === managedOrigin;
     const serverToken =
-      (mayUsePlatformToken ? env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() : "") ||
-      orgToken;
+      orgToken ||
+      (mayUsePlatformToken ? env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() : "");
     if (!serverToken) {
       throw new AgentNetworkError("gbrain backend credentials are not configured", 503);
     }

@@ -51,16 +51,19 @@ const VALID_EMBEDDING_PROVIDERS = new Set<BrainEmbeddingProvider>([
 
 async function resolvePersonalOrgId(userId: string): Promise<string | null> {
   if (!supabaseAdmin) return null;
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("hivra_orgs")
     .select("id")
     .eq("kind", "personal")
     .eq("personal_owner_user_id", userId)
     .maybeSingle();
+  if (error) {
+    throw new Error(`Failed to look up personal organization: ${error.message}`);
+  }
   return typeof data?.id === "string" ? data.id : null;
 }
 
-export async function GET() {
+async function handleGET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -118,7 +121,7 @@ export async function GET() {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -216,7 +219,12 @@ export async function POST(req: NextRequest) {
       let effectiveKey: string | null = rawEmbApiKey || null;
       if (!effectiveKey && !clearEmbKey) {
         const stored = await getOrgBrainEmbeddingSecretConfig(supabaseAdmin, orgId);
-        if (stored.apiKeyEncrypted) effectiveKey = decryptSecret(stored.apiKeyEncrypted);
+        const matchesStoredTarget =
+          stored.provider === embProvider &&
+          (embProvider !== "openai_compatible" || stored.baseUrl === normalizedEmbBaseUrl);
+        if (stored.apiKeyEncrypted && matchesStoredTarget) {
+          effectiveKey = decryptSecret(stored.apiKeyEncrypted);
+        }
       }
       const loopback =
         embProvider === "openai_compatible" &&
@@ -224,14 +232,23 @@ export async function POST(req: NextRequest) {
       if (!effectiveKey && !loopback) {
         return apiError("Provide or save an API key before testing this embedding provider.", 400);
       }
-      const resEmb = await generateTextEmbedding("Shared memory hybrid search connectivity check.", {
-        provider: embProvider,
-        model: embModel,
-        baseUrl: normalizedEmbBaseUrl,
-        apiKey: effectiveKey,
-        allowLoopback,
-        timeoutMs: 8_000,
-      });
+      let resEmb: { model: string; vector: number[] };
+      try {
+        resEmb = await generateTextEmbedding("Shared memory hybrid search connectivity check.", {
+          provider: embProvider,
+          model: embModel,
+          baseUrl: normalizedEmbBaseUrl,
+          apiKey: effectiveKey,
+          allowLoopback,
+          timeoutMs: 8_000,
+          strict: true,
+        });
+      } catch (embErr) {
+        return apiError(
+          embErr instanceof Error ? embErr.message : "Embedding provider connectivity check failed.",
+          502,
+        );
+      }
       return apiSuccess({
         action,
         ok: true,
@@ -311,7 +328,10 @@ export async function POST(req: NextRequest) {
       let effectiveKey: string | null = rawApiKey || null;
       if (!effectiveKey && !clearApiKey) {
         const stored = await getOrgBrainSummarizerSecretConfig(supabaseAdmin, orgId);
-        if (stored.apiKeyEncrypted) {
+        const matchesStoredTarget =
+          stored.provider === provider &&
+          (provider !== "openai_compatible" || stored.baseUrl === normalizedBaseUrl);
+        if (stored.apiKeyEncrypted && matchesStoredTarget) {
           effectiveKey = decryptSecret(stored.apiKeyEncrypted);
         }
       }
@@ -357,4 +377,16 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function GET() {
+  const res = await handleGET();
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest) {
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

@@ -135,7 +135,14 @@ export async function receiveServerEnrollmentReport(
   const supported = report.kind === "enrolled"
     && isServerEnrollmentSupported(report.facts, { proxmoxSudoAllowed: deps.proxmoxSudoAllowed });
   const facts: ServerEnrollmentFacts = report.facts;
-  const host = supported && report.kind === "enrolled" ? canonicalEd25519HostKey(report.hostPublicKey) : null;
+  let host: ReturnType<typeof canonicalEd25519HostKey> | null = null;
+  if (supported && report.kind === "enrolled") {
+    try {
+      host = canonicalEd25519HostKey(report.hostPublicKey);
+    } catch {
+      return notUsable("invalid_report");
+    }
+  }
   const transition = await deps.report({
     codeSha256,
     reportDigest,

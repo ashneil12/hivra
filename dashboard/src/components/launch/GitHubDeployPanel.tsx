@@ -63,6 +63,16 @@ function parseEnvLines(text: string): Record<string, string> {
   return out;
 }
 
+function safeHttpUrl(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function formatEnvLines(env: Record<string, string> | undefined): string {
   if (!env) return "";
   return Object.entries(env)
@@ -79,6 +89,9 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
   const [copiedLink, setCopiedLink] = useState(false);
   const [snippetInput, setSnippetInput] = useState("");
   const autoInspectedRef = useRef<string | null>(null);
+  const inspectSeqRef = useRef(0);
+  const inspectAbortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const [customizing, setCustomizing] = useState(false);
   const [hasEditedFields, setHasEditedFields] = useState(false);
@@ -152,6 +165,10 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
         setError("Paste a public GitHub repository URL first.");
         return;
       }
+      inspectAbortRef.current?.abort();
+      const controller = new AbortController();
+      inspectAbortRef.current = controller;
+      const seq = ++inspectSeqRef.current;
       setLoading(true);
       setError(null);
       setValidationError(null);
@@ -164,10 +181,12 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
+          signal: controller.signal,
         });
         const json = (await response.json().catch(() => null)) as
           | { data?: GitHubInspectResponse; error?: string }
           | null;
+        if (seq !== inspectSeqRef.current || controller.signal.aborted) return;
         if (!response.ok || !json?.data) {
           setInspected(null);
           setError(json?.error || "Could not inspect that GitHub repository.");
@@ -175,10 +194,11 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
         }
         applyInspected(json.data);
       } catch {
+        if (seq !== inspectSeqRef.current || controller.signal.aborted) return;
         setInspected(null);
         setError("Network error while inspecting that GitHub repository. Try again.");
       } finally {
-        setLoading(false);
+        if (seq === inspectSeqRef.current) setLoading(false);
       }
     },
     [applyInspected],
@@ -186,10 +206,18 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
 
   useEffect(() => {
     const trimmed = initialRepoUrl?.trim();
-    if (!trimmed || autoInspectedRef.current === trimmed) return;
-    autoInspectedRef.current = trimmed;
-    setUrl(trimmed);
-    void runInspect(trimmed);
+    if (trimmed && autoInspectedRef.current !== trimmed) {
+      autoInspectedRef.current = trimmed;
+      setUrl(trimmed);
+      void runInspect(trimmed);
+    }
+    return () => {
+      inspectAbortRef.current?.abort();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
   }, [initialRepoUrl, runInspect]);
 
   const handleInspect = async (event: FormEvent) => {
@@ -211,7 +239,8 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => { copyTimerRef.current = null; setCopiedLink(false); }, 2000);
     } catch {
       // Clipboard unavailable in restricted context
     }
@@ -426,7 +455,7 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
           <div className={styles.repoHeader}>
             <div className={styles.repoTitle}>
               <a
-                href={inspected.repo.htmlUrl}
+                href={safeHttpUrl(inspected.repo.htmlUrl) ?? "#"}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={styles.repoLink}
@@ -609,7 +638,7 @@ export function GitHubDeployPanel({ initialRepoUrl = null, onSelectGitHubDeploy 
                 {licenseNotice.title}
               </span>
               <a
-                href={inspected.repo.licenseUrl}
+                href={safeHttpUrl(inspected.repo.licenseUrl) ?? "#"}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={styles.repoLink}

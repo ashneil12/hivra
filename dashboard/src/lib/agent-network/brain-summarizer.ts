@@ -206,12 +206,12 @@ export function validateSummarizerBaseUrl(
 }
 
 function cleanSingleLineSummary(raw: string): string {
-  return String(raw ?? "")
-    .replace(/\r?\n+/g, " ")
-    .replace(/^["'`\s-]+|["'`\s]+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_SUMMARY_CHARS);
+  const flat = String(raw ?? "").replace(/\r?\n+/g, " ");
+  let start = 0;
+  let end = flat.length;
+  while (start < end && /["'`\s-]/.test(flat[start])) start += 1;
+  while (end > start && /["'`\s]/.test(flat[end - 1])) end -= 1;
+  return flat.slice(start, end).replace(/\s+/g, " ").trim().slice(0, MAX_SUMMARY_CHARS);
 }
 
 async function callSmallLlm(
@@ -221,6 +221,7 @@ async function callSmallLlm(
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
     maxTokens?: number;
+    allowLoopback?: boolean;
   } = {}
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -244,13 +245,15 @@ async function callSmallLlm(
         system: messages.system,
         messages: [{ role: "user", content: messages.user }],
       }),
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       throw new Error(`Anthropic summarizer HTTP ${res.status}`);
     }
-    const json = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
-    const text = (json.content ?? [])
+    const json = (await res.json().catch(() => null)) as { content?: Array<{ type?: string; text?: string }> } | null;
+    const text = (Array.isArray(json?.content) ? json.content : [])
       .filter((b) => b?.type === "text" && typeof b.text === "string")
       .map((b) => b.text)
       .join(" ");
@@ -260,7 +263,7 @@ async function callSmallLlm(
   const resolvedEndpoint = resolveAllowedChatCompletionsEndpoint(
     config.provider,
     config.baseUrl,
-    { allowLoopback: Boolean(config.baseUrl && isLoopbackUrl(config.baseUrl)) }
+    { allowLoopback: options.allowLoopback ?? process.env.HIVRA_AUTH_MODE === "local" }
   );
   if (!resolvedEndpoint.ok) {
     throw new Error(resolvedEndpoint.error);
@@ -290,15 +293,17 @@ async function callSmallLlm(
         { role: "user", content: messages.user },
       ],
     }),
+    redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
     throw new Error(`Summarizer HTTP ${res.status}`);
   }
-  const json = (await res.json()) as {
+  const json = (await res.json().catch(() => null)) as {
     choices?: Array<{ message?: { content?: string } }>;
-  };
-  return String(json.choices?.[0]?.message?.content ?? "").trim();
+  } | null;
+  return String(json?.choices?.[0]?.message?.content ?? "").trim();
 }
 
 /**
@@ -394,10 +399,10 @@ export async function resolveOrgSummarizerRuntimeConfig(
     }
   }
 
-  const baseCheck = validateSummarizerBaseUrl(rec.baseUrl, options);
+  const baseCheck = resolveAllowedChatCompletionsEndpoint(rec.provider, rec.baseUrl, options);
   if (!baseCheck.ok) return null;
 
-  const loopback = rec.provider === "openai_compatible" && isLoopbackUrl(baseCheck.normalized);
+  const loopback = rec.provider === "openai_compatible" && baseCheck.isLoopback;
   if (!apiKey && !loopback) {
     return null;
   }
@@ -405,7 +410,7 @@ export async function resolveOrgSummarizerRuntimeConfig(
   return {
     provider: rec.provider,
     model: rec.model,
-    baseUrl: baseCheck.normalized,
+    baseUrl: baseCheck.normalizedBaseUrl,
     apiKey,
   };
 }

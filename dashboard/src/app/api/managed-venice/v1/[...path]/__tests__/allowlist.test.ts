@@ -204,14 +204,31 @@ describe("/api/managed-venice/v1/[...path] allowlist", () => {
     it.each(["video/retrieve", "audio/retrieve", "video/quote", "audio/quote"])(
       "POST %s is forwarded for a $0 wallet and not billed",
       async (suffix) => {
+        const isRetrieve = suffix.endsWith("/retrieve");
+        if (isRetrieve) {
+          mockMemory.insertRow("managed_venice_usage_events", {
+            user_id: USER_ID,
+            upstream_request_id: "q1",
+          });
+        }
         const res = await call("POST", suffix, JSON.stringify({ queue_id: "q1", model: "m" }));
         expect(res.status).toBe(200);
         expect(fetchMock.mock.calls[0][0]).toBe(`https://api.venice.ai/api/v1/${suffix}`);
         expect(fetchMock.mock.calls[0][1].method).toBe("POST");
         expect(mockMemory.reservations()).toHaveLength(0);
-        expect(mockMemory.usageEvents()).toHaveLength(0);
+        expect(mockMemory.usageEvents()).toHaveLength(isRetrieve ? 1 : 0);
       }
     );
+
+    it("blocks cross-tenant video/retrieve and audio/retrieve IDOR with 404", async () => {
+      mockMemory.insertRow("managed_venice_usage_events", {
+        user_id: "other_tenant_user",
+        upstream_request_id: "q_victim",
+      });
+      const res = await call("POST", "video/retrieve", JSON.stringify({ queue_id: "q_victim", delete_media_on_completion: true }));
+      expect(res.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
 
     // The agent's venice_characters tool lists Venice's public personas with
     // GET {VENICE_BASE_URL}/characters (tools/venice_characters_tool.py).
@@ -409,12 +426,39 @@ describe("/api/managed-venice/v1/[...path] allowlist", () => {
     });
 
     it("free POST paths still forward their body untouched", async () => {
+      mockMemory.insertRow("managed_venice_usage_events", {
+        user_id: USER_ID,
+        upstream_request_id: "q1",
+      });
       const body = "queue_id=q1";
       const res = await POST(rawRequest("audio/retrieve", body, "application/x-www-form-urlencoded"), ctx(["audio", "retrieve"]));
       expect(res.status).toBe(200);
       const init = fetchMock.mock.calls[0][1];
       expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/x-www-form-urlencoded");
       expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe(body);
+    });
+
+    it("blocks Content-Type substring smuggling and duplicate queue_id on video/retrieve", async () => {
+      mockMemory.insertRow("managed_venice_usage_events", {
+        user_id: USER_ID,
+        upstream_request_id: "owned_q1",
+      });
+      // Attempt 1: JSON body with header param containing application/x-www-form-urlencoded
+      const smuggled = JSON.stringify({ note: "&queue_id=owned_q1&", queue_id: "victim_q2" });
+      const res1 = await POST(
+        rawRequest("video/retrieve", smuggled, 'application/json; x="application/x-www-form-urlencoded"'),
+        ctx(["video", "retrieve"]),
+      );
+      expect(res1.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Attempt 2: Duplicate queue_id in form-urlencoded
+      const res2 = await POST(
+        rawRequest("video/retrieve", "queue_id=owned_q1&queue_id=victim_q2", "application/x-www-form-urlencoded"),
+        ctx(["video", "retrieve"]),
+      );
+      expect(res2.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

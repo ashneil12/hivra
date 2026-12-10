@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -16,9 +16,12 @@ export function SwitchAccessStep({ carryover }: { carryover?: HolderTierCarryove
   const [confirmed, setConfirmed] = useState(false);
   const [requiresReview, setRequiresReview] = useState(false);
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   async function switchAccess() {
+    if (pendingRef.current || !confirmed) return;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     try {
@@ -51,6 +54,7 @@ export function SwitchAccessStep({ carryover }: { carryover?: HolderTierCarryove
     } catch {
       setError(FALLBACK_ERROR);
     } finally {
+      pendingRef.current = false;
       setPending(false);
     }
   }

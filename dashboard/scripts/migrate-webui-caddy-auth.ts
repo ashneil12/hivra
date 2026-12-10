@@ -136,15 +136,16 @@ if [ -n "$STATE_ENV_DIR" ] && [ -f "$STATE_ENVF" ]; then
   cp "$STATE_ENVF" "$STATE_ENVF.bak.$TS" 2>/dev/null || true
 fi
 echo ${params.caddyfileBase64} | base64 -d > "$CADDY"
+set -euo pipefail
+docker exec hermes-caddy-1 caddy reload --config /etc/caddy/Caddyfile
 if [ -f "$ENVF" ]; then
   sed -i '/^HERMES_WEBUI_PASSWORD=/d' "$ENVF"
 fi
 if [ -n "$STATE_ENV_DIR" ] && [ -f "$STATE_ENVF" ]; then
   sed -i '/^HERMES_WEBUI_PASSWORD=/d' "$STATE_ENVF"
 fi
-docker exec hermes-caddy-1 caddy reload --config /etc/caddy/Caddyfile 2>&1 | tail -2
 docker rm -f ${params.containerName} >/dev/null 2>&1 || true
-cd "$DIR" && docker compose up -d 2>&1 | tail -2
+cd "$DIR" && docker compose up -d
 for i in $(seq 1 60); do
   if curl -sf http://127.0.0.1:8787/health >/dev/null 2>&1 || \\
      docker exec ${params.containerName} curl -sf http://127.0.0.1:8787/health >/dev/null 2>&1; then

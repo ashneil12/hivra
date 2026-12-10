@@ -49,3 +49,19 @@ describe("OpenBaoClient", () => {
     ).toThrow(/Refused private or reserved/i);
   });
 });
+
+describe("OpenBaoClient path traversal hardening", () => {
+  it("rejects dot-segment path traversal in authMount, kvMount, secretPath, and prefix", async () => {
+    const fetchMock = jest.fn();
+    const client = new OpenBaoClient({
+      baseUrl: "https://vault.example.com",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    await expect(client.loginAppRole("r", "s", "../sys/raw")).rejects.toThrow("Invalid OpenBao mount path");
+    await expect(client.loginAppRole("r", "s", "..")).rejects.toThrow("Invalid OpenBao mount path");
+    await expect(client.readKvV2Secret("..", "app/key", "tok")).rejects.toThrow("Invalid OpenBao mount path");
+    await expect(client.readKvV2Secret("secret", "app/../other", "tok")).rejects.toThrow("Invalid OpenBao secret path");
+    await expect(client.listKvV2Keys("secret", "../sys", "tok")).rejects.toThrow("Invalid OpenBao secret path");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

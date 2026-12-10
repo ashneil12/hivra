@@ -76,11 +76,41 @@ function parseWwwAuthenticate(header) {
   return params.realm ? params : null;
 }
 
+function isSafeHttpsRegistryRealm(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  const host = url.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    host === "::1" ||
+    host.startsWith("[") ||
+    host === "0.0.0.0"
+  ) {
+    return null;
+  }
+  return url;
+}
+
 async function fetchRegistryToken(challenge) {
-  const url = new URL(challenge.realm);
+  const url = isSafeHttpsRegistryRealm(challenge.realm);
+  if (!url) return null;
   if (challenge.service) url.searchParams.set("service", challenge.service);
   if (challenge.scope) url.searchParams.set("scope", challenge.scope);
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10_000) });
   if (!res.ok) return null;
   const data = await res.json();
   return data.token || data.access_token || null;
@@ -103,6 +133,23 @@ async function registryGet(url, token, accept) {
     return { res, token: newToken };
   }
   return { res, token };
+}
+
+export function parseImageTarget(ref) {
+  const atIdx = ref.indexOf("@");
+  if (atIdx > 0) {
+    const repoPart = ref.slice(0, atIdx);
+    const digest = ref.slice(atIdx + 1);
+    const lastSlash = repoPart.lastIndexOf("/");
+    const lastColon = repoPart.lastIndexOf(":");
+    const imageRepo = lastColon > lastSlash ? repoPart.slice(0, lastColon) : repoPart;
+    return { imageRepo, imageTag: digest };
+  }
+  const lastSlash = ref.lastIndexOf("/");
+  const lastColon = ref.lastIndexOf(":");
+  const imageRepo = lastColon > lastSlash ? ref.slice(0, lastColon) : ref;
+  const imageTag = lastColon > lastSlash ? ref.slice(lastColon + 1) : "latest";
+  return { imageRepo, imageTag };
 }
 
 export async function auditImageAmd64(imageRepo, imageTag) {
@@ -154,7 +201,7 @@ export async function auditImageAmd64(imageRepo, imageTag) {
       await blobRes.body?.cancel().catch(() => undefined);
     }
 
-    return { status: "ok", amd64: true, digest, platforms: ["linux/amd64"] };
+    return { status: "config_unavailable", amd64: null, digest, platforms: [] };
   } catch (err) {
     return { status: "network_error", amd64: null, digest: null, error: err instanceof Error ? err.message : String(err) };
   }
@@ -168,12 +215,8 @@ async function main() {
   for (const app of catalog) {
     if (app.runtimeKind !== "docker-web" && app.runtimeKind !== "docker-stack") continue;
     for (const ref of app.runtimeRefs ?? []) {
-      const withoutDigest = ref.split("@")[0];
-      const lastSlash = withoutDigest.lastIndexOf("/");
-      const lastColon = withoutDigest.lastIndexOf(":");
-      const imageRepo = lastColon > lastSlash ? withoutDigest.slice(0, lastColon) : withoutDigest;
-      const imageTag = lastColon > lastSlash ? withoutDigest.slice(lastColon + 1) : "latest";
-      targets.push({ slug: app.id, kind: app.runtimeKind, imageRepo, imageTag });
+      const parsed = parseImageTarget(ref);
+      targets.push({ slug: app.id, kind: app.runtimeKind, ...parsed });
     }
   }
 

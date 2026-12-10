@@ -33,12 +33,12 @@ export async function POST(request: Request) {
   if (ct.includes("application/x-www-form-urlencoded")) {
     const form = new URLSearchParams(raw.text);
     token = form.get("token") || "";
-  } else {
+  } else if (raw.text.trim().length > 0) {
     try {
       const body = JSON.parse(raw.text) as { token?: unknown };
       token = typeof body?.token === "string" ? body.token : "";
     } catch {
-      token = "";
+      return NextResponse.json({ error: "invalid_request" }, { status: 400, headers: CORS });
     }
   }
   if (token) {

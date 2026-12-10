@@ -176,7 +176,7 @@ function toTransfer(log: Log, block: Block, pin: FinalizedBlock): Transfer | nul
     amount,
     confirmations: pin.number - block.number + 1,
     timestampMs: block.timestampMs,
-    observedAt: new Date(block.timestampMs).toISOString(),
+    observedAt: (() => { const d = new Date(block.timestampMs); if (!Number.isFinite(d.getTime())) invalid(BLOCK_METHOD, "out-of-range block timestamp"); return d.toISOString(); })(),
     tokenAddress: log.address,
   };
 }
@@ -291,6 +291,7 @@ export function createYearlyFinalizedTransferReader(options: {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+            redirect: "error",
             signal: controller.signal,
           })).catch(() => {
             throw new YearlyScanRpcError("network failure", method, undefined, true);
@@ -302,6 +303,7 @@ export function createYearlyFinalizedTransferReader(options: {
             throw new YearlyScanDeferredError("rate limit", method, response.status);
           };
           if (!response.ok) {
+            await (response as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {});
             if (response.status === 429 || response.status === 402) {
               rateLimit(response.status === 429);
               continue;

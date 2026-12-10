@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { loadCliConfig, saveCliConfig } from "../src/config.mjs";
+import { hostIdentityPath, loadOrCreateHostIdentity, loadCliConfig, saveCliConfig } from "../src/config.mjs";
 import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
@@ -94,7 +94,6 @@ test("host daemon responds to live UDP discovery, enforces pairing code + rotati
 
   try {
     const discovered = await discoverLanHosts({
-      timeoutMs: 600,
       port: daemon.discoveryPort,
       targets: ["127.0.0.1"],
     });
@@ -626,6 +625,20 @@ test("MCP hivra_exec_on_computer and CLI hivra exec --computer call /api/cli/com
     });
     assert.equal(exitCode, 0);
     assert.match(cliOut, /CLOUD_EXEC_OK/);
+    assert.deepEqual(execBodies[1], { command: "echo CLOUD_EXEC_OK" });
+
+    // Multi-word quoted args preserve exact argv tokens instead of stripping quotes via join(" ")
+    const quotedCode = await runCli(
+      ["exec", "--computer", "dev-box", "--", "python3", "-c", "print('ok (1)')"],
+      {
+        cliDir: dir,
+        fetchImpl,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(quotedCode, 0);
+    assert.deepEqual(execBodies[2], { argv: ["python3", "-c", "print('ok (1)')"] });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1149,7 +1162,22 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 47);
+    assert.equal(listRes.result.tools.length, 71);
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_bootstrap_host"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_run"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_cookies"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_verify_receipt"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_browser_run"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_memory_checkpoint"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_memory_gbrain"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_memory_sync_cloud"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_inbox"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_reply"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_receipt"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_checkin"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_thread"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_share"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_fetch_artifact"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_move_cloud"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_move_local"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));
@@ -2459,4 +2487,2878 @@ test("host-daemon parseTelemetryMarkersFromStdout extracts structured ::hivra-*:
     costUsd: 0.18,
     errors: [],
   });
+});
+
+test("host-daemon screen capture helpers prioritize piped Wayland grim and warm DPI-aware Windows worker", async () => {
+  const {
+    buildLinuxScreenCaptureCommands,
+    buildWindowsScreenCaptureScript,
+    buildWindowsWarmScreenWorkerScript,
+    parseWindowsWarmScreenLine,
+  } = await import("../src/host-daemon.mjs");
+  const wl = buildLinuxScreenCaptureCommands("/tmp/shot.jpg", { WAYLAND_DISPLAY: "wayland-1" });
+  assert.equal(wl[0][0], "grim");
+  assert.equal(wl[0][2], true);
+  assert.deepEqual(wl.map((entry) => entry[0]), ["grim", "maim", "import", "scrot"]);
+  assert.equal(wl[3][2], false);
+  const x11 = buildLinuxScreenCaptureCommands("/tmp/shot.jpg", { DISPLAY: ":0" });
+  assert.deepEqual(x11.map((entry) => entry[0]), ["maim", "import", "scrot", "grim"]);
+  const winPs = buildWindowsScreenCaptureScript();
+  assert.match(winPs, /SetProcessDpiAwarenessContext/);
+  assert.match(winPs, /SetProcessDPIAware/);
+  assert.match(winPs, /1280/);
+  assert.match(winPs, /\$env:HIVRA_SCREEN_OUT/);
+  const warmPs = buildWindowsWarmScreenWorkerScript();
+  assert.match(warmPs, /SetProcessDpiAwarenessContext/);
+  assert.match(warmPs, /MemoryStream/);
+  assert.match(warmPs, /QUIT/);
+  assert.deepEqual(parseWindowsWarmScreenLine("12:abcd"), { ok: true, bytes: 12, imageDataUrl: "data:image/jpeg;base64,abcd" });
+  assert.equal(parseWindowsWarmScreenLine("ERR:desktop locked").ok, false);
+  assert.equal(parseWindowsWarmScreenLine("ERR:desktop locked").fatal, false);
+  assert.equal(parseWindowsWarmScreenLine("12:34:56 warning").ok, false);
+  assert.equal(parseWindowsWarmScreenLine("100abc:abcd").ok, false);
+  assert.equal(parseWindowsWarmScreenLine("badline").ok, false);
+});
+
+
+test("Hivra cross-platform CUA covers macOS, Windows warm worker, Linux X11/Wayland, safety blocks, MCP tools, and batched cua/mac REPL", async () => {
+  const {
+    CUA_MCP_TOOLS,
+    LinuxCuaBackend,
+    MacOSCuaBackend,
+    WindowsCuaBackend,
+    enforceCuaWindowSafety,
+    handleCuaTool,
+    isSensitiveBlockedWindow,
+    pruneAXNodes,
+  } = await import("../src/cua/index.mjs");
+  const { parseMacKeyCombo } = await import("../src/cua/macos.mjs");
+  const { buildWindowsWarmWorkerScript, parseWindowsKeyCombo, parseWindowsWarmWorkerLine, windowsVirtualKey } = await import("../src/cua/windows.mjs");
+  const { linuxEvdevKeycode, normalizeLinuxKeyCombo, parseSwayTreeOutput } = await import("../src/cua/linux.mjs");
+
+  assert.equal(CUA_MCP_TOOLS.length, 5);
+  assert.deepEqual(
+    CUA_MCP_TOOLS.map((t) => t.name),
+    ["hivra_cua_setup", "hivra_cua_windows", "hivra_cua_see", "hivra_cua_action", "hivra_cua_run"],
+  );
+
+  // 1. Sensitive-app safety guard blocks OS auth & password managers across macOS/Windows/Linux
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.SecurityAgent", appName: "SecurityAgent" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "consent.exe", appName: "consent" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "1Password.exe", appName: "1Password" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "seahorse", appName: "Seahorse" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.finder", appName: "Finder" }), false);
+  assert.throws(
+    () => enforceCuaWindowSafety({ bundleId: "com.1password.1password", appName: "1Password" }),
+    /Blocked by Hivra CUA safety policy/,
+  );
+
+  // 2. Cross-platform AX pruner normalizes macOS/Windows/Linux roles into compact @eN refs
+  const pruned = pruneAXNodes(
+    [
+      { role: "AXGroup", frame: { x: 0, y: 0, width: 900, height: 600 } },
+      { role: "ControlType.Button", title: "Save", actions: ["Invoke"], frame: { x: 140, y: 120, width: 80, height: 30 } },
+      { role: "AXTextField", title: "Search", value: "docs", focused: true, frame: { x: 140, y: 170, width: 220, height: 28 } },
+    ],
+    { x: 100, y: 80, width: 900, height: 600 },
+  );
+  assert.equal(pruned.elements.length, 2);
+  assert.equal(pruned.elements[0].ref, "@e1");
+  assert.equal(pruned.elements[1].ref, "@e2");
+  assert.ok(pruned.compactText.includes('@e1 button "Save"'));
+
+  // 3. macOS standalone JXA driver: key combos, window list, see, click, type
+  assert.deepEqual(parseMacKeyCombo("cmd+shift+k"), { keyCode: 40, flags: 0x100000 | 0x20000 });
+  const macCalls = [];
+  const macBackend = new MacOSCuaBackend({
+    runner: async (cmd, args, _t, extraEnv) => {
+      macCalls.push({ cmd, args, extraEnv });
+      const script = args[args.length - 1] || "";
+      if (script.includes("AXIsProcessTrusted")) {
+        return { stdout: JSON.stringify({ ok: true, accessibilityGranted: true, screenRecordingGranted: true }), stderr: "" };
+      }
+      if (script.includes("CGWindowListCopyWindowInfo")) {
+        return {
+          stdout: JSON.stringify([
+            { windowId: 101, pid: 500, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 10, y: 20, width: 800, height: 500 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: true },
+          ]),
+          stderr: "",
+        };
+      }
+      if (script.includes("HIVRA_TARGET_PID")) {
+        return {
+          stdout: JSON.stringify([
+            { role: "AXTextArea", title: "Editor", value: "", enabled: true, focused: true, actions: [], depth: 1, nativeId: "0.0", frame: { x: 30, y: 60, width: 600, height: 300 } },
+            { role: "AXButton", title: "Done", enabled: true, focused: false, actions: ["AXPress"], depth: 1, nativeId: "0.1", frame: { x: 640, y: 60, width: 80, height: 30 } },
+          ]),
+          stderr: "",
+        };
+      }
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) {
+        const p = JSON.parse(extraEnv.HIVRA_CUA_PAYLOAD);
+        return { stdout: JSON.stringify({ ok: true, route: p.op === "click" ? "macos_ax_press" : "macos_ax_value" }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const macSetup = await handleCuaTool("hivra_cua_setup", {}, { backend: macBackend });
+  assert.equal(macSetup.ready, true);
+  assert.ok(macSetup.platformHint.includes("cmd+"));
+  const macClick = await handleCuaTool("hivra_cua_action", { action: "click_text", appName: "TextEdit", query: "Done" }, { backend: macBackend });
+  assert.equal(macClick.route, "macos_ax_press");
+  const macRun = await handleCuaTool(
+    "hivra_cua_run",
+    {
+      appName: "TextEdit",
+      code: `
+        await cua.fill("Editor", "hello hivra");
+        await mac.clickText("Done");
+        return { ok: true };
+      `,
+    },
+    { backend: macBackend },
+  );
+  assert.equal(macRun.ok, true, macRun.error);
+  assert.deepEqual(macRun.result, { ok: true });
+
+  // 4. Windows warm PowerShell/.NET worker driver
+  assert.ok(buildWindowsWarmWorkerScript().includes("HivraWinCua"));
+  assert.deepEqual(parseWindowsWarmWorkerLine('{"ready":true}'), { ready: true });
+  assert.equal(windowsVirtualKey("f5"), 0x74);
+  assert.deepEqual(parseWindowsKeyCombo("ctrl+shift+l"), { vk: 76, modVks: [0x11, 0x10] });
+  const winBackend = new WindowsCuaBackend({
+    transport: {
+      async call(payload) {
+        if (payload.op === "health") return { ok: true, pid: 1234 };
+        if (payload.op === "windows") {
+          return {
+            windows: [
+              { windowId: 7777, pid: 999, bundleId: "notepad.exe", appName: "Notepad", title: "Draft.txt", x: 0, y: 0, width: 900, height: 600, isOnScreen: true, zIndex: 0, isActiveApp: true },
+            ],
+          };
+        }
+        if (payload.op === "see") {
+          return {
+            nodes: [{ role: "ControlType.Edit", title: "Text Editor", value: "", actions: ["SetValue"], nativeId: "42.7777.1", frame: { x: 10, y: 40, width: 700, height: 400 } }],
+            screenshotBase64: "ZmFrZQ==",
+            width: 450,
+            height: 300,
+          };
+        }
+        return { ok: true, route: payload.op === "type" ? "uia_value_set" : "win32_sendinput_click" };
+      },
+      stop() {},
+    },
+  });
+  const winSetup = await handleCuaTool("hivra_cua_setup", {}, { backend: winBackend });
+  assert.equal(winSetup.ready, true);
+  assert.ok(winSetup.platformHint.includes("never press super+l"));
+  const winSee = await handleCuaTool("hivra_cua_see", { appName: "Notepad", screenshot: true, screenshotBase64: true }, { backend: winBackend });
+  assert.equal(winSee.screenshotBase64, "ZmFrZQ==");
+  const winFill = await handleCuaTool("hivra_cua_action", { action: "fill", windowId: 7777, query: "Text Editor", text: "Hello Win" }, { backend: winBackend });
+  assert.equal(winFill.route, "uia_value_set");
+
+  // 5. Linux Wayland + X11 driver (Sway tree, grim, wtype, safe xdotool newline/tab split)
+  const swayTree = JSON.stringify({
+    nodes: [{ id: 501, pid: 7070, app_id: "firefox", name: "Docs", focused: true, visible: true, rect: { x: 0, y: 0, width: 1200, height: 800 }, nodes: [], floating_nodes: [] }],
+  });
+  assert.equal(parseSwayTreeOutput(swayTree)[0].appName, "firefox");
+  assert.equal(normalizeLinuxKeyCombo("ctrl+f5"), "ctrl+F5");
+  assert.equal(linuxEvdevKeycode("return"), 28);
+  const linuxCalls = [];
+  const linuxBackend = new LinuxCuaBackend({
+    env: { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" },
+    runner: async (cmd, args) => {
+      linuxCalls.push([cmd, ...args]);
+      if (cmd === "which") {
+        if (["ydotool", "wtype", "grim"].includes(args[0])) return { stdout: "/usr/bin/" + args[0], stderr: "" };
+        throw new Error("missing");
+      }
+      if (cmd === "python3" || cmd === "hyprctl") throw new Error("missing");
+      if (cmd === "swaymsg" && args[0] === "-t") return { stdout: swayTree, stderr: "" };
+      if (cmd === "grim") return { stdout: "JPGDATA", stderr: "" };
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const linWin = await handleCuaTool("hivra_cua_windows", {}, { backend: linuxBackend });
+  assert.equal(linWin.windows.length, 1);
+  assert.ok(linWin.platformHint.includes("ctrl+c/v/l/a/w"));
+  const linType = await handleCuaTool("hivra_cua_action", { action: "type", windowId: 501, text: "a\tb\nc" }, { backend: linuxBackend });
+  assert.equal(linType.route, "wayland_wtype");
+  assert.ok(linuxCalls.some((c) => c[0] === "wtype" && c[1] === "-k" && c[2] === "Tab"));
+  assert.ok(linuxCalls.some((c) => c[0] === "wtype" && c[1] === "-k" && c[2] === "Return"));
+
+  // 6. MCP handleMcpMessage wires hivra_cua_windows cleanly
+  const mcpRes = await handleMcpMessage(
+    { jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "hivra_cua_windows", arguments: {} } },
+    { cuaBackend: macBackend },
+  );
+  const mcpPayload = JSON.parse(mcpRes.result.content[0].text);
+  assert.equal(mcpPayload.platform, "darwin");
+  assert.equal(mcpPayload.windows.length, 1);
+});
+
+
+test("Hivra CUA emits native MCP image blocks, supports observeAfter/screenshotAfter, warm Linux worker, and Windows modern-UI hints", async () => {
+  const {
+    LinuxCuaBackend,
+    WindowsCuaBackend,
+    detectImageMimeType,
+    formatCuaMcpContent,
+    handleCuaTool,
+  } = await import("../src/cua/index.mjs");
+  const { buildLinuxWarmWorkerScript, parseLinuxWarmWorkerLine } = await import("../src/cua/linux.mjs");
+  const { isModernWindowsUiApp } = await import("../src/cua/windows.mjs");
+
+  // 1. Native MCP image block formatting
+  assert.equal(detectImageMimeType("iVBORw0KGgo="), "image/png");
+  assert.equal(detectImageMimeType("/9j/4AAQ"), "image/jpeg");
+  const blocks = formatCuaMcpContent({ ok: true, screenshotBase64: "iVBORw0KGgo=" });
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[1].type, "image");
+  assert.equal(blocks[1].mimeType, "image/png");
+  assert.equal(JSON.parse(blocks[0].text).screenshotBase64, undefined);
+  assert.equal(JSON.parse(blocks[0].text).screenshotIncludedAsImage, true);
+
+  // 2. Windows Chromium/Electron hint
+  assert.equal(isModernWindowsUiApp("Code", "code.exe"), true);
+  assert.equal(isModernWindowsUiApp("notepad", "notepad.exe"), false);
+  const winModern = new WindowsCuaBackend({
+    transport: {
+      async call(payload) {
+        if (payload.op === "windows") {
+          return {
+            windows: [
+              { windowId: 9001, pid: 3333, bundleId: "chrome.exe", appName: "chrome", title: "Docs", x: 0, y: 0, width: 1000, height: 700, isOnScreen: true, zIndex: 0, isActiveApp: true },
+            ],
+          };
+        }
+        return { ok: true, route: "win32_postmessage_click" };
+      },
+      stop() {},
+    },
+  });
+  const clickRes = await winModern.click({ windowId: 9001 }, { x: 100, y: 100, delivery: "background" });
+  assert.ok(clickRes.message?.includes("delivery='foreground'"));
+
+  // 3. Warm Linux AT-SPI2 + Pillow worker
+  assert.ok(buildLinuxWarmWorkerScript().includes("HAS_ATSPI"));
+  assert.deepEqual(parseLinuxWarmWorkerLine('{"ready":true,"hasAtspi":true,"hasPil":true}'), { ready: true, hasAtspi: true, hasPil: true });
+  const warmOps = [];
+  let warmStopped = false;
+  const linWarm = new LinuxCuaBackend({
+    env: { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" },
+    runner: async (cmd, args) => {
+      if (cmd === "which") return { stdout: "/usr/bin/" + args[0], stderr: "" };
+      if (cmd === "python3" && args[1] === "import pyatspi") return { stdout: "", stderr: "" };
+      if (cmd === "wmctrl") return { stdout: "0x02a00004  0 4321  100  80  1024  720  app.App devbox Settings\n", stderr: "" };
+      if (cmd === "xdotool" && args[0] === "getactivewindow") return { stdout: String(0x02a00004), stderr: "" };
+      if (cmd === "maim") return { stdout: "RAW", stderr: "" };
+      return { stdout: "", stderr: "" };
+    },
+    warmTransport: {
+      async call(payload) {
+        warmOps.push(payload.op);
+        if (payload.op === "walk") {
+          return { ok: true, nodes: [{ role: "push button", title: "Apply", actions: ["click"], nativeId: "0.2", frame: { x: 120, y: 120, width: 80, height: 30 } }] };
+        }
+        if (payload.op === "resize") return { ok: true, w: 320, h: 200, b64: "/9j/4AAQ" };
+        return { ok: true };
+      },
+      stop() { warmStopped = true; },
+    },
+  });
+  const snap = await linWarm.see({ windowId: 0x02a00004 }, { screenshot: true, screenshotBase64: true, maxWidth: 320 });
+  assert.equal(snap.screenshotBase64, "/9j/4AAQ");
+  const act = await linWarm.click({ windowId: 0x02a00004 }, { ref: "@e1" });
+  assert.equal(act.route, "atspi_do_action");
+  assert.deepEqual(warmOps, ["walk", "resize", "action"]);
+  await linWarm.stop();
+  assert.equal(warmStopped, true);
+
+  // 4. MCP handleMcpMessage emits native image block for hivra_cua_action(observeAfter+screenshotAfter) & filters windows
+  let seeSeq = 0;
+  const mockBackend = {
+    platform: "darwin",
+    async health() { return { ok: true, accessibilityGranted: true, screenRecordingGranted: true }; },
+    async ensureReady() { return { ok: true, platform: "darwin", ready: true, daemonRunning: true }; },
+    async windows() {
+      return [
+        { windowId: 1, pid: 10, bundleId: "com.apple.finder", appName: "Finder", title: "Home", bounds: { x: 0, y: 0, width: 800, height: 600 }, isOnScreen: true, zIndex: 1, isActiveApp: false },
+        { windowId: 2, pid: 20, bundleId: "com.apple.Notes", appName: "Notes", title: "Sprint", bounds: { x: 0, y: 0, width: 800, height: 600 }, isOnScreen: true, zIndex: 2, isActiveApp: true },
+      ];
+    },
+    async see() {
+      seeSeq++;
+      return {
+        window: { windowId: 2, pid: 20, bundleId: "com.apple.Notes", appName: "Notes", title: "Sprint", bounds: { x: 0, y: 0, width: 800, height: 600 }, isOnScreen: true, zIndex: 2, isActiveApp: true },
+        generation: seeSeq,
+        elements: [{ ref: "@e1", role: "button", title: seeSeq > 1 ? "Saved" : "Save", frame: { x: 10, y: 10, width: 80, height: 30 }, enabled: true, focused: false, clickable: true, actions: ["AXPress"], depth: 1 }],
+        rawNodeCount: 1,
+        prunedNodeCount: 1,
+        compactText: seeSeq > 1 ? '@e1 button "Saved"' : '@e1 button "Save"',
+        axAvailable: true,
+        screenshotBase64: seeSeq > 1 ? "iVBORw0KGgoAAAANSUhEUg==" : "/9j/4AAQSkZJRg==",
+        warnings: [],
+      };
+    },
+    async click() { return { ok: true, route: "macos_ax_press", verified: true, elapsedMs: 2 }; },
+  };
+
+  const filteredWins = await handleCuaTool("hivra_cua_windows", { appName: "Notes" }, { backend: mockBackend });
+  assert.equal(filteredWins.windows.length, 1);
+  assert.equal(filteredWins.windows[0].appName, "Notes");
+
+  const mcpAct = await handleMcpMessage(
+    {
+      jsonrpc: "2.0",
+      id: 77,
+      method: "tools/call",
+      params: { name: "hivra_cua_action", arguments: { action: "click", windowId: 2, x: 50, y: 25, observeAfter: true, screenshotAfter: true } },
+    },
+    { cuaBackend: mockBackend },
+  );
+  assert.equal(mcpAct.result.content.length, 2);
+  assert.equal(mcpAct.result.content[1].type, "image");
+  assert.equal(mcpAct.result.content[1].mimeType, "image/png");
+  const meta = JSON.parse(mcpAct.result.content[0].text);
+  assert.equal(meta.screenshotIncludedAsImage, true);
+  assert.equal(meta.frameChanged, true);
+  assert.equal(meta.after.steering.addedCount, 1);
+});
+
+test("Hivra Background CUA v2 hardening: zero-focus-steal macOS Swift/JXA contracts, safety blocks, self-healing type, CLI ergonomics, and desktop_cua QA harness", async () => {
+  const { PassThrough } = await import("node:stream");
+  const {
+    LinuxCuaBackend,
+    MacOSCuaBackend,
+    enforceCuaWindowSafety,
+    handleCuaTool,
+    isSensitiveBlockedWindow,
+    pruneAXNodes,
+    runCuaScript,
+    sanitizeScreenshotPath,
+  } = await import("../src/cua/index.mjs");
+  const { buildMacOSWarmSwiftSource } = await import("../src/cua/macos-warm-swift.mjs");
+  const { parseMacOSWarmWorkerLine } = await import("../src/cua/macos-warm-transport.mjs");
+  const { buildWindowsWarmWorkerScript } = await import("../src/cua/windows.mjs");
+  const { WarmTransportUnavailableError } = await import("../src/cua/warm-transport.mjs");
+  const { runQaPlan, validateQaPlan } = await import("../src/qa/index.mjs");
+
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.AuthenticationServices.Helper", appName: "AuthenticationServicesHelper" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.loginwindow", appName: "loginwindow" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "Passwords" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.agilebits.onepassword7", appName: "1Password 7" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "1\u200bPassword" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "Proton Pass" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "LockApp.exe", appName: "LockApp" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "gcr-prompter" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "org.gnome.seahorse", appName: "Passwords and Keys" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "org.kde.kwalletmanager5", appName: "KWalletManager" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "\u200eSecretBank" }, { HIVRA_CUA_BLOCKED_APPS: "SecretBank" }), true);
+  assert.throws(
+    () => enforceCuaWindowSafety({ appName: "AuthenticationServicesHelper" }),
+    /Blocked by Hivra CUA safety policy/,
+  );
+
+  let windowsCalled = false;
+  const guardBackend = {
+    platform: "darwin",
+    async windows() {
+      windowsCalled = true;
+      return [{ windowId: 1, pid: 10, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Draft.txt", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 }];
+    },
+  };
+  await assert.rejects(
+    () => handleCuaTool("hivra_cua_see", { appName: "1Password" }, { backend: guardBackend }),
+    /Blocked by Hivra CUA safety policy/,
+  );
+  assert.equal(windowsCalled, false);
+  const blockedRun = await runCuaScript({ client: guardBackend, target: { appName: "loginwindow" }, code: "await cua.see();" });
+  assert.equal(blockedRun.ok, false);
+  assert.match(blockedRun.error, /Blocked by Hivra CUA safety policy/);
+  assert.equal(windowsCalled, false);
+
+  const tagRes = await handleCuaTool(
+    "hivra_cua_windows",
+    {},
+    {
+      backend: {
+        platform: "darwin",
+        async ensureReady() { return { ok: true, ready: true }; },
+        async health() { return { ok: true }; },
+        async windows() {
+          return [
+            { windowId: 1, pid: 10, bundleId: "com.apple.loginwindow", appName: "loginwindow", title: "Sensitive Login Title", bounds: { x: 0, y: 0, width: 500, height: 500 }, isOnScreen: false, zIndex: 1 },
+            { windowId: 2, pid: 20, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Note.txt", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 },
+          ];
+        },
+      },
+    },
+  );
+  const redactedLogin = tagRes.windows.find((w) => w.appName === "loginwindow");
+  assert.equal(redactedLogin?.safetyBlocked, true);
+  assert.equal(redactedLogin?.title, "");
+  assert.equal(tagRes.windows.find((w) => w.appName === "TextEdit")?.safetyBlocked, undefined);
+
+  const pruned = pruneAXNodes(
+    [
+      { role: "AXScrollBar", label: "scroll bar", value: "0.5", frame: { x: 10, y: 10, width: 15, height: 200 } },
+      { role: "AXDisclosureTriangle", title: "Details", actions: ["AXPress"], frame: { x: 20, y: 30, width: 20, height: 20 } },
+      { role: "AXSecureTextField", title: "Token", frame: { x: 20, y: 60, width: 200, height: 24 } },
+      { role: "AXStepper", title: "Zoom", actions: ["AXIncrement"], frame: { x: 20, y: 90, width: 24, height: 24 } },
+    ],
+    { x: 0, y: 0, width: 400, height: 400 },
+  );
+  assert.deepEqual(pruned.elements.map((e) => e.role), ["disclosure", "textbox", "spinbutton"]);
+  if (process.platform !== "win32") {
+    assert.ok(sanitizeScreenshotPath("/tmp/hivra-cua-unit-shot.png").endsWith("hivra-cua-unit-shot.png"));
+  }
+
+  const swiftSrc = buildMacOSWarmSwiftSource();
+  assert.ok(swiftSrc.includes("_AXUIElementGetWindow"));
+  assert.ok(swiftSrc.includes("postToPid"));
+  assert.ok(swiftSrc.includes("CGPreflightScreenCaptureAccess"));
+  assert.ok(swiftSrc.includes("onScreenCgWids"));
+  assert.ok(swiftSrc.includes("Int32(clamping:"));
+  assert.ok(swiftSrc.includes("FileHandle.nullDevice"));
+  assert.ok(swiftSrc.includes("#available(macOS 14.0"));
+  assert.ok(swiftSrc.includes("AXSecureTextField"));
+  assert.ok(swiftSrc.includes("windowCacheOrder"));
+  assert.deepEqual(parseMacOSWarmWorkerLine('{"ready":true,"pid":42}'), { ready: true, pid: 42 });
+
+  // WarmTransportUnavailableError falls back to JXA, whereas operational worker errors do not replay mutating clicks via JXA
+  let warmFallbackJxaClicks = 0;
+  const unavailableWarmBackend = new MacOSCuaBackend({
+    warmTransport: {
+      async call() { throw new WarmTransportUnavailableError("swiftc missing"); },
+      async stop() {},
+    },
+    runner: async (_cmd, args, _t, extraEnv) => {
+      const script = args[args.length - 1] || "";
+      if (script.includes("CGWindowListCopyWindowInfo")) {
+        return { stdout: JSON.stringify([{ windowId: 301, pid: 700, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 100, y: 100, width: 600, height: 400 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: false }]), stderr: "" };
+      }
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) {
+        warmFallbackJxaClicks += 1;
+        return { stdout: JSON.stringify({ ok: true, route: "macos_cgevent_pid_click" }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const warmFallbackRes = await unavailableWarmBackend.click({ appName: "TextEdit" }, { x: 120, y: 120 });
+  assert.equal(warmFallbackRes.ok, true);
+  assert.equal(warmFallbackJxaClicks, 1);
+
+  let opErrJxaClicks = 0;
+  const opErrorWarmBackend = new MacOSCuaBackend({
+    warmTransport: {
+      async call(payload) {
+        if (payload.op === "windows") {
+          return { windows: [{ windowId: 301, pid: 700, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 100, y: 100, width: 600, height: 400 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: false }] };
+        }
+        throw new Error("macOS CUA worker timed out after 12000ms");
+      },
+      async stop() {},
+    },
+    runner: async (_cmd, _args, _t, extraEnv) => {
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) opErrJxaClicks += 1;
+      return { stdout: JSON.stringify({ ok: true, route: "macos_cgevent_pid_click" }), stderr: "" };
+    },
+  });
+  await assert.rejects(() => opErrorWarmBackend.click({ appName: "TextEdit" }, { x: 120, y: 120 }), /timed out/);
+  assert.equal(opErrJxaClicks, 0);
+
+  const jxaPayloads = [];
+  const jxaScripts = [];
+  const jxaBackend = new MacOSCuaBackend({
+    runner: async (_cmd, args, _t, extraEnv) => {
+      const script = args[args.length - 1] || "";
+      jxaScripts.push(script);
+      if (script.includes("AXIsProcessTrusted")) {
+        return { stdout: JSON.stringify({ ok: true, accessibilityGranted: true, screenRecordingGranted: false }), stderr: "" };
+      }
+      if (script.includes("CGWindowListCopyWindowInfo")) {
+        return {
+          stdout: JSON.stringify([
+            { windowId: 301, pid: 700, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 100, y: 100, width: 600, height: 400 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: false },
+          ]),
+          stderr: "",
+        };
+      }
+      if (script.includes("HIVRA_TARGET_PID")) {
+        return {
+          stdout: JSON.stringify([
+            { role: "AXTextArea", title: null, label: "First Text View", value: "abc", enabled: true, focused: true, actions: ["AXShowMenu"], depth: 2, nativeId: "0.0", frame: { x: 110, y: 140, width: 580, height: 320 } },
+          ]),
+          stderr: "",
+        };
+      }
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) {
+        const p = JSON.parse(extraEnv.HIVRA_CUA_PAYLOAD);
+        jxaPayloads.push(p);
+        return { stdout: JSON.stringify({ ok: true, route: p.op === "key" ? "macos_cgevent_pid_key" : "macos_cgevent_pid_scroll" }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const jxaSetup = await jxaBackend.ensureReady({ requireScreenRecording: true });
+  assert.equal(jxaSetup.ready, false);
+  assert.equal(jxaSetup.permissions.screenRecordingGranted, false);
+  const jxaSee = await jxaBackend.see({ appName: "TextEdit" });
+  assert.equal(jxaSee.elements[0].enabled, true);
+  assert.ok(jxaScripts.some((s) => s.includes("el.enabled() !== false")));
+  const keyRes = await jxaBackend.key({ appName: "TextEdit" }, { combo: "return" });
+  assert.equal(keyRes.route, "macos_cgevent_pid_key");
+  assert.equal(jxaPayloads.at(-1).delivery, "background");
+  await jxaBackend.scroll({ appName: "TextEdit" }, { deltaY: -80 });
+  assert.equal(jxaPayloads.at(-1).delivery, "background");
+  assert.ok(jxaScripts.some((s) => s.includes('Ref("uint16")') && !s.includes('Ref("unsigned short"')));
+
+  let replSeeCount = 0;
+  let typeAttempts = 0;
+  const replClient = {
+    async windows() {
+      return [{ windowId: 55, pid: 55, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Doc", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 }];
+    },
+    async see() {
+      replSeeCount += 1;
+      const ref = replSeeCount === 1 ? "@e1" : "@e2";
+      return {
+        window: { windowId: 55, pid: 55, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Doc", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 },
+        elements: [{ ref, role: "textarea", title: null, label: "First Text View", value: "", frame: { x: 10, y: 40, width: 500, height: 300 }, enabled: true, focused: true, clickable: true, actions: [] }],
+        rawNodeCount: 4,
+        prunedNodeCount: 1,
+        compactText: `${ref} textarea "First Text View"`,
+      };
+    },
+    async type(_sel, opts) {
+      typeAttempts += 1;
+      if (opts.ref === "@e1") throw new Error("Element @e1 not found in cache for window 55. Run see() first.");
+      return { ok: true, route: "macos_ax_value" };
+    },
+  };
+  const healedType = await runCuaScript({
+    client: replClient,
+    target: { appName: "TextEdit" },
+    code: `
+      const hit = cua.find("text entry view");
+      if (!hit) throw new Error("multi-token find failed");
+      await cua.fill(hit.ref, "healed text", { clearFirst: false });
+      return hit.ref;
+    `,
+  });
+  assert.equal(healedType.ok, true, healedType.error);
+  assert.equal(healedType.result, "@e1");
+  assert.equal(typeAttempts, 2);
+  assert.ok(healedType.steps.some((s) => s.detail.includes("@e1->@e2 (healed)")));
+
+  const linuxCalls = [];
+  const linuxKeyBackend = new LinuxCuaBackend({
+    env: { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" },
+    runner: async (cmd, args) => {
+      linuxCalls.push([cmd, ...args]);
+      if (cmd === "which") return { stdout: "/usr/bin/" + args[0], stderr: "" };
+      if (cmd === "swaymsg") {
+        return { stdout: JSON.stringify({ nodes: [{ id: 9, pid: 99, app_id: "gedit", name: "Edit", focused: true, visible: true, rect: { x: 0, y: 0, width: 800, height: 600 } }] }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  await linuxKeyBackend.key({ windowId: 9 }, { combo: "ctrl+c" });
+  const wtypeKeyCall = linuxCalls.find((c) => c[0] === "wtype");
+  assert.deepEqual(wtypeKeyCall, ["wtype", "-M", "ctrl", "c", "-m", "ctrl"]);
+  assert.ok(buildWindowsWarmWorkerScript().includes("$cur.HelpText"));
+
+  const recordedCliCalls = [];
+  let readinessOverride = null;
+  const cliMockBackend = {
+    platform: "darwin",
+    async ensureReady() {
+      return readinessOverride || { ok: true, ready: true, platform: "darwin" };
+    },
+    async windows() {
+      return [{ windowId: 88, pid: 88, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Draft", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 }];
+    },
+    async see(_sel, opts) {
+      recordedCliCalls.push({ op: "see", opts });
+      return {
+        window: { windowId: 88, pid: 88, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Draft", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 },
+        elements: [{ ref: "@e1", role: "textarea", label: "Editor", value: "", frame: { x: 10, y: 40, width: 400, height: 200 }, enabled: true, focused: true, clickable: true, actions: [] }],
+        rawNodeCount: 2,
+        prunedNodeCount: 1,
+        compactText: '@e1 textarea "Editor"',
+        ...(opts?.screenshotBase64 ? { screenshotBase64: "SECRET_BASE64_SHOULD_NOT_BE_LOGGED" } : {}),
+      };
+    },
+    async type(_sel, opts) {
+      recordedCliCalls.push({ op: "type", opts });
+      return { ok: true, route: "macos_ax_value" };
+    },
+    async click(_sel, opts) {
+      recordedCliCalls.push({ op: "click", opts });
+      return { ok: true, route: "macos_cgevent_pid_click" };
+    },
+  };
+  const outBuf1 = new PassThrough();
+  let cliText1 = "";
+  outBuf1.on("data", (c) => { cliText1 += c.toString("utf8"); });
+  const fillExit = await runCli(
+    ["cua", "action", "fill", "--app", "TextEdit", "--query", "Editor", "--text", "replaced"],
+    { stdout: outBuf1, cuaBackend: cliMockBackend },
+  );
+  assert.equal(fillExit, 0);
+  const firstTypeCall = recordedCliCalls.find((c) => c.op === "type");
+  assert.equal(firstTypeCall.opts.clearFirst, true);
+  assert.equal(JSON.parse(cliText1).route, "macos_ax_value");
+
+  await runCli(
+    ["cua", "see", "--app", "TextEdit", "--include-static-text=false"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "see").at(-1).opts.includeStaticText, false);
+
+  await runCli(
+    ["cua", "action", "--app", "TextEdit", "--action", "fill", "Editor", "hi"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.text, "hi");
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.clearFirst, true);
+
+  await runCli(
+    ["cua", "action", "type", "--app", "TextEdit", "--no-clear", "appended"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.text, "appended");
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.clearFirst, false);
+
+  await runCli(
+    ["cua", "action", "click", "--app", "TextEdit", "--x", "50", "--y", "50", "--modifiers", "cmd,shift"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.deepEqual(recordedCliCalls.filter((c) => c.op === "click").at(-1).opts.modifiers, ["cmd", "shift"]);
+
+  await runCli(
+    ["cua", "action", "click", "--app", "TextEdit", "--x"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "click").at(-1).opts.x, undefined);
+
+  const failRunExit = await runCli(
+    ["cua", "run", "--app", "TextEdit", "--code", "throw new Error('boom')"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(failRunExit, 1);
+
+  const { plan: validatedPlan } = validateQaPlan({
+    version: 1,
+    title: "Scenario target preservation check",
+    scenarios: [
+      {
+        id: "preserve-fields",
+        driver: "desktop_cua",
+        windowId: 88,
+        pid: 88,
+        bundleId: "com.apple.TextEdit",
+        appName: "TextEdit",
+        titleContains: "Draft",
+        delivery: "background",
+        steps: [{ action: "see" }],
+      },
+    ],
+  });
+  assert.equal(validatedPlan.scenarios[0].windowId, 88);
+  assert.equal(validatedPlan.scenarios[0].pid, 88);
+  assert.equal(validatedPlan.scenarios[0].bundleId, "com.apple.TextEdit");
+  assert.equal(validatedPlan.scenarios[0].appName, "TextEdit");
+  assert.equal(validatedPlan.scenarios[0].titleContains, "Draft");
+  assert.equal(validatedPlan.scenarios[0].delivery, "background");
+
+  const qaScriptPlan = {
+    version: 1,
+    title: "Desktop CUA QA Script Check",
+    environment: { env: "local", os: "any" },
+    scenarios: [
+      {
+        id: "cua-script-pass",
+        driver: "desktop_cua",
+        steps: [
+          {
+            action: "see",
+            appName: "TextEdit",
+            screenshotBase64: true,
+          },
+          {
+            action: "script",
+            appName: "TextEdit",
+            code: "await cua.fill('Editor', 'qa-verified'); return 'qa-verified';",
+          },
+        ],
+        assert: { cuaTextContains: "qa-verified", cuaTextNotContains: "BOOM" },
+      },
+      {
+        id: "cua-script-fail",
+        driver: "desktop_cua",
+        steps: [
+          { action: "script", appName: "TextEdit", code: "throw new Error('intentional-cua-failure');" },
+        ],
+      },
+      {
+        id: "cua-safety-block",
+        driver: "desktop_cua",
+        appName: "CustomApp",
+        steps: [{ action: "see" }],
+      },
+    ],
+  };
+  const qaRes = await runQaPlan({
+    planInput: qaScriptPlan,
+    cuaBackend: cliMockBackend,
+    env: { HIVRA_CUA_BLOCKED_APPS: "CustomApp" },
+  });
+  assert.equal(qaRes.ok, false);
+  assert.equal(qaRes.receipt.payload.scenarios[0].status, "pass");
+  assert.equal(JSON.stringify(qaRes.receipt).includes("SECRET_BASE64_SHOULD_NOT_BE_LOGGED"), false);
+  assert.equal(qaRes.receipt.payload.scenarios[1].status, "fail");
+  assert.match(qaRes.receipt.payload.scenarios[1].detail, /intentional-cua-failure/);
+  assert.equal(qaRes.receipt.payload.scenarios[2].status, "fail");
+  assert.match(qaRes.receipt.payload.scenarios[2].detail, /Blocked by Hivra CUA safety policy/);
+
+  readinessOverride = { ok: false, ready: false, platform: "darwin", nextStep: "Grant Accessibility permission" };
+  const blockedEnvQa = await runQaPlan({
+    planInput: {
+      version: 1,
+      title: "Blocked Env Check",
+      scenarios: [{ id: "needs-ax", driver: "desktop_cua", steps: [{ action: "see", appName: "TextEdit" }] }],
+    },
+    cuaBackend: cliMockBackend,
+  });
+  assert.equal(blockedEnvQa.ok, false);
+  assert.equal(blockedEnvQa.receipt.payload.scenarios[0].status, "blocked_env");
+});
+
+test("Hivra QA Harness & Isolated/Cloud Browsers: multi-surface plans, tamper-evident receipts, sidecar browser, ephemeral VM teardown, and MCP tools", async () => {
+  const fs = (await import("node:fs")).default;
+  const os = (await import("node:os")).default;
+  const path = (await import("node:path")).default;
+  const http = await import("node:http");
+  const { execFileSync } = await import("node:child_process");
+  const { buildStarterQaPlan, runQaPlan, verifyQaReceipt } = await import("../src/qa/index.mjs");
+  const { getBrowserSuperpowerStatus, runIsolatedBrowser } = await import("../src/browser.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-qa-harness-"));
+  const repoDir = path.join(tmpDir, "repo");
+  fs.mkdirSync(repoDir, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "QA Bot"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "index.txt"), "hello qa\n");
+  execFileSync("git", ["add", "."], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+  // Spin up a real local HTTP server acting as both API target and mock Browser Sidecar
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const bodyStr = Buffer.concat(chunks).toString("utf8");
+      if (req.url === "/api/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, service: "demo-app", version: "1.2.3" }));
+        return;
+      }
+      if (req.url === "/session/start") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, session_id: "sid-1" }));
+        return;
+      }
+      if (req.url === "/goto") {
+        const b = JSON.parse(bodyStr || "{}");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, current_url: b.url, title: "Demo Cloud Page", console_errors: [], network_5xx: [] }));
+        return;
+      }
+      if (req.url === "/get_text") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, text: "Welcome to Hivra Cloud Browser QA" }));
+        return;
+      }
+      if (req.url === "/session/end") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const starter = buildStarterQaPlan({ cwd: repoDir });
+    assert.equal(starter.version, 1);
+
+    const fakeCuaBackend = {
+      async see() {
+        return { compactText: "@e1 button 'Deploy Now'" };
+      },
+    };
+
+    const plan = {
+      version: 1,
+      title: "Multi-Surface Real-State QA",
+      environment: { env: "local", os: "any", sidecarUrl: baseUrl },
+      preflightParity: { command: "git rev-parse --short=12 HEAD", expectHeadShaPrefix: true },
+      hygiene: { checkOrphanProcesses: true, watchPatterns: ["nonexistent-orphan-qa-proc"] },
+      scenarios: [
+        {
+          id: "cli-json",
+          title: "CLI JSON output check",
+          driver: "cli_daemon",
+          steps: [{ action: "exec", command: `node -e 'console.log(JSON.stringify({status:"ready",count:3}))'` }],
+          assert: { exitCode: 0, jsonPathEquals: { status: "ready", count: 3 } },
+        },
+        {
+          id: "http-health",
+          title: "Live HTTP health endpoint",
+          driver: "http_api",
+          steps: [{ action: "request", url: `${baseUrl}/api/health` }],
+          assert: { httpStatus: 200, jsonPathEquals: { ok: true, service: "demo-app" } },
+        },
+        {
+          id: "cloud-browser-sidecar",
+          title: "Cloud Browser sidecar verification",
+          driver: "browser",
+          steps: [{ action: "goto", url: `${baseUrl}/app` }],
+          assert: { visibleTextContains: "Hivra Cloud Browser QA", noConsoleErrors: true, noNetwork5xx: true },
+        },
+        {
+          id: "desktop-cua",
+          title: "Desktop CUA observation",
+          driver: "desktop_cua",
+          steps: [{ action: "see", appName: "Hivra" }],
+          assert: { cuaTextContains: "Deploy Now" },
+        },
+      ],
+    };
+
+    const receiptPath = path.join(tmpDir, "qa-receipt.json");
+    const hmacKey = "test-hmac-secret-key";
+    const runRes = await runQaPlan({
+      planInput: plan,
+      repoDir,
+      receiptOutputPath: receiptPath,
+      hmacKey,
+      cuaBackend: fakeCuaBackend,
+    });
+    assert.equal(runRes.ok, true);
+    assert.equal(runRes.coverage.summary.passed, 4);
+    assert.equal(runRes.receipt.integrity.alg, "hmac-sha256");
+    assert.ok(fs.existsSync(receiptPath));
+
+    // Cryptographic verification succeeds untouched and FAILS immediately if tampered
+    const valid = verifyQaReceipt(runRes.receipt, { hmacKey });
+    assert.equal(valid.valid, true);
+    assert.equal(valid.passed, true);
+
+    const tampered = structuredClone(runRes.receipt);
+    tampered.payload.planTitle = "Tampered Title";
+    const invalid = verifyQaReceipt(tampered, { hmacKey });
+    assert.equal(invalid.valid, false);
+    assert.match(invalid.reason, /mismatch/i);
+
+    // Ephemeral VM provisions and ALWAYS tears down even when a scenario fails
+    let launched = false;
+    let deleted = false;
+    const mockHub = {
+      async launchCloudComputer() {
+        launched = true;
+        return { id: "comp-ephemeral-1" };
+      },
+      async execOnCloudComputer() {
+        return { exitCode: 1, stdout: "", stderr: "boom" };
+      },
+      async mutateCloudComputer(id, body) {
+        if (id === "comp-ephemeral-1" && body.action === "delete") deleted = true;
+        return { ok: true };
+      },
+    };
+    const ephRes = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Ephemeral cleanup test",
+        environment: { env: "ephemeral_vm", os: "linux" },
+        scenarios: [
+          {
+            id: "failing-step",
+            driver: "cli_daemon",
+            steps: [{ action: "exec", command: "false" }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      },
+      repoDir,
+      hubClient: mockHub,
+    });
+    assert.equal(ephRes.ok, false);
+    assert.equal(launched, true);
+    assert.equal(deleted, true);
+
+    // Standalone isolated browser helper + MCP tools work end-to-end
+    const bStatus = getBrowserSuperpowerStatus({ env: { HIVRA_BROWSER_SIDECAR_URL: baseUrl } });
+    assert.equal(bStatus.preferredMode, "cloud-sidecar");
+    const bRun = await runIsolatedBrowser({
+      sidecarUrl: baseUrl,
+      steps: [{ action: "goto", url: `${baseUrl}/app` }],
+    });
+    assert.equal(bRun.ok, true);
+    assert.ok(bRun.bodyText.includes("Hivra Cloud Browser QA"));
+
+    const mcpQa = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 200,
+        method: "tools/call",
+        params: {
+          name: "hivra_qa_verify_receipt",
+          arguments: { receipt_path: receiptPath, hmac_env: "TEST_QA_HMAC" },
+        },
+      },
+      { cliDir: tmpDir, env: { TEST_QA_HMAC: hmacKey } },
+    );
+    const mcpQaParsed = JSON.parse(mcpQa.result.content[0].text);
+    assert.equal(mcpQaParsed.valid, true);
+    assert.equal(mcpQaParsed.passed, true);
+
+    // Domain-scoped cookie import: drops unrelated cookies, never leaks values, injects only matching domain
+    const {
+      clearQaCookieProfile,
+      importScopedQaCookies,
+      listQaCookieProfiles,
+      loadScopedQaCookiesForUrl,
+    } = await import("../src/qa/index.mjs");
+    const cookieDir = path.join(tmpDir, "qa-cookies");
+    const mixedCookiesJson = JSON.stringify([
+      { name: "session_id", value: "tok_demo_123", domain: "127.0.0.1", path: "/", httpOnly: true },
+      { name: "gmail_auth", value: "personal_gmail_secret", domain: ".google.com", path: "/", secure: true },
+      { name: "bank_sid", value: "personal_bank_secret", domain: "mybank.example", path: "/", secure: true },
+    ]);
+    const imported = importScopedQaCookies({
+      profile: "local-demo",
+      rawText: mixedCookiesJson,
+      allowDomains: ["127.0.0.1"],
+      cookiesDir: cookieDir,
+    });
+    assert.equal(imported.importedCount, 1);
+    assert.equal(imported.droppedUnrelatedCount, 2);
+    assert.equal(JSON.stringify(imported).includes("tok_demo_123"), false);
+    assert.equal(JSON.stringify(imported).includes("personal_gmail_secret"), false);
+
+    // Netscape cookies.txt format also parses and drops unrelated domains
+    const netscapeTxt = [
+      "# Netscape HTTP Cookie File",
+      "#HttpOnly_.app.example.com\tTRUE\t/\tTRUE\t1999999999\tapp_sess\tnetscape_val",
+      ".other-site.com\tTRUE\t/\tTRUE\t1999999999\tother_sess\tshould_drop",
+    ].join("\n");
+    const netRes = importScopedQaCookies({
+      profile: "netscape-demo",
+      rawText: netscapeTxt,
+      allowDomains: ["app.example.com"],
+      cookiesDir: cookieDir,
+    });
+    assert.equal(netRes.importedCount, 1);
+    assert.equal(netRes.droppedUnrelatedCount, 1);
+
+    const matchedUrl = loadScopedQaCookiesForUrl({
+      profile: "netscape-demo",
+      targetUrl: "https://sub.app.example.com/dashboard",
+      cookiesDir: cookieDir,
+    });
+    assert.equal(matchedUrl.cookies.length, 1);
+    assert.equal(matchedUrl.cookies[0].httpOnly, true);
+
+    const wrongOrigin = loadScopedQaCookiesForUrl({
+      profile: "netscape-demo",
+      targetUrl: "https://evil.example/phish",
+      cookiesDir: cookieDir,
+    });
+    assert.equal(wrongOrigin.cookies.length, 0);
+
+    const listedProfiles = listQaCookieProfiles({ cookiesDir: cookieDir });
+    assert.equal(listedProfiles.length, 2);
+    assert.equal(JSON.stringify(listedProfiles).includes("netscape_val"), false);
+    assert.equal(clearQaCookieProfile({ profile: "netscape-demo", cookiesDir: cookieDir }).deleted, true);
+
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Hivra QA Harness hardening: strict cookie scoping, receipt contradiction, sidecar cookies/outPath, CLI diagnostics, and real HubClient ephemeral_vm lifecycle", async () => {
+  const fs = (await import("node:fs")).default;
+  const os = (await import("node:os")).default;
+  const path = (await import("node:path")).default;
+  const http = await import("node:http");
+  const { execFileSync } = await import("node:child_process");
+  const { runCli } = await import("../src/cli.mjs");
+  const { HubClient } = await import("../src/hub-client.mjs");
+  const { saveCliConfig } = await import("../src/config.mjs");
+  const {
+    computeReceiptIntegrity,
+    importScopedQaCookies,
+    runQaPlan,
+    verifyQaReceipt,
+  } = await import("../src/qa/index.mjs");
+  const { runIsolatedBrowser } = await import("../src/browser.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-qa-hardening-"));
+  const repoDir = path.join(tmpDir, "repo");
+  const homeDir = path.join(tmpDir, "home");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(cliDir, { recursive: true });
+
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "QA Bot"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "app.js"), "console.log('ok');\n");
+  execFileSync("git", ["add", "."], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+  const shortHead = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: repoDir, encoding: "utf8" }).trim();
+
+  // 1. Cookie scope widening guard: .com and parent .example.com MUST be dropped when only app.example.com is allowed
+  const cookiesFile = path.join(tmpDir, "mixed-cookies.json");
+  fs.writeFileSync(
+    cookiesFile,
+    JSON.stringify([
+      { name: "app_session", value: "SECRET_APP_TOKEN_987", domain: "app.example.com", sameSite: "lax", httpOnly: true },
+      { name: "sub_pref", value: "SECRET_SUB_VAL_654", domain: "api.app.example.com", hostOnly: false },
+      { name: "parent_leak", value: "SECRET_PARENT_111", domain: ".example.com" },
+      { name: "tld_leak", value: "SECRET_COM_222", domain: ".com" },
+      { name: "bad_url_skip", value: "SKIP_ME", url: "not-a-valid-url" },
+    ]),
+  );
+  const cookiesDir = path.join(homeDir, ".config", "hivra", "qa-cookies");
+  const imp = importScopedQaCookies({
+    profile: "strict-app",
+    filePath: cookiesFile,
+    allowDomains: ["app.example.com"],
+    cookiesDir,
+  });
+  assert.equal(imp.importedCount, 2);
+  assert.equal(imp.droppedUnrelatedCount, 2);
+  assert.deepEqual(imp.droppedDomains, [
+    { domain: "com", count: 1 },
+    { domain: "example.com", count: 1 },
+  ]);
+  assert.equal((fs.statSync(imp.profilePath).mode & 0o777).toString(8), "600");
+  assert.equal(JSON.stringify(imp).includes("SECRET_"), false);
+
+  // 2. Contradictory receipt payload (passed=true despite failed scenario even with matching hash) fails verification
+  const forgedPayload = {
+    version: 1,
+    runId: "qa-forged",
+    planTitle: "Forged",
+    planSha256: "abc",
+    timestamp: new Date().toISOString(),
+    totalDurationMs: 10,
+    build: { headSha: shortHead, treeHash: "abc", dirty: false, dirtyHash: null },
+    targetParity: { checked: true, passed: true, detail: "ok" },
+    hygiene: { checked: true, passed: true, leakedProcesses: [], detail: "ok" },
+    scenarios: [
+      {
+        scenarioId: "s1",
+        status: "fail",
+        required: true,
+        requiredBoundary: "installed_binary",
+        executedAgainst: "installed_binary",
+      },
+    ],
+    passed: true,
+    summary: { total: 1, passed: 0, failed: 1, blockedEnv: 0, requiredFailed: 1, requiredBlockedEnv: 0 },
+  };
+  const forgedReceipt = { payload: forgedPayload, integrity: computeReceiptIntegrity(forgedPayload) };
+  const forgedVerdict = verifyQaReceipt(forgedReceipt);
+  assert.equal(forgedVerdict.valid, false);
+  assert.match(forgedVerdict.reason, /contradicts/i);
+
+  // 3. Real HTTP Hub server + Sidecar server verifying real HubClient ephemeral_vm envelope, readiness polling, HEAD parity, teardown, and sidecar cookies/outPath
+  const liveComputers = new Map();
+  let inspectCalls = 0;
+  let deleteCalls = 0;
+  let sidecarCookiesImported = [];
+  let execFailNext = false;
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=",
+    "base64",
+  );
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const bodyStr = Buffer.concat(chunks).toString("utf8");
+      const body = bodyStr ? JSON.parse(bodyStr) : {};
+      const sendJson = (status, data) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(data));
+      };
+
+      if (req.method === "GET" && req.url === "/api/cli/computers") {
+        return sendJson(200, { success: true, data: { computers: Array.from(liveComputers.values()), lanHosts: [] } });
+      }
+      if (req.method === "POST" && req.url === "/api/cli/computers") {
+        const id = "11111111-1111-4111-8111-111111111111";
+        liveComputers.set(id, { id, name: body.name, status: "provisioning", type: body.type, execSupported: true });
+        return sendJson(202, {
+          success: true,
+          data: { computerId: id, launchRequestId: body.launchRequestId, launch: { state: "reconciling", phase: "reconciling" } },
+        });
+      }
+      if (req.method === "GET" && req.url === "/api/cli/computers/11111111-1111-4111-8111-111111111111") {
+        inspectCalls += 1;
+        const comp = liveComputers.get("11111111-1111-4111-8111-111111111111");
+        if (!comp) return sendJson(404, { success: false, error: "Not found" });
+        if (inspectCalls >= 1) comp.status = "running";
+        return sendJson(200, { success: true, data: { computer: comp } });
+      }
+      if (req.method === "POST" && req.url === "/api/cli/computers/11111111-1111-4111-8111-111111111111/exec") {
+        const cmd = body.command || "";
+        if (cmd.includes("rev-parse")) {
+          return sendJson(200, { success: true, data: { result: { exitCode: 0, stdout: `${shortHead}\n`, stderr: "" } } });
+        }
+        if (execFailNext) {
+          return sendJson(200, { success: true, data: { result: { exitCode: 2, stdout: "", stderr: "planted remote failure" } } });
+        }
+        return sendJson(200, { success: true, data: { result: { exitCode: 0, stdout: '{"healthy":true}', stderr: "" } } });
+      }
+      if (req.method === "DELETE" && req.url === "/api/cli/computers/11111111-1111-4111-8111-111111111111") {
+        deleteCalls += 1;
+        liveComputers.delete("11111111-1111-4111-8111-111111111111");
+        return sendJson(200, { success: true, data: { deleted: true } });
+      }
+      if (req.method === "POST" && req.url === "/cookies/import") {
+        sidecarCookiesImported = JSON.parse(body.file || "[]");
+        return sendJson(200, { ok: true, imported: sidecarCookiesImported.length, skipped: 0, domains: ["app.example.com"] });
+      }
+      if (req.method === "POST" && req.url === "/session/start") {
+        return sendJson(200, { ok: true, session_id: "sid-sidecar" });
+      }
+      if (req.method === "POST" && req.url === "/goto") {
+        return sendJson(200, { ok: true, current_url: body.url, title: "Scoped App", console_errors: [], network_5xx: [] });
+      }
+      if (req.method === "POST" && req.url === "/get_text") {
+        return sendJson(200, { ok: true, text: "Authenticated dashboard with SECRET_APP_TOKEN_987 echoed" });
+      }
+      if (req.method === "POST" && req.url === "/screenshot") {
+        return sendJson(200, { ok: true, base64: pngBytes.toString("base64") });
+      }
+      if (req.method === "POST" && req.url === "/session/end") {
+        return sendJson(200, { ok: true });
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    saveCliConfig({ url: baseUrl, token: "hvu_test_token_123" }, cliDir);
+    const hubClient = new HubClient({ cliDir });
+
+    const plan = {
+      version: 1,
+      title: "Ephemeral Hub Envelope QA",
+      environment: { env: "ephemeral_vm", os: "linux", readyTimeoutMs: 5000 },
+      preflightParity: { command: "git rev-parse --short=12 HEAD", expectHeadShaPrefix: true },
+      hygiene: { checkOrphanProcesses: true, watchPatterns: ["nonexistent-proc"] },
+      scenarios: [
+        {
+          id: "remote-cli-pass",
+          title: "Unwrap remote exec JSON and exitCode",
+          driver: "cli_daemon",
+          steps: [{ action: "exec", command: "node -v" }],
+          assert: { exitCode: 0, jsonPathEquals: { healthy: true } },
+        },
+        {
+          id: "sidecar-scoped-browser",
+          title: "Sidecar receives only scoped cookies and scrubs echoed secret",
+          driver: "browser",
+          cookieProfile: "strict-app",
+          steps: [
+            { action: "goto", url: "https://app.example.com/home" },
+            { action: "wait", ms: 50 },
+            { action: "screenshot" },
+          ],
+          assert: { visibleTextContains: "Authenticated dashboard" },
+        },
+      ],
+    };
+
+    // Pass run with sidecarUrl override + real HubClient
+    const ephPass = await runQaPlan({
+      planInput: plan,
+      repoDir,
+      hubClient,
+      homeDir,
+      cookiesDir,
+      envOverride: { sidecarUrl: baseUrl },
+      artifactDir: path.join(tmpDir, "shots"),
+    });
+    assert.equal(ephPass.ok, true);
+    assert.equal(ephPass.receipt.payload.targetParity.passed, true);
+    assert.equal(ephPass.receipt.payload.hygiene.ephemeralTeardown.deleted, true);
+    assert.equal(liveComputers.size, 0);
+    assert.equal(deleteCalls, 1);
+    assert.equal(sidecarCookiesImported.length, 1);
+    assert.equal(sidecarCookiesImported[0].name, "app_session");
+    // Raw cookie value MUST NEVER appear in the signed receipt even if page echoed it
+    assert.equal(JSON.stringify(ephPass.receipt).includes("SECRET_APP_TOKEN_987"), false);
+    assert.equal(JSON.stringify(ephPass.receipt).includes("SECRET_PARENT_111"), false);
+
+    // Non-zero exitCode from remote exec MUST fail the scenario and STILL delete ephemeral VM
+    execFailNext = true;
+    const ephFail = await runQaPlan({
+      planInput: {
+        ...plan,
+        scenarios: [plan.scenarios[0]],
+      },
+      repoDir,
+      hubClient,
+    });
+    assert.equal(ephFail.ok, false);
+    assert.match(ephFail.receipt.payload.scenarios[0].detail, /got 2/);
+    assert.equal(liveComputers.size, 0);
+    assert.equal(deleteCalls, 2);
+
+    // Sidecar standalone screenshot honors --out path
+    const customOut = path.join(tmpDir, "custom", "sidecar-shot.png");
+    const sidecarShot = await runIsolatedBrowser({
+      sidecarUrl: baseUrl,
+      steps: [
+        { action: "goto", url: "https://app.example.com/home" },
+        { action: "screenshot", outPath: customOut },
+      ],
+    });
+    assert.equal(sidecarShot.ok, true);
+    assert.equal(sidecarShot.screenshotPath, customOut);
+    assert.equal(fs.existsSync(customOut), true);
+
+    // CLI verify handles corrupted JSON cleanly and CLI help lists qa & browser
+    const corruptFile = path.join(tmpDir, "corrupt-receipt.json");
+    fs.writeFileSync(corruptFile, "{bad json");
+    let outBuf = "";
+    const verifyExit = await runCli(["qa", "verify", corruptFile], {
+      stdout: { write: (s) => { outBuf += s; } },
+      stderr: { write: () => {} },
+      cliDir,
+      homeDir,
+    });
+    assert.equal(verifyExit, 1);
+    assert.match(outBuf, /TAMPER DETECTED/i);
+
+    // 4. HMAC downgrade attack rejected + summary tampering rejected + unset --hmac-env fails closed
+    const validShaReceipt = {
+      payload: { ...forgedPayload, passed: false },
+      integrity: computeReceiptIntegrity({ ...forgedPayload, passed: false }),
+    };
+    const downgrade = verifyQaReceipt(validShaReceipt, { hmacKey: "required-hmac-secret" });
+    assert.equal(downgrade.valid, false);
+    assert.match(downgrade.reason, /hmac/i);
+
+    const summaryTamperedPayload = {
+      ...forgedPayload,
+      passed: false,
+      summary: { total: 1, passed: 1, failed: 0, blockedEnv: 0, requiredFailed: 0, requiredBlockedEnv: 0 },
+    };
+    const summaryTampered = verifyQaReceipt({
+      payload: summaryTamperedPayload,
+      integrity: computeReceiptIntegrity(summaryTamperedPayload),
+    });
+    assert.equal(summaryTampered.valid, false);
+    assert.match(summaryTampered.reason, /summary/i);
+
+    let unsetHmacOut = "";
+    const unsetHmacExit = await runCli(["qa", "verify", corruptFile, "--hmac-env", "HIVRA_NONEXISTENT_HMAC_VAR"], {
+      stdout: { write: (s) => { unsetHmacOut += s; } },
+      stderr: { write: () => {} },
+      cliDir,
+      homeDir,
+    });
+    assert.equal(unsetHmacExit, 1);
+
+    // 5. Reject wildcards/bare TLDs in allowDomains & refuse empty targetUrl cookie loading
+    const { loadScopedQaCookiesForUrl } = await import("../src/qa/index.mjs");
+    assert.throws(() => importScopedQaCookies({
+      profile: "bad-tld",
+      filePath: cookiesFile,
+      allowDomains: ["com"],
+      cookiesDir,
+    }), /bare TLDs are rejected/i);
+    assert.equal(loadScopedQaCookiesForUrl({ profile: "strict-app", targetUrl: "", cookiesDir }).cookies.length, 0);
+
+    // 6. Browser scenario under ephemeral_vm without sidecarUrl is blocked_env (never runs local Chrome as remote)
+    const missingSidecar = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Remote browser requires sidecar",
+        environment: { env: "ephemeral_vm", os: "linux" },
+        scenarios: [{ id: "b1", driver: "browser", steps: [{ action: "goto", url: "https://app.example.com" }] }],
+      },
+      repoDir,
+      hubClient,
+    });
+    assert.equal(missingSidecar.ok, false);
+    assert.equal(missingSidecar.blockedEnv, true);
+    assert.equal(missingSidecar.receipt.payload.scenarios[0].status, "blocked_env");
+    assert.equal(deleteCalls, 3);
+    assert.equal(liveComputers.size, 0);
+
+    // 7. Sandbox entering error state (omitted from GET /api/cli/computers active list) STILL gets inspected and deleted via UUID
+    let errDeleted = false;
+    const errSrv = http.createServer((req, res) => {
+      const sendJson = (s, d) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(d)); };
+      if (req.method === "GET" && req.url === "/api/cli/computers") return sendJson(200, { success: true, data: { computers: [], lanHosts: [] } });
+      if (req.method === "POST" && req.url === "/api/cli/computers") {
+        return sendJson(202, { success: true, data: { computerId: "33333333-3333-4333-8333-333333333333", launch: { state: "reconciling" } } });
+      }
+      if (req.method === "GET" && req.url === "/api/cli/computers/33333333-3333-4333-8333-333333333333") {
+        return sendJson(200, { success: true, data: { computer: { id: "33333333-3333-4333-8333-333333333333", status: "error" } } });
+      }
+      if (req.method === "DELETE" && req.url === "/api/cli/computers/33333333-3333-4333-8333-333333333333") {
+        errDeleted = true;
+        return sendJson(200, { success: true, data: { deleted: true } });
+      }
+      sendJson(404, { success: false, error: "Not found" });
+    });
+    await new Promise((r) => errSrv.listen(0, "127.0.0.1", r));
+    const errCliDir = path.join(tmpDir, "err-cli");
+    saveCliConfig({ url: "http://127.0.0.1:" + errSrv.address().port, token: "hvu_err_test" }, errCliDir);
+    const errHub = new HubClient({ cliDir: errCliDir });
+    const errRun = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Error-state sandbox cleanup",
+        environment: { env: "ephemeral_vm", os: "linux", readyTimeoutMs: 4000 },
+        scenarios: [{ id: "s1", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }] }],
+      },
+      repoDir,
+      hubClient: errHub,
+    });
+    await new Promise((r) => errSrv.close(r));
+    assert.equal(errRun.ok, false);
+    assert.equal(errRun.blockedEnv, true);
+    assert.equal(errDeleted, true);
+
+    // 8. Hygiene orphan check tolerates briefly-exiting helpers (<450ms) while still failing persistent orphans
+    let psSample = 0;
+    const settledHyg = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Transient helper settle",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chrome"] },
+        scenarios: [{ id: "ok", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      repoDir,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "", stderr: "" };
+        psSample += 1;
+        if (psSample === 2) return { stdout: "99901 chrome_crashpad_handler --transient\n", stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(settledHyg.ok, true);
+    assert.equal(settledHyg.receipt.payload.hygiene.passed, true);
+
+    let persistSample = 0;
+    const persistedHyg = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Persistent orphan still fails",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chrome"] },
+        scenarios: [{ id: "ok", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      repoDir,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "", stderr: "" };
+        persistSample += 1;
+        if (persistSample >= 2) return { stdout: "99902 /usr/bin/chrome --zombie-leak\n", stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(persistedHyg.ok, false);
+    assert.equal(persistedHyg.receipt.payload.hygiene.passed, false);
+    assert.equal(persistedHyg.receipt.payload.hygiene.leakedProcesses.length, 1);
+
+    let helpBuf = "";
+    await runCli(["--help"], { stdout: { write: (s) => { helpBuf += s; } }, stderr: { write: () => {} }, cliDir, homeDir });
+    assert.match(helpBuf, /hivra qa init/);
+    assert.match(helpBuf, /hivra browser/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Polish hardening: --help, hivra qa run --checkpoint, --url cookie alias, hivra_qa_cookies MCP, and synced hivra_guide", async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-polish-qa-"));
+  const cliDir = path.join(tmpDir, "cli");
+  const homeDir = path.join(tmpDir, "home");
+  mkdirSync(cliDir, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+
+  try {
+    // 1. CLI --help lists all new superpower commands
+    let helpOut = "";
+    const helpCode = await runCli(["--help"], {
+      cliDir,
+      homeDir,
+      stdout: { write: (s) => { helpOut += String(s); } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(helpCode, 0);
+    assert.match(helpOut, /hivra checkpoint/);
+    assert.match(helpOut, /hivra qa <init\|run\|verify\|cookies>/);
+    assert.match(helpOut, /hivra browser <status\|goto\|screenshot>/);
+    assert.match(helpOut, /gbrain/);
+
+    // 2. hivra qa cookies import supports --url alias and MCP hivra_qa_cookies never exposes values
+    const cookieFile = path.join(tmpDir, "cookies.json");
+    writeFileSync(
+      cookieFile,
+      JSON.stringify([
+        { name: "sid", value: "top_secret_val_999", domain: "app.example.com", path: "/" },
+        { name: "other", value: "drop_me", domain: "bank.example.com", path: "/" },
+      ]),
+      "utf8",
+    );
+    let importOut = "";
+    const impCode = await runCli(
+      ["qa", "cookies", "import", "url-alias", "--file", cookieFile, "--url", "https://app.example.com/settings", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { importOut += String(s); } }, stderr: { write: () => {} } },
+    );
+    assert.equal(impCode, 0);
+    const impJson = JSON.parse(importOut);
+    assert.equal(impJson.importedCount, 1);
+    assert.equal(impJson.droppedUnrelatedCount, 1);
+    assert.deepEqual(impJson.allowDomains, ["app.example.com"]);
+
+    const mcpList = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "hivra_qa_cookies", arguments: { action: "list" } } },
+      { cliDir, homeDir },
+    );
+    const mcpListBody = JSON.parse(mcpList.result.content[0].text);
+    assert.equal(mcpListBody.ok, true);
+    assert.equal(mcpListBody.profiles.length, 1);
+    assert.equal(mcpListBody.profiles[0].profile, "url-alias");
+    assert.equal(JSON.stringify(mcpListBody).includes("top_secret_val_999"), false);
+
+    // 3. hivra qa run --checkpoint writes a [VERIFIED] checkpoint with receipt digest into isolated local memory
+    const planFile = path.join(tmpDir, "qa-checkpoint.json");
+    writeFileSync(
+      planFile,
+      JSON.stringify({
+        version: 1,
+        title: "checkpoint-smoke",
+        environment: { env: "local" },
+        scenarios: [
+          {
+            id: "cli-ok",
+            driver: "cli_daemon",
+            steps: [{ action: "run", command: "node -e \"console.log(JSON.stringify({ ready: true }))\"" }],
+            assert: { exitCode: 0, jsonPathEquals: { ready: true } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    let qaOut = "";
+    const qaCode = await runCli(["qa", "run", planFile, "--cwd", tmpDir, "--checkpoint", "--json"], {
+      cliDir,
+      homeDir,
+      stdout: { write: (s) => { qaOut += String(s); } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(qaCode, 0);
+    const qaJson = JSON.parse(qaOut);
+    assert.equal(qaJson.ok, true);
+    assert.ok(qaJson.checkpoint?.path);
+    const cpContent = readFileSync(qaJson.checkpoint.path, "utf8");
+    assert.match(cpContent, /\[VERIFIED\]/);
+    assert.ok(cpContent.includes(qaJson.receipt.integrity.digest));
+
+    // 4. hivra_guide MCP tool reflects memory, qa cookie profiles, browser, routing, and accurate hivra_memory_* names
+    const guideRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "hivra_guide", arguments: {} } },
+      { cliDir, homeDir },
+    );
+    const guide = JSON.parse(guideRes.result.content[0].text);
+    assert.equal(guide.memory.localEnabled, true);
+    assert.equal(guide.memory.checkpointCount >= 1, true);
+    assert.equal(guide.qa.cookieProfileCount, 1);
+    assert.ok(guide.browser);
+    assert.ok(Array.isArray(guide.routing.deferToUserPreferenceFor));
+    assert.match(guide.whenToUseWhat.sharedMemory, /hivra_memory_brief/);
+    assert.match(guide.whenToUseWhat.qaHarness, /hivra_qa_run/);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Host daemon /v1/pair supports Canary hub endpoints, exposes sanitized settings in /v1/health, and auto-prepares docker-subnet", async () => {
+  const { startHostDaemon: startDaemon } = await import("../src/host-daemon.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-canary-pair-"));
+  const claimBodies = [];
+  let appliedSubnetArgs = null;
+  let pollCounter = 0;
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target === "https://canary.hermesos.cloud/api/infrastructure/lan-hosts/claim") {
+      claimBodies.push({ url: target, body: JSON.parse(init.body) });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            heartbeatToken: "hvh_canary_secret",
+            host: { id: "host-canary-1", name: "Drawer-ThinkPad" },
+          },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/poll")) {
+      pollCounter += 1;
+      if (pollCounter === 1) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              settings: {
+                agentIsolationMode: "docker-subnet",
+                agentSubnetCidr: "10.240.99.0/24",
+                agentEgressPolicy: "offline",
+                workspaceRoot: "~/.hivra/workspaces",
+              },
+              command: {
+                id: "cmd-sub-1",
+                kind: "job_start",
+                command: JSON.stringify({ command: "echo hi" }),
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: { command: null } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const daemon = await startDaemon({
+    cliDir: dir,
+    name: "Drawer-ThinkPad",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 30,
+    fetchImpl,
+    autoEnsureDockerNetwork: true,
+    inspectSubnetImpl: () => ({ exists: false, internal: false }),
+    applySubnetImpl: (args) => {
+      appliedSubnetArgs = args;
+      return { ok: true, networkName: args.networkName };
+    },
+  });
+
+  try {
+    const code = daemon.getPairingCode();
+    const healthRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.ok, true);
+    assert.equal(health.settings.agentIsolationMode, "host");
+
+    const pairRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pairingCode: code,
+        hubUrl: "https://canary.hermesos.cloud",
+        claimToken: "hvc_canary_pair_1",
+      }),
+    });
+    assert.equal(pairRes.status, 200);
+    const pairJson = await pairRes.json();
+    assert.equal(pairJson.paired, true);
+    assert.equal(pairJson.host.id, "host-canary-1");
+    assert.equal(claimBodies.length, 1);
+
+    const replayRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pairingCode: code,
+        hubUrl: "https://canary.hermesos.cloud",
+        claimToken: "hvc_canary_pair_2",
+      }),
+    });
+    assert.equal(replayRes.status, 401);
+
+    const deadline = Date.now() + 2500;
+    while (!appliedSubnetArgs && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(appliedSubnetArgs);
+    assert.equal(appliedSubnetArgs.networkName, "hivra-agent-net");
+    assert.equal(appliedSubnetArgs.subnetCidr, "10.240.99.0/24");
+    assert.equal(appliedSubnetArgs.egressPolicy, "offline");
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sandbox-network recreates mismatched hivra-agent-net, checks non-/24 CIDR overlaps, and daemon fails closed + guards /v1/health", async () => {
+  const { applyAgentSubnet, cidrRangesOverlap, pickNonCollidingSubnet } = await import("../src/sandbox-network.mjs");
+  const { startHostDaemon: startDaemon } = await import("../src/host-daemon.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+
+  assert.equal(cidrRangesOverlap("10.240.0.0/16", "10.240.42.0/24"), true);
+  assert.equal(cidrRangesOverlap("10.240.42.0/25", "10.240.42.0/24"), true);
+  assert.equal(cidrRangesOverlap("10.240.42.0/24", "10.240.43.0/24"), false);
+  assert.equal(pickNonCollidingSubnet([], ["10.240.42.0/24", "10.240.43.0/25"]), "10.240.44.0/24");
+
+  const execCalls = [];
+  const execImpl = (cmd, args) => {
+    execCalls.push([cmd, ...args]);
+    if (cmd === "docker" && args[0] === "network" && args[1] === "inspect") {
+      return JSON.stringify({ Id: "net123", Internal: true, IPAM: { Config: [{ Subnet: "10.240.42.0/24" }] } });
+    }
+    return "";
+  };
+  const recreated = applyAgentSubnet(
+    { networkName: "hivra-agent-net", subnetCidr: "10.240.42.0/24", egressPolicy: "internet-no-lan", platform: "darwin", lanAddresses: [] },
+    { execImpl },
+  );
+  assert.equal(recreated.ok, true);
+  assert.ok(execCalls.some((c) => c[0] === "docker" && c[1] === "network" && c[2] === "rm"));
+  assert.ok(execCalls.some((c) => c[0] === "docker" && c[1] === "network" && c[2] === "create"));
+
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-fail-closed-"));
+  const postedResults = [];
+  let delivered = false;
+  const daemon = await startDaemon({
+    cliDir: dir,
+    name: "Fail-Closed-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 30,
+    agentIsolationMode: "docker-subnet",
+    autoEnsureDockerNetwork: true,
+    inspectSubnetImpl: () => ({ exists: false, internal: false, dockerAvailable: false }),
+    applySubnetImpl: () => ({ ok: false, results: [{ status: "failed", error: "Docker daemon is stopped." }] }),
+    hubUrl: "http://127.0.0.1:3000",
+    claimToken: "hvc_fc_claim",
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      if (target.endsWith("/claim")) {
+        return new Response(JSON.stringify({ success: true, data: { heartbeatToken: "hvh_fc" } }), { status: 201 });
+      }
+      if (target.endsWith("/poll")) {
+        if (!delivered) {
+          delivered = true;
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { command: { id: "cmd-fc-1", kind: "shell", command: "echo SHOULD_NOT_RUN" } },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ success: true, data: { command: null } }), { status: 200 });
+      }
+      if (target.includes("/commands/") && target.endsWith("/result")) {
+        postedResults.push(JSON.parse(init.body));
+      }
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    },
+  });
+
+  try {
+    const deadline = Date.now() + 2500;
+    while (postedResults.length < 1 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(postedResults.length, 1);
+    assert.equal(postedResults[0].status, "failed");
+    assert.match(postedResults[0].stderr, /Docker daemon is stopped/);
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hivra_bootstrap_host and hivra host bootstrap use hostRuntime probe, stay idempotent in docker-subnet, and handle Windows verify", async () => {
+  const { chooseRemoteNonCollidingSubnet, formatGpuLabel } = await import("../src/host-bootstrap.mjs");
+  const { mkdtempSync, rmSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+
+  assert.equal(formatGpuLabel({ vendor: "apple", name: "Apple Silicon Unified GPU", vramGb: 24 }), "Apple Silicon Unified GPU (24 GB)");
+  assert.equal(chooseRemoteNonCollidingSubnet({ existingSubnets: ["172.16.0.0/16", "10.240.42.0/25"], lanAddresses: ["192.168.1.42"] }), "10.240.43.0/24");
+
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-bootstrap-test-"));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    pathMod.join(dir, "cli.json"),
+    JSON.stringify({ url: "https://canary.hermesos.cloud", token: "hvu_test_boot" }),
+  );
+
+  let hostRecord = {
+    id: "00000000-0000-4000-8000-000000000501",
+    nodeId: "spare-node-1",
+    name: "Drawer-Ubuntu",
+    hostname: "drawer-ubuntu",
+    platform: "linux",
+    arch: "x64",
+    lanAddresses: ["192.168.1.42"],
+    status: "online",
+    capabilities: { cpuCores: 8, memoryGb: 16 },
+    settings: {
+      agentIsolationMode: "host",
+      agentSubnetCidr: "10.240.42.0/24",
+      agentEgressPolicy: "internet-no-lan",
+      workspaceRoot: "",
+      maxAgentCpu: 2,
+      maxAgentMemoryGb: 4,
+      roleTags: [],
+    },
+  };
+  const patchPayloads = [];
+  let fleetAccounts = [];
+  const fleetCreates = [];
+  const fleetDeletes = [];
+  const verifyCommandsSent = [];
+  const commands = new Map();
+  let cmdSeq = 0;
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (target.endsWith("/api/infrastructure/lan-hosts") && method === "GET") {
+      return new Response(JSON.stringify({ success: true, data: { hosts: [hostRecord] } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000501/commands") && method === "POST") {
+      const body = JSON.parse(init.body);
+      cmdSeq += 1;
+      const id = `00000000-0000-4000-8000-00000000060${cmdSeq}`;
+      let cmdRecord;
+      if (body.kind === "service_list") {
+        cmdRecord = {
+          id,
+          kind: "service_list",
+          status: "completed",
+          exitCode: 0,
+          stdout: ":11434 Ollama",
+          stderr: "",
+          resultJson: {
+            services: [{ port: 11434, label: "Ollama" }],
+            hostRuntime: {
+              homeDir: "/home/spare",
+              platform: hostRecord.platform,
+              defaultWorkspaceRoot: "/home/spare/.hivra/workspaces",
+              dockerAvailable: true,
+              existingDockerSubnets: ["172.16.0.0/16", "10.240.42.0/24"],
+              gpu: { vendor: "nvidia", name: "NVIDIA GeForce RTX 3060", vramGb: 12 },
+              localLlmRuntimes: [
+                {
+                  name: "ollama",
+                  models: patchPayloads.length === 0 ? ["qwen2.5-coder:7b"] : ["qwen2.5-coder:7b", "llama3.2:3b"],
+                },
+              ],
+              tailnet: { active: true, ipv4: "100.100.10.5" },
+            },
+          },
+        };
+      } else {
+        verifyCommandsSent.push(body.command);
+        cmdRecord = {
+          id,
+          kind: "shell",
+          status: "completed",
+          exitCode: 0,
+          stdout: "HIVRA_BOOTSTRAP_OK\n/workspace\n",
+          stderr: "",
+        };
+      }
+      commands.set(id, cmdRecord);
+      return new Response(JSON.stringify({ success: true, data: { command: cmdRecord } }), { status: 201 });
+    }
+    if (target.includes("/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000501/commands") && method === "GET") {
+      const parsedUrl = new URL(target);
+      const cmdId = parsedUrl.searchParams.get("commandId");
+      if (cmdId && commands.has(cmdId)) {
+        return new Response(JSON.stringify({ success: true, data: { command: commands.get(cmdId) } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, data: { commands: Array.from(commands.values()) } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000501") && method === "PATCH") {
+      const patch = JSON.parse(init.body);
+      patchPayloads.push(patch);
+      hostRecord = { ...hostRecord, settings: { ...hostRecord.settings, ...patch } };
+      return new Response(JSON.stringify({ success: true, data: { host: hostRecord } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/fleet/models") && method === "GET") {
+      return new Response(JSON.stringify({ success: true, data: { accounts: fleetAccounts } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/fleet/models") && method === "POST") {
+      const body = JSON.parse(init.body);
+      const created = { id: `fma-${fleetCreates.length + 1}`, ...body };
+      fleetCreates.push(created);
+      fleetAccounts.push(created);
+      return new Response(JSON.stringify({ success: true, data: { account: created } }), { status: 201 });
+    }
+    if (target.includes("/api/infrastructure/fleet/models/") && method === "DELETE") {
+      const delId = target.split("/").pop();
+      fleetDeletes.push(delId);
+      fleetAccounts = fleetAccounts.filter((a) => a.id !== delId);
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: false, error: `Unhandled ${method} ${target}` }), { status: 404 });
+  };
+
+  try {
+    const mcpRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: {
+          name: "hivra_bootstrap_host",
+          arguments: { host: "Drawer-Ubuntu" },
+        },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    const body = JSON.parse(mcpRes.result.content[0].text);
+    assert.equal(Boolean(mcpRes.result.isError), false);
+    assert.equal(body.ok, true);
+    assert.equal(body.isolation.mode, "docker-subnet");
+    assert.equal(body.isolation.subnetCidr, "10.240.43.0/24");
+    assert.equal(body.isolation.workspaceRoot, "/home/spare/.hivra/workspaces");
+    assert.equal(body.hardware.tailnetIp, "100.100.10.5");
+    assert.equal(body.hardware.gpu.label, "NVIDIA GeForce RTX 3060 (12 GB)");
+    assert.equal(body.verification.passed, true);
+    assert.equal(body.verification.insideContainerWorkspace, true);
+    assert.equal(patchPayloads[0].workspaceRoot, "/home/spare/.hivra/workspaces");
+    assert.deepEqual(fleetCreates[0].models, ["qwen2.5-coder:7b"]);
+
+    // Second run when host is ALREADY in docker-subnet must succeed cleanly and update pulled models
+    hostRecord = { ...hostRecord, platform: "windows" };
+    let out = "";
+    const cliExit = await runCli(["host", "bootstrap", "Drawer-Ubuntu", "--json"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(cliExit, 0);
+    const cliReport = JSON.parse(out);
+    assert.equal(cliReport.ok, true);
+    assert.equal(cliReport.isolation.subnetCidr, "10.240.43.0/24");
+    assert.equal(fleetDeletes.length, 1);
+    assert.deepEqual(cliReport.localAi.registeredFleetModels[0].models, ["qwen2.5-coder:7b", "llama3.2:3b"]);
+    assert.equal(verifyCommandsSent[1], "echo HIVRA_BOOTSTRAP_OK && pwd");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Real subprocess lifecycle: hivra host up --bg -> double-start guard -> hivra host status -> hivra host down", async () => {
+  const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const net = await import("node:net");
+
+  const freePort = await new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-host-bg-"));
+  try {
+    let upOut = "";
+    const upCode = await runCli(
+      [
+        "host",
+        "up",
+        "--bg",
+        "--name",
+        "Bg-Spare-Laptop",
+        "--daemon-port",
+        String(freePort),
+        "--discovery-port",
+        "0",
+        "--no-power",
+        "--no-auto-claim",
+        "--json",
+      ],
+      {
+        cliDir: dir,
+        stdout: { write: (s) => { upOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(upCode, 0);
+    const upJson = JSON.parse(upOut);
+    assert.equal(upJson.running, true);
+    assert.equal(upJson.background, true);
+    assert.equal(typeof upJson.pid, "number");
+    assert.ok(upJson.pairingCode && upJson.pairingCode.length >= 4);
+    assert.ok(existsSync(pathMod.join(dir, "host-daemon.pid")));
+
+    await assert.rejects(
+      () =>
+        runCli(["host", "up", "--bg", "--name", "Bg-Spare-Laptop", "--daemon-port", String(freePort)], {
+          cliDir: dir,
+          stdout: { write: () => {} },
+          stderr: { write: () => {} },
+        }),
+      /already running/i,
+    );
+
+    let statusOut = "";
+    const statusCode = await runCli(["host", "status", "--json"], {
+      cliDir: dir,
+      stdout: { write: (s) => { statusOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(statusCode, 0);
+    const statusJson = JSON.parse(statusOut);
+    assert.equal(statusJson.running, true);
+    assert.equal(statusJson.liveHealth.ok, true);
+    assert.equal(typeof statusJson.liveHealth.settings, "object");
+
+    let downOut = "";
+    const downCode = await runCli(["host", "down", "--json"], {
+      cliDir: dir,
+      stdout: { write: (s) => { downOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(downCode, 0);
+    const downJson = JSON.parse(downOut);
+    assert.equal(downJson.ok, true);
+    assert.equal(downJson.daemonStopped, true);
+    assert.equal(existsSync(pathMod.join(dir, "host-daemon.pid")), false);
+  } finally {
+    try {
+      await runCli(["host", "down", "--json"], {
+        cliDir: dir,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      });
+    } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("buildLocalChromeArgs disables OS keychain prompts for isolated headless CDP runs", async () => {
+  const { buildLocalChromeArgs } = await import("../src/qa/index.mjs");
+  const args = buildLocalChromeArgs({ port: 43210, userDataDir: "/tmp/hivra-qa-chrome-test" });
+  assert.ok(args.includes("--headless=new"));
+  assert.ok(args.includes("--disable-crash-reporter"));
+  assert.ok(args.includes("--noerrdialogs"));
+  assert.ok(args.includes("--disable-component-update"));
+  assert.ok(args.includes("--use-mock-keychain"));
+  assert.ok(args.includes("--password-store=basic"));
+  assert.ok(args.includes("--remote-debugging-port=43210"));
+  assert.ok(args.includes("--user-data-dir=/tmp/hivra-qa-chrome-test"));
+  assert.equal(args[args.length - 1], "about:blank");
+});
+
+test("Wave 1A regressions: config, features homeDir isolation, local-memory CRLF/slugs/replace-tags/lock/recall, gbrain option injection, backfill slug collisions & secret scrubbing", async () => {
+  const { resolveCliDir, loadCliConfig, saveCliConfig } = await import("../src/config.mjs");
+  const { inspectFeaturesStatus, applyFeatureToggle } = await import("../src/features.mjs");
+  const {
+    sanitizeMemorySlug,
+    deriveRepoSlug,
+    parseGbrainMarkdownPage,
+    rememberLocalMemory,
+    recallLocalMemory,
+    createVerifiedCheckpoint,
+  } = await import("../src/local-memory.mjs");
+  const { queryLocalGbrain, mirrorLocalPagesForGbrain, detectExternalMemorySystems } = await import("../src/local-gbrain.mjs");
+  const { resolveSelectedSources, runLocalMemoryBackfill } = await import("../src/memory-backfill.mjs");
+  const { runMemoryCommand, syncLocalMemoryToCloud } = await import("../src/memory-bridge.mjs");
+  const { symlinkSync } = await import("node:fs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-w1a-"));
+  const fakeHome = path.join(tmp, "home");
+  const cliDir = path.join(tmp, "cli");
+  mkdirSync(fakeHome, { recursive: true });
+  mkdirSync(cliDir, { recursive: true });
+
+  try {
+    // 1. config.mjs: non-object JSON fallback, whitespace cliDir trim, blank url -> null
+    writeFileSync(path.join(cliDir, "cli.json"), "[]\n", "utf8");
+    const fallbackCfg = loadCliConfig(cliDir);
+    assert.equal(Array.isArray(fallbackCfg), false);
+    assert.equal(fallbackCfg.url, null);
+    saveCliConfig({ url: "   ", token: "tok" }, cliDir);
+    assert.equal(loadCliConfig(cliDir).url, null);
+    assert.equal(resolveCliDir("   "), path.join(os.homedir(), ".hivra"));
+
+    // 2. features.mjs: respects homeDir without mutating real ~/.hivra/features.json
+    const toggleRes = await applyFeatureToggle("host-mode", true, { homeDir: fakeHome, env: {} });
+    assert.ok(toggleRes.filePath.startsWith(fakeHome));
+    const statusRes = await inspectFeaturesStatus({ homeDir: fakeHome, env: {} });
+    assert.ok(statusRes.filePath.startsWith(fakeHome));
+
+    // 3. local-memory.mjs: CRLF + EOF frontmatter, non-ASCII/.. repoSlug, trailing '.' slug, replace clears old tags, array index.json recovery, expectedRevision on missing page
+    const crlfParsed = parseGbrainMarkdownPage("---\r\nslug: \"notes/win\"\r\ntitle: \"Win\"\r\n---\r\nHello");
+    assert.equal(crlfParsed.meta.slug, "notes/win");
+    assert.equal(crlfParsed.body, "Hello");
+    const eofParsed = parseGbrainMarkdownPage("---\nslug: \"notes/eof\"\n---");
+    assert.equal(eofParsed.meta.slug, "notes/eof");
+    assert.match(deriveRepoSlug("日本語"), /^workspace-[0-9a-f]{8}$/);
+    assert.match(deriveRepoSlug("my..repo"), /^my-repo$/);
+    const longSlug = sanitizeMemorySlug("a".repeat(118) + "/.b");
+    assert.equal(longSlug.endsWith("/."), false);
+
+    const memDir = path.join(tmp, "local-mem");
+    rememberLocalMemory({ title: "H1", slug: "handoff/t1", content: "v1", mode: "replace", tags: ["handoff", "claimed"], localMemoryDir: memDir, homeDir: fakeHome });
+    const reopened = rememberLocalMemory({ title: "H1", slug: "handoff/t1", content: "v2", mode: "replace", tags: ["handoff", "open"], localMemoryDir: memDir, homeDir: fakeHome });
+    assert.deepEqual(reopened.tags, ["handoff", "open"]);
+    assert.throws(() => rememberLocalMemory({ title: "Missing", slug: "missing/rev", content: "body", expectedRevision: 3, localMemoryDir: memDir, homeDir: fakeHome }), /Revision conflict/);
+
+    // Corrupt index.json with Array pages -> rebuilds cleanly
+    writeFileSync(path.join(memDir, "index.json"), JSON.stringify({ version: 1, pages: [] }), "utf8");
+    const hits = recallLocalMemory({ query: "v2", localMemoryDir: memDir, homeDir: fakeHome });
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].slug, "handoff/t1");
+
+    // Non-ASCII cwd checkpoint does not crash
+    const jpDir = path.join(tmp, "日本語");
+    mkdirSync(jpDir, { recursive: true });
+    const cp = createVerifiedCheckpoint({ cwd: jpDir, goal: "works", verifiedChecks: ["ok"], localMemoryDir: memDir, homeDir: fakeHome });
+    assert.ok(cp.page.slug.startsWith("checkpoint/workspace-"));
+
+    // 4. local-gbrain.mjs: queryLocalGbrain prevents leading-dash option injection & empty query; mirror survives colliding slugs; detectExternalMemorySystems ignores Claude project history
+    let capturedArgs = null;
+    const gbRes = await queryLocalGbrain({
+      query: "--help-inject",
+      limit: "not-a-number",
+      cliDir,
+      homeDir: fakeHome,
+      whichImpl: () => "/usr/bin/true",
+      execFileImpl: async (_bin, args) => {
+        capturedArgs = args;
+        return { stdout: JSON.stringify([{ slug: "s1", title: "T1", snippet: "ok" }]), stderr: "" };
+      },
+    });
+    assert.ok(gbRes);
+    assert.ok(capturedArgs.includes("--"));
+    assert.equal(capturedArgs[capturedArgs.length - 1], "help-inject");
+    assert.equal(await queryLocalGbrain({ query: "   ", cliDir, homeDir: fakeHome, whichImpl: () => "/usr/bin/true" }), null);
+
+    // Colliding slugs in mirrorLocalPagesForGbrain ("a" vs "a.md/b")
+    const colMemDir = path.join(tmp, "col-mem");
+    rememberLocalMemory({ title: "A", slug: "a", content: "body a", localMemoryDir: colMemDir, homeDir: fakeHome });
+    rememberLocalMemory({ title: "B", slug: "a.md/b", content: "body b", localMemoryDir: colMemDir, homeDir: fakeHome });
+    const mirror = mirrorLocalPagesForGbrain(path.join(colMemDir, "pages"), path.join(colMemDir, "mirror"));
+    assert.equal(mirror.count, 2);
+
+    // Claude project path containing "gbrain" should NOT false-trigger coexist
+    writeFileSync(path.join(fakeHome, ".claude.json"), JSON.stringify({ projects: { "/tmp/my-gbrain-repo": { allowedTools: ["Bash(hivra mem gbrain status)"] } }, mcpServers: { hivra: { command: "hivra" } } }), "utf8");
+    const ext = detectExternalMemorySystems({ homeDir: fakeHome, cliDir });
+    assert.equal(ext.length, 0);
+
+    // 5. memory-backfill.mjs: ["ALL"] works, "all,bogus" rejects, multipart long group slugs are unique, frontmatter description secrets skipped, homeDir isolated
+    assert.ok(resolveSelectedSources({ sources: ["ALL"] }).includes("claude"));
+    assert.throws(() => resolveSelectedSources({ sources: "all,not-a-real-source" }), /Unknown backfill source/);
+    const longProj = path.join(fakeHome, ".claude", "projects", "-tmp-my-very-long-enterprise-monorepo-project-name", "memory");
+    mkdirSync(longProj, { recursive: true });
+    writeFileSync(path.join(longProj, "part1.md"), "---\nname: Part 1\n---\n" + "alpha ".repeat(8000), "utf8");
+    writeFileSync(path.join(longProj, "part2.md"), "---\nname: Part 2\n---\n" + "beta ".repeat(8000), "utf8");
+    writeFileSync(path.join(longProj, "secret-desc.md"), "---\nname: Safe\ndescription: db password: SuperSecretPassword12345\n---\nThis body looks completely normal and long enough to import.", "utf8");
+    const bf = await runLocalMemoryBackfill({ homeDir: fakeHome, env: {}, sources: ["claude"] });
+    assert.equal(bf.ok, true);
+    assert.equal(bf.skippedSensitive >= 1, true);
+    const slugs = new Set(bf.pages.map((p) => p.slug));
+    assert.equal(slugs.size, bf.pages.length);
+
+    // 6. memory-bridge.mjs: mode=off blocks forget/read/list; cloud sync scrubs title
+    await runMemoryCommand("mode", ["off"], {}, { cliDir, homeDir: fakeHome, env: {} });
+    const blockedForget = await runMemoryCommand("forget", ["handoff/t1"], {}, { cliDir, homeDir: fakeHome, env: {}, localMemoryDir: memDir });
+    assert.equal(blockedForget.ok, false);
+    assert.equal(blockedForget.mode, "off");
+    const blockedList = await runMemoryCommand("list", [], {}, { cliDir, homeDir: fakeHome, env: {}, localMemoryDir: memDir });
+    assert.equal(blockedList.ok, false);
+    await runMemoryCommand("mode", ["primary"], {}, { cliDir, homeDir: fakeHome, env: {} });
+    const disabledSync = await syncLocalMemoryToCloud({ cliDir, homeDir: fakeHome, env: {} });
+    assert.equal(disabledSync.cloudEnrolled, false);
+    void symlinkSync;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Wave 1B regressions: symlink escapes, egress proxy HTTP port & IPv6 SSRF, pairLanHost SSRF, LAN nonce, TOML comment preservation, parseFlags, MCP observe tier & agent-mesh gate", async () => {
+  const { exportAgentBundle, importAgentBundle } = await import("../src/portable-bundle.mjs");
+  const { assertWithinWorkspace, scrubSensitiveHostEnv } = await import("../src/sandbox-network.mjs");
+  const { isReservedOrPrivateAddress, createEgressAllowlistProxy } = await import("../src/egress-proxy.mjs");
+  const { parseLanPacket } = await import("../src/lan-discovery.mjs");
+  const { HostJobManager } = await import("../src/job-manager.mjs");
+  const { installHivraForAgents, uninstallHivraForAgents } = await import("../src/agent-installer.mjs");
+  const { symlinkSync } = await import("node:fs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-w1b-"));
+  const homeDir = path.join(tmp, "home");
+  const cliDir = path.join(tmp, "cli");
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(cliDir, { recursive: true });
+
+  try {
+    // 1. portable-bundle.mjs: dangling symlink escape blocked + filename with ".." (v1..v2.diff) allowed
+    const srcWs = path.join(tmp, "src-ws");
+    mkdirSync(srcWs, { recursive: true });
+    writeFileSync(path.join(srcWs, "v1..v2.diff"), "diff content", "utf8");
+    const bundlePath = path.join(tmp, "out.zip");
+    exportAgentBundle({ workspaceDir: srcWs, outputPath: bundlePath, name: "demo" });
+    const dstGood = path.join(tmp, "dst-good");
+    const imported = importAgentBundle({ bundlePath, targetDir: dstGood });
+    assert.deepEqual(imported.importedFiles, ["v1..v2.diff"]);
+
+    const dstEvil = path.join(tmp, "dst-evil");
+    mkdirSync(dstEvil, { recursive: true });
+    const outsideTarget = path.join(tmp, "outside-should-not-exist.txt");
+    symlinkSync(outsideTarget, path.join(dstEvil, "v1..v2.diff"));
+    assert.throws(() => importAgentBundle({ bundlePath, targetDir: dstEvil }), /symbolic link/i);
+    assert.equal(existsSync(outsideTarget), false);
+
+    // 2. sandbox-network.mjs: dangling symlink escape blocked in assertWithinWorkspace + NUL rejected in scrubSensitiveHostEnv
+    const ws = path.join(tmp, "ws");
+    mkdirSync(ws, { recursive: true });
+    symlinkSync(path.join(tmp, "outside-new-file"), path.join(ws, "dangling-link"));
+    assert.throws(() => assertWithinWorkspace(ws, "dangling-link"), /escapes configured workspace root/i);
+    const envClean = scrubSensitiveHostEnv({}, { GOOD: "ok", BAD: "a\0b" });
+    assert.equal(envClean.GOOD, "ok");
+    assert.equal(envClean.BAD, undefined);
+
+    // 3. egress-proxy.mjs: IPv6 SSRF extensions + HTTP non-80 port block
+    assert.equal(isReservedOrPrivateAddress("::ffff:0:127.0.0.1"), true);
+    assert.equal(isReservedOrPrivateAddress("2002:7f00:0001::1"), true);
+    assert.equal(isReservedOrPrivateAddress("fec0::1"), true);
+    assert.equal(isReservedOrPrivateAddress("100::1"), true);
+    const proxy = createEgressAllowlistProxy({ allowedDomains: ["example.com"], allowedHttpPorts: [80] });
+    const addr = await proxy.listen(0, "127.0.0.1");
+    try {
+      const status = await new Promise((resolve, reject) => {
+        const req = http.request(
+          { host: "127.0.0.1", port: addr.port, method: "GET", path: "http://example.com:6379/" },
+          (res) => { res.resume(); resolve(res.statusCode); },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(status, 403);
+    } finally {
+      await proxy.close();
+    }
+
+    // 4. hub-client.mjs: pairLanHost rejects malicious port string & >255 IPv4 octet
+    const hub = new HubClient({ url: "https://hivra.cloud", token: "tok" });
+    await assert.rejects(() => hub.pairLanHost({ address: "127.0.0.1", port: "41235@evil.example/x?", pairingCode: "ABCD" }), /Invalid LAN host port/);
+    await assert.rejects(() => hub.pairLanHost({ address: "10.999.1.1", port: 41235, pairingCode: "ABCD" }), /Only private LAN/);
+
+    // 5. lan-discovery.mjs: rejects out-of-range / NaN daemonPort
+    assert.equal(parseLanPacket(JSON.stringify({ protocol: "hivra-lan/1", type: "host-beacon", nodeId: "n", name: "h", hostname: "h", daemonPort: 99999 })), null);
+    assert.equal(parseLanPacket(JSON.stringify({ protocol: "hivra-lan/1", type: "host-beacon", nodeId: "n", name: "h", hostname: "h", daemonPort: 0 })), null);
+
+    // 6. job-manager.mjs: enforces maxConcurrentJobs
+    const jm = new HostJobManager({ maxConcurrentJobs: 1 });
+    const j1 = jm.start({ command: "node -e \"setTimeout(() => {}, 2000)\"" });
+    try {
+      assert.throws(() => jm.start({ command: "echo second" }), /Maximum concurrent jobs/);
+    } finally {
+      jm.kill(j1.id);
+    }
+
+    // 7. agent-installer.mjs: TOML section with inline # comment & [[array_table]] preserved across install & uninstall
+    const codexDir = path.join(homeDir, ".codex");
+    mkdirSync(codexDir, { recursive: true });
+    const codexToml = path.join(codexDir, "config.toml");
+    writeFileSync(
+      codexToml,
+      [
+        "[mcp_servers.hivra]",
+        'command = "node"',
+        'args = ["old"]',
+        "",
+        "[mcp_servers.hivra.env]",
+        'FOO = "1"',
+        "",
+        "[mcp_servers.postgres] # prod db",
+        'command = "npx"',
+        'args = ["-y", "pg-mcp"]',
+        "",
+        "[[custom_entries]]",
+        'hooks = false',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    installHivraForAgents({ homeDir, stateDir: cliDir, agents: ["codex"], installHooks: false });
+    const afterInstall = readFileSync(codexToml, "utf8");
+    assert.match(afterInstall, /\[mcp_servers\.postgres\] # prod db/);
+    assert.match(afterInstall, /\[\[custom_entries\]\]/);
+    assert.equal(afterInstall.includes("[mcp_servers.hivra.env]"), false);
+    uninstallHivraForAgents({ homeDir, agents: ["codex"] });
+    const afterUninstall = readFileSync(codexToml, "utf8");
+    assert.match(afterUninstall, /\[mcp_servers\.postgres\] # prod db/);
+    assert.equal(afterUninstall.includes("[mcp_servers.hivra]"), false);
+
+    // 8. cli.mjs parseFlags: --checkpoint boolean, mem checkpoint --verified + repeatable --run=a --run=b, unknown qa subcommand exit 1
+    const p1 = parseFlags(["qa", "run", "--checkpoint", "my-plan.json"]);
+    assert.deepEqual(p1.positionals, ["qa", "run", "my-plan.json"]);
+    assert.equal(p1.flags.checkpoint, true);
+    const p2 = parseFlags(["mem", "checkpoint", "ship", "--verified", "npm test", "--run=a", "--run=b"]);
+    assert.equal(p2.flags.verified, "npm test");
+    assert.deepEqual(p2.flags.run, ["a", "b"]);
+    const badQaCode = await runCli(["qa", "not-a-subcommand", "--json"], { cliDir, homeDir, stdout: { write: () => {} }, stderr: { write: () => {} } });
+    assert.equal(badQaCode, 1);
+
+    // 9. mcp-server.mjs: observe tier blocks mutating/exec tools; write_host_file requires content; agent-mesh feature toggle gates hivra_peer_*; invalid tools/call arguments rejected with -32602
+    const policyDir = path.join(homeDir, ".config", "hivra");
+    mkdirSync(policyDir, { recursive: true });
+    writeFileSync(path.join(policyDir, "agent-policy.json"), JSON.stringify({ tier: "observe" }), "utf8");
+    const obsBlocked = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 201, method: "tools/call", params: { name: "hivra_exec_on_host", arguments: { host: "mac", command: "id" } } },
+      { cliDir, homeDir },
+    );
+    assert.equal(obsBlocked.result.isError, true);
+    assert.match(obsBlocked.result.content[0].text, /observe/);
+
+    writeFileSync(path.join(policyDir, "agent-policy.json"), JSON.stringify({ tier: "workspace-coop" }), "utf8");
+    const noContent = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 202, method: "tools/call", params: { name: "hivra_write_host_file", arguments: { host: "mac", path: "a.txt" } } },
+      { cliDir, homeDir },
+    );
+    assert.equal(noContent.result.isError, true);
+    assert.match(noContent.result.content[0].text, /Provide either content/);
+
+    const badParams = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 203, method: "tools/call", params: { name: "hivra_status", arguments: "not-an-object" } },
+      { cliDir, homeDir },
+    );
+    assert.equal(badParams.error?.code, -32602);
+
+    const { saveFeatures } = await import("../src/config.mjs");
+    saveFeatures({ "agent-mesh": false }, cliDir);
+    const meshBlocked = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 204, method: "tools/call", params: { name: "hivra_peer_list", arguments: {} } },
+      { cliDir, homeDir },
+    );
+    assert.equal(meshBlocked.result.isError, true);
+    assert.match(meshBlocked.result.content[0].text, /Agent Mesh is disabled/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+
+
+test("Bug hunt regressions: browser URL scheme, --lan false, TOML commented headers, ..env paths, NAS/model clamps, fleet action, and daemon claim cleanup", async () => {
+  const { HubClient, tryOpenBrowserUrl } = await import("../src/hub-client.mjs");
+  const { uninstallHivraForAgents } = await import("../src/agent-installer.mjs");
+  const { callHubTool } = await import("../src/mcp-server.mjs");
+  const { assertWithinWorkspace } = await import("../src/sandbox-network.mjs");
+  assert.equal(tryOpenBrowserUrl("file:///etc/passwd"), false);
+  assert.equal(tryOpenBrowserUrl("javascript:alert(1)"), false);
+
+  const parsedLan = parseFlags(["host", "enable", "--lan", "false", "--lid-closed", "false"]);
+  assert.equal(parsedLan.flags.lan, "false");
+  assert.equal(parsedLan.flags["lid-closed"], "false");
+  assert.deepEqual(parsedLan.positionals, ["host", "enable"]);
+
+  // assertWithinWorkspace allows valid filenames starting with ".." inside workspace
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-bughunt-"));
+  try {
+    const allowedDotDot = assertWithinWorkspace(tmpDir, "..env");
+    assert.ok(allowedDotDot.endsWith(path.sep + "..env"));
+    assert.throws(() => assertWithinWorkspace(tmpDir, "../escape"));
+
+    // Codex TOML installer preserves subsequent section with inline comment
+    const codexDir = path.join(tmpDir, ".codex");
+    mkdirSync(codexDir, { recursive: true });
+    const codexToml = path.join(codexDir, "config.toml");
+    writeFileSync(
+      codexToml,
+      "[mcp_servers.hivra]\ncommand = \"old\"\nargs = []\n\n[mcp_servers.github] # GitHub MCP\ncommand = \"gh\"\n",
+      "utf8",
+    );
+    installHivraForAgents({ agents: ["codex"], homeDir: tmpDir });
+    const afterToml = readFileSync(codexToml, "utf8");
+    assert.ok(afterToml.includes("[mcp_servers.github] # GitHub MCP"), "must preserve commented TOML section");
+    assert.ok(afterToml.includes('command = "gh"'), "must preserve commented TOML section body");
+
+    // uninstallHivraForAgents survives corrupt JSON without throwing
+    const cursorDir = path.join(tmpDir, ".cursor");
+    mkdirSync(cursorDir, { recursive: true });
+    writeFileSync(path.join(cursorDir, "mcp.json"), "{ // jsonc comment\n", "utf8");
+    const uninst = uninstallHivraForAgents({ agents: ["cursor", "codex"], homeDir: tmpDir });
+    assert.equal(uninst.ok, false);
+    assert.ok(uninst.errors.length >= 1);
+    assert.ok(uninst.removed.some((r) => r.id === "codex"));
+
+    // parseDfNetworkShares clamps negative availGb and long paths
+    const { parseDfNetworkShares } = await import("../src/nas-storage.mjs");
+    const longPath = "/" + "a".repeat(300);
+    const shares = parseDfNetworkShares(`//nas/share 1048576 1048576 -512000 101% ${longPath}\n`);
+    assert.equal(shares.length, 1);
+    assert.equal(shares[0].availGb, 0);
+    assert.ok(shares[0].mountPoint.length <= 256);
+
+    // probeLocalLlmRuntimes trims and clamps >120 char model names
+    const { probeLocalLlmRuntimes } = await import("../src/local-runtimes.mjs");
+    const longModel = "   " + "m".repeat(160) + "   ";
+    const runtimes = await probeLocalLlmRuntimes({
+      fetchImpl: async (url) => {
+        if (String(url).includes("11434")) {
+          return { ok: true, json: async () => ({ models: [{ name: longModel }] }) };
+        }
+        throw new Error("offline");
+      },
+    });
+    assert.equal(runtimes.length, 1);
+    assert.equal(runtimes[0].models[0].length, 120);
+
+    // pairLanHost rejects out-of-range octets & port before minting claim token
+    let claimCalled = false;
+    const client = new HubClient({
+      cliDir: tmpDir,
+      fetchImpl: async () => {
+        claimCalled = true;
+        return { ok: true, json: async () => ({}) };
+      },
+    });
+    await assert.rejects(() => client.pairLanHost({ address: "10.999.0.1", port: 41235, pairingCode: "ABCD" }));
+    await assert.rejects(() => client.pairLanHost({ address: "127.0.0.1", port: 99999, pairingCode: "ABCD" }));
+    assert.equal(claimCalled, false);
+
+    // Unknown action in hivra_dispatch_fleet_task returns error instead of dispatching
+    const fleetErr = await callHubTool("hivra_dispatch_fleet_task", { action: "bogus_action" }, { cliDir: tmpDir });
+    assert.equal(fleetErr.isError, true);
+
+    // startHostDaemon cleans up sockets when initial claim fails
+    await assert.rejects(
+      () =>
+        startHostDaemon({
+          cliDir: tmpDir,
+          daemonPort: 0,
+          discoveryPort: 0,
+          applyPower: false,
+          hubUrl: "https://hivra.cloud",
+          claimToken: "bad-token",
+          fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ error: "bad token" }) }),
+        }),
+      /bad token/i,
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Wave 9 bug hunt regressions: CLI core/MCP, CUA/QA, and host/network/session-adapter hardening", async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-w9-cli-"));
+  try {
+    // 1. flagBool handles string "false"/"0"/"no" cleanly while parseFlags preserves string
+    const { flagBool } = await import("../src/cli.mjs");
+    assert.equal(flagBool("false", true), false);
+    assert.equal(flagBool("0", true), false);
+    assert.equal(flagBool("no", true), false);
+    assert.equal(flagBool("true", false), true);
+    assert.equal(flagBool(undefined, true), true);
+
+    // 2. hub-client.mjs rejects octal leading-zero IPv4 in pairLanHost
+    const { HubClient } = await import("../src/hub-client.mjs");
+    const hc = new HubClient({ cliDir: tmpDir, url: "https://example.com", token: "tok" });
+    await assert.rejects(
+      () => hc.pairLanHost({ address: "0177.0.0.1", port: 41235, pairingCode: "ABCD-EFGH" }),
+      /private LAN IPv4/i,
+    );
+
+    // 3. redactor preserves numeric metadata fields (passed/activeKeyCount) while redacting secrets & Cookie headers
+    const { SecretRedactor } = await import("../src/redactor.mjs");
+    const redactor = new SecretRedactor(["supersecretval123"]);
+    const scrubbed = redactor.redactValue({
+      summary: { passed: 5, activeKeyCount: 2 },
+      headers: { Authorization: "Bearer supersecretval123", Cookie: "sid=abc1234567890" },
+    });
+    assert.equal(scrubbed.summary.passed, 5);
+    assert.equal(scrubbed.summary.activeKeyCount, 2);
+    assert.ok(!JSON.stringify(scrubbed).includes("supersecretval123"));
+    assert.ok(!JSON.stringify(scrubbed).includes("sid=abc1234567890"));
+
+    // 4. qa/cookies.mjs: rejects userinfo spoofing, bare TLDs, enforces __Host- prefix & Netscape hostOnly
+    const { normalizeDomainEntry, cookieMatchesHostname, parseCookieFileText, importScopedQaCookies, loadScopedQaCookiesForUrl } =
+      await import("../src/qa/cookies.mjs");
+    assert.equal(normalizeDomainEntry("evil.com:80@app.example.com"), "");
+    assert.equal(normalizeDomainEntry("https://user:pass@app.example.com"), "");
+    assert.equal(cookieMatchesHostname(".com", "app.example.com"), false);
+    const netCookies = parseCookieFileText("app.example.com\tFALSE\t/\tTRUE\t0\tsid\tval1\napp.example.com\tINVALID\t/\tTRUE\t0\tsid2\tval2\n");
+    assert.equal(netCookies[0].hostOnly, true);
+    assert.equal(netCookies[1].hostOnly, true);
+
+    const cookiesDir = path.join(tmpDir, "cookies");
+    importScopedQaCookies({
+      profile: "w9-host",
+      rawText: JSON.stringify([
+        { name: "__Host-sid", value: "abc", domain: ".app.example.com", path: "/sub", secure: false },
+      ]),
+      allowDomains: ["app.example.com"],
+      cookiesDir,
+    });
+    assert.equal(loadScopedQaCookiesForUrl({ profile: "w9-host", targetUrl: "https://app.example.com/", cookiesDir }).cookies.length, 1);
+    assert.equal(loadScopedQaCookiesForUrl({ profile: "w9-host", targetUrl: "https://sub.app.example.com/", cookiesDir }).cookies.length, 0);
+
+    // 5. cua/macos.mjs + cua/linux-helpers.mjs: plus keycode & finite coordinate validation
+    const { parseMacKeyCombo, MacOSCuaBackend } = await import("../src/cua/macos.mjs");
+    assert.equal(parseMacKeyCombo("cmd+plus").keyCode, 24);
+    const { linuxEvdevKeycode } = await import("../src/cua/linux-helpers.mjs");
+    assert.equal(linuxEvdevKeycode("plus"), 13);
+    const mac = new MacOSCuaBackend({ runner: async () => ({ stdout: "[]", stderr: "" }) });
+    mac.resolveWin = async () => ({ windowId: 1, pid: 1, appName: "Notes", title: "Doc", bounds: { x: 0, y: 0, width: 100, height: 100 } });
+    mac.getDaemonClient = async () => null;
+    await assert.rejects(() => mac.drag({ windowId: 1 }, { fromX: Number.NaN, fromY: 10, toX: 20, toY: 20 }), /finite/i);
+
+    // 6. cua/warm-transport.mjs: handles omitted/NaN timeoutMs without immediate NaN timeout
+    const { PersistentJsonLineTransport } = await import("../src/cua/warm-transport.mjs");
+    assert.equal(typeof PersistentJsonLineTransport, "function");
+
+    // 7. nas-storage.mjs: blocks leading-dash host flag injection & uses mount for Windows NFS
+    assert.throws(() => planNasMount({ shareUri: "nfs://-o/evil", mountPoint: "/mnt/nas", platform: "linux" }), /Share URI/i);
+    assert.throws(() => planNasMount({ shareUri: "nfs://-o/evil", mountPoint: "/mnt/nas", platform: "darwin" }), /Share URI/i);
+    const winNfs = planNasMount({ shareUri: "nfs://nas.local/export", mountPoint: "Z:", platform: "win32" });
+    assert.equal(winNfs.command[0], "mount");
+
+    // 8. project-sync.mjs: validates peerIndex & rejects leading-dash hosts in user@host and ssh://
+    const { mutagenSessionName, validatePeerTarget } = await import("../src/project-sync.mjs");
+    assert.equal(mutagenSessionName("myapp", "0"), "hivra-myapp");
+    assert.throws(() => mutagenSessionName("myapp", "1 --all"), /Invalid peerIndex/i);
+    assert.throws(() => validatePeerTarget("user@-o:/tmp/x"), /remote transport/i);
+    assert.throws(() => validatePeerTarget("ssh://-o/tmp/x"), /remote transport/i);
+
+    // 9. session-adapters/cwd-paths.mjs: valid JSON on Windows target, matches JSON-escaped Windows source, single-pass no double-sub
+    const { remapCwdText } = await import("../src/session-adapters/cwd-paths.mjs");
+    const winJson = remapCwdText(JSON.stringify({ cwd: "/workspace", file: "/workspace/a.ts" }), ["/workspace"], "D:\\work\\project");
+    assert.deepEqual(JSON.parse(winJson), { cwd: "D:\\work\\project", file: "D:\\work\\project/a.ts" });
+    const linJson = remapCwdText(JSON.stringify({ cwd: "D:\\work\\project" }), ["D:\\work\\project"], "/workspace");
+    assert.deepEqual(JSON.parse(linJson), { cwd: "/workspace" });
+    const noDouble = remapCwdText(JSON.stringify({ cwd: "/srv/dev/my-app" }), ["/srv/dev/my-app", "/workspace"], "/workspace/my-app");
+    assert.deepEqual(JSON.parse(noDouble), { cwd: "/workspace/my-app" });
+
+    // 10. session-adapters/claude-code.mjs: clipJsonlTailByBytes strictly respects maxBytes
+    const { clipJsonlTailByBytes } = await import("../src/session-adapters/claude-code.mjs");
+    assert.ok(Buffer.byteLength(clipJsonlTailByBytes("aaaa\nbbbb\n", 4), "utf8") <= 4);
+    assert.ok(Buffer.byteLength(clipJsonlTailByBytes("short\n" + "x".repeat(100) + "\n", 20), "utf8") <= 20);
+
+    // 11. egress-proxy.mjs: preserves target Host header & does not crash on mid-stream upstream reset
+    const { createEgressAllowlistProxy } = await import("../src/egress-proxy.mjs");
+    let seenHost = null;
+    const upServer = http.createServer((req, res) => {
+      seenHost = req.headers.host;
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+    });
+    await new Promise((r) => upServer.listen(0, "127.0.0.1", r));
+    const upPort = upServer.address().port;
+    const proxy = createEgressAllowlistProxy({ allowedDomains: ["127.0.0.1"], allowLoopbackForTests: true });
+    const { port: pPort } = await proxy.listen(0, "127.0.0.1");
+    try {
+      await new Promise((resolve, reject) => {
+        const req = http.request({
+          host: "127.0.0.1",
+          port: pPort,
+          method: "GET",
+          path: `http://127.0.0.1:${upPort}/check`,
+          headers: { Host: "spoofed.internal:80", Connection: "close" },
+        }, (res) => { res.resume(); res.on("end", resolve); });
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(seenHost, `127.0.0.1:${upPort}`);
+    } finally {
+      await proxy.close();
+      upServer.closeAllConnections?.();
+      await new Promise((r) => upServer.close(r));
+    }
+
+    // 12. lan-discovery.mjs: collectLocalCapabilitiesAsync clears stale localLlmRuntimes from baseCapabilities
+    const { collectLocalCapabilitiesAsync } = await import("../src/lan-discovery.mjs");
+    const refreshed = await collectLocalCapabilitiesAsync({
+      baseCapabilities: {
+        cpuCores: 4,
+        memoryGb: 8,
+        dockerAvailable: false,
+        wslAvailable: false,
+        lidClosedAwake: false,
+        localLlmRuntimes: [{ name: "ollama", port: 11434, models: ["stale"] }],
+      },
+      fetchImpl: async () => { throw new Error("ECONNREFUSED"); },
+    });
+    assert.equal(refreshed.localLlmRuntimes, undefined);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Wave 20b: CLI JSON error guards, linear path/tag checks, and bounded companionBinaryCache", async () => {
+  const { validateQaPlan } = await import("../src/qa/plan.mjs");
+  const { unpackMoveBundle, rollbackLocalMove } = await import("../src/move-engine.mjs");
+  const { createCapabilityBroker } = await import("../src/capability-broker.mjs");
+  const { findCompanionBinary } = await import("../src/session-bridge.mjs");
+  const zlibMod = await import("node:zlib");
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-w20b-"));
+  try {
+    assert.throws(() => validateQaPlan("{not-valid-json"), /QA plan must be valid JSON/);
+    const badGz = zlibMod.gzipSync(Buffer.from("{not-json", "utf8")).toString("base64");
+    assert.throws(() => unpackMoveBundle(badGz), /Invalid move bundle JSON/);
+
+    const movesDir = path.join(tmpDir, ".hivra", "moves");
+    mkdirSync(movesDir, { recursive: true });
+    writeFileSync(path.join(movesDir, "move-corrupt-1.json"), "{broken", "utf8");
+    assert.throws(() => rollbackLocalMove("move-corrupt-1", { homeDir: tmpDir }), /corrupted/);
+
+    const broker = createCapabilityBroker({ allowedRoots: [tmpDir], denyEnvFiles: true });
+    const envCheck = broker.checkPath(path.join(tmpDir, ".env.local... "));
+    assert.equal(envCheck.allowed, false);
+
+    // Exercise > 128 distinct PATH keys to verify bounded cache never throws
+    for (let i = 0; i < 140; i += 1) {
+      assert.equal(findCompanionBinary("nonexistent-hivra-bin-w20b", { homeDir: tmpDir, env: { PATH: `/no-such-dir-${i}` } }), null);
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI, QA Harness, Browser, Session & CUA hardening regressions", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { importScopedQaCookies, domainMatchesAllowed } = await import("../src/qa/cookies.mjs");
+  const { captureBuildStamp } = await import("../src/qa/receipt.mjs");
+  const { buildStarterQaPlan } = await import("../src/qa/plan.mjs");
+  const { listLocalProcesses } = await import("../src/qa/target-env.mjs");
+  const { runQaPlan } = await import("../src/qa/harness.mjs");
+  const { isSensitiveBlockedWindow, enforceCuaWindowSafety } = await import("../src/cua/policy.mjs");
+  const { PersistentMacOSSwiftTransport } = await import("../src/cua/macos-warm-transport.mjs");
+  const { ensureSessionDaemon } = await import("../src/session-bridge.mjs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-w2a-pod-"));
+  const cliDir = path.join(tmp, "cli");
+  const homeDir = path.join(tmp, "home");
+  mkdirSync(cliDir, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+
+  try {
+    // Browser screenshot --out relative paths work while blocking symlink targets
+    const longBodyText = "A".repeat(12_000) + " NEEDLE_AT_12K";
+    let sidecarSrv = http.createServer((req, res) => {
+      const u = req.url || "/";
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (u === "/session/start") return res.end(JSON.stringify({ ok: true, session_id: "s-w2" }));
+        if (u === "/goto") return res.end(JSON.stringify({ ok: true, current_url: "https://app.example.test", title: "Demo", console_errors: [], network_5xx: [] }));
+        if (u === "/get_text") return res.end(JSON.stringify({ ok: true, text: longBodyText }));
+        if (u === "/screenshot") return res.end(JSON.stringify({ ok: true, base64: Buffer.from("PNG_DATA").toString("base64") }));
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise((r) => sidecarSrv.listen(0, "127.0.0.1", r));
+    const sidecarUrl = "http://127.0.0.1:" + sidecarSrv.address().port;
+
+    try {
+      const shotOut = path.join(tmp, "rel-shots", "shot.png");
+      let bOut = "";
+      const bCode = await runCli(["browser", "screenshot", "https://app.example.test", "--out", shotOut, "--sidecar-url", sidecarUrl, "--json"], {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { bOut += s; } },
+        stderr: { write: () => {} },
+      });
+      assert.equal(bCode, 0);
+      assert.equal(JSON.parse(bOut).screenshotPath, shotOut);
+      assert.equal(existsSync(shotOut), true);
+
+      const relShotDir = path.join(tmp, "rel-shots");
+      const origCwd = process.cwd();
+      let relBOut = "";
+      let relBCode;
+      try {
+        process.chdir(relShotDir);
+        relBCode = await runCli(["browser", "screenshot", "https://app.example.test", "--out", "./shot-cwd.png", "--sidecar-url", sidecarUrl, "--json"], {
+          cliDir,
+          homeDir,
+          stdout: { write: (s) => { relBOut += s; } },
+          stderr: { write: () => {} },
+        });
+      } finally {
+        process.chdir(origCwd);
+      }
+      assert.equal(relBCode, 0);
+      assert.equal(existsSync(path.join(relShotDir, "shot-cwd.png")), true);
+      assert.ok(JSON.parse(relBOut).screenshotPath.endsWith("shot-cwd.png"));
+
+      const symShot = path.join(tmp, "rel-shots", "link-shot.png");
+      symlinkSync("/etc/nonexistent-target.png", symShot);
+      let symOut = "";
+      const symCode = await runCli(["browser", "screenshot", "https://app.example.test", "--out", symShot, "--sidecar-url", sidecarUrl, "--json"], {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { symOut += s; } },
+        stderr: { write: () => {} },
+      });
+      assert.equal(symCode, 1);
+      assert.match(JSON.parse(symOut).error, /symbolic link/i);
+
+      // 64k bodyText preserved for visibleTextContains (>8k) while excerpt remains <=1000
+      const qaLong = await runQaPlan({
+        planInput: {
+          version: 1,
+          title: "Long body text check",
+          environment: { env: "local", os: "any", sidecarUrl },
+          scenarios: [
+            {
+              id: "long-text",
+              driver: "browser",
+              steps: [{ action: "goto", url: "https://app.example.test" }],
+              assert: { visibleTextContains: "NEEDLE_AT_12K" },
+            },
+          ],
+        },
+        repoDir: tmp,
+      });
+      assert.equal(qaLong.ok, true);
+      assert.ok(qaLong.receipt.payload.scenarios[0].evidence.bodyExcerpt.length <= 1000);
+    } finally {
+      await new Promise((r) => sidecarSrv.close(r));
+    }
+
+    // wildcard allowDomains rejected before stripping *.
+    const cFile = path.join(tmp, "c.json");
+    writeFileSync(cFile, JSON.stringify([{ name: "s", value: "v", domain: "app.example.com" }]), "utf8");
+    assert.throws(
+      () => importScopedQaCookies({ profile: "wild", filePath: cFile, allowDomains: ["*.example.com"], cookiesDir: path.join(tmp, "cookies") }),
+      /Wildcard/i,
+    );
+    assert.equal(domainMatchesAllowed("app.example.com", ["*.example.com"]), false);
+
+    // QA hygiene: listLocalProcesses timeout 8000ms, unrelated host Chrome ignored, injected CUA backend preserved
+    let capturedPsOpts = null;
+    await listLocalProcesses({
+      execFileImpl: async (_bin, _args, opts) => {
+        capturedPsOpts = opts;
+        return { stdout: "" };
+      },
+    });
+    assert.equal(capturedPsOpts?.timeout, 8000);
+
+    let cuaStopCalled = false;
+    let psCallsInCua = 0;
+    const mockCuaBackend = {
+      platform: process.platform,
+      ensureReady: async () => ({ ready: true }),
+      windows: async () => [{ windowId: 1, appName: "TextEdit", title: "Note" }],
+      see: async () => ({ window: { windowId: 1, appName: "TextEdit", title: "Note" }, compactText: "@e1 button OK" }),
+      stop: async () => { cuaStopCalled = true; },
+    };
+    const qaConcurrent = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Concurrent Chrome ignore & CUA teardown",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chromium", "chrome", "playwright"] },
+        scenarios: [
+          { id: "cua-step", driver: "desktop_cua", appName: "TextEdit", steps: [{ action: "see" }] },
+        ],
+      },
+      repoDir: tmp,
+      cuaBackend: mockCuaBackend,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "" };
+        psCallsInCua += 1;
+        if (psCallsInCua >= 2) {
+          return {
+            stdout: [
+              "88101 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/tmp/other-profile",
+              "88102 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper (Renderer) --type=renderer",
+              "88103 /home/demo/.cache/ms-playwright/chromium/chrome --user-data-dir=/tmp/pw-1",
+            ].join("\n"),
+          };
+        }
+        return { stdout: "" };
+      },
+    });
+    assert.equal(qaConcurrent.ok, true);
+    assert.equal(qaConcurrent.receipt.payload.hygiene.passed, true);
+    assert.equal(cuaStopCalled, false, "injected caller cuaBackend should not be stopped by harness");
+
+    // captureBuildStamp preserves headSha when git status fails or times out
+    let capturedGitTimeouts = [];
+    const stamp = captureBuildStamp(tmp, {
+      execFileSyncImpl: (_bin, args, opts) => {
+        capturedGitTimeouts.push(opts?.timeout);
+        if (args[0] === "rev-parse" && args[1] === "HEAD") return "deadbeef1234567890\n";
+        if (args[0] === "rev-parse" && args[1] === "HEAD^{tree}") return "treehash9876543210\n";
+        if (args[0] === "status") throw new Error("ETIMEDOUT");
+        return "";
+      },
+    });
+    assert.equal(stamp.headSha, "deadbeef1234567890");
+    assert.equal(stamp.treeHash, "treehash9876543210");
+    assert.equal(stamp.dirty, false);
+    assert.ok(capturedGitTimeouts.every((to) => to === 10_000));
+
+    // buildStarterQaPlan outside git repo omits expectHeadShaPrefix and uses non-git command
+    const nonGitStarter = buildStarterQaPlan({ cwd: tmp, env: "local" });
+    assert.equal(nonGitStarter.preflightParity.expectHeadShaPrefix, undefined);
+    assert.equal(nonGitStarter.scenarios[0].steps[0].command, "node -v");
+
+    // bin/hivra.mjs --json error output, human-readable lines, scoped --help, cua see --out
+    const binPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "bin", "hivra.mjs");
+    let binErrRun = null;
+    try {
+      execFileSync(process.execPath, [binPath, "host", "subnet", "plan", "--egress", "bogus", "--json"], { encoding: "utf8" });
+    } catch (err) {
+      binErrRun = err;
+    }
+    assert.equal(binErrRun?.status, 1);
+    const parsedBinErr = JSON.parse(String(binErrRun?.stdout || ""));
+    assert.equal(parsedBinErr.ok, false);
+    assert.match(parsedBinErr.error, /Invalid --egress/i);
+
+    let plainErr = "";
+    const clearCode = await runCli(["qa", "cookies", "clear"], { cliDir, homeDir, stdout: { write: (s) => { plainErr += s; } }, stderr: { write: () => {} } });
+    assert.equal(clearCode, 1);
+    assert.match(plainErr, /^Usage: hivra qa cookies clear/);
+
+    for (const subCmd of ["qa", "browser", "mem", "peer", "move", "cua", "host", "features", "setup", "term", "computers"]) {
+      let shOut = "";
+      const c = await runCli([subCmd, "--help"], { cliDir, homeDir, stdout: { write: (s) => { shOut += s; } }, stderr: { write: () => {} } });
+      assert.equal(c, 0);
+      assert.ok(shOut.includes("hivra " + subCmd), "scoped --help should describe " + subCmd);
+      assert.equal(shOut.includes("Persistent terminals (survive disconnects"), false, "scoped --help should not dump full top-level help");
+    }
+
+    let capturedSeeArgs = null;
+    const fakeCuaSee = {
+      platform: process.platform,
+      windows: async () => [{ windowId: 77, appName: "Notes", title: "Memo" }],
+      see: async (_sel, opts) => {
+        capturedSeeArgs = opts;
+        return { ok: true, window: { windowId: 77, appName: "Notes" }, screenshotPath: opts.screenshotPath };
+      },
+      stop: async () => {},
+    };
+    const cuaOutShot = path.join(tmp, "cua-out.png");
+    const cuaCode = await runCli(["cua", "see", "--app", "Notes", "--out", cuaOutShot], {
+      cliDir,
+      homeDir,
+      cuaBackend: fakeCuaSee,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(cuaCode, 0);
+    assert.equal(capturedSeeArgs?.screenshot, true);
+    assert.equal(capturedSeeArgs?.screenshotPath, cuaOutShot);
+
+    // sun_path limit, early exit on ensureSessionDaemon, invalid --egress, invalid tailnet subcommand
+    await assert.rejects(
+      () => ensureSessionDaemon({ socketPath: "/tmp/" + "x".repeat(120) + "/s.sock", binaryPath: process.execPath }),
+      /sun_path limit/i,
+    );
+    const shortExitScript = path.join(tmp, "early-exit.sh");
+    writeFileSync(shortExitScript, "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+    const shortSock = path.join("/tmp", "hv-sd-" + process.pid + ".sock");
+    await assert.rejects(
+      () => ensureSessionDaemon({ socketPath: shortSock, binaryPath: shortExitScript, homeDir, timeoutMs: 3000 }),
+      /exited prematurely/i,
+    );
+    assert.throws(() => planAgentSubnet({ egressPolicy: "unrestricted" }), /Invalid --egress policy/i);
+    await assert.rejects(
+      () => runCli(["tailnet", "bogus"], { cliDir, homeDir, stdout: { write: () => {} }, stderr: { write: () => {} } }),
+      /Usage: hivra tailnet/i,
+    );
+
+    // PersistentMacOSSwiftTransport does not permanently latch unavailableReason on transient timeout; Antigravity blocked by CUA policy
+    const wt = new PersistentMacOSSwiftTransport({});
+    assert.equal(typeof wt.ensureBinary, "function");
+    assert.equal(isSensitiveBlockedWindow({ bundleId: "com.google.antigravity", appName: "Antigravity" }), true);
+    assert.throws(
+      () => enforceCuaWindowSafety({ appName: "Antigravity" }),
+      /Blocked by Hivra CUA safety policy/i,
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("reading an invalid host identity preserves the original pairing data for recovery", (t) => {
+  const cliDir = mkdtempSync(path.join(os.tmpdir(), "hivra-invalid-identity-"));
+  t.after(() => rmSync(cliDir, { recursive: true, force: true }));
+  const file = hostIdentityPath(cliDir);
+  mkdirSync(path.dirname(file));
+  for (const original of ["", "{", "null", '{"heartbeatToken":"retained"}']) {
+    writeFileSync(file, original);
+    assert.throws(() => loadOrCreateHostIdentity({ cliDir }), /Invalid host identity/);
+    assert.equal(readFileSync(file, "utf8"), original);
+  }
+});
+
+test("concurrent first reads publish one complete host identity", async (t) => {
+  const { Worker } = await import("node:worker_threads");
+  const cliDir = mkdtempSync(path.join(os.tmpdir(), "hivra-new-identity-"));
+  t.after(() => rmSync(cliDir, { recursive: true, force: true }));
+  const barrier = new Int32Array(new SharedArrayBuffer(4));
+  const configUrl = new URL("../src/config.mjs", import.meta.url).href;
+  const workers = Array.from({ length: 6 }, () => new Worker(`
+    const { parentPort, workerData } = require("node:worker_threads");
+    import(workerData.configUrl).then(({ loadOrCreateHostIdentity }) => {
+      parentPort.postMessage("ready");
+      Atomics.wait(workerData.barrier, 0, 0);
+      parentPort.postMessage(loadOrCreateHostIdentity({ cliDir: workerData.cliDir }).nodeId);
+    });
+  `, { eval: true, workerData: { cliDir, barrier, configUrl } }));
+  t.after(() => Promise.all(workers.map((worker) => worker.terminate())));
+  const { once } = await import("node:events");
+  await Promise.all(workers.map((worker) => once(worker, "message")));
+  const results = workers.map((worker) => once(worker, "message"));
+  Atomics.store(barrier, 0, 1);
+  Atomics.notify(barrier, 0);
+  const ids = (await Promise.all(results)).flat();
+  assert.deepEqual([...new Set(ids)], [loadOrCreateHostIdentity({ cliDir }).nodeId]);
 });

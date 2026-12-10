@@ -1,13 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import dgram from "node:dgram";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
 import { createCapabilityBroker } from "./capability-broker.mjs";
-import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
+import { loadOrCreateHostIdentity, resolveCliDir, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import { HostJobManager } from "./job-manager.mjs";
 import { listListeningServices } from "./local-runtimes.mjs";
 import { listMountedNasShares, planNasMount } from "./nas-storage.mjs";
@@ -27,15 +27,94 @@ import {
 } from "./lan-discovery.mjs";
 import { applyPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
+  applyAgentSubnet,
   assertWithinWorkspace,
   buildIsolatedDockerExecArgs,
   DEFAULT_AGENT_NETWORK_NAME,
   DEFAULT_AGENT_SUBNET_CIDR,
+  expandLeadingTilde,
+  inspectAgentSubnet,
+  inspectDockerNetworkSubnets,
+  pickNonCollidingSubnet,
   scrubSensitiveHostEnv,
   writeEphemeralEnvFile,
 } from "./sandbox-network.mjs";
 
 const MAX_PAIR_FAILURES = 5;
+
+export function buildLinuxScreenCaptureCommands(tmpPath, env = process.env) {
+  const isWayland = Boolean(env?.WAYLAND_DISPLAY) || String(env?.XDG_SESSION_TYPE || "").toLowerCase() === "wayland";
+  const wayland = [["grim", ["-t", "jpeg", "-q", "70", "-"], true]];
+  const x11 = [
+    ["maim", ["-f", "jpg", "-m", "7"], true],
+    ["import", ["-window", "root", "-quality", "70", "jpeg:-"], true],
+    ["scrot", ["-q", "70", tmpPath], false],
+  ];
+  return isWayland ? [...wayland, ...x11] : [...x11, ...wayland];
+}
+
+export function buildWindowsScreenCaptureScript() {
+  return [
+    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;",
+    "try { Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name HivraDpi -Namespace HivraWin -PassThru | Out-Null; if (-not [HivraWin.HivraDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][HivraWin.HivraDpi]::SetProcessDPIAware() } } catch {};",
+    "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;",
+    "$raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height;",
+    "$g=[System.Drawing.Graphics]::FromImage($raw);",
+    "$g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size);",
+    "$g.Dispose();",
+    "$out=$raw;",
+    "if($b.Width -gt 1280){ $nw=1280; $nh=[Math]::Max(1,[int][Math]::Round($b.Height * (1280.0 / $b.Width))); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; }",
+    "$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'};",
+    "$ep=New-Object System.Drawing.Imaging.EncoderParameters 1;",
+    "$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 70L);",
+    "$out.Save($env:HIVRA_SCREEN_OUT,$enc,$ep);",
+    "$out.Dispose();",
+  ].join(" ");
+}
+
+export function buildWindowsWarmScreenWorkerScript() {
+  return [
+    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;",
+    "try { Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name HivraDpi -Namespace HivraWin -PassThru | Out-Null; if (-not [HivraWin.HivraDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][HivraWin.HivraDpi]::SetProcessDPIAware() } } catch {};",
+    "$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'};",
+    "$ep=New-Object System.Drawing.Imaging.EncoderParameters 1;",
+    "$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 70L);",
+    "$ms=New-Object System.IO.MemoryStream;",
+    "while(($line=[Console]::In.ReadLine()) -ne $null){",
+    "if($line -eq 'QUIT'){break}",
+    "$raw=$null;$g=$null;$out=$null;$sg=$null;",
+    "try{",
+    "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;",
+    "$raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height;",
+    "$g=[System.Drawing.Graphics]::FromImage($raw);$g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size);",
+    "$out=$raw;if($b.Width -gt 1280){$nw=1280;$nh=[Math]::Max(1,[int][Math]::Round($b.Height*(1280.0/$b.Width)));$out=New-Object System.Drawing.Bitmap $nw,$nh;$sg=[System.Drawing.Graphics]::FromImage($out);$sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear;$sg.DrawImage($raw,0,0,$nw,$nh)}",
+    "$ms.SetLength(0);$out.Save($ms,$enc,$ep);$arr=$ms.ToArray();",
+    '[Console]::Out.WriteLine("$($arr.Length):$([Convert]::ToBase64String($arr))");[Console]::Out.Flush()',
+    '}catch{$msg=($_.Exception.Message -replace "[\r\n]+"," ");[Console]::Out.WriteLine("ERR:$msg");[Console]::Out.Flush()}finally{if($sg){$sg.Dispose()};if($g){$g.Dispose()};if($out -and ($out -ne $raw)){$out.Dispose()};if($raw){$raw.Dispose()}}',
+    "}",
+    "$ms.Dispose();",
+  ].join(" ");
+}
+
+export function parseWindowsWarmScreenLine(line) {
+  const trimmed = String(line || "").trim();
+  if (!trimmed) return { ok: false, error: "Empty response from Windows screen worker.", fatal: true };
+  if (trimmed.startsWith("ERR:")) {
+    return { ok: false, error: trimmed.slice(4).trim() || "Windows screen capture failed.", fatal: false };
+  }
+  const sep = trimmed.indexOf(":");
+  if (sep <= 0) return { ok: false, error: "Malformed response from Windows screen worker.", fatal: true };
+  const lenStr = trimmed.slice(0, sep);
+  const b64 = trimmed.slice(sep + 1).trim();
+  if (!/^\d+$/.test(lenStr) || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+    return { ok: false, error: "Malformed image payload from Windows screen worker.", fatal: true };
+  }
+  const bytes = Number.parseInt(lenStr, 10);
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return { ok: false, error: "Empty image from Windows screen worker.", fatal: true };
+  }
+  return { ok: true, bytes, imageDataUrl: `data:image/jpeg;base64,${b64}` };
+}
 const PAIR_LOCKOUT_MS = 5 * 60 * 1000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -50,10 +129,22 @@ function readJsonBody(req, maxBytes = 16_384) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const succeed = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
     req.on("data", (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error("Payload too large"));
+        fail(new Error("Payload too large"));
         req.destroy();
         return;
       }
@@ -61,12 +152,16 @@ function readJsonBody(req, maxBytes = 16_384) {
     });
     req.on("end", () => {
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        succeed(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       } catch {
-        reject(new Error("Invalid JSON"));
+        fail(new Error("Invalid JSON"));
       }
     });
-    req.on("error", reject);
+    req.on("aborted", () => fail(new Error("Request aborted")));
+    req.on("close", () => {
+      if (!req.complete) fail(new Error("Connection closed before request completed"));
+    });
+    req.on("error", fail);
   });
 }
 
@@ -79,6 +174,14 @@ const ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS = Object.freeze({
     origin: "https://www.hivra.cloud",
     claimUrl: "https://www.hivra.cloud/api/infrastructure/lan-hosts/claim",
   },
+  "https://canary.hermesos.cloud": {
+    origin: "https://canary.hermesos.cloud",
+    claimUrl: "https://canary.hermesos.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "https://canary.hivra.cloud": {
+    origin: "https://canary.hivra.cloud",
+    claimUrl: "https://canary.hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
   "http://127.0.0.1:3000": {
     origin: "http://127.0.0.1:3000",
     claimUrl: "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim",
@@ -88,6 +191,13 @@ const ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS = Object.freeze({
     claimUrl: "http://localhost:3000/api/infrastructure/lan-hosts/claim",
   },
 });
+
+export const resolveHostWorkspaceRoot = expandLeadingTilde;
+
+function isLoopbackRemote(remoteAddress) {
+  const addr = String(remoteAddress || "").trim();
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
 
 function resolvePrivateLanOrigin(parsed) {
   const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : parsed.protocol === "https:" ? 443 : 80;
@@ -156,6 +266,10 @@ export async function startHostDaemon({
   hubUrl: initialHubUrl = "",
   claimToken: initialClaimToken = "",
   fetchImpl = globalThis.fetch,
+  probeCapabilitiesOnStart = !process.env.NODE_TEST_CONTEXT,
+  autoEnsureDockerNetwork = !process.env.NODE_TEST_CONTEXT,
+  inspectSubnetImpl = inspectAgentSubnet,
+  applySubnetImpl = applyAgentSubnet,
 } = {}) {
   let identity = loadOrCreateHostIdentity({ cliDir, name });
   let pairingCode = generatePairingCode();
@@ -164,13 +278,14 @@ export async function startHostDaemon({
   let heartbeatTimer = null;
   let pollTimer = null;
   let pollingBusy = false;
+  const resolvedLocalWsRoot = resolveHostWorkspaceRoot(workspaceRoot);
   const localCeilings = {
     allowRemoteCommands: Boolean(allowRemoteCommands),
     allowScreenStream: Boolean(allowScreenStream),
     lanDiscoverable: Boolean(lanDiscoverable),
     agentIsolationMode: agentIsolationMode === "docker-subnet" ? "docker-subnet" : "host",
     agentEgressPolicy: agentEgressPolicy === "offline" ? "offline" : agentEgressPolicy,
-    workspaceRoot: typeof workspaceRoot === "string" ? workspaceRoot.trim() : "",
+    workspaceRoot: resolvedLocalWsRoot,
   };
   let hostSettings = {
     lidClosedAwake: lidClosed,
@@ -187,15 +302,24 @@ export async function startHostDaemon({
   };
 
   function applyRemoteHostSettings(remote) {
-    const merged = { ...hostSettings, ...remote };
+    const merged = {
+      ...hostSettings,
+      ...remote,
+      ...(typeof remote?.workspaceRoot === "string"
+        ? { workspaceRoot: resolveHostWorkspaceRoot(remote.workspaceRoot) }
+        : {}),
+    };
     if (!localCeilings.allowRemoteCommands) merged.allowRemoteCommands = false;
     if (!localCeilings.allowScreenStream) merged.allowScreenStream = false;
     if (!localCeilings.lanDiscoverable) merged.lanDiscoverable = false;
     if (localCeilings.agentIsolationMode === "docker-subnet") {
       merged.agentIsolationMode = "docker-subnet";
     }
-    if (localCeilings.agentEgressPolicy === "offline") {
-      merged.agentEgressPolicy = "offline";
+    const egressRank = { "lan-allowed": 0, "internet-no-lan": 1, offline: 2 };
+    const ceilingRank = egressRank[localCeilings.agentEgressPolicy] ?? 1;
+    const candidateRank = egressRank[merged.agentEgressPolicy] ?? -1;
+    if (candidateRank < ceilingRank) {
+      merged.agentEgressPolicy = localCeilings.agentEgressPolicy;
     }
     if (localCeilings.workspaceRoot) {
       const candidateRoot = typeof merged.workspaceRoot === "string" ? merged.workspaceRoot.trim() : "";
@@ -210,6 +334,44 @@ export async function startHostDaemon({
       }
     }
     hostSettings = merged;
+  }
+
+  function ensureDockerIsolationReady(wsRoot) {
+    const hivraHomeDir = path.join(os.homedir(), ".hivra");
+    if (!existsSync(hivraHomeDir)) {
+      mkdirSync(hivraHomeDir, { recursive: true, mode: 0o700 });
+    }
+    const defaultRoot = path.join(hivraHomeDir, "workspaces");
+    const effectiveRoot = wsRoot || defaultRoot;
+    mkdirSync(effectiveRoot, { recursive: true });
+    const normalizedRoot = effectiveRoot.replaceAll("\\", "/");
+    if (
+      process.platform !== "win32" &&
+      (normalizedRoot.endsWith("/.hivra/workspaces") || normalizedRoot.includes("/.hivra/workspaces/"))
+    ) {
+      try {
+        chmodSync(effectiveRoot, 0o1777);
+      } catch {
+      }
+    }
+    if (autoEnsureDockerNetwork && hostSettings.agentIsolationMode === "docker-subnet") {
+      const targetSubnet = hostSettings.agentSubnetCidr || pickNonCollidingSubnet();
+      const targetEgress = hostSettings.agentEgressPolicy || "internet-no-lan";
+      const applied = applySubnetImpl({
+        networkName: DEFAULT_AGENT_NETWORK_NAME,
+        subnetCidr: targetSubnet,
+        egressPolicy: targetEgress,
+      });
+      if (applied && applied.ok === false) {
+        const failedStep = Array.isArray(applied.results)
+          ? applied.results.find((r) => r?.status === "failed")
+          : null;
+        throw new Error(
+          failedStep?.error || `Failed to initialize ${DEFAULT_AGENT_NETWORK_NAME} Docker isolation.`,
+        );
+      }
+    }
+    return effectiveRoot;
   }
 
   const powerResult = applyPower
@@ -237,10 +399,27 @@ export async function startHostDaemon({
     .update(identity.publicKeyPem)
     .digest("base64");
 
+  function effectiveWorkspaceRoot() {
+    const configured = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
+    if (configured) return configured;
+    if (hostSettings.agentIsolationMode === "docker-subnet") {
+      return path.join(os.homedir(), ".hivra", "workspaces");
+    }
+    return "";
+  }
+
+  function normalizeExitCode(code) {
+    if (typeof code !== "number" || !Number.isInteger(code)) return 1;
+    if (code < -255 || code > 65535) return 1;
+    return code;
+  }
+
+  let heartbeatBusy = false;
   const sendHeartbeat = async () => {
-    if (!identity.pairedHubUrl || !identity.heartbeatToken || typeof fetchImpl !== "function") {
+    if (!identity.pairedHubUrl || !identity.heartbeatToken || typeof fetchImpl !== "function" || heartbeatBusy) {
       return { sent: false };
     }
+    heartbeatBusy = true;
     try {
       const response = await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/heartbeat`, {
         method: "POST",
@@ -254,12 +433,17 @@ export async function startHostDaemon({
           daemonPort: actualDaemonPort,
           capabilities,
         }),
+        signal: AbortSignal.timeout(10_000),
       });
       return { sent: response.ok, status: response.status };
     } catch {
       return { sent: false };
+    } finally {
+      heartbeatBusy = false;
     }
   };
+
+  const activeShellAborts = new Set();
 
   function runRemoteShell(rawCommand, { cwd, timeoutSeconds = 60, envVars = {} } = {}) {
     return new Promise((resolve) => {
@@ -284,12 +468,13 @@ export async function startHostDaemon({
       let containerName = null;
       let isDetachedGroup = false;
       try {
-        const wsRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
+        const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
         if (hostSettings.agentIsolationMode === "docker-subnet") {
+          const dockerWsRoot = ensureDockerIsolationReady(wsRoot);
           containerName = `hivra-cmd-${randomUUID().slice(0, 12)}`;
           tempEnvFile = writeEphemeralEnvFile(mergedEnv, os.tmpdir());
           const dockerArgs = buildIsolatedDockerExecArgs({
-            workspaceRoot: wsRoot || path.join(os.homedir(), ".hivra", "workspaces"),
+            workspaceRoot: dockerWsRoot,
             cwd,
             command,
             networkName: DEFAULT_AGENT_NETWORK_NAME,
@@ -340,16 +525,7 @@ export async function startHostDaemon({
           tempEnvFile = null;
         }
       };
-      const finish = (result) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (sigkillTimer) clearTimeout(sigkillTimer);
-        cleanupEnv();
-        resolve(result);
-      };
-      const timer = setTimeout(() => {
-        timedOut = true;
+      const terminateChild = (reason = "timed_out") => {
         if (containerName) {
           try { execFile("docker", ["rm", "-f", containerName], { timeout: 5_000 }, () => {}); } catch {}
         }
@@ -358,6 +534,16 @@ export async function startHostDaemon({
           else child.kill("SIGTERM");
         } catch {
           try { child.kill("SIGTERM"); } catch {}
+        }
+        if (reason === "stopped") {
+          try {
+            if (isDetachedGroup && child.pid) process.kill(-child.pid, "SIGKILL");
+            else child.kill("SIGKILL");
+          } catch {}
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish({ status: "cancelled", exitCode: 143, stdout, stderr: stderr || "Daemon stopped." });
+          return;
         }
         sigkillTimer = setTimeout(() => {
           try {
@@ -371,7 +557,23 @@ export async function startHostDaemon({
           finish({ status: "timed_out", exitCode: 124, stdout, stderr: stderr || "Command timed out." });
         }, 2000);
         sigkillTimer.unref?.();
+      };
+      const abortRun = () => terminateChild("stopped");
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        activeShellAborts.delete(abortRun);
+        clearTimeout(timer);
+        if (sigkillTimer) clearTimeout(sigkillTimer);
+        cleanupEnv();
+        resolve(result);
+      };
+      activeShellAborts.add(abortRun);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        terminateChild("timed_out");
       }, Math.max(5, Math.min(300, timeoutSeconds)) * 1000);
+      timer.unref?.();
 
       child.stdout?.on("data", (chunk) => {
         if (stdout.length < cap) stdout += chunk.toString("utf8").slice(0, cap - stdout.length);
@@ -383,7 +585,7 @@ export async function startHostDaemon({
         finish({ status: "failed", exitCode: 1, stdout, stderr: err.message });
       });
       child.on("close", (code) => {
-        const exitCode = typeof code === "number" ? code : 1;
+        const exitCode = normalizeExitCode(code);
         finish({
           status: timedOut ? "timed_out" : exitCode === 0 ? "completed" : "failed",
           exitCode,
@@ -571,17 +773,18 @@ export async function startHostDaemon({
         : { path: String(rawPayload || "").trim() };
       const requestedPath = String(payload?.path || "").trim();
       if (!requestedPath) throw new Error("File path is required.");
+      const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
       const broker = createCapabilityBroker({
-        allowedRoots: hostSettings.workspaceRoot ? [hostSettings.workspaceRoot] : [],
+        allowedRoots: wsRoot ? [wsRoot] : [],
       });
-      const candidatePath = hostSettings.workspaceRoot && !path.isAbsolute(requestedPath)
-        ? path.join(hostSettings.workspaceRoot, requestedPath)
+      const candidatePath = wsRoot && !path.isAbsolute(requestedPath)
+        ? path.join(wsRoot, requestedPath)
         : requestedPath;
       const brokerDecision = broker.checkPath(candidatePath);
       if (!brokerDecision.allowed) {
         throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
-      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
       const st = statSync(resolvedPath);
       if (!st.isFile()) throw new Error("Target path is not a regular file.");
       if (st.size > MAX_HOST_FILE_BYTES) {
@@ -621,21 +824,36 @@ export async function startHostDaemon({
       if (buf.length > MAX_HOST_FILE_BYTES) {
         throw new Error(`File size (${buf.length} bytes) exceeds 256 KB transfer limit.`);
       }
+      const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
       const broker = createCapabilityBroker({
-        allowedRoots: hostSettings.workspaceRoot ? [hostSettings.workspaceRoot] : [],
+        allowedRoots: wsRoot ? [wsRoot] : [],
       });
-      const candidatePath = hostSettings.workspaceRoot && !path.isAbsolute(requestedPath)
-        ? path.join(hostSettings.workspaceRoot, requestedPath)
+      const candidatePath = wsRoot && !path.isAbsolute(requestedPath)
+        ? path.join(wsRoot, requestedPath)
         : requestedPath;
       const brokerDecision = broker.checkPath(candidatePath);
       if (!brokerDecision.allowed) {
         throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
-      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
+      if (wsRoot) {
+        const canonicalRoot = assertWithinWorkspace(wsRoot, "");
+        if (resolvedPath === canonicalRoot) {
+          throw new Error("Cannot write directly to the workspace root directory.");
+        }
+      }
+      if (existsSync(resolvedPath) && statSync(resolvedPath).isDirectory()) {
+        throw new Error("Target path is an existing directory.");
+      }
       mkdirSync(path.dirname(resolvedPath), { recursive: true });
-      const tmpTarget = `${resolvedPath}.hivra-tmp-${randomUUID()}`;
-      writeFileSync(tmpTarget, buf);
-      renameSync(tmpTarget, resolvedPath);
+      const tmpTarget = path.join(path.dirname(resolvedPath), `.hivra-tmp-${randomUUID()}`);
+      try {
+        writeFileSync(tmpTarget, buf);
+        renameSync(tmpTarget, resolvedPath);
+      } catch (writeErr) {
+        try { rmSync(tmpTarget, { force: true }); } catch {}
+        throw writeErr;
+      }
       const sha256 = createHash("sha256").update(buf).digest("hex");
       return {
         status: "completed",
@@ -658,8 +876,133 @@ export async function startHostDaemon({
     }
   }
 
+  let warmWinScreenWorker = null;
+  let warmWinIdleTimer = null;
+  let warmWinQueue = Promise.resolve();
+  let cachedLinuxCaptureBin = null;
+
+  function stopWarmWindowsScreenWorker() {
+    if (warmWinIdleTimer) {
+      clearTimeout(warmWinIdleTimer);
+      warmWinIdleTimer = null;
+    }
+    if (!warmWinScreenWorker) return;
+    const worker = warmWinScreenWorker;
+    warmWinScreenWorker = null;
+    const pending = worker.pending;
+    worker.pending = null;
+    if (pending) pending.onFail(new Error("Windows screen worker stopped."));
+    try {
+      if (worker.child.stdin && !worker.child.stdin.destroyed) {
+        worker.child.stdin.end("QUIT\n");
+      }
+    } catch {}
+    try { worker.child.kill(); } catch {}
+  }
+
+  function resetWarmWindowsIdleTimer() {
+    if (warmWinIdleTimer) clearTimeout(warmWinIdleTimer);
+    warmWinIdleTimer = setTimeout(stopWarmWindowsScreenWorker, 120_000);
+    warmWinIdleTimer.unref?.();
+  }
+
+  function captureWindowsWarmOnce() {
+    return new Promise((resolve, reject) => {
+      if (warmWinIdleTimer) {
+        clearTimeout(warmWinIdleTimer);
+        warmWinIdleTimer = null;
+      }
+      if (!warmWinScreenWorker || warmWinScreenWorker.child.killed || warmWinScreenWorker.child.exitCode !== null) {
+        stopWarmWindowsScreenWorker();
+        const child = spawn(
+          "powershell",
+          ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", buildWindowsWarmScreenWorkerScript()],
+          { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
+        );
+        child.stdin?.on("error", () => {});
+        const state = { child, buf: "", pending: null };
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk) => {
+          state.buf += chunk;
+          let nl;
+          while ((nl = state.buf.indexOf("\n")) !== -1) {
+            const line = state.buf.slice(0, nl);
+            state.buf = state.buf.slice(nl + 1);
+            const pending = state.pending;
+            state.pending = null;
+            if (pending) pending.onLine(line);
+          }
+        });
+        const onDrop = () => {
+          const pending = state.pending;
+          state.pending = null;
+          if (warmWinScreenWorker === state) warmWinScreenWorker = null;
+          if (pending) pending.onFail(new Error("Windows screen worker exited."));
+        };
+        child.once("exit", onDrop);
+        child.once("error", onDrop);
+        warmWinScreenWorker = state;
+      }
+      const worker = warmWinScreenWorker;
+      const timer = setTimeout(() => {
+        if (worker.pending) {
+          worker.pending = null;
+          stopWarmWindowsScreenWorker();
+          reject(new Error("Windows screen worker timed out."));
+        }
+      }, 10_000);
+      worker.pending = {
+        onLine: (line) => {
+          clearTimeout(timer);
+          const parsed = parseWindowsWarmScreenLine(line);
+          if (!parsed.ok) {
+            if (parsed.fatal) stopWarmWindowsScreenWorker();
+            else resetWarmWindowsIdleTimer();
+            return reject(new Error(parsed.error));
+          }
+          resetWarmWindowsIdleTimer();
+          resolve(parsed);
+        },
+        onFail: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+      try {
+        worker.child.stdin.write("SNAP\n");
+      } catch (err) {
+        clearTimeout(timer);
+        worker.pending = null;
+        stopWarmWindowsScreenWorker();
+        reject(err);
+      }
+    });
+  }
+
+  function captureWindowsWarm() {
+    const next = warmWinQueue.catch(() => {}).then(captureWindowsWarmOnce);
+    warmWinQueue = next;
+    return next;
+  }
+
   function captureScreenJpeg() {
     return new Promise((resolve) => {
+      const completeBuffer = (data) => {
+        if (!data || data.length === 0) {
+          resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture produced an empty image." });
+          return;
+        }
+        resolve({
+          status: "completed",
+          exitCode: 0,
+          stdout: "",
+          stderr: "",
+          resultJson: {
+            imageDataUrl: `data:image/jpeg;base64,${data.toString("base64")}`,
+            bytes: data.length,
+          },
+        });
+      };
       const tmpPath = path.join(os.tmpdir(), `hivra-screen-${randomUUID()}.jpg`);
       const finish = (err) => {
         if (err) {
@@ -670,16 +1013,7 @@ export async function startHostDaemon({
         try {
           const data = readFileSync(tmpPath);
           rmSync(tmpPath, { force: true });
-          resolve({
-            status: "completed",
-            exitCode: 0,
-            stdout: "",
-            stderr: "",
-            resultJson: {
-              imageDataUrl: `data:image/jpeg;base64,${data.toString("base64")}`,
-              bytes: data.length,
-            },
-          });
+          completeBuffer(data);
         } catch (readErr) {
           resolve({ status: "failed", exitCode: 1, stdout: "", stderr: readErr.message });
         }
@@ -691,14 +1025,63 @@ export async function startHostDaemon({
           execFile("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "60", tmpPath], { timeout: 10_000 }, () => finish(null));
         });
       } else if (process.platform === "win32") {
-        const safePsPath = tmpPath.replaceAll("'", "''");
-        const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save('${safePsPath}',[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`;
-        execFile("powershell", ["-NoProfile", "-Command", ps], { timeout: 15_000 }, (err) => finish(err));
+        captureWindowsWarm()
+          .then((res) => {
+            resolve({
+              status: "completed",
+              exitCode: 0,
+              stdout: "",
+              stderr: "",
+              resultJson: { imageDataUrl: res.imageDataUrl, bytes: res.bytes },
+            });
+          })
+          .catch(() => {
+            const ps = buildWindowsScreenCaptureScript();
+            execFile(
+              "powershell",
+              ["-NoProfile", "-NonInteractive", "-Command", ps],
+              { timeout: 15_000, windowsHide: true, env: { ...process.env, HIVRA_SCREEN_OUT: tmpPath } },
+              (err) => finish(err),
+            );
+          });
       } else {
-        execFile("scrot", [tmpPath], { timeout: 15_000 }, (err) => {
-          if (!err) return finish(null);
-          execFile("grim", ["-t", "jpeg", tmpPath], { timeout: 15_000 }, (err2) => finish(err2));
-        });
+        const baseCandidates = buildLinuxScreenCaptureCommands(tmpPath, process.env);
+        const candidates = cachedLinuxCaptureBin
+          ? [
+              ...baseCandidates.filter(([bin]) => bin === cachedLinuxCaptureBin),
+              ...baseCandidates.filter(([bin]) => bin !== cachedLinuxCaptureBin),
+            ]
+          : baseCandidates;
+        const tryNext = (index, lastErr) => {
+          if (index >= candidates.length) {
+            cachedLinuxCaptureBin = null;
+            return finish(lastErr || new Error("No supported Linux screenshot tool found (install grim, maim, import, or scrot)."));
+          }
+          const [bin, args, piped] = candidates[index];
+          if (piped) {
+            execFile(bin, args, { timeout: 15_000, encoding: "buffer", maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+              if (!err && Buffer.isBuffer(stdout) && stdout.length > 0) {
+                cachedLinuxCaptureBin = bin;
+                return completeBuffer(stdout);
+              }
+              tryNext(index + 1, err || new Error(`${bin} produced no screenshot output.`));
+            });
+            return;
+          }
+          try { rmSync(tmpPath, { force: true }); } catch {}
+          execFile(bin, args, { timeout: 15_000 }, (err) => {
+            if (!err) {
+              try {
+                if (statSync(tmpPath).size > 0) {
+                  cachedLinuxCaptureBin = bin;
+                  return finish(null);
+                }
+              } catch {}
+            }
+            tryNext(index + 1, err || new Error(`${bin} produced no screenshot output.`));
+          });
+        };
+        tryNext(0, null);
       }
     });
   }
@@ -759,11 +1142,16 @@ export async function startHostDaemon({
               const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
                 ? JSON.parse(cmd.command)
                 : { command: String(cmd.command || "") };
+              const resolvedWsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
+              const effectiveHostSettings =
+                hostSettings.agentIsolationMode === "docker-subnet"
+                  ? { ...hostSettings, workspaceRoot: ensureDockerIsolationReady(resolvedWsRoot) }
+                  : { ...hostSettings, workspaceRoot: resolvedWsRoot };
               const job = jobManager.start({
                 command: String(payload?.command || ""),
                 cwd: typeof payload?.cwd === "string" ? payload.cwd : (typeof cmd.cwd === "string" ? cmd.cwd : undefined),
                 envVars: payload?.env && typeof payload.env === "object" ? payload.env : {},
-                hostSettings,
+                hostSettings: effectiveHostSettings,
               });
               result = { status: "completed", exitCode: 0, stdout: `Started ${job.id} (pid=${job.pid ?? "?"})`, stderr: "", resultJson: { job } };
             } catch (err) {
@@ -771,16 +1159,24 @@ export async function startHostDaemon({
             }
           }
         } else if (cmd.kind === "job_status") {
-          result = { status: "completed", exitCode: 0, stdout: "", stderr: "", resultJson: { jobs: jobManager.list() } };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            result = { status: "completed", exitCode: 0, stdout: "", stderr: "", resultJson: { jobs: jobManager.list() } };
+          }
         } else if (cmd.kind === "job_logs") {
-          try {
-            const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
-              ? JSON.parse(cmd.command)
-              : { jobId: String(cmd.command || "").trim() };
-            const logsRes = jobManager.logs(payload.jobId, { tailLines: payload.tailLines });
-            result = { status: "completed", exitCode: 0, stdout: logsRes.stdout.slice(0, 65536), stderr: logsRes.stderr.slice(0, 65536), resultJson: logsRes };
-          } catch (err) {
-            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            try {
+              const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+                ? JSON.parse(cmd.command)
+                : { jobId: String(cmd.command || "").trim() };
+              const logsRes = jobManager.logs(payload.jobId, { tailLines: payload.tailLines });
+              result = { status: "completed", exitCode: 0, stdout: logsRes.stdout.slice(0, 65536), stderr: logsRes.stderr.slice(0, 65536), resultJson: logsRes };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
           }
         } else if (cmd.kind === "job_kill") {
           if (!hostSettings.allowRemoteCommands) {
@@ -800,13 +1196,30 @@ export async function startHostDaemon({
           if (!hostSettings.allowRemoteCommands) {
             result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote service discovery disabled in host settings." };
           } else {
+            await refreshCapabilitiesAsync({ reuseBase: true });
             const services = listListeningServices();
+            const agentSubnet = inspectSubnetImpl({ networkName: DEFAULT_AGENT_NETWORK_NAME });
+            const dockerAvailable = Boolean(agentSubnet?.dockerAvailable ?? capabilities.dockerAvailable);
+            const existingDockerSubnets = dockerAvailable ? inspectDockerNetworkSubnets() : [];
             result = {
               status: "completed",
               exitCode: 0,
               stdout: services.map((s) => `:${s.port} ${s.label || s.process || "service"}`).join("\n"),
               stderr: "",
-              resultJson: { services },
+              resultJson: {
+                services,
+                hostRuntime: {
+                  homeDir: os.homedir(),
+                  platform: normalizePlatform(process.platform),
+                  defaultWorkspaceRoot: path.join(os.homedir(), ".hivra", "workspaces"),
+                  dockerAvailable,
+                  agentSubnet,
+                  existingDockerSubnets,
+                  gpu: capabilities.gpu || null,
+                  localLlmRuntimes: Array.isArray(capabilities.localLlmRuntimes) ? capabilities.localLlmRuntimes : [],
+                  tailnet: capabilities.tailnet || null,
+                },
+              },
             };
           }
         } else if (cmd.kind === "http_proxy") {
@@ -823,7 +1236,7 @@ export async function startHostDaemon({
               const payload = JSON.parse(String(cmd.command || "{}"));
               const syncRes = applyProjectSync({
                 ...payload,
-                workspaceRoot: typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "",
+                workspaceRoot: resolveHostWorkspaceRoot(hostSettings.workspaceRoot),
               });
               result = {
                 status: syncRes.ok ? "completed" : "failed",
@@ -837,12 +1250,16 @@ export async function startHostDaemon({
             }
           }
         } else if (cmd.kind === "sync_status") {
-          try {
-            const payload = cmd.command && String(cmd.command).trim().startsWith("{") ? JSON.parse(cmd.command) : {};
-            const st = getProjectSyncStatus({ slug: payload.slug || null });
-            result = { status: st.ok ? "completed" : "failed", exitCode: st.ok ? 0 : 1, stdout: "", stderr: st.error || "", resultJson: st };
-          } catch (err) {
-            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote project sync disabled in host settings." };
+          } else {
+            try {
+              const payload = cmd.command && String(cmd.command).trim().startsWith("{") ? JSON.parse(cmd.command) : {};
+              const st = getProjectSyncStatus({ slug: payload.slug || null });
+              result = { status: st.ok ? "completed" : "failed", exitCode: st.ok ? 0 : 1, stdout: "", stderr: st.error || "", resultJson: st };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
           }
         } else if (cmd.kind === "sync_pause" || cmd.kind === "sync_resume" || cmd.kind === "sync_terminate") {
           if (!hostSettings.allowRemoteCommands) {
@@ -858,14 +1275,18 @@ export async function startHostDaemon({
             }
           }
         } else if (cmd.kind === "nas_status") {
-          const shares = listMountedNasShares();
-          result = {
-            status: "completed",
-            exitCode: 0,
-            stdout: shares.map((s) => `${s.filesystem} -> ${s.mountPoint} (${s.availGb}/${s.sizeGb} GB)`).join("\n"),
-            stderr: "",
-            resultJson: { shares },
-          };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote NAS discovery disabled in host settings." };
+          } else {
+            const shares = listMountedNasShares();
+            result = {
+              status: "completed",
+              exitCode: 0,
+              stdout: shares.map((s) => `${s.filesystem} -> ${s.mountPoint} (${s.availGb}/${s.sizeGb} GB)`).join("\n"),
+              stderr: "",
+              resultJson: { shares },
+            };
+          }
         } else if (cmd.kind === "nas_mount") {
           if (!hostSettings.allowRemoteCommands) {
             result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote NAS mount planning disabled in host settings." };
@@ -885,7 +1306,7 @@ export async function startHostDaemon({
             stdout: "",
             stderr: "",
             resultJson: {
-              screenCaptureAvailable: true,
+              screenCaptureAvailable: Boolean(hostSettings.allowScreenStream),
               lanAddresses: listLanIpv4Addresses(),
             },
           };
@@ -949,6 +1370,7 @@ export async function startHostDaemon({
     try {
 
     if (req.method === "GET" && req.url === "/v1/health") {
+      const localCaller = isLoopbackRemote(req.socket?.remoteAddress);
       return json(200, {
         ok: true,
         nodeId: identity.nodeId,
@@ -957,8 +1379,25 @@ export async function startHostDaemon({
         platform: normalizePlatform(process.platform),
         arch: process.arch,
         paired: Boolean(identity.pairedHubUrl && identity.heartbeatToken),
+        isolated: hostSettings.agentIsolationMode === "docker-subnet",
         pairingHint: maskPairingCode(pairingCode),
         capabilities,
+        ...(localCaller
+          ? {
+              pairedHubUrl: identity.pairedHubUrl || null,
+              settings: {
+                lidClosedAwake: hostSettings.lidClosedAwake,
+                allowRemoteCommands: hostSettings.allowRemoteCommands,
+                allowScreenStream: hostSettings.allowScreenStream,
+                allowAgents: hostSettings.allowAgents,
+                lanDiscoverable: hostSettings.lanDiscoverable,
+                agentIsolationMode: hostSettings.agentIsolationMode,
+                agentSubnetCidr: hostSettings.agentSubnetCidr,
+                agentEgressPolicy: hostSettings.agentEgressPolicy,
+                workspaceRoot: hostSettings.workspaceRoot || "",
+              },
+            }
+          : {}),
       });
     }
 
@@ -990,9 +1429,6 @@ export async function startHostDaemon({
       const claimToken = typeof body?.claimToken === "string" ? body.claimToken.trim() : "";
       const heartbeatToken = typeof body?.heartbeatToken === "string" ? body.heartbeatToken.trim() : "";
 
-      // Rotate pairing code immediately so each code is single-use.
-      pairingCode = generatePairingCode();
-
       let claimedHost = null;
       if (rawHubUrl && claimToken) {
         const staticEndpoint = Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, rawHubUrl)
@@ -1022,6 +1458,8 @@ export async function startHostDaemon({
         scheduleHeartbeats();
         void sendHeartbeat();
       }
+      // Rotate pairing code after validation succeeds so each successful pair consumes the code.
+      pairingCode = generatePairingCode();
 
       return json(200, {
         paired: true,
@@ -1045,17 +1483,43 @@ export async function startHostDaemon({
     }
   });
 
-  await new Promise((resolve, reject) => {
-    httpServer.once("error", reject);
-    httpServer.listen(daemonPort, bindHost, () => {
-      httpServer.off("error", reject);
-      resolve();
+  const cleanupStartupResources = async () => {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (pollTimer) clearInterval(pollTimer);
+    try { udpSocket?.close(); } catch {}
+    if (httpServer.listening) {
+      await new Promise((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeIdleConnections?.();
+        httpServer.closeAllConnections?.();
+      });
+    }
+    if (powerResult.child && !powerResult.child.killed) {
+      try { powerResult.child.kill("SIGTERM"); } catch {}
+      if (process.platform !== "win32") {
+        try { rmSync(path.join(resolveCliDir(cliDir), "host-node", "power-policy.json"), { force: true }); } catch {}
+      }
+    }
+  };
+
+  let udpSocket;
+  try {
+    await new Promise((resolve, reject) => {
+      httpServer.once("error", reject);
+      httpServer.listen(daemonPort, bindHost, () => {
+        httpServer.off("error", reject);
+        resolve();
+      });
     });
-  });
+    httpServer.on("error", () => {});
+  } catch (err) {
+    await cleanupStartupResources();
+    throw err;
+  }
 
   const actualDaemonPort = httpServer.address().port;
 
-  const udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
   udpSocket.on("message", (msg, rinfo) => {
     const packet = parseLanPacket(msg);
     if (!hostSettings.lanDiscoverable) return;
@@ -1078,18 +1542,24 @@ export async function startHostDaemon({
     }
   });
 
-  await new Promise((resolve, reject) => {
-    udpSocket.once("error", reject);
-    udpSocket.bind(discoveryPort, () => {
-      udpSocket.off("error", reject);
-      try {
-        udpSocket.addMembership(HIVRA_MULTICAST_ADDR);
-      } catch {
-        // Multicast membership optional on loopback-only interfaces.
-      }
-      resolve();
+  try {
+    await new Promise((resolve, reject) => {
+      udpSocket.once("error", reject);
+      udpSocket.bind(discoveryPort, () => {
+        udpSocket.off("error", reject);
+        try {
+          udpSocket.addMembership(HIVRA_MULTICAST_ADDR);
+        } catch {
+          // Multicast membership optional on loopback-only interfaces.
+        }
+        resolve();
+      });
     });
-  });
+    udpSocket.on("error", () => {});
+  } catch (err) {
+    await cleanupStartupResources();
+    throw err;
+  }
 
   const actualDiscoveryPort = udpSocket.address().port;
 
@@ -1154,16 +1624,52 @@ export async function startHostDaemon({
     return finalizeClaimResponse(res, safeHub);
   }
 
+  if (probeCapabilitiesOnStart) {
+    await Promise.race([
+      refreshCapabilitiesAsync({ reuseBase: true }),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  }
+
   let initialClaimResult = null;
   if (initialHubUrl && initialClaimToken) {
-    initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
+    try {
+      initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
+    } catch (err) {
+      await cleanupStartupResources();
+      throw err;
+    }
+  }
+
+  const resolvedCliDir = resolveCliDir(cliDir);
+  const pidFilePath = path.join(resolvedCliDir, "host-daemon.pid");
+  if (pidFilePath) {
+    try {
+      mkdirSync(path.dirname(pidFilePath), { recursive: true });
+      writeFileSync(
+        pidFilePath,
+        JSON.stringify({
+          pid: process.pid,
+          nodeId: identity.nodeId,
+          name: identity.name,
+          daemonPort: actualDaemonPort,
+          discoveryPort: actualDiscoveryPort,
+          pairedHubUrl: identity.pairedHubUrl || null,
+          startedAt: new Date().toISOString(),
+        }),
+        { mode: 0o600 },
+      );
+    } catch {
+    }
   }
 
   scheduleHeartbeats();
-  const initialProbeTimer = setTimeout(() => {
-    void refreshCapabilitiesAsync({ reuseBase: true });
-  }, 25);
-  initialProbeTimer.unref?.();
+  if (!probeCapabilitiesOnStart) {
+    const initialProbeTimer = setTimeout(() => {
+      void refreshCapabilitiesAsync({ reuseBase: true });
+    }, 25);
+    initialProbeTimer.unref?.();
+  }
 
   return {
     nodeId: identity.nodeId,
@@ -1178,6 +1684,10 @@ export async function startHostDaemon({
     pollOnce,
     async stop({ restorePower = false } = {}) {
       stopped = true;
+      stopWarmWindowsScreenWorker();
+      for (const abortRun of Array.from(activeShellAborts)) {
+        try { abortRun(); } catch {}
+      }
       jobManager.stopAll();
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (pollTimer) clearInterval(pollTimer);
@@ -1191,6 +1701,12 @@ export async function startHostDaemon({
         httpServer.closeIdleConnections?.();
         httpServer.closeAllConnections?.();
       });
+      if (pidFilePath) {
+        try {
+          rmSync(pidFilePath, { force: true });
+        } catch {
+        }
+      }
       if (powerResult.child && !powerResult.child.killed) {
         try {
           powerResult.child.kill("SIGTERM");
@@ -1200,6 +1716,12 @@ export async function startHostDaemon({
       }
       if (restorePower) {
         restorePowerPolicy({ cliDir });
+      } else if (process.platform !== "win32" && powerResult.child) {
+        try {
+          rmSync(path.join(resolveCliDir(cliDir), "host-node", "power-policy.json"), { force: true });
+        } catch {
+          // Ignore.
+        }
       }
     },
   };

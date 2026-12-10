@@ -350,13 +350,13 @@ type ClerkUser = {
 
 export async function fetchClerkUser(secretKey: string, userId: string): Promise<ClerkUser | null> {
   const response = await fetch(`${CLERK_API_BASE_URL}/users/${encodeURIComponent(userId)}`, {
-    headers: { Authorization: `Bearer ${secretKey}` },
+    headers: { Authorization: `Bearer ${secretKey}` }, redirect: "error", signal: AbortSignal.timeout(10_000),
   });
-  if (response.status === 404) return null;
+  if (response.status === 404) { await response.body?.cancel().catch(() => {}); return null; }
   if (!response.ok) {
-    throw new Error(`Clerk user fetch failed for ${userId}: ${response.status}`);
+    await response.body?.cancel().catch(() => {}); throw new Error(`Clerk user fetch failed for ${userId}: ${response.status}`);
   }
-  return (await response.json()) as ClerkUser;
+  try { return (await response.json()) as ClerkUser; } catch { throw new Error(`Clerk user response was not valid JSON for ${userId}`); }
 }
 
 // Only a Clerk-verified address: an unverified one may belong to someone who never signed up (F106).

@@ -10,6 +10,7 @@ import {
 } from "@/lib/services/custom-services-service";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 export async function GET(
   request: NextRequest,
@@ -62,7 +63,9 @@ export async function POST(
       return apiError(result.error, result.status);
     }
 
-    return apiSuccess(result.data, 201);
+    const response = apiSuccess(result.data, 201);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
   } catch (error) {
     return handleApiError(error);
   }

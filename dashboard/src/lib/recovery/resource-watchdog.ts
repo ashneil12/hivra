@@ -105,14 +105,14 @@ async function loadActiveInstances(): Promise<WatchdogInstance[]> {
   const supabase = supabaseAdmin;
   if (!supabase) throw new Error("Database not configured");
 
-  const { data, error } = await supabase
+  const base = supabase
     .from("hermes_instances")
     .select(
       "id, user_id, resource_tier, cpu_limit, ram_limit, proxmox_node, proxmox_vmid, host_id, config, name"
     )
     .eq("lifecycle_state", "active")
-    .eq("infrastructure_provider", "proxmox")
-    .limit(FLEET_BATCH_LIMIT);
+    .eq("infrastructure_provider", "proxmox");
+  const { data, error } = await (typeof base.is === "function" ? base.is("deleted_at", null) : base).limit(FLEET_BATCH_LIMIT);
 
   if (error) {
     throw new Error(
@@ -262,6 +262,7 @@ async function pauseForRamCap(
     hostConfig: getProxmoxHostRoutingConfigFromInfrastructure(infra, {
       host_id: instance.host_id,
     }),
+    setOnboot: 0,
   });
 
   if (!result.ok) {
@@ -270,7 +271,7 @@ async function pauseForRamCap(
     );
   }
 
-  const { error: updateError } = await supabase
+  const wdUpd = supabase
     .from("hermes_instances")
     .update({
       lifecycle_state: "paused",
@@ -279,6 +280,7 @@ async function pauseForRamCap(
       last_lifecycle_transition_at: new Date().toISOString(),
     })
     .eq("id", instance.id);
+  const { error: updateError } = await (typeof wdUpd.is === "function" ? wdUpd.eq("lifecycle_state", "active").is("deleted_at", null) : wdUpd);
 
   if (updateError) {
     throw new Error(
@@ -295,29 +297,28 @@ async function pauseForRamCap(
     resolutionAction: "auto_resolved",
   });
 
-  const customerEmail = await getCustomerEmail(instance.user_id);
-  if (!customerEmail) return;
-
-  const emailResult = await sendFreeRamPressureEmail({
-    email: customerEmail,
-    agentName: instance.name ?? "your agent",
-    avgRamPct: finding.avg_ram_pct,
-    ramLimitMb: finding.ram_limit_mb,
-    windowMinutes: finding.window_minutes,
-    // Day-scoped: the flag is auto-resolved, so a user who keeps re-pinning
-    // gets paused again (by design) but not mailed again the same day.
-    idempotencyKey: `watchdog-ram/${instance.id}/${now
-      .toISOString()
-      .slice(0, 10)}`,
-  });
-
-  if (!emailResult.sent) {
-    log.warn("free-tier RAM pause email not sent", {
-      source: LOG_SOURCE,
-      failureType: "ram_cap_email_not_sent",
-      instanceId: instance.id,
-      userId: instance.user_id,
-      reason: emailResult.reason,
+  try {
+    const customerEmail = await getCustomerEmail(instance.user_id);
+    if (!customerEmail) return;
+    const emailResult = await sendFreeRamPressureEmail({
+      email: customerEmail,
+      agentName: instance.name ?? "your agent",
+      avgRamPct: finding.avg_ram_pct,
+      ramLimitMb: finding.ram_limit_mb,
+      windowMinutes: finding.window_minutes,
+      idempotencyKey: `watchdog-ram/${instance.id}/${now.toISOString().slice(0, 10)}`,
+    });
+    if (!emailResult.sent) {
+      log.warn("free-tier RAM pause email not sent", {
+        source: LOG_SOURCE, failureType: "ram_cap_email_not_sent",
+        instanceId: instance.id, userId: instance.user_id, reason: emailResult.reason,
+      });
+    }
+  } catch (emailErr) {
+    log.warn("free-tier RAM pause email threw", {
+      source: LOG_SOURCE, failureType: "ram_cap_email_threw",
+      instanceId: instance.id, userId: instance.user_id,
+      errorMessage: emailErr instanceof Error ? emailErr.message : String(emailErr),
     });
   }
 }

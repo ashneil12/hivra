@@ -6,12 +6,25 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { runCaptureHook, scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
-import { getMemoryBriefSafe, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
+import { parseHookCliArgs, readHookStdinFast, resolveEffectiveCliDir } from "./hook-utils.mjs";
+import { resolveEffectiveMemoryMode } from "./local-gbrain.mjs";
+import {
+  captureLocalTurnNote,
+  createPreCompactSnapshotNote,
+  evaluateSessionAntiDelusion,
+} from "./local-memory.mjs";
+import {
+  getMemoryBriefSafe,
+  getSharedMemoryLocalStatus,
+  readBriefCache,
+  runMemoryCommand,
+} from "./memory-bridge.mjs";
 import { isSecretPath } from "./move-engine.mjs";
 import {
+  DEFAULT_WAKE_MAX_DURATION_MS,
   formatUntrustedPeerEnvelope,
   MAX_HOP_DEPTH,
   resolveMeshSocketPath,
@@ -59,9 +72,26 @@ export function meshHttpRequest({
     const reqOpts = tcp
       ? { host: tcp.host, port: tcp.port, method, path: reqPath, headers }
       : { socketPath, method, path: reqPath, headers };
+    let settled = false;
+    const settleResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const settleReject = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
     const req = http.request(reqOpts, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
+      res.on("error", settleReject);
+      res.on("close", () => {
+        if (!settled && !res.complete) {
+          settleReject(new Error("Mesh HTTP response terminated before completion"));
+        }
+      });
       res.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
         let parsed = null;
@@ -70,13 +100,15 @@ export function meshHttpRequest({
         } catch {
           parsed = { raw };
         }
-        resolve({ status: res.statusCode || 0, body: parsed });
+        settleResolve({ status: res.statusCode || 0, body: parsed });
       });
     });
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error(`Mesh request timed out after ${timeoutMs}ms`));
-    });
-    req.on("error", reject);
+    if (timeoutMs > 0) {
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(new Error(`Mesh request timed out after ${timeoutMs}ms`));
+      });
+    }
+    req.on("error", settleReject);
     if (payload !== null) req.write(payload);
     req.end();
   });
@@ -105,7 +137,16 @@ function acquireStartupLock(lockPath, staleMs = 5000) {
       if (err?.code !== "EEXIST") return false;
       try {
         const stat = fs.statSync(lockPath);
-        if (Date.now() - stat.mtimeMs > staleMs) {
+        let holderDead = false;
+        try {
+          const holderPid = Number.parseInt(fs.readFileSync(lockPath, "utf8").trim(), 10);
+          if (Number.isInteger(holderPid) && holderPid > 0) {
+            try { process.kill(holderPid, 0); } catch (killErr) {
+              if (killErr?.code === "ESRCH") holderDead = true;
+            }
+          }
+        } catch {}
+        if (holderDead || Date.now() - stat.mtimeMs > staleMs) {
           fs.unlinkSync(lockPath);
           continue;
         }
@@ -120,8 +161,10 @@ function acquireStartupLock(lockPath, staleMs = 5000) {
 
 export async function ensureMeshDaemon({
   socketPath = resolveMeshSocketPath(),
+  cliDir = null,
+  homeDir = null,
   env = process.env,
-  waitMs = 1500,
+  waitMs = 6000,
 } = {}) {
   if (await isMeshDaemonHealthy({ socketPath })) {
     return { started: false, socketPath };
@@ -134,8 +177,9 @@ export async function ensureMeshDaemon({
       if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 200 })) {
         return { started: false, socketPath };
       }
-      const child = spawn(process.execPath, [CLI_BIN_PATH, "mesh", "serve", "--socket", socketPath], {
-        env: { ...env, HIVRA_MESH_SOCKET: socketPath },
+      const args = [CLI_BIN_PATH, "mesh", "serve", "--socket", socketPath, ...(cliDir ? ["--state-dir", cliDir] : [])];
+      const child = spawn(process.execPath, args, {
+        env: { ...env, HIVRA_MESH_SOCKET: socketPath, ...(homeDir ? { HOME: homeDir } : {}) },
         detached: true,
         stdio: "ignore",
       });
@@ -190,6 +234,10 @@ export async function stopMeshDaemon({
     await new Promise((r) => setTimeout(r, 40));
   }
 
+  // Never unlink a socket that belongs to a live healthy daemon.
+  if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 250 })) {
+    return { stopped: false, alreadyStopped: false, stillRunning: true, socketPath };
+  }
   for (const stale of [socketPath, tcpDiscoveryPath]) {
     if (fs.existsSync(stale)) {
       try {
@@ -246,7 +294,18 @@ export function detectGitBranchSafe(cwd = process.cwd()) {
   return null;
 }
 
-export function deriveLocalPeerId({ runtime = "local-cli", cwd = process.cwd(), sessionRef } = {}) {
+export function deriveLocalPeerId({ runtime, cwd = process.cwd(), sessionRef, env = process.env } = {}) {
+  const effectiveRuntime =
+    runtime ||
+    (env?.ANTIGRAVITY_CONVERSATION_ID || env?.ANTIGRAVITY_LS_ADDRESS ? "antigravity" : "local-cli");
+  const effectiveSessionRef =
+    sessionRef !== undefined
+      ? sessionRef
+      : effectiveRuntime === "antigravity"
+        ? env?.ANTIGRAVITY_CONVERSATION_ID
+        : undefined;
+  runtime = effectiveRuntime;
+  sessionRef = effectiveSessionRef;
   const safeRuntime = String(runtime || "local-cli")
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
@@ -268,13 +327,21 @@ export function deriveLocalPeerId({ runtime = "local-cli", cwd = process.cwd(), 
   return base;
 }
 
-export async function listPeers({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
+export async function listPeersWithMeta({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
   const qs = location ? `?location=${encodeURIComponent(location)}` : "";
   const res = await meshHttpRequest({ socketPath, reqPath: `/v1/peers${qs}`, timeoutMs });
   if (res.status !== 200) {
     throw new Error(res.body?.error || `Failed to list peers (HTTP ${res.status})`);
   }
-  return res.body?.peers || [];
+  return {
+    peers: res.body?.peers || [],
+    offlineAliases: res.body?.offline_aliases || [],
+  };
+}
+
+export async function listPeers({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
+  const { peers } = await listPeersWithMeta({ socketPath, location, timeoutMs });
+  return peers;
 }
 
 export async function reportPresence(record, { socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {}) {
@@ -360,9 +427,14 @@ export function extractMentionedWorkspaceFiles(text, cwd = process.cwd(), { limi
     if (!full.startsWith(prefix)) continue;
     if (seen.has(token)) continue;
     try {
-      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-        seen.add(token);
-        found.push(token);
+      const lstat = fs.lstatSync(full);
+      if (!lstat.isSymbolicLink() && lstat.isFile()) {
+        const realRoot = fs.realpathSync(resolvedCwd);
+        const realFile = fs.realpathSync(full);
+        if (realFile.startsWith(realRoot + path.sep) && !isSecretPath(path.relative(realRoot, realFile))) {
+          seen.add(token);
+          found.push(token);
+        }
       }
     } catch {
       // Ignore unreadable paths.
@@ -433,17 +505,18 @@ async function maybeSpillOversizedBody(body, artifacts, { brainStateDir, fetchIm
     return { body: text.slice(0, 7800), artifacts, spilledSlug: null };
   }
   const slug = `peer-ctx-${crypto.randomBytes(4).toString("hex")}`;
+  const scrubbedText = scrubSecretsFromText(text);
   try {
     const res = await runMemoryCommand(
       "handoff",
       [`Peer context from ${fromPeerId || "agent"}`],
-      { slug, body: text, status: "open", from: fromPeerId || "agent" },
+      { slug, body: scrubbedText, status: "open", from: fromPeerId || "agent" },
       { brainStateDir: memStatus.stateDir, fetchImpl },
     );
     if (res?.ok) {
-      const nextArtifacts = [...artifacts, { type: "memory", value: slug }].slice(0, 10);
-      const preview = text.slice(0, 1200).trim();
-      const compactBody = `${preview}\n\n[Full context (${text.length} chars) saved in Shared Memory — read with: hivra mem read ${slug}]`;
+      const nextArtifacts = [{ type: "memory", value: slug }, ...(Array.isArray(artifacts) ? artifacts : [])].slice(0, 10);
+      const preview = scrubbedText.slice(0, 1200).trim();
+      const compactBody = `${preview}\n\n[Full context (${scrubbedText.length} chars) saved in Shared Memory — read with: hivra mem read ${slug}]`;
       return { body: compactBody, artifacts: nextArtifacts, spilledSlug: slug };
     }
   } catch {
@@ -456,9 +529,10 @@ export async function sendPeerMessage(
   {
     toPeerId,
     body,
-    fromPeerId = deriveLocalPeerId(),
+    fromPeerId,
     location,
     threadId,
+    inReplyTo,
     kind = "note",
     hopDepth,
     traceId,
@@ -467,16 +541,26 @@ export async function sendPeerMessage(
     files = [],
     memorySlugs = [],
     withGit = true,
+    ping = true,
+    silenceTimeoutMs,
+    maxDurationMs,
   },
   { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
 ) {
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
   if (currentDepth > MAX_HOP_DEPTH) {
     throw new Error(`hop_depth_exceeded: current depth ${currentDepth} exceeds max ${MAX_HOP_DEPTH}`);
   }
   const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
-  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
+  const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: resolvedFromPeerId,
+    threadId,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -484,13 +568,18 @@ export async function sendPeerMessage(
     body: {
       message_id: crypto.randomUUID(),
       thread_id: threadId || crypto.randomUUID(),
-      from_peer_id: fromPeerId,
+      ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
+      from_peer_id: resolvedFromPeerId,
       to_peer_id: toPeerId,
       ...(location === "local" || location === "cloud" ? { location } : {}),
       kind,
-      delivery_mode: "inbox",
+      delivery_mode: ping ? "wake_async" : "inbox",
+      ping: Boolean(ping),
+      no_ping: !ping,
+      ...(silenceTimeoutMs !== undefined ? { silence_timeout_ms: Number(silenceTimeoutMs) } : {}),
+      ...(maxDurationMs !== undefined ? { max_duration_ms: Number(maxDurationMs) } : {}),
       hop_depth: currentDepth,
-      trace_id: traceId || crypto.randomUUID(),
+      trace_id: traceId || env?.HIVRA_MESH_TRACE_ID || crypto.randomUUID(),
       body: spilled.body,
       context: built.context,
       artifacts: spilled.artifacts,
@@ -510,11 +599,13 @@ export async function askPeer(
   {
     toPeerId,
     question,
-    fromPeerId = deriveLocalPeerId(),
+    fromPeerId,
     location,
     threadId,
     wake = false,
-    timeoutMs = 45_000,
+    timeoutMs = 300_000,
+    silenceTimeoutMs,
+    maxDurationMs,
     hopDepth,
     traceId,
     artifacts,
@@ -525,10 +616,23 @@ export async function askPeer(
   },
   { socketPath = resolveMeshSocketPath(), env = process.env, brainStateDir, fetchImpl } = {},
 ) {
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
   const built = buildMessageContextAndArtifacts({ cwd, body: question, files, memorySlugs, withGit, artifacts });
-  const spilled = await maybeSpillOversizedBody(question, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
+  const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: resolvedFromPeerId,
+    threadId,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(question, bundledArtifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
+  const explicitMax = maxDurationMs !== undefined ? Number(maxDurationMs) : DEFAULT_WAKE_MAX_DURATION_MS;
+  const httpBudgetMs = wake
+    ? explicitMax > 0
+      ? Math.max(explicitMax, Number(silenceTimeoutMs) || 0) + 10_000
+      : 0
+    : Math.max(Number(timeoutMs) || 10_000, 10_000);
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -536,19 +640,21 @@ export async function askPeer(
     body: {
       message_id: crypto.randomUUID(),
       thread_id: threadId || crypto.randomUUID(),
-      from_peer_id: fromPeerId,
+      from_peer_id: resolvedFromPeerId,
       to_peer_id: toPeerId,
       ...(location === "local" || location === "cloud" ? { location } : {}),
       kind: "question",
       wake: Boolean(wake),
       timeout_ms: timeoutMs,
+      ...(silenceTimeoutMs !== undefined ? { silence_timeout_ms: Number(silenceTimeoutMs) } : {}),
+      ...(maxDurationMs !== undefined ? { max_duration_ms: Number(maxDurationMs) } : {}),
       hop_depth: currentDepth,
-      trace_id: traceId || crypto.randomUUID(),
+      trace_id: traceId || env?.HIVRA_MESH_TRACE_ID || crypto.randomUUID(),
       body: spilled.body,
       context: built.context,
       artifacts: spilled.artifacts,
     },
-    timeoutMs: timeoutMs + 5000,
+    timeoutMs: httpBudgetMs,
   });
   if (res.status < 200 || res.status >= 300) {
     const err = new Error(res.body?.error || `Failed to ask peer (HTTP ${res.status})`);
@@ -562,7 +668,7 @@ export async function askPeer(
 export async function broadcastPeerMessage(
   {
     body,
-    fromPeerId = deriveLocalPeerId(),
+    fromPeerId,
     threadId,
     kind = "note",
     hopDepth,
@@ -575,20 +681,38 @@ export async function broadcastPeerMessage(
   },
   { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
 ) {
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
-  const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
-  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
+  if (currentDepth > MAX_HOP_DEPTH) {
+    throw new Error(`Mesh hop depth limit exceeded (${currentDepth} > ${MAX_HOP_DEPTH}); refusing to broadcast to prevent loop.`);
+  }
+  const resolvedThreadId = threadId || crypto.randomUUID();
+  const built = buildMessageContextAndArtifacts({
+    cwd,
+    body,
+    files,
+    memorySlugs,
+    withGit,
+    artifacts,
+  });
+  built.artifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: resolvedFromPeerId,
+    threadId: resolvedThreadId,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
     reqPath: "/v1/broadcast",
     body: {
-      from_peer_id: fromPeerId,
-      thread_id: threadId || crypto.randomUUID(),
+      from_peer_id: resolvedFromPeerId,
+      thread_id: resolvedThreadId,
       kind,
       hop_depth: currentDepth,
-      trace_id: traceId || crypto.randomUUID(),
+      trace_id: traceId || env?.HIVRA_MESH_TRACE_ID || crypto.randomUUID(),
       body: spilled.body,
       context: built.context,
       artifacts: spilled.artifacts,
@@ -601,14 +725,286 @@ export async function broadcastPeerMessage(
   return res.body;
 }
 
+export async function replyToPeerMessage(
+  {
+    messageId,
+    body,
+    fromPeerId,
+    artifacts,
+    cwd = process.cwd(),
+    files = [],
+    memorySlugs = [],
+    withGit = true,
+    ping = true,
+  },
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000, brainStateDir, fetchImpl } = {},
+) {
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) throw new Error("messageId is required to reply");
+  const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
+  const effectiveFrom = fromPeerId || deriveLocalPeerId({ cwd });
+  const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: effectiveFrom,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, {
+    brainStateDir,
+    fetchImpl,
+    fromPeerId: effectiveFrom,
+  });
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/messages/${encodeURIComponent(cleanId)}/reply`,
+    body: {
+      message_id: crypto.randomUUID(),
+      ...(fromPeerId ? { from_peer_id: fromPeerId } : {}),
+      body: spilled.body,
+      ping: Boolean(ping),
+      no_ping: !ping,
+      context: built.context,
+      artifacts: spilled.artifacts,
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed to reply to message (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return spilled.spilledSlug ? { ...res.body, spilledMemorySlug: spilled.spilledSlug } : res.body;
+}
+
+export async function getPeerMessageReceipt(
+  messageId,
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {},
+) {
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) throw new Error("messageId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/messages/${encodeURIComponent(cleanId)}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed to fetch message receipt (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return res.body;
+}
+
+export async function waitForPeerReply(
+  messageId,
+  { timeoutMs = 30_000, socketPath = resolveMeshSocketPath() } = {},
+) {
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) throw new Error("messageId is required");
+  const clamped = Math.max(100, Math.min(Number(timeoutMs) || 30_000, 300_000));
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/messages/${encodeURIComponent(cleanId)}/wait?timeout_ms=${clamped}`,
+    timeoutMs: clamped + 3000,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed waiting for reply (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return res.body;
+}
+
+export async function getPeerThread(
+  threadId,
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {},
+) {
+  const cleanId = String(threadId || "").trim();
+  if (!cleanId) throw new Error("threadId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/threads/${encodeURIComponent(cleanId)}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to fetch thread (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function sharePeerArtifact(
+  {
+    name,
+    content,
+    filePath,
+    includeGitDiff = false,
+    kind = "file",
+    mime = "text/plain",
+    fromPeerId = deriveLocalPeerId(),
+    threadId,
+    cwd = process.cwd(),
+  },
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000 } = {},
+) {
+  let finalContent = typeof content === "string" ? content : "";
+  let finalName = name || "";
+  let finalKind = kind || "file";
+
+  if (!finalContent && filePath) {
+    const resolvedBase = path.resolve(cwd || process.cwd());
+    const abs = path.resolve(resolvedBase, filePath);
+    const rel = path.relative(resolvedBase, abs);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new Error(`Refusing to share file outside workspace root: ${filePath}`);
+    }
+    const lstat = fs.lstatSync(abs);
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Refusing to share symbolic link: ${filePath}`);
+    }
+    if (!lstat.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+    const realBase = fs.realpathSync(resolvedBase);
+    const realAbs = fs.realpathSync(abs);
+    const realRel = path.relative(realBase, realAbs);
+    if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) {
+      throw new Error(`Refusing to share file escaping workspace root: ${filePath}`);
+    }
+    if (isSecretPath(realAbs) || isSecretPath(realRel) || isSecretPath(rel)) {
+      throw new Error(`Refusing to share secret/sensitive file: ${filePath}`);
+    }
+    if (lstat.size > 240 * 1024) {
+      throw new Error(`File exceeds 240 KB local share limit: ${filePath} (${lstat.size} bytes)`);
+    }
+    const buf = fs.readFileSync(realAbs);
+    if (buf.includes(0)) throw new Error(`Binary files are not supported for text artifact sharing: ${filePath}`);
+    finalContent = buf.toString("utf8");
+    finalName = finalName || path.basename(abs);
+    finalKind = "file";
+  } else if (!finalContent && includeGitDiff) {
+    finalContent = execFileSync("git", ["diff", "--no-color"], {
+      cwd: path.resolve(cwd || process.cwd()),
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 256 * 1024,
+    });
+    if (!finalContent.trim()) {
+      finalContent = execFileSync("git", ["diff", "--cached", "--no-color"], {
+        cwd: path.resolve(cwd || process.cwd()),
+        encoding: "utf8",
+        timeout: 5000,
+        maxBuffer: 256 * 1024,
+      });
+    }
+    if (!finalContent.trim()) throw new Error("No local git diff changes to share.");
+    finalName = finalName || "workspace.diff";
+    finalKind = "diff";
+    mime = "text/x-diff";
+  }
+
+  if (!finalContent.trim()) {
+    throw new Error("Provide content, filePath, or includeGitDiff to share an artifact.");
+  }
+
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/artifacts",
+    body: {
+      name: finalName || (finalKind === "diff" ? "workspace.diff" : "snippet.txt"),
+      kind: finalKind,
+      mime,
+      from_peer_id: fromPeerId,
+      ...(threadId ? { thread_id: threadId } : {}),
+      content: finalContent,
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to share artifact (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function fetchPeerArtifact(
+  artifactId,
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {},
+) {
+  const cleanId = String(artifactId || "").trim();
+  if (!cleanId) throw new Error("artifactId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/artifacts/${encodeURIComponent(cleanId)}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed to fetch artifact (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return res.body;
+}
+
+async function maybeBundleFilesAsArtifacts(files, artifacts, { cwd, fromPeerId, threadId, socketPath }) {
+  if (!Array.isArray(files) || files.length === 0) return artifacts;
+  const bundled = [];
+  const resolvedBase = path.resolve(cwd || process.cwd());
+  let realBase = null;
+  try { realBase = fs.realpathSync(resolvedBase); } catch { return artifacts; }
+  for (const relOrAbs of files.slice(0, 4)) {
+    if (typeof relOrAbs !== "string" || !relOrAbs.trim()) continue;
+    try {
+      const abs = path.resolve(resolvedBase, relOrAbs.trim());
+      const rel = path.relative(resolvedBase, abs);
+      if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+      const lstat = fs.lstatSync(abs);
+      if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size === 0 || lstat.size > 64 * 1024) continue;
+      const realAbs = fs.realpathSync(abs);
+      const realRel = path.relative(realBase, realAbs);
+      if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) continue;
+      if (isSecretPath(realAbs) || isSecretPath(realRel) || isSecretPath(relOrAbs)) continue;
+      const buf = fs.readFileSync(realAbs);
+      if (buf.includes(0)) continue;
+      const shared = await sharePeerArtifact(
+        {
+          name: path.basename(realAbs),
+          content: buf.toString("utf8"),
+          kind: "file",
+          fromPeerId,
+          threadId,
+          cwd,
+        },
+        { socketPath, timeoutMs: 1500 },
+      );
+      if (shared?.artifact?.artifact_id) {
+        bundled.push({ type: "artifact", value: shared.artifact.artifact_id, label: path.basename(realAbs) });
+      }
+    } catch {
+      // Best-effort file bundling; keep text file reference even if bundling skips.
+    }
+  }
+  return [...bundled, ...(Array.isArray(artifacts) ? artifacts : [])].slice(0, 10);
+}
+
 export async function readPeerInbox(
   peerId,
-  { ack = false, includeDelivered = false, socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {},
+  {
+    ack = false,
+    markRead,
+    includeDelivered = false,
+    includeRead,
+    socketPath = resolveMeshSocketPath(),
+    timeoutMs = 400,
+  } = {},
 ) {
+  const shouldAck = markRead !== undefined ? Boolean(markRead) : Boolean(ack);
+  const shouldIncludeAll = includeRead !== undefined ? Boolean(includeRead) : Boolean(includeDelivered);
   const params = new URLSearchParams({
     peer: peerId,
-    ...(ack ? { ack: "1" } : {}),
-    ...(includeDelivered ? { all: "1" } : {}),
+    ...(shouldAck ? { ack: "1" } : {}),
+    ...(shouldIncludeAll ? { all: "1" } : {}),
   });
   const res = await meshHttpRequest({
     socketPath,
@@ -662,6 +1058,196 @@ export async function removePeerAlias(alias, { socketPath = resolveMeshSocketPat
   });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(res.body?.error || `Failed to remove alias (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function listPeerWakes({ peerId, state, socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const params = new URLSearchParams();
+  if (peerId) params.set("peer", peerId);
+  if (state) params.set("state", state);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await meshHttpRequest({ socketPath, reqPath: `/v1/wakes${qs}`, timeoutMs });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to list wakes (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function getPeerWake(wakeId, { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const clean = String(wakeId || "").trim();
+  if (!clean) throw new Error("wakeId is required");
+  const res = await meshHttpRequest({ socketPath, reqPath: `/v1/wakes/${encodeURIComponent(clean)}`, timeoutMs });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to fetch wake (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function cancelPeerWake(wakeId, { reason, socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {}) {
+  const clean = String(wakeId || "").trim();
+  if (!clean) throw new Error("wakeId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/wakes/${encodeURIComponent(clean)}/cancel`,
+    body: reason ? { reason } : {},
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to cancel wake (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function setPeerWakeQueuePaused(peerId, paused, { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const clean = String(peerId || "").trim();
+  if (!clean) throw new Error("peerId is required");
+  const action = paused ? "pause" : "resume";
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/wakes/peers/${encodeURIComponent(clean)}/${action}`,
+    body: {},
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to ${action} peer wake queue (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function listMeshChannels({ socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const res = await meshHttpRequest({ socketPath, reqPath: "/v1/channels", timeoutMs });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to list channels (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function upsertMeshChannel(
+  { name, title, instructions, members, leadPeerId, routingMode },
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {},
+) {
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/channels",
+    body: {
+      name,
+      ...(title !== undefined ? { title } : {}),
+      ...(instructions !== undefined ? { instructions } : {}),
+      ...(Array.isArray(members) ? { members } : {}),
+      ...(leadPeerId !== undefined ? { lead_peer_id: leadPeerId } : {}),
+      ...(routingMode !== undefined ? { routing_mode: routingMode } : {}),
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to create/update channel (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function getMeshChannel(name, { limit = 50, socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const clean = String(name || "").trim().replace(/^#+/, "");
+  if (!clean) throw new Error("channel name is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    reqPath: `/v1/channels/${encodeURIComponent(clean)}?limit=${Math.max(1, Math.min(Number(limit) || 50, 200))}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to read channel (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function updateMeshChannelMembers(
+  name,
+  { add, remove, leadPeerId } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {},
+) {
+  const clean = String(name || "").trim().replace(/^#+/, "");
+  if (!clean) throw new Error("channel name is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/channels/${encodeURIComponent(clean)}/members`,
+    body: {
+      ...(Array.isArray(add) ? { add } : {}),
+      ...(Array.isArray(remove) ? { remove } : {}),
+      ...(leadPeerId !== undefined ? { lead_peer_id: leadPeerId } : {}),
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to update channel members (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function postMeshChannel(
+  {
+    name,
+    body,
+    fromPeerId,
+    kind = "note",
+    mentions,
+    hopDepth,
+    traceId,
+    files = [],
+    memorySlugs = [],
+    withGit = false,
+    ping = true,
+    silenceTimeoutMs,
+    maxDurationMs,
+    cwd = process.cwd(),
+  },
+  { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
+) {
+  const clean = String(name || "").trim().replace(/^#+/, "");
+  if (!clean) throw new Error("channel name is required");
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
+  const currentDepth =
+    hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
+  if (currentDepth > MAX_HOP_DEPTH) {
+    throw new Error(`hop_depth_exceeded: current depth ${currentDepth} exceeds max ${MAX_HOP_DEPTH}`);
+  }
+  const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit });
+  const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: resolvedFromPeerId,
+    threadId: `channel:${clean}`,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, {
+    brainStateDir,
+    fetchImpl,
+    fromPeerId: resolvedFromPeerId,
+  });
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/channels/${encodeURIComponent(clean)}/post`,
+    body: {
+      from_peer_id: resolvedFromPeerId,
+      body: spilled.body,
+      kind,
+      hop_depth: currentDepth,
+      trace_id: traceId || env?.HIVRA_MESH_TRACE_ID || crypto.randomUUID(),
+      ...(Array.isArray(mentions) ? { mentions } : {}),
+      ping: Boolean(ping),
+      no_ping: !ping,
+      ...(silenceTimeoutMs !== undefined ? { silence_timeout_ms: Number(silenceTimeoutMs) } : {}),
+      ...(maxDurationMs !== undefined ? { max_duration_ms: Number(maxDurationMs) } : {}),
+      context: built.context,
+      artifacts: spilled.artifacts,
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to post to channel (HTTP ${res.status})`);
   }
   return res.body;
 }
@@ -725,7 +1311,7 @@ export function streamMeshEvents({
         }
       });
       res.on("end", () => finish());
-      res.on("error", () => finish());
+      res.on("error", (err) => (signal?.aborted ? finish() : finish(err)));
     });
 
     req.on("error", (err) => {
@@ -760,6 +1346,49 @@ function readDelegationBanner(homeDir = os.homedir()) {
   }
 }
 
+function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking = false, stopHookActive = false, cursorLoopCount = 0 }) {
+  if (!combinedContext) return null;
+  if (event === "pre-compact") return null;
+  if (event === "done") {
+    if (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0)) {
+      return null;
+    }
+    if (runtime === "cursor") {
+      return blocking ? { followup_message: combinedContext } : null;
+    }
+    return blocking ? { decision: "block", reason: combinedContext } : { systemMessage: combinedContext };
+  }
+  if (runtime === "cursor") {
+    return { additional_context: combinedContext };
+  }
+  const hookEventName =
+    event === "session-start"
+      ? "SessionStart"
+      : event === "prompt"
+        ? "UserPromptSubmit"
+        : "PreToolUse";
+  return {
+    hookSpecificOutput: {
+      hookEventName,
+      additionalContext: combinedContext,
+    },
+  };
+}
+
+function spawnDetachedHookHelper(args, { env = process.env, extraEnv = {} } = {}) {
+  try {
+    const child = spawn(process.execPath, [CLI_BIN_PATH, ...args], {
+      detached: true,
+      stdio: "ignore",
+      env: { ...env, ...extraEnv },
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function runAgentHook({
   runtime = "claude",
   event = "working",
@@ -770,24 +1399,39 @@ export async function runAgentHook({
   env = process.env,
   socketPath = resolveMeshSocketPath({ homeDir, env }),
   brainStateDir,
+  localMemoryDir,
   fetchImpl = globalThis.fetch,
+  fastHookMode = false,
 } = {}) {
+  const cleanupBgCaptureFile = () => {
+    if (event === "capture-cloud-bg" && env?.HIVRA_CAPTURE_STDIN_FILE) {
+      try { fs.rmSync(env.HIVRA_CAPTURE_STDIN_FILE, { force: true }); } catch {}
+    }
+  };
   if (env?.HIVRA_CAPTURE_HOOK_SKIP === "1") {
+    cleanupBgCaptureFile();
     return { emitted: false, additionalContext: null };
   }
-  const features = loadFeatures(cliDir);
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const features = loadFeatures(effectiveCliDir);
   if (!features["agent-hooks"]) {
+    cleanupBgCaptureFile();
     return { emitted: false, disabled: "agent-hooks", additionalContext: null };
   }
+  const resolvedLocalMemDir =
+    localMemoryDir ||
+    (brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(brainStateDir, "local-memory") : undefined);
 
   const normalizedRuntime = runtime === "claude" ? "claude-code" : String(runtime || "custom").toLowerCase();
   const effectiveCwd = typeof stdinPayload?.cwd === "string" && stdinPayload.cwd.trim() ? stdinPayload.cwd.trim() : cwd;
-  const sessionRef =
-    typeof stdinPayload?.session_id === "string" && stdinPayload.session_id.trim()
-      ? stdinPayload.session_id.trim()
-      : undefined;
-  const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef });
-  const gitBranch = detectGitBranchSafe(effectiveCwd);
+  const rawSessionRef =
+    stdinPayload?.session_id ?? stdinPayload?.thread_id ?? stdinPayload?.["thread-id"] ?? stdinPayload?.conversation_id;
+  const sessionRef = typeof rawSessionRef === "string" && rawSessionRef.trim() ? rawSessionRef.trim() : undefined;
+  const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef, env });
+  const isHotFastEvent = event === "working" || event === "prompt";
+  const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
+  const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
+  const stopSuppressed = event === "done" && (stopHookActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
 
   const stateMap = {
     "session-start": "idle",
@@ -805,18 +1449,54 @@ export async function runAgentHook({
       : `${normalizedRuntime} (${event})`;
 
   const meshEnabled = Boolean(features["agent-mesh"]);
-  const memoryEnabled = Boolean(features["shared-memory"]);
+  const coexistence = resolveEffectiveMemoryMode({ cliDir: effectiveCliDir, homeDir, env });
+  const memoryEnabled = Boolean(features["shared-memory"]) && coexistence.effectiveMode !== "off";
   const moveEnabled = Boolean(features["cloud-move"]);
   const wakeEnabled = Boolean(features["peer-wake"]);
 
-  // Auto-start local mesh on session-start if laptop rebooted (skip when disabled)
+  if (event === "capture-cloud-bg") {
+    const stdinFile = env?.HIVRA_CAPTURE_STDIN_FILE || "";
+    let rawBg = env?.HIVRA_CAPTURE_STDIN || "";
+    if (!rawBg && stdinFile && fs.existsSync(stdinFile)) {
+      try {
+        rawBg = fs.readFileSync(stdinFile, "utf8");
+      } catch {
+        rawBg = "";
+      } finally {
+        try { fs.rmSync(stdinFile, { force: true }); } catch {}
+      }
+    }
+    if (!rawBg) return { emitted: false };
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
+    if (memStatus.enrolled) {
+      await runCaptureHook({
+        stateDir: memStatus.stateDir,
+        cliDir: effectiveCliDir,
+        stdinText: rawBg,
+        fetchImpl,
+        timeoutMs: 3000,
+      }).catch(() => {});
+    }
+    return { emitted: false };
+  }
+
+  let meshSocketExists = meshEnabled && (fs.existsSync(socketPath) || fs.existsSync(`${socketPath}.json`));
   if (meshEnabled && event === "session-start" && env?.HIVRA_MESH_NO_AUTOSTART !== "1") {
-    if (!(await isMeshDaemonHealthy({ socketPath, timeoutMs: 80 }))) {
-      await ensureMeshDaemon({ socketPath, env, waitMs: 300 }).catch(() => {});
+    if (fastHookMode) {
+      if (!meshSocketExists) {
+        spawnDetachedHookHelper(
+          ["mesh", "start", "--socket", socketPath, "--state-dir", effectiveCliDir],
+          { env: { ...env, HOME: homeDir } },
+        );
+      }
+    } else if (!(await isMeshDaemonHealthy({ socketPath, timeoutMs: 80 }))) {
+      await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env, waitMs: 300 }).catch(() => {});
+      meshSocketExists = fs.existsSync(socketPath) || fs.existsSync(`${socketPath}.json`);
     }
   }
 
-  const wantsInbox = meshEnabled && ["session-start", "prompt", "working", "done"].includes(event);
+  const wantsInbox = meshEnabled && !stopSuppressed && ["session-start", "prompt", "working", "done"].includes(event);
+  const gitBranch = meshSocketExists && !isHotFastEvent ? detectGitBranchSafe(effectiveCwd) : null;
   const capabilities = [
     ...(memoryEnabled ? ["memory"] : []),
     ...(meshEnabled ? ["mesh_inbox"] : []),
@@ -838,7 +1518,7 @@ export async function runAgentHook({
 
   // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
   const [tickRes, brief] = await Promise.all([
-    meshEnabled
+    meshSocketExists
       ? meshHttpRequest({
           socketPath,
           method: "POST",
@@ -849,15 +1529,55 @@ export async function runAgentHook({
             include_peers: event === "session-start",
             include_delta: event === "prompt",
           },
-          timeoutMs: 120,
+          timeoutMs: 400,
         })
           .then((r) => (r.status === 200 ? r.body : null))
-          .catch(() => null)
+          .catch(() => {
+            if (fastHookMode && event === "session-start" && env?.HIVRA_MESH_NO_AUTOSTART !== "1") {
+              spawnDetachedHookHelper(
+                ["mesh", "start", "--socket", socketPath, "--state-dir", effectiveCliDir],
+                { env: { ...env, HOME: homeDir } },
+              );
+            }
+            return null;
+          })
       : Promise.resolve(null),
     memoryEnabled && event === "session-start"
-      ? getMemoryBriefSafe({ brainStateDir, timeoutMs: 2500, fetchImpl })
+      ? getMemoryBriefSafe({
+          brainStateDir,
+          localMemoryDir: resolvedLocalMemDir,
+          cliDir: effectiveCliDir,
+          cwd: effectiveCwd,
+          homeDir,
+          env,
+          allowStaleCache: fastHookMode,
+          timeoutMs: fastHookMode ? 900 : 2500,
+          fetchImpl,
+        })
       : Promise.resolve(null),
   ]);
+
+  if (fastHookMode && memoryEnabled && event === "session-start") {
+    try {
+      const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
+      if (memStatus.enrolled) {
+        const cached = readBriefCache(memStatus.stateDir);
+        if (!cached || Date.now() - cached.cachedAtMs >= 90_000) {
+          spawnDetachedHookHelper(
+            [
+              "mem",
+              "brief",
+              "--refresh-cache-only",
+              "--state-dir", effectiveCliDir,
+              ...(brainStateDir ? ["--brain-state-dir", brainStateDir] : []),
+            ],
+            { env: { ...env, HOME: homeDir } },
+          );
+        }
+      }
+    } catch {
+    }
+  }
 
   const contextParts = [];
   if (brief) contextParts.push(brief);
@@ -876,16 +1596,92 @@ export async function runAgentHook({
     }
   }
 
-  // Passive local -> cloud Shared Memory learning capture on Stop
-  if (memoryEnabled && event === "done" && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
-    const memStatus = getSharedMemoryLocalStatus({ brainStateDir });
+  if (memoryEnabled && event === "pre-compact") {
+    try {
+      createPreCompactSnapshotNote({
+        cwd: effectiveCwd,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+    } catch {
+      // Never block compaction.
+    }
+  }
+
+  if (memoryEnabled && event === "done" && !stopHookActive && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
+    try {
+      captureLocalTurnNote({
+        stdinPayload,
+        cwd: effectiveCwd,
+        runtime: normalizedRuntime,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+    } catch {
+      // Non-fatal local capture.
+    }
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
     if (memStatus.enrolled) {
-      await runCaptureHook({
-        stateDir: memStatus.stateDir,
-        stdinText: JSON.stringify(stdinPayload),
-        fetchImpl,
-        timeoutMs: 2500,
-      }).catch(() => {});
+      const payloadJson = JSON.stringify(stdinPayload);
+      if (fastHookMode) {
+        let captureFile = "";
+        try {
+          const tmpDir = path.join(memStatus.stateDir, "tmp");
+          fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+          captureFile = path.join(tmpDir, `cap-${process.pid}-${crypto.randomBytes(4).toString("hex")}.json`);
+          fs.writeFileSync(captureFile, payloadJson, { mode: 0o600 });
+        } catch {
+          captureFile = "";
+        }
+        if (captureFile) {
+          const spawned = spawnDetachedHookHelper(
+            [
+              "hook",
+              normalizedRuntime,
+              "capture-cloud-bg",
+              "--state-dir", effectiveCliDir,
+              ...(brainStateDir ? ["--brain-state-dir", brainStateDir] : []),
+            ],
+            { env: { ...env, HOME: homeDir }, extraEnv: { HIVRA_CAPTURE_STDIN_FILE: captureFile } },
+          );
+          if (!spawned) {
+            try { fs.rmSync(captureFile, { force: true }); } catch {}
+          }
+        }
+      } else {
+        await runCaptureHook({
+          stateDir: memStatus.stateDir,
+          cliDir: effectiveCliDir,
+          stdinText: payloadJson,
+          fetchImpl,
+          timeoutMs: 2500,
+        }).catch(() => {});
+      }
+    }
+  }
+
+  let blockingReason = false;
+  if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !(event === "done" && stopHookActive)) {
+    try {
+      const guard = evaluateSessionAntiDelusion({
+        sessionKey: sessionRef || peerId,
+        cwd: effectiveCwd,
+        event,
+        stdinPayload,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+      if (guard?.notice) {
+        contextParts.push(guard.notice);
+      }
+      if (guard?.blocking) {
+        blockingReason = true;
+      }
+    } catch {
+      // Never break hook execution.
     }
   }
 
@@ -905,32 +1701,66 @@ export async function runAgentHook({
     }
   }
 
-  if (wantsInbox && Array.isArray(tickRes?.formatted) && tickRes.formatted.length > 0) {
+  const hasInboxMessages = wantsInbox && Array.isArray(tickRes?.formatted) && tickRes.formatted.length > 0;
+  if (hasInboxMessages) {
     contextParts.push(tickRes.formatted.join("\n\n"));
+    if (event === "done") blockingReason = true;
   }
 
   if (contextParts.length === 0) {
-    return { emitted: false, peerId, additionalContext: null };
+    return { emitted: false, peerId, blocking: false, additionalContext: null };
   }
 
-  const hookEventName =
-    event === "session-start"
-      ? "SessionStart"
-      : event === "prompt"
-        ? "UserPromptSubmit"
-        : event === "done"
-          ? "Stop"
-          : "PreToolUse";
+  const combinedContext = contextParts.join("\n\n");
+  const hookOutput = formatHookOutputForRuntime({
+    runtime: normalizedRuntime,
+    event,
+    combinedContext,
+    blocking: blockingReason,
+    stopHookActive,
+    cursorLoopCount,
+  });
+  if (!hookOutput) {
+    return { emitted: false, peerId, blocking: false, additionalContext: null };
+  }
 
   return {
     emitted: true,
     peerId,
-    additionalContext: contextParts.join("\n\n"),
-    hookOutput: {
-      hookSpecificOutput: {
-        hookEventName,
-        additionalContext: contextParts.join("\n\n"),
-      },
-    },
+    blocking: blockingReason && !stopHookActive,
+    additionalContext: combinedContext,
+    hookOutput,
   };
+}
+
+export async function runHookCli(
+  argv,
+  { stdout = process.stdout, homeDir = os.homedir(), env = process.env, fetchImpl = globalThis.fetch, stdinPayload: preloadedStdin } = {},
+) {
+  const { positionals, flags } = parseHookCliArgs(argv);
+  const runtime = positionals[1] || "claude";
+  const event = positionals[2] || "working";
+  const stdinPayload =
+    preloadedStdin && typeof preloadedStdin === "object"
+      ? preloadedStdin
+      : flags["stdin-json"]
+        ? await readHookStdinFast()
+        : {};
+  const result = await runAgentHook({
+    runtime,
+    event,
+    stdinPayload,
+    cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+    homeDir,
+    cliDir: typeof flags["state-dir"] === "string" ? flags["state-dir"] : undefined,
+    env,
+    socketPath: typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir, env }),
+    brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+    fetchImpl,
+    fastHookMode: true,
+  });
+  if (result?.emitted && result.hookOutput) {
+    stdout.write(`${JSON.stringify(result.hookOutput)}\n`);
+  }
+  return 0;
 }

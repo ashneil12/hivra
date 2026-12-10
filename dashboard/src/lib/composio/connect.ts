@@ -90,14 +90,17 @@ export async function validateComposioKey(apiKey: string): Promise<ComposioKeyCh
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
       cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
     if (res.ok) {
       // The Tool Router streams an SSE `data: {...}` frame; confirm it's a real
       // tools/list result (not an HTML/error 200) before accepting the key.
-      const text = (await res.text().catch(() => "")) || "";
+      const text = ((await res.text().catch(() => "")) || "").slice(0, 262_144);
       if (/"tools"\s*:/.test(text) || /COMPOSIO_/.test(text)) return { ok: true };
       return rejected;
     }
+    await res.body?.cancel().catch(() => {});
     if (res.status === 401 || res.status === 403) return rejected;
     return { ok: false, reason: "error", message: "Couldn't reach Composio to verify that key. Try again." };
   } catch {
@@ -141,8 +144,11 @@ export async function initiateComposioConnection(
         },
       }),
       cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       return {
         ok: false,
         message: res.status === 401 ? "Your Composio key was rejected." : "Couldn't reach Composio.",
@@ -152,7 +158,7 @@ export async function initiateComposioConnection(
     // tool-result payload streamed as an SSE `data:` frame — nested JSON, so the
     // quotes are backslash-escaped in the raw body. extractComposioRedirectUrl
     // handles that (and a bare-URL fallback).
-    const text = (await res.text().catch(() => "")) || "";
+    const text = ((await res.text().catch(() => "")) || "").slice(0, 262_144);
     const link = extractComposioRedirectUrl(text);
     if (link) return { ok: true, redirectUrl: link };
     return {
@@ -205,9 +211,14 @@ export async function listComposioConnectedApps(
         },
       }),
       cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) return null;
-    const parsed = parseComposioToolResult((await res.text().catch(() => "")) || "");
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const parsed = parseComposioToolResult(((await res.text().catch(() => "")) || "").slice(0, 262_144));
     const results = (parsed as { data?: { results?: Record<string, unknown> }; results?: Record<string, unknown> })
       ?.data?.results
       ?? (parsed as { results?: Record<string, unknown> })?.results;

@@ -79,9 +79,10 @@ export function verifySignedUrl(opts: {
     if (!Number.isFinite(requestedTtl)) return { ok: false, reason: "missing_params" };
     if (requestedTtl <= 0) return { ok: false, reason: "expired" };
   }
+  const maxWindow = opts.maxTtlMs ?? NOVNC_TTL_MS;
   const effectiveTtl = Math.min(
     requestedTtl ?? NOVNC_TTL_MS,
-    opts.maxTtlMs ?? NOVNC_TTL_MS,
+    maxWindow,
   );
   // Box clocks drift from the dashboard's; allow a few minutes of skew, but a
   // forged far-future ts must not keep a URL alive indefinitely.
@@ -96,7 +97,9 @@ export function verifySignedUrl(opts: {
   }
 
   if (opts.consumeNonce) {
-    const expiresAt = tsNum + effectiveTtl;
+    // Pin nonce retention to server maxTtlMs (never untrusted query ttl) so ?ttl=1 cannot evict nonces early.
+    const retentionTtl = Math.max(effectiveTtl, opts.maxTtlMs ?? NOVNC_TTL_MS);
+    const expiresAt = tsNum + retentionTtl;
     let consumed: boolean;
     try {
       consumed = opts.consumeNonce(`${opts.expectedScope}:${nonce}`, expiresAt);

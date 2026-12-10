@@ -159,7 +159,8 @@ async function handleSingleMessage(
           isError: false,
         });
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : "Tool execution failed.";
+        const rawErrMsg = err instanceof Error ? err.message : "Tool execution failed.";
+        const errMsg = String(redactor.redactValue(rawErrMsg));
         await emitAudit(false, errMsg);
         return jsonRpcResult(id, {
           content: [{ type: "text", text: JSON.stringify({ error: errMsg }) }],
@@ -176,6 +177,9 @@ export async function handleHubMcpPayload(
   payload: unknown,
   context: HubMcpExecutionContext,
 ): Promise<Record<string, unknown> | Record<string, unknown>[] | null> {
+  if (Array.isArray(payload) && payload.length > 25) {
+    return jsonRpcError(null, -32600, "JSON-RPC batch size exceeds maximum of 25 requests");
+  }
   if (Array.isArray(payload) && payload.length > 0) {
     const responses = (
       await Promise.all(payload.map((entry) => handleSingleMessage(entry, context)))

@@ -77,6 +77,8 @@ export async function POST(req: NextRequest) {
     send: () =>
       fetch(VENICE_AUDIO_SPEECH_URL, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
         headers: {
           Authorization: `Bearer ${serverKey}`,
           "Content-Type": "application/json",
@@ -104,6 +106,6 @@ export async function POST(req: NextRequest) {
   const contentType = sent.upstream.headers.get("content-type") || "application/octet-stream";
   return new Response(sent.upstream.body, {
     status: sent.upstream.status,
-    headers: { "Content-Type": contentType },
+    headers: { "Content-Type": contentType, "Cache-Control": "no-store" },
   });
 }

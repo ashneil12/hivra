@@ -285,8 +285,8 @@ export async function GET(
   const sessionKey = searchParams.get("sessionKey");
   const parsedSessionToken = TERMINAL_SESSION_TOKEN_SCHEMA.safeParse(searchParams.get("sessionToken"));
 
-  if (!sessionKey) {
-    return NextResponse.json({ error: "Missing sessionKey" }, { status: 400 });
+  if (!sessionKey || !/^[A-Za-z0-9._:-]{1,128}$/.test(sessionKey)) {
+    return NextResponse.json({ error: "Missing or invalid sessionKey" }, { status: 400 });
   }
 
   if (!parsedSessionToken.success) {
@@ -324,6 +324,7 @@ export async function GET(
         "Cache-Control": "no-cache",
       }),
       timeoutMs: TERMINAL_CONNECT_TIMEOUT_MS,
+      timeoutScope: "connect",
     });
 
     if (!response.ok) {
@@ -351,6 +352,18 @@ export async function GET(
       });
     }
 
+    if (request.signal && response.body) {
+      const upstreamBody = response.body;
+      const onAbort = () => {
+        void upstreamBody.cancel().catch(() => undefined);
+      };
+      if (request.signal.aborted) {
+        onAbort();
+      } else {
+        request.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+
     return new Response(response.body, {
       status: response.status,
       headers: TERMINAL_STREAM_RESPONSE_HEADERS,
@@ -371,7 +384,14 @@ export async function POST(
 
   const { id } = await params;
 
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 262_144) {
+    return NextResponse.json({ error: "Request body too large" }, { status: 413 });
+  }
   const rawBody = await request.text();
+  if (Buffer.byteLength(rawBody, "utf8") > 262_144) {
+    return NextResponse.json({ error: "Request body too large" }, { status: 413 });
+  }
 
   let body: z.infer<typeof POST_BODY_SCHEMA>;
   try {
@@ -382,6 +402,7 @@ export async function POST(
       : "Invalid request body";
     return NextResponse.json({ error: message }, { status: 400 });
   }
+  const forwardBody = JSON.stringify(body);
 
   const requireRunning = body.action !== "stop";
   const secureInstance = await getSecureUserInstance({
@@ -415,10 +436,10 @@ export async function POST(
       pathname: buildSidecarTerminalPath(),
       instanceIpv4: secureInstance.instanceIpv4,
       method: "POST",
-      headers: buildSignedHeaders(secureInstance.apiServerKey, rawBody, {
+      headers: buildSignedHeaders(secureInstance.apiServerKey, forwardBody, {
         "Content-Type": "application/json",
       }),
-      body: rawBody,
+      body: forwardBody,
       timeoutMs: TERMINAL_CONNECT_TIMEOUT_MS,
     });
 

@@ -73,4 +73,44 @@ describe("ServiceWorkerRegistration", () => {
     expect(() => render(<ServiceWorkerRegistration />)).not.toThrow();
     expect(register).toHaveBeenCalled();
   });
+
+  it("checks for SW updates on visibilitychange, persisted pageshow, and online, and cleans up on unmount", async () => {
+    const update = jest.fn().mockResolvedValue(undefined);
+    const register = jest.fn().mockResolvedValue({ update });
+    stubServiceWorker(register);
+    Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
+
+    const nowSpy = jest.spyOn(Date, "now");
+    let now = 1_000_000;
+    nowSpy.mockImplementation(() => now);
+
+    const { unmount } = render(<ServiceWorkerRegistration />);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(update).toHaveBeenCalledTimes(1);
+
+    // Throttled within 60s
+    now += 10_000;
+    window.dispatchEvent(new Event("online"));
+    expect(update).toHaveBeenCalledTimes(1);
+
+    // Persisted pageshow bypasses throttle
+    const pageShow = new Event("pageshow") as PageTransitionEvent;
+    Object.defineProperty(pageShow, "persisted", { value: true });
+    window.dispatchEvent(pageShow);
+    expect(update).toHaveBeenCalledTimes(2);
+
+    // Online after throttle window triggers update
+    now += 61_000;
+    window.dispatchEvent(new Event("online"));
+    expect(update).toHaveBeenCalledTimes(3);
+
+    unmount();
+    now += 120_000;
+    window.dispatchEvent(new Event("online"));
+    expect(update).toHaveBeenCalledTimes(3);
+  });
 });

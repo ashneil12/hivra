@@ -89,18 +89,21 @@ export async function getFingerprintRequestId(): Promise<string | null> {
   const apiKey = process.env.NEXT_PUBLIC_FINGERPRINT_PUBLIC_KEY?.trim();
   if (!apiKey) return null;
 
-  fingerprintRequestPromise ??= withTimeout(
+  const run = withTimeout(
     loadHostedFingerprintPro(apiKey).then(async (FingerprintJS) => {
       const agent = await FingerprintJS.load();
       return agent.get();
     })
   )
-    .then((result) =>
-      typeof result.requestId === "string" && result.requestId.trim()
-        ? result.requestId
-        : null
-    )
-    .catch(() => null);
-
-  return fingerprintRequestPromise;
+    .then((result) => {
+      const id = typeof result.requestId === "string" && result.requestId.trim() ? result.requestId : null;
+      if (!id) fingerprintRequestPromise = null;
+      return id;
+    })
+    .catch(() => {
+      fingerprintRequestPromise = null;
+      return null;
+    });
+  fingerprintRequestPromise = run;
+  return run;
 }

@@ -434,75 +434,47 @@ function AuthenticatedSurface({
   const [connectBusy, setConnectBusy] = useState<"mint" | "revoke" | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connectCopied, setConnectCopied] = useState<string | null>(null);
-  const [connection, setConnection] = useState<
-    | { kind: "grant"; url: string; username: string; password: string }
-    | { kind: "hermes-desktop"; url: string; sessionToken: string }
-    | null
-  >(null);
+  const [connection, setConnection] = useState<{ kind: "grant"; url: string; username: string; password: string } | { kind: "hermes-desktop"; url: string; sessionToken: string } | null>(null);
+  const surfaceResetKey = `${surfaceOrigin ?? ""}|${token ?? ""}`;
   const connectPair = connection?.kind === "grant" ? connection : null;
   const mintConnect = useCallback(async (mode = connectName === "Hermes" ? "desktop" : "browser") => {
-    if (!surfaceOrigin || !destination || !token) return;
-    setConnectBusy("mint");
-    setConnectError(null);
+    if (!surfaceOrigin || !destination || !token || connectBusyRef.current) return;
+    const key = surfaceKeyRef.current; connectBusyRef.current = true; setConnectBusy("mint"); setConnectError(null);
     try {
       if (mode === "desktop") {
-        const response = await fetch(`${surfaceOrigin}/api/hermes-desktop-connection`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
-        if (response.status === 503) {
-          setConnectError("The Hermes Desktop backend is unavailable. In Manage, update Hermes and then update the connection service.");
-          return;
-        }
+        const response = await fetch(`${surfaceOrigin}/api/hermes-desktop-connection`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error" });
+        if (response.status === 503) { if (surfaceKeyRef.current === key) setConnectError("The Hermes Desktop backend is unavailable. In Manage, update Hermes and then update the connection service."); return; }
         if (!response.ok) throw new Error(String(response.status));
         const details: unknown = await response.json();
-        if (!details || typeof details !== "object" || !("path" in details) || details.path !== "/hermes-desktop"
-          || !("token" in details) || typeof details.token !== "string" || !/^[a-f0-9]{64}$/.test(details.token)) {
-          throw new Error("Invalid Hermes Desktop connection details");
-        }
-        setConnection({ kind: "hermes-desktop", url: `${surfaceOrigin}${details.path}`, sessionToken: details.token });
+        if (!details || typeof details !== "object" || !("path" in details) || details.path !== "/hermes-desktop" || !("token" in details) || typeof details.token !== "string" || !/^[a-f0-9]{64}$/.test(details.token)) throw new Error("Invalid Hermes Desktop connection details");
+        if (surfaceKeyRef.current === key) setConnection({ kind: "hermes-desktop", url: `${surfaceOrigin}${details.path}`, sessionToken: details.token });
         return;
       }
       const username = "hivra";
       const password = Array.from(crypto.getRandomValues(new Uint8Array(32))).map((b) => b.toString(16).padStart(2, "0")).join("");
-      const answer = await fetch(`${surfaceOrigin}/connect/grant`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ username, password, ttlMs: 30 * 24 * 60 * 60 * 1000, destination }),
-        cache: "no-store",
-      });
+      const answer = await fetch(`${surfaceOrigin}/connect/grant`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ username, password, ttlMs: 30 * 24 * 60 * 60 * 1000, destination }), cache: "no-store", redirect: "error" });
       if (!answer.ok) throw new Error(String(answer.status));
-      setConnection({
-        kind: "grant",
-        url: `${surfaceOrigin}${destination}`,
-        username,
-        password,
-      });
-    } catch {
-      setConnectError("This computer’s connection service can’t create connect links yet. Open Manage and choose Update connection service, then try again.");
-    } finally {
-      setConnectBusy(null);
-    }
+      if (surfaceKeyRef.current === key) setConnection({ kind: "grant", url: `${surfaceOrigin}${destination}`, username, password });
+    } catch { if (surfaceKeyRef.current === key) setConnectError("This computer’s connection service can’t create connect links yet. Open Manage and choose Update connection service, then try again."); }
+    finally { connectBusyRef.current = false; setConnectBusy(null); }
   }, [surfaceOrigin, destination, token, connectName]);
+  const surfaceKeyRef = useRef(surfaceResetKey); surfaceKeyRef.current = surfaceResetKey;
+  const connectBusyRef = useRef(false); const signinBusyRef = useRef(false); const copyTimerRef = useRef<number | null>(null);
   const revokeConnect = useCallback(async () => {
-    if (!surfaceOrigin || !token) return;
-    setConnectBusy("revoke");
-    setConnectError(null);
+    if (!surfaceOrigin || !token || connectBusyRef.current) return;
+    const key = surfaceKeyRef.current; connectBusyRef.current = true; setConnectBusy("revoke"); setConnectError(null);
     try {
-      const response = await fetch(`${surfaceOrigin}/connect/grant`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const response = await fetch(`${surfaceOrigin}/connect/grant`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error" });
       if (!response.ok) throw new Error(String(response.status));
-      setConnection(current => current?.kind === "grant" ? null : current);
-    } catch {
-      setConnectError("Couldn’t revoke browser links. Try again.");
-    } finally {
-      setConnectBusy(null);
-    }
+      if (surfaceKeyRef.current === key) setConnection(current => current?.kind === "grant" ? null : current);
+    } catch { if (surfaceKeyRef.current === key) setConnectError("Couldn’t revoke browser links. Try again."); }
+    finally { connectBusyRef.current = false; setConnectBusy(null); }
   }, [surfaceOrigin, token]);
   const copyConnect = useCallback(async (field: string, value: string) => {
     try {
-      await navigator.clipboard.writeText(value);
-      setConnectCopied(field);
-      window.setTimeout(() => setConnectCopied((now) => (now === field ? null : now)), 2000);
+      await navigator.clipboard.writeText(value); setConnectCopied(field);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => { copyTimerRef.current = null; setConnectCopied((now) => (now === field ? null : now)); }, 2000);
     } catch { setConnectCopied(null); }
   }, []);
   const connectLink = connectPair ? `${surfaceOrigin}/connect/${encodeURIComponent(connectPair.username)}:${encodeURIComponent(connectPair.password)}` : null;
@@ -510,7 +482,7 @@ function AuthenticatedSurface({
     if (!connectOpen) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setConnectOpen(false); };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); if (copyTimerRef.current !== null) { window.clearTimeout(copyTimerRef.current); copyTimerRef.current = null; } };
   }, [connectOpen]);
 
   // "Direct sign-in": an owner-set password on the box itself. With one saved,
@@ -521,60 +493,52 @@ function AuthenticatedSurface({
   const [signinError, setSigninError] = useState<string | null>(null);
   const [signinSet, setSigninSet] = useState<boolean | null>(null);
   const [signinPw, setSigninPw] = useState("");
+  const [seenSurfaceResetKey, setSeenSurfaceResetKey] = useState(surfaceResetKey);
+  if (seenSurfaceResetKey !== surfaceResetKey) {
+    setSeenSurfaceResetKey(surfaceResetKey); setConnection(null); setConnectOpen(false); setConnectError(null); setSigninOpen(false); setSigninSet(null); setSigninPw(""); setSigninError(null);
+  }
   const signinUnsupported = "This computer’s connection service doesn’t support direct sign-in yet. Open Manage and choose Update connection service, then try again.";
   const loadSigninStatus = useCallback(async () => {
     if (!surfaceOrigin || !token) return;
-    setSigninBusy("load");
-    setSigninError(null);
+    const key = surfaceKeyRef.current; setSigninBusy("load"); setSigninError(null);
     try {
-      const answer = await fetch(`${surfaceOrigin}/api/signin-password`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const answer = await fetch(`${surfaceOrigin}/api/signin-password`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error" });
       if (answer.status === 404 || answer.status === 405) throw new Error("unsupported");
       if (!answer.ok) throw new Error(String(answer.status));
       const body = (await answer.json()) as { set?: boolean };
-      setSigninSet(Boolean(body && body.set));
-    } catch (error) {
-      setSigninError(error instanceof Error && error.message === "unsupported" ? signinUnsupported : "The computer didn’t answer — try again.");
-    } finally {
-      setSigninBusy(null);
-    }
+      if (surfaceKeyRef.current === key) setSigninSet(Boolean(body && body.set));
+    } catch (error) { if (surfaceKeyRef.current === key) setSigninError(error instanceof Error && error.message === "unsupported" ? signinUnsupported : "The computer didn’t answer — try again."); }
+    finally { setSigninBusy(null); }
   }, [surfaceOrigin, token]);
   const saveSigninPassword = useCallback(async () => {
-    if (!surfaceOrigin || !token) return;
-    setSigninBusy("save");
-    setSigninError(null);
+    const trimmedPw = signinPw.trim();
+    if (!surfaceOrigin || !token || trimmedPw.length < 8 || trimmedPw.length > 128 || /\s/.test(trimmedPw)) { setSigninError("Password needs 8–128 characters, no spaces."); return; }
+    if (signinBusyRef.current) return;
+    const key = surfaceKeyRef.current; signinBusyRef.current = true; setSigninBusy("save"); setSigninError(null);
     try {
       const answer = await fetch(`${surfaceOrigin}/api/signin-password`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ password: signinPw }),
-        cache: "no-store",
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ password: trimmedPw }), cache: "no-store", redirect: "error",
       });
       if (answer.status === 404 || answer.status === 405) throw new Error("unsupported");
       if (answer.status === 400) throw new Error("invalid");
       if (!answer.ok) throw new Error(String(answer.status));
-      setSigninSet(true);
-      setSigninPw("");
+      if (surfaceKeyRef.current === key) { setSigninSet(true); setSigninPw(""); }
     } catch (error) {
-      setSigninError(error instanceof Error && error.message === "unsupported" ? signinUnsupported
+      if (surfaceKeyRef.current === key) setSigninError(error instanceof Error && error.message === "unsupported" ? signinUnsupported
         : error instanceof Error && error.message === "invalid" ? "Password needs 8–128 characters, no spaces."
         : "The computer didn’t answer — try again.");
-    } finally {
-      setSigninBusy(null);
-    }
+    } finally { signinBusyRef.current = false; setSigninBusy(null); }
   }, [surfaceOrigin, token, signinPw]);
   const clearSigninPassword = useCallback(async () => {
-    if (!surfaceOrigin || !token) return;
-    setSigninBusy("clear");
-    setSigninError(null);
+    if (!surfaceOrigin || !token || signinBusyRef.current) return;
+    const key = surfaceKeyRef.current; signinBusyRef.current = true; setSigninBusy("clear"); setSigninError(null);
     try {
-      const answer = await fetch(`${surfaceOrigin}/api/signin-password`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const answer = await fetch(`${surfaceOrigin}/api/signin-password`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error" });
       if (!answer.ok) throw new Error(String(answer.status));
-      setSigninSet(false);
-    } catch {
-      setSigninError("The computer didn’t answer — try again.");
-    } finally {
-      setSigninBusy(null);
-    }
+      if (surfaceKeyRef.current === key) setSigninSet(false);
+    } catch { if (surfaceKeyRef.current === key) setSigninError("The computer didn’t answer — try again."); }
+    finally { signinBusyRef.current = false; setSigninBusy(null); }
   }, [surfaceOrigin, token]);
   useEffect(() => {
     if (!signinOpen) return;
@@ -773,7 +737,7 @@ function AuthenticatedSurface({
               </>
             )}
             <div style={{ display: "flex", gap: 10, marginTop: 18, flexWrap: "wrap" }}>
-              <button type="button" className="mono" onClick={() => void saveSigninPassword()} disabled={signinBusy !== null || signinPw.trim().length < 8} style={{ border: "1px solid var(--etched-border)", background: "var(--bg-surface)", color: "var(--ink-black)", padding: "8px 12px", cursor: "pointer" }}>
+              <button type="button" className="mono" onClick={() => void saveSigninPassword()} disabled={signinBusy !== null || signinPw.trim().length < 8 || signinPw.trim().length > 128 || /\s/.test(signinPw.trim())} style={{ border: "1px solid var(--etched-border)", background: "var(--bg-surface)", color: "var(--ink-black)", padding: "8px 12px", cursor: "pointer" }}>
                 {signinBusy === "save" ? "Saving…" : signinSet ? "Change password" : "Set password"}
               </button>
               {signinSet ? (
@@ -911,7 +875,7 @@ function RetainedTerminal({ active, surfaceId, label, sessionName, ...surface }:
       try {
         const origin = new URL(surface.url).origin;
         const response = await fetch(`${origin}/api/terminal/sessions?surface=${terminalSurface}`, {
-          cache: "no-store", credentials: "omit", headers: { Authorization: `Bearer ${surface.token}` }, signal: controller.signal,
+          cache: "no-store", credentials: "omit", redirect: "error", headers: { Authorization: `Bearer ${surface.token}` }, signal: controller.signal,
         });
         // Older computers have no session list; they keep one fresh tab.
         if (!response.ok) return;
@@ -938,7 +902,7 @@ function RetainedTerminal({ active, surfaceId, label, sessionName, ...surface }:
     if (runtimeVerified && terminalSurface && surface.token) {
       try {
         void fetch(`${new URL(surface.url).origin}/api/terminal/sessions/close`, {
-          method: "POST", credentials: "omit", keepalive: true,
+          method: "POST", credentials: "omit", keepalive: true, redirect: "error",
           headers: { Authorization: `Bearer ${surface.token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ surface: terminalSurface, slot: n }),
         }).catch(() => undefined);
@@ -1095,7 +1059,7 @@ function ConnectionCheckPanel({
           <Settings2 size={14} aria-hidden="true" /> Open Manage
         </button>
       </div>
-      {checkedAt && !checking ? (
+      {checkedAt && !checking && !Number.isNaN(new Date(checkedAt).getTime()) ? (
         <p className={styles.statusNote}>
           Checked again at <time dateTime={new Date(checkedAt).toISOString()}>{new Date(checkedAt).toLocaleTimeString()}</time>. Still no answer.
         </p>
@@ -1116,39 +1080,30 @@ function ProvisioningPersonalizationPanel({ agent }: { agent: HivraAgent }) {
   });
   const saveTimerRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
-
+  const latestDraftRef = useRef(draft);
+  const persistDraft = useCallback((snapshot: WelcomePersonalizationDraft, keepalive = false) => {
+    dirtyRef.current = false;
+    void fetch(`/api/hivra/agents/${encodeURIComponent(agent.id)}/action`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, ...(keepalive ? { keepalive: true } : {}),
+      body: JSON.stringify({ action: "onboarding", goal: snapshot.goal, context: buildWelcomePersonalizationContext(snapshot), firstTask: snapshot.firstTask }),
+    }).catch((error) => {
+      clientLog.warn("Hivra provisioning personalization save failed", { source: "hivra-agent-page", route: "/api/hivra/agents/[id]/action", failureType: "hivra_provisioning_personalization_save_failed", agentId: agent.id, agentType: agent.type }, error);
+    });
+  }, [agent.id, agent.type]);
   const updateDraft = (update: (current: WelcomePersonalizationDraft) => WelcomePersonalizationDraft) => {
     dirtyRef.current = true;
-    setDraft(update);
+    setDraft((current) => { const next = update(current); latestDraftRef.current = next; return next; });
   };
-
   useEffect(() => {
     if (!dirtyRef.current) return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void fetch(`/api/hivra/agents/${agent.id}/action`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "onboarding",
-          goal: draft.goal,
-          context: buildWelcomePersonalizationContext(draft),
-          firstTask: draft.firstTask,
-        }),
-      }).catch((error) => {
-        clientLog.warn("Hivra provisioning personalization save failed", {
-          source: "hivra-agent-page",
-          route: "/api/hivra/agents/[id]/action",
-          failureType: "hivra_provisioning_personalization_save_failed",
-          agentId: agent.id,
-          agentType: agent.type,
-        }, error);
-      });
-    }, 500);
-    return () => {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    };
-  }, [agent.id, agent.type, draft]);
+    saveTimerRef.current = window.setTimeout(() => { saveTimerRef.current = null; persistDraft(draft); }, 500);
+    return () => { if (saveTimerRef.current) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null; } };
+  }, [agent.id, agent.type, draft, persistDraft]);
+  useEffect(() => () => {
+    if (saveTimerRef.current) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    if (dirtyRef.current) persistDraft(latestDraftRef.current, true);
+  }, [persistDraft]);
 
   return (
     <div style={{ maxWidth: 560, margin: "22px auto 0", border: "1px solid var(--etched-border)", background: "var(--bg-surface)", padding: 16, display: "grid", gap: 12, textAlign: "left" }}>
@@ -1267,7 +1222,11 @@ function AuthenticatedAgentPage() {
   // the setup progress). Only that choice, or a link to one of Manage's
   // sections, replaces the setup progress while it is being set up.
   const [manageChosenFor, setManageChosenFor] = useState<string | null>(null);
-  const [browserOn, setBrowserOn] = useState<boolean | null>(null);
+  const [browserState, setBrowserState] = useState<{ agentId: string; enabled: boolean } | null>(null);
+  const browserOn = browserState?.agentId === id ? browserState.enabled : null;
+  const setBrowserOn = useCallback((enabled: boolean | null) => setBrowserState(enabled === null ? null : { agentId: id, enabled }), [id]);
+  const browserMountedRef = useRef(true); const browserTargetIdRef = useRef(id);
+
   const browserProbeRef = useRef<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [surfaceSignInEpoch, setSurfaceSignInEpoch] = useState(0);
@@ -1350,12 +1309,11 @@ function AuthenticatedAgentPage() {
   // "never loaded" apart from "loaded fine before this blip".
   const agentRef = useRef<HivraAgent | null>(null);
   const capabilityPrefetchRef = useRef<string | null>(null);
+  agentRef.current = agent;
   useEffect(() => {
-    agentRef.current = agent;
-  }, [agent]);
-  useEffect(() => {
-    capabilityPrefetchRef.current = null;
-  }, [id]);
+    browserMountedRef.current = true; browserTargetIdRef.current = id; capabilityPrefetchRef.current = null; browserProbeRef.current = null; setBrowserOn(null);
+    return () => { browserMountedRef.current = false; };
+  }, [id, setBrowserOn]);
 
   useEffect(() => {
     let alive = true;
@@ -1368,27 +1326,31 @@ function AuthenticatedAgentPage() {
   // For browser-capable agents, learn the box's live browser-automation state
   // (drives the Browser tab visibility + the Manage toggle + the resize floor).
   useEffect(() => {
-    if (awake && agent?.status === "running" && agent.chat_url && catalogAgent(agent.type)?.browser && browserOn === null) {
+    if (awake && agent?.id === id && agent.status === "running" && agent.chat_url && catalogAgent(agent.type)?.browser && browserOn === null) {
       // One probe per agent at a time: browserOn stays null until this resolves,
       // and each poll that changes the agent object re-runs this effect.
       if (browserProbeRef.current === agent.id) return;
-      browserProbeRef.current = agent.id;
+      const probedId = agent.id;
+      const probedType = agent.type;
+      const probedStatus = agent.status;
+      browserProbeRef.current = probedId;
       void browserStatus(agent.chat_url, agent.api_token).then((s) => {
-        if (browserProbeRef.current === agent.id) browserProbeRef.current = null;
+        if (browserProbeRef.current === probedId) browserProbeRef.current = null;
+        if (!browserMountedRef.current || browserTargetIdRef.current !== probedId) return;
         if (s.error) {
           clientLog.warn("Browser status probe failed", {
             source: "hivra-agent-page",
             route: "/dashboard/agent/[id]",
-            instanceId: agent.id,
-            agentType: agent.type,
-            status: agent.status,
+            instanceId: probedId,
+            agentType: probedType,
+            status: probedStatus,
             error: s.error,
           });
         }
-        setBrowserOn(s.enabled);
+        setBrowserState({ agentId: probedId, enabled: s.enabled });
       });
     }
-  }, [agent, browserOn, awake]);
+  }, [agent, browserOn, awake, id]);
 
   useEffect(() => {
     if (agent?.status !== "error") return;
@@ -1795,17 +1757,17 @@ function AuthenticatedAgentPage() {
         <SurfaceCodeBoundary visible={effectiveTab === "desktop"}>
         {isComputer && agent.status === "running" && awake ? (
           agent.computer_profile === "omarchy" ? (
-            <HivraOmarchyDesktop key={`omarchy${surfaceEpoch}`} computerId={agent.id} name={agent.name}
+            <HivraOmarchyDesktop key={`omarchy:${agent.id}${surfaceEpoch}`} computerId={agent.id} name={agent.name}
               active={effectiveTab === "desktop"}
               autoPrepare={isComputer && searchParams?.get("prepare") === "1"}
               handoffWarmOrigin={(() => { try { return agent.chat_url ? new URL(agent.chat_url).origin : null; } catch { return null; } })()} />
           ) : agent.computer_profile === "windows" ? (
-            <HivraConsoleDesktop key={`console${surfaceEpoch}`} computerId={agent.id} name={agent.name}
+            <HivraConsoleDesktop key={`console:${agent.id}${surfaceEpoch}`} computerId={agent.id} name={agent.name}
               profile={agent.computer_profile} active={effectiveTab === "desktop"}
               autoOpenFast={landing.desktopAutoOpen || searchParams?.get("open") === "fast"} />
           ) : landing.desktopTransport === "remote" ? (
             <HivraRemoteDesktop
-              key={`remote${surfaceEpoch}`}
+              key={`remote:${agent.id}${surfaceEpoch}`}
               computerId={agent.id}
               name={agent.name}
               active={effectiveTab === "desktop"}
@@ -1903,7 +1865,7 @@ function AuthenticatedAgentPage() {
                   ? "Hivra couldn’t confirm that setup finished. This page keeps checking. Don’t launch a replacement yet. Open Manage for details."
                   : activity.body}
               </div>
-              {statusObservation?.agentId === id ? <div
+              {statusObservation?.agentId === id && !Number.isNaN(new Date(statusObservation.receivedAt).getTime()) ? <div
                 aria-live="off"
                 style={{ fontSize: 12, maxWidth: 460, margin: "16px auto 0", lineHeight: 1.6 }}
               >
@@ -1929,7 +1891,7 @@ function AuthenticatedAgentPage() {
               onClick={() => selectTab("manage")}
               style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 18, padding: "10px 16px", border: "1px solid var(--etched-border)", background: "var(--bg-surface)", color: "var(--ink-black)", fontSize: 13, cursor: "pointer" }}
             ><Settings2 size={14} /> Open Manage</button>
-            {activity.freshLaunch && !setupIssue && launchWelcome && !isDashboard && !isComputer ? <ProvisioningPersonalizationPanel agent={agent} /> : null}
+            {activity.freshLaunch && !setupIssue && launchWelcome && !isDashboard && !isComputer ? <ProvisioningPersonalizationPanel key={agent.id} agent={agent} /> : null}
           </div>
         ) : agent.status === "error" ? (
           <Stub title={agent.provisioned_at ? "Computer isn’t ready" : "Provisioning failed"} body={agent.error || "Something went wrong bringing up the computer. Destroy it and try again."} />
@@ -1943,7 +1905,7 @@ function AuthenticatedAgentPage() {
             // on the user's GitHub) → go straight to the embedded dashboard; the box's
             // own gate + auto-login handle access. ONLY Aeon (connect:"github") ever
             // sees HivraGitHubConnect, whose "your Aeon fork" copy is Aeon-specific.
-            <DashboardView url={`${agent.chat_url.replace(/\/$/, "")}${dashboardPath}`}
+            <DashboardView key={agent.id} url={`${agent.chat_url.replace(/\/$/, "")}${dashboardPath}`}
               token={tok} label={`${def?.name || "Agent"} · dashboard`} surfaceId="aeon" active={effectiveTab === "aeon"} onManage={() => selectTab("manage")} connectName={def?.name} displayName={agent.name || def?.name} onStatusChange={handleDashboardStatusChange} />
           ) : (
             <SurfaceCodeBoundary><HivraGitHubConnect boxUrl={agent.chat_url} boxId={agent.id} onDone={refreshChatReadiness} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} defaultManagedCredits={Boolean(agent.managed_venice)} /></SurfaceCodeBoundary>
@@ -2031,7 +1993,7 @@ function AuthenticatedAgentPage() {
               } : undefined}
             />
           ) : agent.chat_url ? (
-            <BrowserView url={`${agent.chat_url.replace(/\/$/, "")}/vnc/vnc.html?path=vnc/websockify&autoconnect=true&resize=scale&reconnect=true&view_only=true`} token={tok} surfaceId="browser" active={effectiveTab === "browser"} onManage={() => selectTab("manage")} />
+            <BrowserView key={agent.id} url={`${agent.chat_url.replace(/\/$/, "")}/vnc/vnc.html?path=vnc/websockify&autoconnect=true&resize=scale&reconnect=true&view_only=true`} token={tok} surfaceId="browser" active={effectiveTab === "browser"} onManage={() => selectTab("manage")} />
           ) : (
             <Stub title="Not ready" body="The computer isn't reachable yet." />
           )

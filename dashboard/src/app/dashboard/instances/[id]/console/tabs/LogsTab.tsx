@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { pollWhenVisible } from '@/lib/poll-when-visible';
 import { Loader2 } from 'lucide-react';
 
@@ -9,33 +9,60 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
 
+  const reqSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const activeInstanceIdRef = useRef(instanceId);
+
   const fetchLogs = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsRefreshing(true);
     try {
-      const res = await fetch(`/api/instances/${instanceId}/console/logs`);
-      const data = await res.json();
-      if (data.success) {
-        setLogs(data.data.logs ?? '');
-        setSource(data.data.source || '');
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/console/logs`, {
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || reqSeqRef.current !== seq) return;
+      if (res.ok && data?.success && data.data && typeof data.data === 'object') {
+        setLogs(typeof data.data.logs === 'string' ? data.data.logs : '');
+        setSource(typeof data.data.source === 'string' ? data.data.source : '');
         setPollError(null);
       } else {
-        setPollError(data.error ? `Error finding logs: ${data.error}` : 'Unable to load gateway logs.');
+        setPollError(data?.error ? `Error finding logs: ${data.error}` : 'Unable to load gateway logs.');
         setSource('error');
       }
     } catch {
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || reqSeqRef.current !== seq) return;
       setPollError('Unable to reach the gateway log stream. Retrying...');
       setSource('error');
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (activeInstanceIdRef.current === instanceId && reqSeqRef.current === seq) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [instanceId]);
 
   useEffect(() => {
-    fetchLogs();
+    activeInstanceIdRef.current = instanceId;
+    reqSeqRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLogs('');
+    setSource('');
+    setPollError(null);
+    setLoading(true);
+    void fetchLogs();
     const interval = setInterval(pollWhenVisible(fetchLogs), 10000);
-    return () => clearInterval(interval);
-  }, [fetchLogs]);
+    return () => {
+      reqSeqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      clearInterval(interval);
+    };
+  }, [fetchLogs, instanceId]);
 
   return (
     <div className="interrogation-box" style={{ padding: '1rem', height: 'min(640px, calc(var(--workspace-viewport-height, 100dvh) - 200px))', minHeight: 320, display: 'flex', flexDirection: 'column', background: 'var(--ink-black)' }}>

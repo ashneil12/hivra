@@ -4,7 +4,9 @@ import { auth } from "@clerk/nextjs/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
 import { decryptApiKey } from "@/lib/crypto";
-import { fetchLiveProviderModels, supportsPublicLiveModelDiscovery } from "@/lib/provider-models";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { fetchLiveProviderModels, normalizeProviderKey, supportsPublicLiveModelDiscovery } from "@/lib/provider-models";
 import { readCachedProviderModels } from "@/lib/services/provider-model-sync";
 
 const BodySchema = z.object({
@@ -29,13 +31,17 @@ async function resolveApiKeyForUser(
 
     const { data, error } = await supabaseAdmin
       .from("user_api_keys")
-      .select("encrypted_key")
+      .select("provider, encrypted_key")
       .eq("id", body.vaultKeyId)
       .eq("user_id", userId)
       .single();
 
     if (error || !data?.encrypted_key) {
       throw new Error("Vault key not found");
+    }
+    const norm = (v: string) => (typeof normalizeProviderKey === "function" ? normalizeProviderKey(v) : v.trim().toLowerCase());
+    if (typeof data.provider === "string" && data.provider.trim() && norm(data.provider) !== norm(body.provider)) {
+      throw new Error("Vault key provider mismatch");
     }
 
     return decryptApiKey(data.encrypted_key);
@@ -48,13 +54,17 @@ async function resolveApiKeyForUser(
 
     const { data, error } = await supabaseAdmin
       .from("hermes_instances")
-      .select("api_key_encrypted")
+      .select("provider, api_key_encrypted")
       .eq("id", body.instanceId)
       .eq("user_id", userId)
       .single();
 
     if (error || !data?.api_key_encrypted) {
       throw new Error("Instance API key not found");
+    }
+    const norm = (v: string) => (typeof normalizeProviderKey === "function" ? normalizeProviderKey(v) : v.trim().toLowerCase());
+    if (typeof data.provider === "string" && data.provider.trim() && norm(data.provider) !== norm(body.provider)) {
+      throw new Error("Instance API key provider mismatch");
     }
 
     return decryptApiKey(data.api_key_encrypted);
@@ -75,7 +85,9 @@ function buildSafeProviderDiscoveryError(err: unknown): {
 
   if (
     rawMessage === "Vault key not found" ||
+    rawMessage === "Vault key provider mismatch" ||
     rawMessage === "Instance API key not found" ||
+    rawMessage === "Instance API key provider mismatch" ||
     rawMessage === "No provider API key available"
   ) {
     return {
@@ -98,22 +110,44 @@ function buildSafeProviderDiscoveryError(err: unknown): {
 
 export async function POST(request: NextRequest) {
   let requestedProvider = "";
+  let keyResolved = false;
 
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
+    const limited = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "models_provider_post",
+      userId,
+      limit: 30,
+      windowMs: 60_000,
+    });
+    if (limited) return limited;
 
-    const json = await request.json();
+    const bounded = await readBoundedText(request, 16 * 1024);
+    if (!bounded.ok) return apiError(bounded.error, bounded.status);
+    let json: unknown;
+    try {
+      json = JSON.parse(bounded.text);
+    } catch {
+      return apiError("Invalid JSON payload", 400);
+    }
     const parsed = BodySchema.safeParse(json);
     if (!parsed.success) return apiError(parsed.error.issues[0]?.message || "Invalid payload", 400);
 
     requestedProvider = parsed.data.provider;
     const apiKey = await resolveApiKeyForUser(userId, parsed.data);
+    keyResolved = true;
     const models = await fetchLiveProviderModels(parsed.data.provider, apiKey);
 
     return apiSuccess({ models, source: "live" });
   } catch (err) {
-    if (requestedProvider) {
+    const errMsg = err instanceof Error ? err.message : "";
+    const isExplicitKeyError =
+      errMsg === "Vault key not found" ||
+      errMsg === "Vault key provider mismatch" ||
+      errMsg === "Instance API key not found" ||
+      errMsg === "Instance API key provider mismatch";
+    if (!isExplicitKeyError && (keyResolved || errMsg === "No provider API key available") && requestedProvider) {
       const cachedModels = await readCachedProviderModels(requestedProvider);
       if (cachedModels) {
         return apiSuccess({ models: cachedModels, source: "cache" });

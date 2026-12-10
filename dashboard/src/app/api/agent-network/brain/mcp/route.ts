@@ -16,6 +16,7 @@ import {
   appendAudit,
   createSupabaseAuthzStore,
 } from "@/lib/agent-network/store";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 function jsonNoStore(body: unknown, status: number): NextResponse {
@@ -25,6 +26,10 @@ function jsonNoStore(body: unknown, status: number): NextResponse {
 }
 
 export async function POST(req: NextRequest) {
+  const rl = enforceRateLimit(`brain_mcp_${getIP(req)}`, { limit: 180, windowMs: 60_000 });
+  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
+  const cl = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(cl) && cl > 512 * 1024) return jsonNoStore({ error: "Payload too large" }, 413);
   if (!supabaseAdmin) {
     return jsonNoStore({ error: "Database not configured" }, 503);
   }

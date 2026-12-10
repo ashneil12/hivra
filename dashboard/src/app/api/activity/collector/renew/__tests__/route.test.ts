@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { inspectActivityCollectorToken, mintActivityCollectorToken } from "@/lib/activity-observability/auth";
+import { resetRateLimitStoreForTest } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 import { POST } from "../route";
 
@@ -21,7 +22,7 @@ function database(agent:unknown=OWNED){
 
 describe("POST /api/activity/collector/renew",()=>{
   let logs:jest.SpyInstance[]=[];
-  beforeEach(()=>{process.env={...ORIGINAL_ENV,ACTIVITY_COLLECTOR_SIGNING_SECRET:SECRET};jest.clearAllMocks();logs=(["log","info","warn","error"] as const).map(m=>jest.spyOn(console,m).mockImplementation(()=>undefined));});
+  beforeEach(()=>{resetRateLimitStoreForTest();process.env={...ORIGINAL_ENV,ACTIVITY_COLLECTOR_SIGNING_SECRET:SECRET};jest.clearAllMocks();logs=(["log","info","warn","error"] as const).map(m=>jest.spyOn(console,m).mockImplementation(()=>undefined));});
   afterEach(()=>{for(const spy of logs) spy.mockRestore();});
   afterAll(()=>{process.env=ORIGINAL_ENV;});
 
@@ -108,5 +109,11 @@ describe("POST /api/activity/collector/renew",()=>{
   it("fails closed on a database error",async()=>{
     const db=database(); db.agentQuery.maybeSingle.mockResolvedValueOnce({data:null,error:{message:"down"}});
     expect((await POST(request())).status).toBe(500);
+  });
+
+  it("rate-limits repeated replays of an eligible collector token",async()=>{
+    database(); expect((await POST(request())).status).toBe(200);
+    database(); expect((await POST(request())).status).toBe(200);
+    database(); expect((await POST(request())).status).toBe(429);
   });
 });

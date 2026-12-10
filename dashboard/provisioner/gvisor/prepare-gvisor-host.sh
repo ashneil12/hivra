@@ -10,9 +10,13 @@ tmp_xfs_workspace=""
 tmp_storage_probe=""
 tmp_dir=""
 sidecar_stage=""
+sidecar_previous=""
 cleanup() {
   status=$?
   trap - EXIT
+  if [ "$status" -ne 0 ] && [ -n "$sidecar_previous" ] && [ -d "$sidecar_previous" ] && [ ! -e /usr/local/bin/gvisor-bin ]; then
+    mv "$sidecar_previous" /usr/local/bin/gvisor-bin || true
+  fi
   if [ -n "$tmp_bundle" ]; then rm -f -- "$tmp_bundle"; fi
   if [ -n "$tmp_adapter" ]; then rm -f -- "$tmp_adapter"; fi
   if [ -n "$tmp_xfs_workspace" ]; then rm -f -- "$tmp_xfs_workspace"; fi
@@ -112,6 +116,14 @@ if [ -e /usr/local/bin/gvisor-bin ]; then
   done
 fi
 prepare_stage="asset-installation"
+printf '%s' "$ADAPTER_SOURCE" | base64 --decode > "$tmp_adapter"
+printf '%s  %s\n' "$ADAPTER_SHA256" "$tmp_adapter" | sha256sum -c -
+printf '%s' "$XFS_WORKSPACE_SOURCE" | base64 --decode > "$tmp_xfs_workspace"
+printf '%s  %s\n' "$XFS_WORKSPACE_SHA256" "$tmp_xfs_workspace" | sha256sum -c -
+grep -Fxq "XFS_WORKSPACE_SHA256 = \"$XFS_WORKSPACE_SHA256\"" "$tmp_adapter"
+printf '%s' "$STORAGE_PROBE_SOURCE" | base64 --decode > "$tmp_storage_probe"
+printf '%s  %s\n' "$STORAGE_PROBE_SHA256" "$tmp_storage_probe" | sha256sum -c -
+
 while IFS= read -r -d '' binary; do
   name="$(basename "$binary")"
   [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]]
@@ -135,14 +147,7 @@ if ! mv "$sidecar_stage" /usr/local/bin/gvisor-bin; then
 fi
 sidecar_stage=""
 if [ -d "$sidecar_previous" ]; then rm -rf -- "$sidecar_previous"; fi
-
-printf '%s' "$ADAPTER_SOURCE" | base64 --decode > "$tmp_adapter"
-printf '%s  %s\n' "$ADAPTER_SHA256" "$tmp_adapter" | sha256sum -c -
-printf '%s' "$XFS_WORKSPACE_SOURCE" | base64 --decode > "$tmp_xfs_workspace"
-printf '%s  %s\n' "$XFS_WORKSPACE_SHA256" "$tmp_xfs_workspace" | sha256sum -c -
-grep -Fxq "XFS_WORKSPACE_SHA256 = \"$XFS_WORKSPACE_SHA256\"" "$tmp_adapter"
-printf '%s' "$STORAGE_PROBE_SOURCE" | base64 --decode > "$tmp_storage_probe"
-printf '%s  %s\n' "$STORAGE_PROBE_SHA256" "$tmp_storage_probe" | sha256sum -c -
+sidecar_previous=""
 install -d -o root -g root -m 0700 /opt/hivra/gvisor-adapter
 install -o root -g root -m 0600 "$tmp_xfs_workspace" /opt/hivra/gvisor-adapter/hivra-gvisor-xfs-workspace.py
 install -o root -g root -m 0700 "$tmp_storage_probe" /opt/hivra/gvisor-adapter/storage-admission-probe

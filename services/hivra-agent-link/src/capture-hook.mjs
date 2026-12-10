@@ -18,68 +18,50 @@ const TRIVIAL_NOISE_RE = /^(ok|okay|k|thanks|thank you|thx|done|yes|no|sure|got 
 const MISTAKE_SIGNAL_RE = /\b(mistake|regression|rollback|reverted|fixed bug|postmortem|failed test|tests? failed|wrong approach|actually,? don't|stop doing|never do)\b/i;
 
 const SECRET_PATTERNS = [
-  /\bhvra_brain_v1\.[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9_-]{1,128}\b/g,
-  /\bsk-(?:or-v1-|ant-api\d{0,4}-|proj-)?[A-Za-z0-9_-]{16,256}\b/g,
-  /\bsk_(?:live|test)_[A-Za-z0-9]{16,256}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,256}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,256}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,256}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,256}\.[A-Za-z0-9_-]{10,512}\.[A-Za-z0-9_-]{10,512}\b/g,
-  /(Bearer[ \t]{1,8})[A-Za-z0-9._~+/=-]{12,512}/gi,
-  /\b((?:postgres|postgresql|mysql|mongodb|redis)s?:\/\/[^\s:@/]{1,128}:)[^\s@/]{1,256}(@)/gi,
+  { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, rep: "[REDACTED]" },
+  { re: /\bhvra_(?:brain|otlp)_v1[._][A-Za-z0-9_.-]{8,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\b(?:hvu|hvd|hvx|hvo|hvc|hvn|hvb)_[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\bsk-(?:or-v1-|ant-api\d*-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\b(?:whsec_|glpat-)[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
+  { re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:AKIA|ASIA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b/g, rep: "[REDACTED]" },
+  { re: /\bAIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\b(?:npm|hf|sbp)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
+  { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /("(?:(?:Proxy-)?Authorization|Set-Cookie|Cookie)"\s*:\s*")([^"\r\n]+)(")/gi, rep: "$1[REDACTED]$3" },
+  { re: /\b((?:Proxy-)?Authorization|Set-Cookie|Cookie)(\s*[:=]\s*)[^\r\n]+/gi, rep: "$1$2[REDACTED]" },
+  { re: /(Bearer\s+|Basic\s+)[A-Za-z0-9._~+/=-]{8,}/gi, rep: "$1[REDACTED]" },
+  { re: /\b([a-z][a-z0-9+.-]{1,15}:\/\/[^\s:@/]*:)[^\s@/]+(@)/gi, rep: "$1[REDACTED]$2" },
+  { re: /([?&#](?:token|code|api[-_]?key|secret|password|access_token|refresh_token)=)([^&#\s"']+)/gi, rep: "$1[REDACTED]" },
+  { re: /\b([A-Za-z0-9_-]*(?:api[-_]?key|secret[-_]?key|access[-_]?key|private[-_]?key|client[-_]?secret|password|passwd|auth[-_]?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)(["'])([^"'\r\n]{4,})\2/gi, rep: "$1$2[REDACTED]$2" },
+  { re: /\b([A-Za-z0-9_-]*(?:api[-_]?key|secret[-_]?key|access[-_]?key|private[-_]?key|client[-_]?secret|password|passwd|auth[-_]?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)([^\s"'\r\n,;)`]{8,})/gi, rep: "$1[REDACTED]" },
 ];
-
-function redactPemPrivateKeys(text) {
-  let out = text;
-  let searchFrom = 0;
-  while (searchFrom < out.length) {
-    const start = out.indexOf("-----BEGIN ", searchFrom);
-    if (start === -1) break;
-    const headerEnd = out.indexOf("PRIVATE KEY-----", start);
-    if (headerEnd === -1 || headerEnd - start > 64) {
-      searchFrom = start + 11;
-      continue;
-    }
-    const endMarkerStart = out.indexOf("-----END ", headerEnd + 16);
-    if (endMarkerStart === -1) break;
-    const footerEnd = out.indexOf("PRIVATE KEY-----", endMarkerStart);
-    if (footerEnd === -1 || footerEnd - endMarkerStart > 64) {
-      searchFrom = endMarkerStart + 9;
-      continue;
-    }
-    const blockEnd = footerEnd + "PRIVATE KEY-----".length;
-    out = out.slice(0, start) + "[REDACTED]" + out.slice(blockEnd);
-    searchFrom = start + "[REDACTED]".length;
-  }
-  return out;
-}
 
 /**
  * Deterministic local secret scrubber. Redacts credentials, keys, JWTs, and
  * bearer headers BEFORE anything leaves the agent box.
  */
 export function scrubSecretsFromText(input) {
-  let out = redactPemPrivateKeys(String(input ?? ""));
-  for (const re of SECRET_PATTERNS) {
-    if (re.source.startsWith("(Bearer")) {
-      out = out.replace(re, "$1[REDACTED]");
-    } else if (re.source.includes("postgres")) {
-      out = out.replace(re, "$1[REDACTED]$2");
-    } else {
-      out = out.replace(re, "[REDACTED]");
-    }
+  let out = String(input ?? "");
+  for (const { re, rep } of SECRET_PATTERNS) {
+    out = out.replace(re, rep);
   }
   return out;
 }
 
 function sanitizeTag(raw) {
-  return String(raw ?? "")
+  const normalized = String(raw ?? "")
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9._/-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+    .replace(/[^a-z0-9._/-]+/g, "-");
+  let start = 0;
+  let end = normalized.length;
+  while (start < end && normalized.charCodeAt(start) === 45) start += 1;
+  while (end > start && normalized.charCodeAt(end - 1) === 45) end -= 1;
+  return normalized.slice(start, end).slice(0, 48);
 }
 
 function normalizeWhitespace(text) {
@@ -133,9 +115,15 @@ function saveHookState(stateDir, state) {
     state.sessions = Object.fromEntries(entries.slice(0, MAX_TRACKED_SESSIONS));
   }
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const tmp = `${filePath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
-  fs.renameSync(tmp, filePath);
+  const tmp = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+    try { fs.chmodSync(tmp, 0o600); } catch {}
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
 }
 
 function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
@@ -147,7 +135,7 @@ function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
     return null;
   }
   const lines = raw.split("\n").filter((l) => l.trim().length > 0);
-  const start = Math.max(0, Math.min(fromLineOffset, lines.length));
+  const start = fromLineOffset > lines.length ? 0 : Math.max(0, fromLineOffset);
   const slice = lines.slice(start);
   if (slice.length === 0) {
     return { totalLines: lines.length, userTexts: [], assistantTexts: [], tools: [] };
@@ -184,7 +172,7 @@ function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
       }
     }
 
-    const extracted = normalizeWhitespace(extractTextFromMessageContent(content));
+    const extracted = normalizeWhitespace(scrubSecretsFromText(extractTextFromMessageContent(content)));
     if (!extracted) continue;
 
     if (role === "user" || role === "human") {
@@ -202,15 +190,69 @@ function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
   };
 }
 
-function readBoundedStdin() {
-  if (process.stdin.isTTY) return "";
-  try {
-    const buf = fs.readFileSync(0);
-    if (!buf || buf.length === 0) return "";
-    return buf.subarray(0, MAX_STDIN_BYTES).toString("utf8").trim();
-  } catch {
-    return "";
+function readBoundedStdin(maxWaitMs = 1000) {
+  if (process.stdin.isTTY) return Promise.resolve("");
+  return new Promise((resolve) => {
+    const parts = [];
+    let total = 0;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.off("data", onData);
+      process.stdin.off("end", finish);
+      process.stdin.off("error", finish);
+      try { process.stdin.pause(); } catch {}
+      resolve(total === 0 ? "" : Buffer.concat(parts, total).toString("utf8").trim());
+    };
+    const onData = (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      const remaining = MAX_STDIN_BYTES - total;
+      if (remaining <= 0) {
+        finish();
+        return;
+      }
+      const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
+      parts.push(slice);
+      total += slice.length;
+      if (total >= MAX_STDIN_BYTES) finish();
+    };
+    const timer = setTimeout(finish, Math.max(50, Math.min(Number(maxWaitMs) || 1000, 2000)));
+    timer.unref?.();
+    process.stdin.on("data", onData);
+    process.stdin.once("end", finish);
+    process.stdin.once("error", finish);
+    try { process.stdin.resume(); } catch { finish(); }
+  });
+}
+
+export function resolveDefaultCliDir(cliDir) {
+  if (typeof cliDir === "string" && cliDir.trim()) return path.resolve(cliDir.trim());
+  if (typeof process.env.HIVRA_CLI_DIR === "string" && process.env.HIVRA_CLI_DIR.trim()) {
+    return path.resolve(process.env.HIVRA_CLI_DIR.trim());
   }
+  return path.join(os.homedir(), ".hivra");
+}
+
+export function isCaptureDisabledByCliConfig(cliDir) {
+  const effectiveDir = resolveDefaultCliDir(cliDir);
+  if (!effectiveDir) return false;
+  try {
+    const fPath = path.join(effectiveDir, "features.json");
+    if (fs.existsSync(fPath)) {
+      const parsed = JSON.parse(fs.readFileSync(fPath, "utf8"));
+      const map = parsed?.features && typeof parsed.features === "object" ? parsed.features : parsed;
+      if (map?.["shared-memory"] === false || map?.["agent-hooks"] === false) return true;
+    }
+    const ePath = path.join(effectiveDir, "memory-engine.json");
+    if (fs.existsSync(ePath)) {
+      const eng = JSON.parse(fs.readFileSync(ePath, "utf8"));
+      if (eng?.memoryMode === "off") return true;
+    }
+  } catch {
+  }
+  return false;
 }
 
 /**
@@ -220,6 +262,7 @@ function readBoundedStdin() {
 export async function runCaptureHook({
   event = "turn-stop",
   stateDir,
+  cliDir,
   stdinText,
   payloadArg,
   timeoutMs = DEFAULT_CAPTURE_HOOK_TIMEOUT_MS,
@@ -229,6 +272,9 @@ export async function runCaptureHook({
   try {
     if (process.env[RECURSION_GUARD_ENV] === "1") {
       return { ok: true, captured: false, reason: "recursion_guard" };
+    }
+    if (isCaptureDisabledByCliConfig(cliDir)) {
+      return { ok: true, captured: false, reason: "disabled_by_config" };
     }
     const dir = resolveStateDir(stateDir);
     const cfg = loadConfig(dir);
@@ -241,7 +287,7 @@ export async function runCaptureHook({
         ? payloadArg.trim()
         : typeof stdinText === "string"
           ? stdinText.trim()
-          : readBoundedStdin();
+          : await readBoundedStdin(Math.min(timeoutMs, 1000));
 
     if (!rawInput) {
       return { ok: true, captured: false, reason: "empty_input" };
@@ -297,7 +343,7 @@ export async function runCaptureHook({
       userParts = payload["input-messages"]
         .filter((m) => typeof m === "string" && m.trim())
         .slice(-2)
-        .map((m) => normalizeWhitespace(m).slice(0, 400));
+        .map((m) => normalizeWhitespace(scrubSecretsFromText(m)).slice(0, 400));
     }
 
     const directAssistant =
@@ -307,8 +353,14 @@ export async function runCaptureHook({
           ? payload["last-assistant-message"]
           : "";
     if (assistantParts.length === 0 && directAssistant.trim()) {
-      assistantParts = [normalizeWhitespace(directAssistant).slice(0, 900)];
+      assistantParts = [normalizeWhitespace(scrubSecretsFromText(directAssistant)).slice(0, 900)];
     }
+
+    const allParts = [...userParts, ...assistantParts].filter(Boolean);
+    const allTrivial =
+      tools.length === 0 &&
+      allParts.length > 0 &&
+      allParts.every((part) => TRIVIAL_NOISE_RE.test(part.trim()));
 
     const sections = [];
     if (repoName) sections.push(`[repo:${repoName}]`);
@@ -320,7 +372,7 @@ export async function runCaptureHook({
     const scrubbed = scrubSecretsFromText(rawDigest).slice(0, MAX_CONTENT_CHARS);
 
     const substantiveText = scrubbed.replace(/^\[repo:[^\]]+\]\s*/i, "").trim();
-    if (substantiveText.length < 24 || TRIVIAL_NOISE_RE.test(substantiveText)) {
+    if (allTrivial || substantiveText.length < 24 || TRIVIAL_NOISE_RE.test(substantiveText)) {
       return { ok: true, captured: false, reason: "noise" };
     }
 
@@ -362,12 +414,13 @@ export async function runCaptureHook({
       return { ok: false, captured: false, reason: "gateway_error" };
     }
 
-    hookState.sessions[sessionId] = {
+    const latestHookState = loadHookState(dir);
+    latestHookState.sessions[sessionId] = {
       lastLineOffset: nextLineOffset,
       lastDigestHash: digestHash,
       lastCapturedAt: new Date().toISOString(),
     };
-    saveHookState(dir, hookState);
+    saveHookState(dir, latestHookState);
 
     const localCliHandoff = resp.result?.structuredContent?.localCliSummarizer;
     let backgroundSummarizeSpawned = false;
@@ -390,9 +443,15 @@ export async function runCaptureHook({
 
 function atomicWrite(filePath, content, mode = 0o600) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.hivra.${process.pid}`;
-  fs.writeFileSync(tmp, content, { mode });
-  fs.renameSync(tmp, filePath);
+  const tmp = `${filePath}.hivra.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, content, { mode });
+    try { fs.chmodSync(tmp, mode); } catch {}
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
 }
 
 const CLAUDE_HOOK_SPECS = [
@@ -412,12 +471,17 @@ function installClaudeHooks(homeDir, linkBinPath, op) {
     const raw = fs.readFileSync(settingsPath, "utf8");
     if (raw.trim()) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        settings = parsed;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(`Existing Claude settings at ${settingsPath} is not a JSON object; refusing to overwrite.`);
       }
+      settings = parsed;
     }
-  } catch {
-    settings = {};
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      settings = {};
+    } else {
+      throw new Error(`Refusing to overwrite unreadable/malformed Claude settings at ${settingsPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   if (!settings.hooks || typeof settings.hooks !== "object") {
@@ -429,16 +493,26 @@ function installClaudeHooks(homeDir, linkBinPath, op) {
     const filtered = existing.filter((entry) => {
       if (!entry || !Array.isArray(entry.hooks)) return true;
       return !entry.hooks.some(
-        (h) => h && typeof h.command === "string" && h.command.includes(spec.subcommand),
+        (h) =>
+          h &&
+          typeof h.command === "string" &&
+          h.command.includes(spec.subcommand) &&
+          (h.command.includes("hivra") || h.command.includes(linkBinPath)),
       );
     });
     if (op === "install") {
+      if (/[\0\r\n]/.test(String(linkBinPath))) {
+        throw new Error("Hook binary path contains invalid control characters.");
+      }
+      const quotedBin = /^[A-Za-z0-9._/@:-]+$/.test(linkBinPath)
+        ? linkBinPath
+        : `'${String(linkBinPath).replace(/'/g, "'\\''")}'`;
       filtered.push({
         matcher: "",
         hooks: [
           {
             type: "command",
-            command: `${linkBinPath} ${spec.subcommand}`,
+            command: `${quotedBin} ${spec.subcommand}`,
             timeout: spec.timeout,
           },
         ],
@@ -460,8 +534,12 @@ function installCodexNotifyHook(homeDir, linkBinPath, op) {
   let text = "";
   try {
     text = fs.readFileSync(tomlPath, "utf8");
-  } catch {
-    text = "";
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      text = "";
+    } else {
+      throw new Error(`Refusing to overwrite unreadable Codex config at ${tomlPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   const blockRe = new RegExp("\\n?" + CODEX_NOTIFY_BEGIN + "[\\s\\S]*?" + CODEX_NOTIFY_END + "\\n?", "g");

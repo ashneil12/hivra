@@ -1,5 +1,7 @@
 import { NextRequest } from 'next/server';
-import { apiSuccess, apiError } from '@/lib/api-response';
+import { apiSuccess as _apiSuccess, apiError } from '@/lib/api-response';
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { encryptApiKey } from '@/lib/crypto';
 import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import {
@@ -278,6 +280,12 @@ export async function GET(
     const cachedBundle = readCachedCodexVaultBundle(access.instance?.api_key_encrypted);
     const isWebUIBackend = isWebfreeBackend(access.instance?.backend);
     const applyRuntimeChanges = request.nextUrl.searchParams.get('apply') === '1';
+    if (applyRuntimeChanges) {
+      const fetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
+      if (fetchSite === 'cross-site') {
+        return apiError('Cross-site runtime apply is not allowed.', 403);
+      }
+    }
     const hermesHomeDir = isWebUIBackend
       ? WEBUI_HERMES_HOME
       : resolveHermesHomeDirFromConfig(instanceConfig);
@@ -559,6 +567,9 @@ export async function GET(
           });
           persistenceError = profileSyncResult.persistenceError;
           gatewayRestartTriggered = profileSyncResult.gatewayRestartTriggered;
+          if (!gatewayRestartTriggered && (profileSyncResult as { gatewayRestartRequired?: boolean }).gatewayRestartRequired) {
+            gatewayRestartRequired = true;
+          }
         } else if (isInstanceCodexProvider) {
           await persistCodexSessionToInstance(access.id, access.userId, payload.vaultBundle, instanceProvider || 'codex');
           if (authCompletedInThisPoll) {

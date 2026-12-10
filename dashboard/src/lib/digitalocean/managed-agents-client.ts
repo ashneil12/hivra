@@ -447,15 +447,26 @@ export function createDigitalOceanManagedAgentsClient(
   const baseUrl = (options.baseUrl ?? DIGITALOCEAN_API_BASE_URL).replace(/\/$/, "");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  async function request(
+  async function requestWithCleanup(
     method: string,
     path: string,
     init: { body?: string; contentType?: string; accept?: string; headers?: Record<string, string>; signal?: AbortSignal; stream?: boolean } = {},
-  ): Promise<Response> {
+  ): Promise<{ response: Response; cleanup: () => void; controller: AbortController }> {
     const controller = new AbortController();
-    const timer = init.stream ? null : setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const abortFromCaller = () => controller.abort();
-    init.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    if (init.signal?.aborted) {
+      controller.abort();
+    } else {
+      init.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    }
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (timer) clearTimeout(timer);
+      init.signal?.removeEventListener("abort", abortFromCaller);
+    };
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, {
@@ -471,8 +482,7 @@ export function createDigitalOceanManagedAgentsClient(
         cache: "no-store",
       });
     } catch (error) {
-      if (timer) clearTimeout(timer);
-      init.signal?.removeEventListener("abort", abortFromCaller);
+      cleanup();
       if (init.signal?.aborted) throw error;
       const timedOut = controller.signal.aborted;
       log.warn("DigitalOcean API request did not complete", {
@@ -483,10 +493,13 @@ export function createDigitalOceanManagedAgentsClient(
       });
       throw new DigitalOceanApiError(timedOut ? "timeout" : "unavailable", null, method, path.split("?")[0]);
     }
-    if (timer) clearTimeout(timer);
-    if (!init.stream) init.signal?.removeEventListener("abort", abortFromCaller);
     if (!response.ok) {
-      const providerId = await providerErrorId(response);
+      let providerId: string | undefined;
+      try {
+        providerId = (await providerErrorId(response)) ?? undefined;
+      } finally {
+        cleanup();
+      }
       const code = errorCodeForStatus(response.status);
       log.warn("DigitalOcean API request was rejected", {
         source: LOG_SOURCE,
@@ -498,19 +511,43 @@ export function createDigitalOceanManagedAgentsClient(
       });
       throw new DigitalOceanApiError(code, response.status, method, path.split("?")[0], providerId);
     }
+    if (init.stream) {
+      if (timer) clearTimeout(timer);
+    }
+    return { response, cleanup, controller };
+  }
+
+  async function request(
+    method: string,
+    path: string,
+    init: { body?: string; contentType?: string; accept?: string; headers?: Record<string, string>; signal?: AbortSignal; stream?: boolean } = {},
+  ): Promise<Response> {
+    const { response, cleanup } = await requestWithCleanup(method, path, init);
+    if (!init.stream) cleanup();
     return response;
   }
 
   async function json(method: string, path: string, init: Parameters<typeof request>[2] = {}): Promise<unknown> {
-    const response = await request(method, path, init);
-    if (response.status === 204) return null;
-    const text = await readBounded(response, RESPONSE_BODY_MAX_BYTES);
-    if (text === null) throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
-    if (!text.trim()) return null;
+    const { response, cleanup, controller } = await requestWithCleanup(method, path, init);
     try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
+      if (response.status === 204) return null;
+      let text: string | null;
+      try {
+        text = await readBounded(response, RESPONSE_BODY_MAX_BYTES);
+      } catch (error) {
+        if (init.signal?.aborted) throw error;
+        const timedOut = controller.signal.aborted;
+        throw new DigitalOceanApiError(timedOut ? "timeout" : "unavailable", response.status, method, path.split("?")[0]);
+      }
+      if (text === null) throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
+      if (!text.trim()) return null;
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
+      }
+    } finally {
+      cleanup();
     }
   }
 
@@ -632,15 +669,29 @@ export function createDigitalOceanManagedAgentsClient(
       const query = new URLSearchParams({ path: input.path });
       if (input.asArchive) query.set("as_archive", "true");
       const path = `${sessionPath(sessionId)}/workspace/download?${query}`;
-      const response = await request("GET", path, {
+      const { response, cleanup } = await requestWithCleanup("GET", path, {
         accept: "application/octet-stream",
         signal: input.signal,
         stream: true,
       });
-      if (!response.body) throw new DigitalOceanApiError("response_invalid", response.status, "GET", `${SESSIONS_PATH}/workspace/download`);
+      if (!response.body) {
+        cleanup();
+        throw new DigitalOceanApiError("response_invalid", response.status, "GET", `${SESSIONS_PATH}/workspace/download`);
+      }
       const hint = Number.parseInt(response.headers.get("X-Workspace-Size-Bytes")?.trim() ?? "", 10);
+      const verified = verifyWorkspaceDownloadBody(response.body, { maxBytes: input.maxBytes, path: `${SESSIONS_PATH}/workspace/download` });
+      const reader = verified.getReader();
+      const wrappedBody = new ReadableStream<Uint8Array>({
+        async pull(ctrl) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) { cleanup(); ctrl.close(); } else { ctrl.enqueue(value); }
+          } catch (err) { cleanup(); ctrl.error(err); }
+        },
+        async cancel(reason) { cleanup(); await reader.cancel(reason).catch(() => {}); },
+      });
       return {
-        body: verifyWorkspaceDownloadBody(response.body, { maxBytes: input.maxBytes, path: `${SESSIONS_PATH}/workspace/download` }),
+        body: wrappedBody,
         isArchive: response.headers.get("X-Workspace-Is-Archive")?.trim().toLowerCase() === "true",
         sizeBytes: Number.isSafeInteger(hint) && hint >= 0 ? hint : null,
       };
@@ -659,16 +710,20 @@ export function createDigitalOceanManagedAgentsClient(
       }
       const encoded = query.toString();
       const suffix = encoded ? `?${encoded}` : "";
-      const response = await request("GET", `${sessionPath(sessionId)}/events${suffix}`, {
+      const { response, cleanup } = await requestWithCleanup("GET", `${sessionPath(sessionId)}/events${suffix}`, {
         accept: "text/event-stream",
         headers,
         signal: streamOptions.signal,
         stream: true,
       });
-      if (!response.body) throw new DigitalOceanApiError("response_invalid", response.status, "GET", SESSIONS_PATH);
-      for await (const frame of readServerSentEvents(response.body)) {
-        const event = parseDigitalOceanSessionEvent(frame.data, frame.id);
-        if (event) yield event;
+      try {
+        if (!response.body) throw new DigitalOceanApiError("response_invalid", response.status, "GET", SESSIONS_PATH);
+        for await (const frame of readServerSentEvents(response.body)) {
+          const event = parseDigitalOceanSessionEvent(frame.data, frame.id);
+          if (event) yield event;
+        }
+      } finally {
+        cleanup();
       }
     },
   };

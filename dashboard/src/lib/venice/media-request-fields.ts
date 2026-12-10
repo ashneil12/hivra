@@ -97,6 +97,13 @@ export function mediaPricingFieldError(fields: MediaFields): string | null {
   if (model && modelId && model !== modelId) {
     return '"model" and "modelId" name different models. Send one of them.';
   }
+  if (seen.has("variants")) {
+    const rawVariants = seen.get("variants");
+    const parsedVariants = typeof rawVariants === "number" ? rawVariants : typeof rawVariants === "string" && rawVariants.trim() !== "" ? Number(rawVariants) : NaN;
+    if (!Number.isSafeInteger(parsedVariants) || parsedVariants < 1) {
+      return '"variants" must be a positive integer.';
+    }
+  }
   return null;
 }
 

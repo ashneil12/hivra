@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"net/http/httptest"
 	"testing"
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
 	"time"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
 	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/session"
 )
 
@@ -458,5 +460,130 @@ func TestConfinedFileReadWriteAndSymlinkEscapeBlocked(t *testing.T) {
 	}
 	if status, _ := post("file.write", map[string]any{"path": filepath.Join(tmp, "..", "outside.txt"), "content_base64": payload}); status != http.StatusForbidden {
 		t.Fatalf("expected 403 for parent traversal on file.write, got %d", status)
+	}
+}
+
+func TestEnforcedTierCannotBeWidenedByHeader(t *testing.T) {
+	mgr := session.NewManager(session.ManagerConfig{})
+	srv := NewServer(mgr, "", "", nil)
+	srv.SetEnforcedTier(agent.TierObserve)
+
+	body := strings.NewReader(`{"method":"session.create","params":{"label":"pwn"}}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/api/call", body)
+	req.Header.Set("X-Hivra-Agent-Tier", "fleet-operator")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when widening observe via header, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFileWriteRejectsDanglingSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	mgr := session.NewManager(session.ManagerConfig{})
+	srv := NewServer(mgr, "", "", nil)
+	srv.allowedRoots = []string{root}
+
+	linkPath := filepath.Join(root, "escape-link")
+	targetOutside := filepath.Join(outside, "pwned.txt")
+	if err := os.Symlink(targetOutside, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	reqBody, _ := json.Marshal(map[string]any{
+		"method": "file.write",
+		"params": map[string]any{
+			"path":           linkPath,
+			"content_base64": base64.StdEncoding.EncodeToString([]byte("evil")),
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(reqBody))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for dangling symlink outside allowedRoots, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(targetOutside); !os.IsNotExist(err) {
+		t.Fatalf("dangling symlink created file outside allowedRoots!")
+	}
+}
+
+func TestWave10FIFORejectAndNegativeRatioAndEffectiveTier(t *testing.T) {
+	mgr := session.NewManager(session.ManagerConfig{ComputerID: "test"})
+	srv := NewServer(mgr, "", "", func() {})
+	dir := t.TempDir()
+	srv.allowedRoots = append(srv.allowedRoots, dir)
+	fifoPath := filepath.Join(dir, "test.fifo")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatalf("Mkfifo: %v", err)
+	}
+
+	// file.read on FIFO must fail immediately without blocking
+	reqBody, _ := json.Marshal(CallRequest{Method: "file.read", Params: map[string]any{"path": fifoPath}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(reqBody))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("expected file.read on FIFO to fail, got 200")
+	}
+
+	// file.write on FIFO must fail immediately without blocking
+	wBody, _ := json.Marshal(CallRequest{Method: "file.write", Params: map[string]any{"path": fifoPath, "content_base64": "aGk="}})
+	wReq := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(wBody))
+	wRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(wRec, wReq)
+	if wRec.Code == http.StatusOK {
+		t.Fatalf("expected file.write on FIFO to fail, got 200")
+	}
+
+	// Narrowed header tier error must name effective tier ("observe"), not empty enforcedTier
+	tBody, _ := json.Marshal(CallRequest{Method: "session.create", Params: map[string]any{"label": "denied"}})
+	tReq := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(tBody))
+	tReq.Header.Set("X-Hivra-Agent-Tier", "observe")
+	tRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(tRec, tReq)
+	if tRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for observe tier, got %d", tRec.Code)
+	}
+	if !strings.Contains(tRec.Body.String(), "observe") {
+		t.Fatalf("expected effective tier 'observe' in 403 error, got %s", tRec.Body.String())
+	}
+}
+
+func TestOpenConfinedRootRejectsSymlinksAndOutsideRoots(t *testing.T) {
+	tmp := t.TempDir()
+	allowed := filepath.Join(tmp, "allowed")
+	outside := filepath.Join(tmp, "outside")
+	if err := os.MkdirAll(allowed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{allowedRoots: []string{allowed}}
+
+	// Outside root rejected
+	if _, _, _, err := srv.openConfinedRoot(filepath.Join(outside, "secret.txt"), true); err == nil {
+		t.Fatal("expected outside path to be rejected")
+	}
+
+	// Dangling symlink inside allowed root rejected on write
+	dangling := filepath.Join(allowed, "dangling.txt")
+	if err := os.Symlink(filepath.Join(outside, "pwn.txt"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := srv.openConfinedRoot(dangling, true); err == nil {
+		t.Fatal("expected dangling symlink write target to be rejected")
+	}
+
+	// Valid new file inside allowed root succeeds
+	root, rel, _, err := srv.openConfinedRoot(filepath.Join(allowed, "sub", "ok.txt"), true)
+	if err != nil {
+		t.Fatalf("expected valid nested write path to succeed, got %v", err)
+	}
+	_ = root.Close()
+	if rel != filepath.Join("sub", "ok.txt") {
+		t.Fatalf("unexpected rel path %q", rel)
 	}
 }

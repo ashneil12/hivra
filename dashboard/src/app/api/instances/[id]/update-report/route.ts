@@ -31,6 +31,7 @@ interface InstanceUpdateReportRecord {
   api_server_key_encrypted: string | null;
   status: string | null;
   lifecycle_state?: string | null;
+  release_channel?: string | null;
   deleted_at: string | null;
 }
 
@@ -132,7 +133,7 @@ const HEALTH_BY_KIND: Record<ReleaseReportKind, string> = {
  * effort: a failure here never fails the status callback itself.
  */
 async function recordReleaseReport(
-  instance: { id: string; user_id: string },
+  instance: { id: string; user_id: string; status?: string | null; lifecycle_state?: string | null; release_channel?: string | null },
   report: NormalizedUpdateReport,
   release: ReleaseReport
 ): Promise<void> {
@@ -187,11 +188,12 @@ async function recordReleaseReport(
   const { data: releaseWrittenRows, error } = await releaseWrite.select("id");
   // Mark stale_attempt only when an explicit attemptStamp CAS failed (avoids false positives
   // on legacy reports where last_lifecycle_transition_at is NULL in Postgres).
+  const isRedeploying = instance.status === "redeploying" || instance.lifecycle_state === "redeploying";
   const staleAttempt =
-    !error &&
-    Boolean(report.attemptStamp) &&
-    Array.isArray(releaseWrittenRows) &&
-    releaseWrittenRows.length === 0;
+    !error && (
+      !isRedeploying ||
+      (Boolean(report.attemptStamp) && Array.isArray(releaseWrittenRows) && releaseWrittenRows.length === 0)
+    );
   if (error) {
     log.error("release report write failed", new Error("release_report_write_failed"), {
       source: "instance-update-status",
@@ -201,9 +203,11 @@ async function recordReleaseReport(
   }
   if (kind) {
     try {
+      const channel = instance.release_channel === "canary" ? "canary" : instance.release_channel === "stable" ? "stable" : null;
       await recordBoxOutcome(supabaseAdmin, {
         instanceId: instance.id,
         userId: instance.user_id,
+        channel,
         kind,
         targetDigest: kind === "updated" ? (release.targetDigest ?? release.digest ?? null) : (release.targetDigest ?? null),
         detail: report.reason ?? report.detail ?? null,
@@ -251,9 +255,12 @@ async function recordUpdateReport(params: {
     attempt?: string;
   };
   release?: ReleaseReport;
+  skipIpRateLimit?: boolean;
 }) {
-  const ipRateLimitError = enforceUpdateReportIpRateLimit(params.clientIp);
-  if (ipRateLimitError) return ipRateLimitError;
+  if (!params.skipIpRateLimit) {
+    const ipRateLimitError = enforceUpdateReportIpRateLimit(params.clientIp);
+    if (ipRateLimitError) return ipRateLimitError;
+  }
 
   if (!supabaseAdmin) return apiError("Database not configured", 500);
   // A malformed id cannot name an instance, so it is refused before any query.
@@ -261,7 +268,7 @@ async function recordUpdateReport(params: {
 
   const { data: instance, error } = await supabaseAdmin
     .from("hermes_instances")
-    .select("id, user_id, api_server_key_encrypted, status, lifecycle_state, deleted_at")
+    .select("id, user_id, api_server_key_encrypted, status, lifecycle_state, release_channel, deleted_at")
     .eq("id", params.id)
     .is("deleted_at", null)
     .maybeSingle<InstanceUpdateReportRecord>();
@@ -275,7 +282,12 @@ async function recordUpdateReport(params: {
   if (!instance) return refuseUpdateReport("unknown_or_deleted_instance");
   if (!instance.api_server_key_encrypted) return refuseUpdateReport("instance_has_no_key");
 
-  const expectedToken = decryptApiKey(instance.api_server_key_encrypted);
+  let expectedToken: string;
+  try {
+    expectedToken = decryptApiKey(instance.api_server_key_encrypted);
+  } catch {
+    return refuseUpdateReport("instance_key_decrypt_failed");
+  }
   if (!verifyBearerHeader(params.authHeader ?? null, expectedToken)) {
     return refuseUpdateReport("bearer_mismatch");
   }
@@ -644,20 +656,30 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const clientIp = getIP(req);
+    const preRateLimit = enforceUpdateReportIpRateLimit(clientIp);
+    if (preRateLimit) return preRateLimit;
     const { id } = await params;
-    const body = await req.json();
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return apiError("Invalid JSON body", 400);
+    }
 
     return await recordUpdateReport({
       id,
-      clientIp: getIP(req),
+      clientIp,
+      skipIpRateLimit: true,
       authHeader: req.headers.get("authorization"),
       report: {
-        status: body?.status,
-        runType: body?.runType,
-        reason: body?.reason,
-        detail: body?.detail,
-        occurredAt: body?.occurredAt,
-        attempt: body?.attempt,
+        status: normalizeOptionalString(body?.status),
+        runType: normalizeOptionalString(body?.runType),
+        reason: normalizeOptionalString(body?.reason),
+        detail: normalizeOptionalString(body?.detail),
+        occurredAt: normalizeOptionalString(body?.occurredAt),
+        attempt: normalizeOptionalString(body?.attempt),
       },
       release: parseReleaseReport({
         digest: body?.digest,

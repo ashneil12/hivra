@@ -28,7 +28,7 @@ hivra_vmid_reference_sync
 [ -z "$HIVRA_FOREIGN_VMIDS" ] || claimed_vmids="$(printf '%s\\n%s\\n' "$claimed_vmids" "$HIVRA_FOREIGN_VMIDS")"
 VMID=""
 for c in $(seq 1100 1120); do
-  printf '%s\\n' "$claimed_vmids" | grep -qx "$c" && continue
+  grep -Fxq -- "$c" <<< "$claimed_vmids" && continue
   VMID="$c"; break
 done
 [ -n "$VMID" ]
@@ -107,7 +107,9 @@ describe("real allocator scripts carry the ledger", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it("availability reports another plane's referenced VMID as occupied and publishes this plane", () => {
-    writeFileSync(path.join(dir, `${PROD}.hermes.list`), "1108\n");
+    // A match near the start must remain occupied even when the inventory exceeds a pipe buffer.
+    const foreign = [1108, ...Array.from({ length: 40000 }, (_, i) => 2000 + i)];
+    writeFileSync(path.join(dir, `${PROD}.hermes.list`), foreign.join("\n") + "\n");
     const bin = path.join(dir, "bin");
     spawnSync("mkdir", [bin]);
     writeFileSync(path.join(bin, "qm"), "#!/bin/sh\nprintf '      VMID NAME\\n      1100 hivra-cc-1100 running\\n'\n", { mode: 0o755 });

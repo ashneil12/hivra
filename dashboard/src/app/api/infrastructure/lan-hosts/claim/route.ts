@@ -9,6 +9,7 @@ import {
   LanHostRegisterSchema,
   claimLanHostWithToken,
 } from "@/lib/infrastructure/lan-hosts";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
@@ -27,6 +28,14 @@ export async function POST(request: NextRequest) {
     // HTTPS, never from a browser page.
     if (request.headers.get("origin") || request.headers.get("sec-fetch-site")) {
       return noStore(apiError("Browser origins cannot redeem host claim tokens.", 403));
+    }
+
+    const rateLimit = enforceRateLimit(`lan_host_claim:${getIP(request)}`, {
+      limit: 20,
+      windowMs: 60_000,
+    });
+    if (!rateLimit.success) {
+      return noStore(apiError("Too many host claim attempts.", 429));
     }
 
     const claimToken = readBearerToken(request.headers.get("authorization"));
@@ -55,8 +64,6 @@ export async function POST(request: NextRequest) {
 
     return noStore(apiSuccess(claimed, 201));
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to claim host registration.";
-    return noStore(apiError(message, 500));
+    return noStore(apiError("Failed to claim host registration.", 500));
   }
 }

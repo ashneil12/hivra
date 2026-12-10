@@ -82,17 +82,27 @@ for required_name in PVE_HOST PVE_KEY VM_IP INSTANCE_ID; do
   fi
 done
 
+if ! [[ "${INSTANCE_ID}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  echo "FAIL: INSTANCE_ID must be a lowercase UUID: ${INSTANCE_ID}" >&2
+  exit 2
+fi
+if ! [[ "${VM_IP}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "FAIL: VM_IP must be a valid IPv4 address: ${VM_IP}" >&2
+  exit 2
+fi
 CONTAINER="agent-${INSTANCE_ID}"
 INSTANCE_DIR="/opt/hermes/instances/${INSTANCE_ID}"
 
 log() { printf '\n[canary-smoke] %s\n' "$*" >&2; }
 
-# Build the SSH jump prefix once. Every later command piggybacks on this
-# so we get a single ProxyJump rather than two nested ssh invocations.
+# Build the SSH jump prefix once. Pass the remote command base64-encoded so
+# nested shell quoting cannot inject commands across SSH hops.
 ssh_vm() {
+  local cmd_b64
+  cmd_b64="$(printf '%s' "$1" | base64 | tr -d '\n')"
   ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
       -i "${PVE_KEY}" "root@${PVE_HOST}" \
-      "ssh -o StrictHostKeyChecking=no -i /etc/hivra/keys/vm-orchestrator hermes@${VM_IP} \"$1\""
+      "ssh -o StrictHostKeyChecking=no -i /etc/hivra/keys/vm-orchestrator hermes@${VM_IP} \"printf '%s' '${cmd_b64}' | base64 -d | bash -o pipefail\""
 }
 
 # ── 1. SSH path sanity ───────────────────────────────────────────────────

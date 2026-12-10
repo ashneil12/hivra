@@ -88,7 +88,9 @@ export async function blockTimestampsFor(
  * ten-thousandth of one whole token.
  */
 export function tokenDustFloor(decimals: number): bigint {
-  return 10n ** BigInt(Math.max(0, Math.trunc(decimals) - 4));
+  if (!Number.isFinite(decimals)) return 1n;
+  const exp = Math.min(77, Math.max(0, Math.trunc(decimals) - 4));
+  return 10n ** BigInt(exp);
 }
 // A provider that accepts the connection and then stalls would otherwise hold
 // the request until the platform kills the function (undici's default header
@@ -199,8 +201,9 @@ async function rpcCallOnce<T>(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
-    });
+    } as Parameters<JsonRpcFetch>[1]);
   } catch (error) {
     const name = (error as { name?: unknown } | null)?.name;
     if (name === "TimeoutError" || name === "AbortError") {
@@ -214,12 +217,13 @@ async function rpcCallOnce<T>(
     const httpError = new RpcHttpError(response.status, undefined, method);
     // 429/5xx are retried by the shared layer; anything else is deterministic,
     // so name the provider's reason instead of only the status.
-    if (isRetryableRpcError(httpError)) throw httpError;
+    if (isRetryableRpcError(httpError)) { await (response as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {}); throw httpError; }
     const detail = await readRpcErrorDetail(response);
     throw new Error(`Base RPC ${method} failed with status ${response.status}${detail ? `: ${detail}` : ""}`);
   }
 
-  const payload = (await response.json()) as JsonRpcResponse;
+  let payload: JsonRpcResponse;
+  try { payload = ((await response.json()) ?? {}) as JsonRpcResponse; } catch { throw new Error(`Base RPC ${method} returned invalid JSON`); }
   if (payload.error) {
     throw baseRpcPayloadError(method, payload.error);
   }
@@ -453,11 +457,18 @@ export async function scanErc20TransfersInWindow(params: {
   );
   const transfers: ScannedTransfer[] = [];
   for (const { logTimestampSec, ...transfer } of parsed.values()) {
-    const timestampSec = logTimestampSec ?? blockTimes.get(transfer.blockNumber)!;
+    const timestampSec = logTimestampSec ?? blockTimes.get(transfer.blockNumber);
+    if (typeof timestampSec !== "number" || !Number.isFinite(timestampSec)) {
+      throw new Error(`Transfer scan: missing or invalid block timestamp for block ${transfer.blockNumber}`);
+    }
+    const observedDate = new Date(timestampSec * 1000);
+    if (!Number.isFinite(observedDate.getTime())) {
+      throw new Error(`Transfer scan: out-of-range block timestamp for block ${transfer.blockNumber}`);
+    }
     transfers.push({
       ...transfer,
       timestampMs: timestampSec * 1000,
-      observedAt: new Date(timestampSec * 1000).toISOString(),
+      observedAt: observedDate.toISOString(),
     });
   }
   transfers.sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);

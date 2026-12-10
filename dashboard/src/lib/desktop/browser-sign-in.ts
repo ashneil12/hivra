@@ -65,7 +65,23 @@ export function handoffSecret(env: Record<string, string | undefined> = process.
   return secret ? secret : null;
 }
 
-type SealedPayload = { v: 1; u: string; c: string; e: number };
+type SealedPayload = { v: 1; u: string; c: string; e: number; j?: string };
+
+const consumedHandoffJtis = new Map<string, number>();
+
+function consumeHandoffJti(jti: string, expiresAtSec: number, nowSec: number): boolean {
+  for (const [k, exp] of consumedHandoffJtis) {
+    if (exp <= nowSec) consumedHandoffJtis.delete(k);
+  }
+  const existing = consumedHandoffJtis.get(jti);
+  if (existing !== undefined && existing > nowSec) return false;
+  if (consumedHandoffJtis.size >= 10_000) {
+    const oldest = consumedHandoffJtis.keys().next().value;
+    if (oldest) consumedHandoffJtis.delete(oldest);
+  }
+  consumedHandoffJtis.set(jti, expiresAtSec);
+  return true;
+}
 
 export function createHandoffCode(input: {
   userId: string;
@@ -79,6 +95,7 @@ export function createHandoffCode(input: {
     u: input.userId,
     c: input.challenge,
     e: Math.floor(nowMs / 1000) + HANDOFF_TTL_SECONDS,
+    j: crypto.randomBytes(16).toString("base64url"),
   };
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", sealingKey(input.secret), iv);
@@ -88,13 +105,14 @@ export function createHandoffCode(input: {
 
 export type RedeemResult =
   | { ok: true; userId: string }
-  | { ok: false; reason: "malformed" | "expired" | "verifier_mismatch" };
+  | { ok: false; reason: "malformed" | "expired" | "verifier_mismatch" | "replayed" };
 
 export function redeemHandoffCode(input: {
   code: string;
   verifier: string;
   secret: string;
   nowMs?: number;
+  consumeReplay?: boolean;
 }): RedeemResult {
   if (typeof input.code !== "string" || input.code.length > 1024 || !BASE64URL.test(input.code)) {
     return { ok: false, reason: "malformed" };
@@ -106,7 +124,7 @@ export function redeemHandoffCode(input: {
   const body = raw.subarray(12, raw.length - 16);
   let payload: SealedPayload;
   try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", sealingKey(input.secret), iv);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", sealingKey(input.secret), iv, { authTagLength: 16 });
     decipher.setAuthTag(tag);
     const text = Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
     payload = JSON.parse(text) as SealedPayload;
@@ -123,6 +141,15 @@ export function redeemHandoffCode(input: {
   const actual = Buffer.from(challengeFor(input.verifier), "utf8");
   if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
     return { ok: false, reason: "verifier_mismatch" };
+  }
+  if (input.consumeReplay !== false) {
+    const jti =
+      typeof payload.j === "string" && payload.j.length > 0
+        ? payload.j
+        : crypto.createHash("sha256").update(input.code).digest("hex");
+    if (!consumeHandoffJti(jti, payload.e, nowSeconds)) {
+      return { ok: false, reason: "replayed" };
+    }
   }
   return { ok: true, userId: payload.u };
 }

@@ -4,18 +4,31 @@ import { z } from "zod";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 
 import {
-  cancelQueuedLanHostCommand,
-  getLanHostCommandById,
   listLanHostNodes,
   queueLanHostCommand,
   type LanHostCommandSummary,
   type LanHostNodeSummary,
 } from "@/lib/infrastructure/lan-hosts";
+import {
+  assertOwnedHostIds,
+  FleetHttpError,
+  isUniqueConstraintViolation,
+  waitForHostCommandResult,
+} from "@/lib/infrastructure/fleet-shared";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,46}$/;
 const SECRET_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const RESERVED_RUNTIME_SECRET_KEYS = new Set([
+  "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+  "NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PYTHONHOME", "BASH_ENV", "ENV",
+  "PATH", "HOME", "SHELL", "IFS", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "COMPOSE_FILE",
+  "__PROTO__", "CONSTRUCTOR", "PROTOTYPE",
+]);
+function isAllowedSecretKeyName(keyName: string): boolean {
+  return SECRET_KEY_REGEX.test(keyName) && !RESERVED_RUNTIME_SECRET_KEYS.has(keyName.toUpperCase());
+}
 
 // Static compile-time provider origins so user input can never control outbound fetch URLs (SSRF-safe).
 const STATIC_MODEL_PROVIDER_URLS = {
@@ -28,80 +41,21 @@ export function isValidUuid(id: string): boolean {
   return UUID_REGEX.test(id);
 }
 
-export class FleetHttpError extends Error {
-  readonly statusCode: number;
-  constructor(statusCode: number, message: string) {
-    super(message);
-    this.name = "FleetHttpError";
-    this.statusCode = statusCode;
-  }
-}
-
 export function formatSecretPreview(value: string): string {
   const trimmed = String(value || "");
-  if (trimmed.length < 16) {
-    return "••••";
-  }
+  if (trimmed.length < 16) return "••••";
   return `••••${trimmed.slice(-4)}`;
 }
 
 export function isValidRemotePeerTarget(target: string): boolean {
-  if (!target || target.startsWith("-") || /[\0\r\n\s]/.test(target)) {
-    return false;
-  }
-  if (/^(?:ssh|docker):\/\/[A-Za-z0-9._@:-]+\/.+/.test(target)) {
-    return true;
-  }
-  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+/.test(target)) {
-    return true;
-  }
+  if (!target || target.startsWith("-") || /[\0\r\n\s]/.test(target)) return false;
+  if (/^(?:ssh|docker):\/\/[A-Za-z0-9._@:-]+\/.+/.test(target)) return true;
+  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+/.test(target)) return true;
   // Hostname:path (host >= 2 chars so Windows drive letters like C:\ are never treated as remote peers).
-  if (/^[A-Za-z0-9][A-Za-z0-9._-]+:.+/.test(target)) {
-    return true;
-  }
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]+:.+/.test(target)) return true;
   return false;
 }
 
-export function isSafeHttpProxyPath(rawPath: string): boolean {
-  if (!rawPath || !rawPath.startsWith("/") || rawPath.length > 2048) {
-    return false;
-  }
-  for (let i = 0; i < rawPath.length; i += 1) {
-    const code = rawPath.charCodeAt(i);
-    if (code <= 0x20 || code >= 0x7f) {
-      return false;
-    }
-  }
-  return true;
-}
-
-async function assertOwnedHostIds(userId: string, hostIds: Array<string | null | undefined>): Promise<void> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const uniqueIds = Array.from(new Set(hostIds.filter((id): id is string => typeof id === "string" && id.length > 0)));
-  if (uniqueIds.length === 0) return;
-
-  const { data, error } = await supabaseAdmin
-    .from("hivra_host_nodes")
-    .select("id")
-    .eq("user_id", userId)
-    .neq("status", "revoked")
-    .in("id", uniqueIds);
-
-  if (error) {
-    throw new Error(`Failed to verify host ownership: ${error.message}`);
-  }
-  const foundIds = new Set((data ?? []).map((row) => String((row as { id: unknown }).id)));
-  for (const id of uniqueIds) {
-    if (!foundIds.has(id)) {
-      throw new FleetHttpError(404, "Referenced host node not found.");
-    }
-  }
-}
-
-function isUniqueConstraintViolation(error: { code?: string; message?: string } | null | undefined): boolean {
-  if (!error) return false;
-  return error.code === "23505" || String(error.message || "").toLowerCase().includes("duplicate key");
-}
 
 // ============================================================================
 // Pillar 1: Shared Projects (Mutagen Sync across fleet computers)
@@ -130,7 +84,7 @@ export const FleetProjectCreateSchema = z
     alphaHostId: z.string().uuid(),
     alphaPath: z.string().trim().min(1).max(512).refine((v) => !v.startsWith("-") && !/[\0\r\n]/.test(v), "Invalid alphaPath."),
     peerTargets: z.array(FleetProjectPeerSchema).max(16).default([]),
-    ignorePatterns: z.array(z.string().trim().min(1).max(120)).max(24).default(["node_modules", ".git/index.lock", ".next", "target"]),
+    ignorePatterns: z.array(z.string().trim().min(1).max(120).refine((v) => !v.startsWith("-") && !/[\0\r\n]/.test(v), "Invalid ignore pattern.")).max(24).default(["node_modules", ".git/index.lock", ".next", "target"]),
     syncMode: z.enum(["two-way-safe", "two-way-resolved", "one-way-replica"]).default("two-way-safe"),
   })
   .strict();
@@ -276,11 +230,12 @@ export async function triggerFleetProjectAction(
       );
       queuedCommands.push(cmd);
     }
-    await supabaseAdmin
+    const { error: activeErr } = await supabaseAdmin
       .from("hivra_fleet_projects")
       .update({ status: "active", last_synced_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq("id", project.id)
       .eq("user_id", userId);
+    if (activeErr) throw new Error(`Failed to update project status: ${activeErr.message}`);
     project.status = "active";
   } else if (action === "status") {
     const cmd = await queueLanHostCommand(
@@ -303,11 +258,12 @@ export async function triggerFleetProjectAction(
       queuedCommands.push(cmd);
     }
     const nextStatus = action === "pause" || action === "terminate" ? "paused" : "active";
-    await supabaseAdmin
+    const { error: statusErr } = await supabaseAdmin
       .from("hivra_fleet_projects")
       .update({ status: nextStatus, updated_at: new Date().toISOString() })
       .eq("id", project.id)
       .eq("user_id", userId);
+    if (statusErr) throw new Error(`Failed to update project status: ${statusErr.message}`);
     project.status = nextStatus;
   }
 
@@ -317,185 +273,17 @@ export async function triggerFleetProjectAction(
 // ============================================================================
 // Pillar 2: Tailnet Awareness & Authenticated Private Preview Links
 // ============================================================================
-
-export const FleetPreviewCreateSchema = z
-  .object({
-    hostId: z.string().uuid(),
-    label: z.string().trim().min(1).max(80),
-    slug: z.string().trim().toLowerCase().regex(SLUG_REGEX, "Slug must be 2–47 lowercase letters, digits, or hyphens."),
-    targetPort: z.number().int().min(1).max(65535),
-    accessMode: z.enum(["owner-only", "tailnet-direct"]).default("owner-only"),
-  })
-  .strict();
-
-export interface FleetPreviewSummary {
-  id: string;
-  hostId: string;
-  label: string;
-  slug: string;
-  targetPort: number;
-  accessMode: "owner-only" | "tailnet-direct";
-  enabled: boolean;
-  proxyPath: string;
-  tailnetDirectUrl: string | null;
-  lastAccessedAt: string | null;
-  createdAt: string;
-}
-
-function mapPreviewRow(row: Record<string, unknown>, hostMap?: Map<string, LanHostNodeSummary>): FleetPreviewSummary {
-  const id = String(row.id);
-  const hostId = String(row.host_id);
-  const targetPort = Number(row.target_port);
-  const host = hostMap?.get(hostId);
-  const tailnet = host?.capabilities?.tailnet;
-  const tailnetHost = tailnet?.active ? (tailnet.dnsName || tailnet.ipv4 || null) : null;
-  return {
-    id,
-    hostId,
-    label: String(row.label),
-    slug: String(row.slug),
-    targetPort,
-    accessMode: String(row.access_mode || "owner-only") === "tailnet-direct" ? "tailnet-direct" : "owner-only",
-    enabled: row.enabled !== false,
-    proxyPath: `/api/infrastructure/fleet/previews/${id}/proxy`,
-    tailnetDirectUrl: tailnetHost ? `http://${tailnetHost}:${targetPort}` : null,
-    lastAccessedAt: row.last_accessed_at ? String(row.last_accessed_at) : null,
-    createdAt: String(row.created_at),
-  };
-}
-
-export async function listFleetPreviewLinks(userId: string): Promise<FleetPreviewSummary[]> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const [res, hosts] = await Promise.all([
-    supabaseAdmin.from("hivra_fleet_preview_links").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
-    listLanHostNodes(userId).catch(() => [] as LanHostNodeSummary[]),
-  ]);
-  if (res.error) throw new Error(`Failed to list preview links: ${res.error.message}`);
-  const hostMap = new Map(hosts.map((h) => [h.id, h]));
-  return (res.data ?? []).map((r) => mapPreviewRow(r as Record<string, unknown>, hostMap));
-}
-
-export async function createFleetPreviewLink(
-  userId: string,
-  input: z.infer<typeof FleetPreviewCreateSchema>,
-): Promise<FleetPreviewSummary> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  await assertOwnedHostIds(userId, [input.hostId]);
-  const { data, error } = await supabaseAdmin
-    .from("hivra_fleet_preview_links")
-    .insert({
-      user_id: userId,
-      host_id: input.hostId,
-      label: input.label,
-      slug: input.slug,
-      target_port: input.targetPort,
-      access_mode: input.accessMode,
-      enabled: true,
-    })
-    .select("*")
-    .single();
-  if (error || !data) {
-    if (isUniqueConstraintViolation(error)) {
-      throw new FleetHttpError(409, "A preview link with this slug already exists.");
-    }
-    throw new Error(`Failed to create preview link: ${error?.message ?? "unknown"}`);
-  }
-  return mapPreviewRow(data as Record<string, unknown>);
-}
-
-export async function deleteFleetPreviewLink(userId: string, previewId: string): Promise<boolean> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const { data, error } = await supabaseAdmin
-    .from("hivra_fleet_preview_links")
-    .delete()
-    .eq("id", previewId)
-    .eq("user_id", userId)
-    .select("id")
-    .maybeSingle();
-  if (error) throw new Error(`Failed to delete preview link: ${error.message}`);
-  return Boolean(data?.id);
-}
-
-async function waitForHostCommandResult(
-  userId: string,
-  hostId: string,
-  commandId: string,
-  waitMs = 12_000,
-): Promise<LanHostCommandSummary | null> {
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    const found = await getLanHostCommandById(userId, hostId, commandId);
-    if (found && ["completed", "failed", "timed_out", "cancelled"].includes(found.status)) {
-      return found;
-    }
-    await new Promise((r) => setTimeout(r, 350));
-  }
-  await cancelQueuedLanHostCommand(userId, hostId, commandId).catch(() => undefined);
-  return null;
-}
-
-export async function proxyFleetPreviewRequest(
-  userId: string,
-  previewId: string,
-  req: { method: "GET" | "HEAD" | "POST"; path: string; headers?: Record<string, string>; bodyBase64?: string },
-  options: { isAgentCaller?: boolean } = {},
-): Promise<{ statusCode: number; contentType: string; body: Buffer } | null> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const { data: row, error } = await supabaseAdmin
-    .from("hivra_fleet_preview_links")
-    .select("*")
-    .eq("id", previewId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw new Error(`Failed to load preview link: ${error.message}`);
-  if (!row || row.enabled === false) return null;
-
-  if (!isSafeHttpProxyPath(req.path)) {
-    throw new FleetHttpError(400, "Invalid preview request path.");
-  }
-  const queued = await queueLanHostCommand(
-    userId,
-    String(row.host_id),
-    {
-      kind: "http_proxy",
-      command: JSON.stringify({
-        port: Number(row.target_port),
-        method: req.method,
-        path: req.path,
-        headers: req.headers ?? {},
-        ...(req.bodyBase64 ? { bodyBase64: req.bodyBase64 } : {}),
-      }),
-      timeoutSeconds: 15,
-    },
-    options,
-  );
-
-  const done = await waitForHostCommandResult(userId, String(row.host_id), queued.id, 13_000);
-  if (!done) {
-    throw new FleetHttpError(504, "Host preview timed out waiting for the paired laptop to respond.");
-  }
-  if (done.status !== "completed" || !done.resultJson) {
-    throw new FleetHttpError(502, done.stderr || "Host preview request failed.");
-  }
-
-  try {
-    await supabaseAdmin
-      .from("hivra_fleet_preview_links")
-      .update({ last_accessed_at: new Date().toISOString() })
-      .eq("id", previewId)
-      .eq("user_id", userId);
-  } catch {
-    // Best-effort telemetry update.
-  }
-
-  const rawCode = typeof done.resultJson.statusCode === "number" ? Math.trunc(done.resultJson.statusCode) : 200;
-  const statusCode = rawCode >= 200 && rawCode <= 599 ? rawCode : 502;
-  return {
-    statusCode,
-    contentType: typeof done.resultJson.contentType === "string" ? done.resultJson.contentType : "application/octet-stream",
-    body: Buffer.from(String(done.resultJson.bodyBase64 || ""), "base64"),
-  };
-}
+export { FleetHttpError, isSafeHttpProxyPath } from "@/lib/infrastructure/fleet-shared";
+export {
+  FleetPreviewCreateSchema,
+  FleetPreviewUpdateSchema,
+  type FleetPreviewSummary,
+  listFleetPreviewLinks,
+  createFleetPreviewLink,
+  updateFleetPreviewLink,
+  deleteFleetPreviewLink,
+  proxyFleetPreviewRequest,
+} from "./fleet-previews";
 
 // ============================================================================
 // Pillar 3: Fleet Model & Subscription Gateway (Multi-Account Failover)
@@ -762,13 +550,16 @@ export async function routeFleetChatCompletion(
               ...(systemMsgs ? { system: systemMsgs } : {}),
               messages: nonSystem,
             }),
+            redirect: "error",
             signal: AbortSignal.timeout(45_000),
           });
           httpStatus = res.status;
           if (res.status === 400 || res.status === 404 || res.status === 422) {
+            await res.body?.cancel().catch(() => undefined);
             throw new FleetHttpError(res.status, `Anthropic rejected request (HTTP ${res.status})`);
           }
           if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
             throw new Error(`Anthropic HTTP ${res.status}`);
           }
           const body = (await res.json()) as { id?: string; model?: string; content?: Array<{ text?: string }>; usage?: Record<string, unknown> };
@@ -788,13 +579,16 @@ export async function routeFleetChatCompletion(
               authorization: `Bearer ${apiKey}`,
             },
             body: JSON.stringify({ ...request, stream: false }),
+            redirect: "error",
             signal: AbortSignal.timeout(45_000),
           });
           httpStatus = res.status;
           if (res.status === 400 || res.status === 404 || res.status === 422) {
+            await res.body?.cancel().catch(() => undefined);
             throw new FleetHttpError(res.status, `${provider} rejected request (HTTP ${res.status})`);
           }
           if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
             throw new Error(`${provider} HTTP ${res.status}`);
           }
           completionJson = (await res.json()) as Record<string, unknown>;
@@ -857,7 +651,7 @@ export const FleetSecretUpsertSchema = z
   .object({
     environment: z.string().trim().min(1).max(40).regex(/^[a-z0-9_-]+$/i, "Use letters, digits, _ or - for environment.").default("default"),
     projectSlug: z.string().trim().toLowerCase().max(48).refine((v) => v === "" || SLUG_REGEX.test(v), "Invalid projectSlug.").default(""),
-    keyName: z.string().trim().regex(SECRET_KEY_REGEX, "Secret key must be a valid env var name (e.g. DATABASE_URL)."),
+    keyName: z.string().trim().regex(SECRET_KEY_REGEX, "Secret key must be a valid env var name (e.g. DATABASE_URL).").refine(isAllowedSecretKeyName, "Secret key cannot override reserved runtime or loader environment variables."),
     value: z.string().min(1).max(16_384).refine((v) => !/[\r\n\0]/.test(v), "Secret value cannot contain newlines or NUL."),
     allowedHostIds: z.array(z.string().uuid()).max(32).nullable().optional(),
   })
@@ -956,16 +750,29 @@ export async function resolveSecretsForHostExecution(
   { environment, projectSlug = "", hostId }: { environment: string; projectSlug?: string; hostId: string },
 ): Promise<Record<string, string>> {
   if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const { data, error } = await supabaseAdmin
-    .from("hivra_fleet_secrets")
-    .select("id,key_name,encrypted_value,project_slug,allowed_host_ids")
-    .eq("user_id", userId)
-    .eq("environment", environment)
-    .in("project_slug", projectSlug ? ["", projectSlug] : [""])
-    .limit(100);
-  if (error) throw new Error(`Failed to resolve fleet secrets: ${error.message}`);
-
-  const rows = (data ?? []) as Array<Record<string, unknown>>;
+  const PAGE_SIZE = 500;
+  const rows: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < 10_000; offset += PAGE_SIZE) {
+    const baseQuery = supabaseAdmin
+      .from("hivra_fleet_secrets")
+      .select("id,key_name,encrypted_value,project_slug,allowed_host_ids")
+      .eq("user_id", userId)
+      .eq("environment", environment)
+      .in("project_slug", projectSlug ? ["", projectSlug] : [""]);
+    const orderedQuery =
+      typeof (baseQuery as { order?: unknown }).order === "function"
+        ? baseQuery.order("project_slug", { ascending: true }).order("key_name", { ascending: true })
+        : baseQuery;
+    const pagedQuery =
+      typeof (orderedQuery as { range?: unknown }).range === "function"
+        ? orderedQuery.range(offset, offset + PAGE_SIZE - 1)
+        : orderedQuery.limit(PAGE_SIZE);
+    const { data, error } = await pagedQuery;
+    if (error) throw new Error(`Failed to resolve fleet secrets: ${error.message}`);
+    const batch = (data ?? []) as Array<Record<string, unknown>>;
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE || typeof (orderedQuery as { range?: unknown }).range !== "function") break;
+  }
   // Apply global secrets ("") first, then project-scoped overrides.
   rows.sort((a, b) => String(a.project_slug || "").length - String(b.project_slug || "").length);
 
@@ -976,7 +783,9 @@ export async function resolveSecretsForHostExecution(
     if (allowed !== null && !allowed.includes(hostId)) {
       continue;
     }
-    envMap[String(row.key_name)] = decryptSecret(String(row.encrypted_value));
+    const keyName = String(row.key_name ?? "");
+    if (!isAllowedSecretKeyName(keyName)) continue;
+    envMap[keyName] = decryptSecret(String(row.encrypted_value));
     usedIds.push(String(row.id));
   }
 
@@ -1147,13 +956,14 @@ export async function checkFleetServiceHealth(
   }
 
   const nowIso = new Date().toISOString();
-  const { data: updated } = await supabaseAdmin
+  const { data: updated, error: updateErr } = await supabaseAdmin
     .from("hivra_fleet_services")
     .update({ status: nextStatus, last_checked_at: nowIso, updated_at: nowIso })
     .eq("id", serviceId)
     .eq("user_id", userId)
     .select("*")
     .single();
+  if (updateErr) throw new Error(`Failed to update service health: ${updateErr.message}`);
   return updated ? mapServiceRow(updated as Record<string, unknown>) : null;
 }
 
@@ -1261,8 +1071,17 @@ export async function dispatchFleetWorkload(
       "Fleet secret injection (secretsEnv) is only supported on paired LAN hosts, not cloud overflow computers.",
     );
   }
-  if (input.secretsEnv) {
-    throw new Error("No eligible online home host matched for secret-injected dispatch; cloud overflow does not silently drop secretsEnv.");
+  if (input.requireGpu) {
+    throw new FleetHttpError(
+      503,
+      "No online GPU home host matched, and Hivra Cloud gVisor overflow computers do not attach GPUs.",
+    );
+  }
+  if (typeof input.minMemoryGb === "number" && input.minMemoryGb > 8) {
+    throw new FleetHttpError(
+      503,
+      `No online home host matched minMemoryGb=${input.minMemoryGb}, and Hivra Cloud gVisor overflow computers do not satisfy that memory floor.`,
+    );
   }
 
   // Automatic cloud overflow onto a running Hivra Cloud gVisor computer
@@ -1285,7 +1104,11 @@ export async function dispatchFleetWorkload(
     );
   }
   const { executeGvisorComputerCommand } = await import("@/lib/hivra/gvisor-computer-service");
-  const result = await executeGvisorComputerCommand(userId, cloudBox.id, ["/bin/sh", "-lc", input.command]);
+  const trimmedCwd = input.cwd?.trim();
+  const cloudCommand = trimmedCwd
+    ? `cd -- '${trimmedCwd.replace(/'/g, "'\\''")}' && ${input.command}`
+    : input.command;
+  const result = await executeGvisorComputerCommand(userId, cloudBox.id, ["/bin/sh", "-lc", cloudCommand]);
   return {
     targetType: "cloud-overflow",
     computerId: cloudBox.id,

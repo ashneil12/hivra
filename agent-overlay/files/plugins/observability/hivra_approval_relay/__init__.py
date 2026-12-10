@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import logging
 import os
 import queue
@@ -149,7 +150,7 @@ def _resolve_config() -> Optional[_Config]:
             timeout_s = float(os.environ.get("HIVRA_APPROVAL_RELAY_TIMEOUT_S") or "")
         except (TypeError, ValueError):
             timeout_s = _DEFAULT_TIMEOUT_S
-        if timeout_s <= 0:
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
             timeout_s = _DEFAULT_TIMEOUT_S
 
         _config = _Config(
@@ -234,6 +235,21 @@ def _worker_loop(q: "queue.Queue[dict]", cfg: _Config) -> None:
             q.task_done()
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
+def _open_no_redirect(req: urllib.request.Request, timeout: float):
+    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+
+
 def _post(payload: dict, cfg: _Config) -> None:
     body = json.dumps(payload).encode("utf-8")
     last_exc: Exception | None = None
@@ -249,7 +265,7 @@ def _post(payload: dict, cfg: _Config) -> None:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=cfg.timeout_s) as resp:
+            with _open_no_redirect(req, timeout=cfg.timeout_s) as resp:
                 if 200 <= resp.status < 300:
                     return
                 last_exc = RuntimeError(f"HTTP {resp.status}")

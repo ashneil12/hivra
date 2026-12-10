@@ -7,13 +7,19 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
-import { supabaseAdmin } from "@/lib/supabase";
+import { runAgentBootstrapUpkeep } from "@/lib/hivra/agent-bootstrap-upkeep";
+import { resolveHivraAgentExecutionContext, type HivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
 import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
+import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
+import { supportsCloudComputerExecRow } from "@/lib/hivra/cloud-computer-exec";
+import { deleteProxmoxHivraAgent } from "@/lib/hivra/delete-hivra-agent";
 import {
   GvisorComputerError,
   mutateGvisorComputer,
   observeGvisorComputer,
 } from "@/lib/hivra/gvisor-computer-service";
+import { advanceProxmoxProvisionPoll } from "@/lib/hivra/proxmox-provision-poll";
+import { supabaseAdmin } from "@/lib/supabase";
 import {
   hasCliScope,
   isDirectCliTokenRequest,
@@ -53,6 +59,31 @@ function mapGvisorError(error: unknown, fallback: string): Response {
   return noStore(apiError(fallback, 500));
 }
 
+function lookupOwnedComputerRow(userId: string, id: string) {
+  if (!supabaseAdmin || typeof supabaseAdmin.from !== "function") return null;
+  const builder = supabaseAdmin.from("hivra_agents");
+  if (!builder || typeof builder.select !== "function") return null;
+  return builder
+    .select("*")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .neq("status", "deleted")
+    .maybeSingle();
+}
+
+async function cleanupPreviewLinksForComputer(userId: string, computerId: string): Promise<void> {
+  if (!supabaseAdmin || typeof supabaseAdmin.from !== "function") return;
+  try {
+    await supabaseAdmin
+      .from("hivra_fleet_preview_links")
+      .delete()
+      .eq("user_id", userId)
+      .eq("computer_id", computerId);
+  } catch {
+    // Non-fatal cleanup when deleting computer
+  }
+}
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
@@ -67,18 +98,20 @@ export async function GET(
 
     const { id } = await context.params;
     if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
-    const { data: row, error } = await supabaseAdmin
+    const { data: initialRow, error } = await supabaseAdmin
       .from("hivra_agents")
-      .select("id, name, status, type, computer_substrate, deployment_mode, gvisor_sandbox_id, cpu, ram, created_at")
+      .select("*")
       .eq("id", id)
       .eq("user_id", resolved.userId)
       .neq("status", "deleted")
       .maybeSingle();
 
     if (error) return noStore(apiError("Failed to inspect computer.", 500));
-    if (!row) return noStore(apiError("Computer not found.", 404));
+    if (!initialRow) return noStore(apiError("Computer not found.", 404));
 
+    let row = initialRow as Record<string, unknown>;
     const isGvisor = Boolean(row.gvisor_sandbox_id) || row.computer_substrate === "gvisor";
+    const isProxmoxLane = !isGvisor && (row.computer_substrate == null || row.computer_substrate === "proxmox-kvm");
     let observation: unknown = null;
     let observationError: string | null = null;
     if (isGvisor) {
@@ -88,19 +121,54 @@ export async function GET(
         observation = null;
         observationError = obsErr instanceof Error ? obsErr.message : "Could not observe sandbox.";
       }
+    } else if (isProxmoxLane && row.vmid) {
+      let cachedCtx: HivraAgentExecutionContext | null = null;
+      const getExecCtx = async () => {
+        if (!cachedCtx) {
+          cachedCtx = await resolveHivraAgentExecutionContext(resolved.userId, row);
+        }
+        return cachedCtx;
+      };
+      if (row.status === "provisioning") {
+        try {
+          const polled = await advanceProxmoxProvisionPoll(resolved.userId, row, getExecCtx);
+          if ("agent" in polled) {
+            row = polled.agent as Record<string, unknown>;
+          } else {
+            observationError = polled.error.message;
+          }
+        } catch (pollErr) {
+          observationError = pollErr instanceof Error ? pollErr.message : "Could not check provisioning progress.";
+        }
+      }
+      if (isAgentAwake(row) && row.status === "running" && row.ip) {
+        try {
+          const seeded = await runAgentBootstrapUpkeep(row, resolved.userId, getExecCtx);
+          if (seeded) {
+            const refreshed = await lookupOwnedComputerRow(resolved.userId, id);
+            if (refreshed?.data) row = refreshed.data as Record<string, unknown>;
+          }
+        } catch (seedErr) {
+          observationError = observationError || (seedErr instanceof Error ? seedErr.message : "Could not complete computer bootstrap.");
+        }
+      }
     }
 
+    const rowId = String(row.id);
     return noStore(apiSuccess({
       computer: {
-        id: String(row.id),
-        name: String(row.name || row.id),
+        id: rowId,
+        name: String(row.name || rowId),
         status: String(row.status || "unknown"),
         type: typeof row.type === "string" ? row.type : null,
+        computerProfile: typeof row.computer_profile === "string" ? row.computer_profile : null,
         substrate: typeof row.computer_substrate === "string" ? row.computer_substrate : null,
         deploymentMode: typeof row.deployment_mode === "string" ? row.deployment_mode : null,
         cpu: typeof row.cpu === "number" ? row.cpu : null,
         ram: typeof row.ram === "number" ? row.ram : null,
-        execSupported: isGvisor,
+        execSupported: supportsCloudComputerExecRow(row),
+        bootstrapped: Boolean(row.bootstrapped_at),
+        dashboardPath: `/dashboard/agent/${rowId}`,
         createdAt: typeof row.created_at === "string" ? row.created_at : null,
       },
       observation,
@@ -148,6 +216,24 @@ export async function PATCH(
 
     const { id } = await context.params;
     if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
+    const lookup = lookupOwnedComputerRow(resolved.userId, id);
+    if (lookup) {
+      const { data: row, error } = await lookup;
+      if (error) return noStore(apiError("Failed to load computer.", 500));
+      if (!row) return noStore(apiError("Computer not found.", 404));
+      const rec = row as Record<string, unknown>;
+      const isGvisor = Boolean(rec.gvisor_sandbox_id) || rec.computer_substrate === "gvisor";
+      if (!isGvisor) {
+        return noStore(
+          apiError(
+            "Power/resize mutations for this computer use the web dashboard Manage tab (/dashboard/agent/" + id + ").",
+            409,
+            undefined,
+            { code: "use_dashboard_action" },
+          ),
+        );
+      }
+    }
     const rawResult = await mutateGvisorComputer(resolved.userId, id, parsed.data);
     const result =
       rawResult && typeof rawResult === "object"
@@ -187,7 +273,36 @@ export async function DELETE(
 
     const { id } = await context.params;
     if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
+
+    const lookup = lookupOwnedComputerRow(resolved.userId, id);
+    if (lookup) {
+      const { data: row, error } = await lookup;
+      if (error) return noStore(apiError("Failed to load computer.", 500));
+      if (!row) return noStore(apiError("Computer not found.", 404));
+      const rec = row as Record<string, unknown>;
+      const isGvisor = Boolean(rec.gvisor_sandbox_id) || rec.computer_substrate === "gvisor";
+      if (!isGvisor) {
+        if (rec.computer_substrate != null && rec.computer_substrate !== "proxmox-kvm") {
+          return noStore(
+            apiError(
+              "Delete for " + String(rec.computer_substrate) + " computers uses the web dashboard (/dashboard/agent/" + id + ").",
+              409,
+              undefined,
+              { code: "use_dashboard_action" },
+            ),
+          );
+        }
+        const deleted = await deleteProxmoxHivraAgent(resolved.userId, rec);
+        if (!deleted.ok) {
+          return noStore(apiError(deleted.message, deleted.status));
+        }
+        await cleanupPreviewLinksForComputer(resolved.userId, id);
+        return noStore(apiSuccess({ deleted: true, result: { id, status: "deleted" } }));
+      }
+    }
+
     const rawResult = await mutateGvisorComputer(resolved.userId, id, { action: "delete" });
+    await cleanupPreviewLinksForComputer(resolved.userId, id);
     const result =
       rawResult && typeof rawResult === "object"
         ? sanitizeHivraAgentRow(rawResult as Record<string, unknown>)

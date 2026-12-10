@@ -18,6 +18,7 @@ export const maxDuration = 300;
 import { tryGrantLaunchCredit } from "@/lib/venice/promo/service";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 
 import { log } from "@/lib/logger";
 import { type ManagedVeniceWalletType } from "@/lib/billing/managed-venice-wallets";
@@ -102,12 +103,20 @@ export async function POST(req: NextRequest) {
   const verifiedKey = await verifyManagedVeniceProxyKey({ plaintextKey });
   if (!verifiedKey) return anthropicError({ status: 401, type: "authentication_error", message: "Invalid API key" });
 
-  let anthropicBody: Record<string, unknown>;
+  const bounded = await readBoundedText(req, 10 * 1024 * 1024);
+  if (!bounded.ok) {
+    return anthropicError({ status: bounded.status, type: "invalid_request_error", message: bounded.status === 413 ? "Request body too large" : bounded.error });
+  }
+  let rawAnthropicBody: unknown;
   try {
-    anthropicBody = (await req.json()) as Record<string, unknown>;
+    rawAnthropicBody = JSON.parse(bounded.text);
   } catch {
     return anthropicError({ status: 400, type: "invalid_request_error", message: "Invalid JSON body" });
   }
+  if (!rawAnthropicBody || typeof rawAnthropicBody !== "object" || Array.isArray(rawAnthropicBody)) {
+    return anthropicError({ status: 400, type: "invalid_request_error", message: "Request body must be a JSON object" });
+  }
+  const anthropicBody = rawAnthropicBody as Record<string, unknown>;
   if (typeof anthropicBody.model !== "string" || !anthropicBody.model.trim()) {
     return anthropicError({ status: 400, type: "invalid_request_error", message: "model is required" });
   }
@@ -254,11 +263,16 @@ export async function POST(req: NextRequest) {
       method: "POST",
       headers: { Authorization: `Bearer ${serverKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(upstreamBody),
+      redirect: "error",
       signal: deadline,
     });
-  } catch (error) {
+  } catch {
     await release(deadline.aborted ? "upstream_deadline" : "upstream_fetch_failed");
-    return anthropicError({ status: 502, type: "api_error", message: `Venice upstream request failed: ${(error as Error).message}` });
+    return anthropicError({
+      status: 502,
+      type: "api_error",
+      message: deadline.aborted ? "Venice upstream request timed out" : "Venice upstream request failed",
+    });
   }
 
   // Upstream error: release the hold and surface a translated error. The user
@@ -324,17 +338,22 @@ export async function POST(req: NextRequest) {
     const anthropicJson = openAiResponseToAnthropic(openAiJson, model);
     return new Response(JSON.stringify(anthropicJson), {
       status: 200,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      },
     });
   }
 
   // ---- streaming: transform OpenAI SSE → Anthropic SSE, capture at end ----
   const translator = new AnthropicStreamTranslator(model, `msg_${referenceId.replace(/-/g, "").slice(0, 24)}`);
   const upstream = upstreamResponse.body;
-  if (!upstream) {
-    // A 2xx with no body: nothing was generated that anyone can see.
-    await chargeObserved(0, "stream_missing_body");
-    return anthropicError({ status: 502, type: "api_error", message: "Venice returned an empty stream" });
+  const upstreamCt = upstreamResponse.headers.get("content-type");
+  if (!upstream || (upstreamCt && !upstreamCt.toLowerCase().includes("text/event-stream"))) {
+    await upstream?.cancel().catch(() => {});
+    // A 2xx with no body or non-SSE payload: charge observed (0 output) and surface 502.
+    await chargeObserved(0, upstream ? "invalid_stream_content_type" : "stream_missing_body");
+    return anthropicError({ status: 502, type: "api_error", message: "Venice did not return an event stream" });
   }
 
   const encoder = new TextEncoder();
@@ -435,7 +454,10 @@ export async function POST(req: NextRequest) {
         await settlement.settle(
           clientGone ? "client_cancelled" : deadline.aborted ? "deadline" : failed ? "upstream_failed" : "completed"
         );
-        if (!clientGone) controller.close();
+        if (!clientGone) {
+          if (failed || deadline.aborted) controller.error(new Error("Model stream interrupted"));
+          else controller.close();
+        }
       } catch {
         // The client went away while settlement ran.
       } finally {

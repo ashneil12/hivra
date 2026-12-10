@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { ShieldCheck, HardDrive, AlertTriangle, Loader2 } from 'lucide-react';
 import Link from 'next/link';
@@ -8,6 +8,12 @@ import styles from '../console.module.css';
 // and send the canonical form.
 function isRestoreConfirmation(input: string): boolean {
   return input.trim().toUpperCase() === 'RESTORE';
+}
+
+function formatBackupTime(created: string | undefined): string {
+  if (!created) return 'unknown time';
+  const parsed = new Date(created);
+  return Number.isNaN(parsed.getTime()) ? 'unknown time' : parsed.toLocaleString();
 }
 
 export default function BackupsTab({ instanceId }: { instanceId: string }) {
@@ -20,67 +26,94 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
   const [restoring, setRestoring] = useState(false);
   const [restoreConfirmBackupId, setRestoreConfirmBackupId] = useState<string | null>(null);
   const [restoreInputText, setRestoreInputText] = useState('');
+  const activeInstanceIdRef = useRef(instanceId);
+  const backupsSeqRef = useRef(0);
+  const restoringRef = useRef(false);
 
-  const loadBackups = async () => {
+  const loadBackups = async (signal?: AbortSignal) => {
+    const seq = ++backupsSeqRef.current;
+    const targetId = instanceId;
     setFetchingBackups(true);
     setBackupError('');
     try {
-      const res = await fetch(`/api/instances/${instanceId}/backups`);
+      const res = await fetch(`/api/instances/${encodeURIComponent(targetId)}/backups`, signal ? { signal } : undefined);
+      if (signal?.aborted || activeInstanceIdRef.current !== targetId || backupsSeqRef.current !== seq) return 0;
       if (!res.ok) throw new Error('Failed to fetch restore points');
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Failed to fetch restore points');
-      const points = data.data.backups || [];
+      const data = await res.json().catch(() => null);
+      if (signal?.aborted || activeInstanceIdRef.current !== targetId || backupsSeqRef.current !== seq) return 0;
+      if (!data?.success) throw new Error(data?.error || 'Failed to fetch restore points');
+      const points = Array.isArray(data.data?.backups) ? data.data.backups : [];
       setBackups(points);
-      // Granular daily backups are included on paid plans; presence of restore
-      // points (or the per-instance flag) means protection is active.
       if (points.length > 0) setBackupsEnabled(true);
       return points.length;
     } catch (e: unknown) {
+      if (signal?.aborted || activeInstanceIdRef.current !== targetId || backupsSeqRef.current !== seq) return 0;
       setBackupError(e instanceof Error ? e.message : 'Error communicating with infrastructure');
       return 0;
     } finally {
-      setFetchingBackups(false);
+      if (activeInstanceIdRef.current === targetId && backupsSeqRef.current === seq) {
+        setFetchingBackups(false);
+      }
     }
   };
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    activeInstanceIdRef.current = instanceId;
+    backupsSeqRef.current += 1;
+    setBackups([]);
+    setBackupsEnabled(false);
+    setBackupError('');
+    setRestoreConfirmBackupId(null);
+    setRestoreInputText('');
+    setLoading(true);
     (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}`);
-        const json = await res.json();
-        if (json.success) {
-          setBackupsEnabled(!!json.data.backups_enabled);
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, { signal: controller.signal });
+        const json = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (res.ok && json?.success && json.data) {
+          setBackupsEnabled(Boolean(json.data.backups_enabled));
         }
         // Auto-load restore points so the user immediately sees their data is protected.
-        await loadBackups();
+        await loadBackups(controller.signal);
       } catch {
+        if (cancelled) return;
         // Degrade into the existing error banner instead of an unhandled
         // rejection when the instance fetch fails or returns a non-JSON body.
         setBackupError('Error communicating with infrastructure');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceId]);
 
   const restoreBackup = async (backupId: string) => {
+    if (restoringRef.current) return;
+    restoringRef.current = true;
     setRestoring(true);
     try {
-      const res = await fetch(`/api/instances/${instanceId}/backups`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/backups`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ backupId, confirm: isRestoreConfirmation(restoreInputText) ? 'RESTORE' : restoreInputText })
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         alert(data.data?.message || "Restore request recorded. Ops will verify the backup before cutover.");
       } else {
-        alert("Restore request failed: " + data.error);
+        alert("Restore request failed: " + (data?.error || `HTTP ${res.status}`));
       }
     } catch {
       alert("Network error during restoration request.");
     } finally {
+      restoringRef.current = false;
       setRestoring(false);
       setRestoreConfirmBackupId(null);
       setRestoreInputText('');
@@ -152,7 +185,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
           </div>
           <button
              type="button"
-             onClick={loadBackups}
+             onClick={() => void loadBackups()}
              disabled={fetchingBackups}
              className={styles.touchTarget}
              style={{
@@ -179,7 +212,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
                  <div style={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>
                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700 }}>{b.description || 'Data restore point'}</div>
                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-                     {b.created ? new Date(b.created).toLocaleString() : 'unknown time'} • chats + workspace files • restore point {b.id}
+                     {formatBackupTime(b.created)} • chats + workspace files • restore point {b.id}
                    </div>
                    {b.sha256 && (
                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-mono)' }}>

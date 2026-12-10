@@ -21,6 +21,7 @@ func TestSessionLifecycleStatusInboxAndRestore(t *testing.T) {
 		ComputerID: "computer:test-box",
 		StatePath:  stateFile,
 	})
+	defer mgr.Close()
 
 	msgB64 := base64.StdEncoding.EncodeToString([]byte("All 12 tests passed"))
 	script := "printf '\\033]7501;state=working:app=vitest\\033\\\\'; sleep 0.05; printf 'RESULT_OK\\n'; printf '\\033]7501;state=done:app=vitest:msg=" + msgB64 + "\\033\\\\'"
@@ -86,6 +87,7 @@ func TestSessionLifecycleStatusInboxAndRestore(t *testing.T) {
 
 func TestCloseBlockPreservesActiveWindowOnSplit(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:split-test"})
+	defer mgr.Close()
 	view1, _, err := mgr.CreateSession(SpawnOptions{
 		Label:   "work",
 		Command: []string{"/bin/sh", "-c", "sleep 5"},
@@ -142,6 +144,7 @@ func TestConcurrentMutationsAndSinglePassRunAction(t *testing.T) {
 			},
 		},
 	})
+	defer mgr.Close()
 	view, blk, err := mgr.CreateSession(SpawnOptions{
 		Label:   "race",
 		Command: []string{"/bin/sh", "-c", "sleep 5"},
@@ -180,6 +183,7 @@ func TestManagerDebouncedPersistAndFlush(t *testing.T) {
 	dir := t.TempDir()
 	stateFile := filepath.Join(dir, "state.json")
 	mgr := NewManager(ManagerConfig{StatePath: stateFile})
+	defer mgr.Close()
 
 	view, _, err := mgr.CreateSession(SpawnOptions{
 		Label:   "burst-a",
@@ -203,6 +207,7 @@ func TestManagerDebouncedPersistAndFlush(t *testing.T) {
 
 func TestManagerClearDoneInboxPreservesBlockedAndWorking(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:clear-done"})
+	defer mgr.Close()
 	subID, ch := mgr.SubscribeEvents()
 	defer mgr.UnsubscribeEvents(subID)
 
@@ -274,6 +279,7 @@ func TestManagerClearDoneInboxPreservesBlockedAndWorking(t *testing.T) {
 
 func TestManagerGetSessionViewDirectLookup(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:view-direct"})
+	defer mgr.Close()
 	v1, _, err := mgr.CreateSession(SpawnOptions{
 		Label:   "backend",
 		Command: []string{"/bin/sh", "-c", "sleep 0.1"},
@@ -297,6 +303,7 @@ func TestManagerGetSessionViewDirectLookup(t *testing.T) {
 
 func TestSpawnBlockShellAllowlistEnvGuardAndActionSafety(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:sec-test"})
+	defer mgr.Close()
 
 	if _, _, err := mgr.CreateSession(SpawnOptions{Label: "bad-shell", Shell: "/tmp/not-a-shell"}); err == nil {
 		t.Fatal("expected unsupported shell to be rejected")
@@ -376,5 +383,118 @@ func TestSpawnBlockShellAllowlistEnvGuardAndActionSafety(t *testing.T) {
 	screen := blk.Capture(pty.CaptureOptions{Format: "text", Trim: true})
 	if !strings.Contains(screen, "hello; id") || strings.Contains(screen, "uid=") {
 		t.Fatalf("expected literal unexpanded output for shell=none, got %q", screen)
+	}
+}
+
+func TestWave10RunActionSanitizesEnvAndOptionalArgsAndLiveSessionCount(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "test"})
+	t.Setenv("HIVRA_SESSIOND_TOKEN", "super-secret-sessiond-token")
+	err := mgr.RegisterAction(CustomAction{
+		Name:    "echo_test",
+		Title:   "Echo Test",
+		Args:    map[string]string{"opt": "string?"},
+		Command: []string{"/usr/bin/env"},
+	})
+	if err != nil {
+		t.Fatalf("RegisterAction: %v", err)
+	}
+	out, err := mgr.RunAction("echo_test", map[string]string{})
+	if err != nil {
+		t.Fatalf("RunAction env: %v", err)
+	}
+	if strings.Contains(out, "super-secret-sessiond-token") {
+		t.Fatal("RunAction leaked HIVRA_SESSIOND_TOKEN into child env")
+	}
+
+	err = mgr.RegisterAction(CustomAction{
+		Name:    "opt_arg",
+		Title:   "Opt Arg",
+		Args:    map[string]string{"opt": "string?"},
+		Command: []string{"/bin/echo", "prefix:{{opt}}:suffix"},
+	})
+	if err != nil {
+		t.Fatalf("RegisterAction opt_arg: %v", err)
+	}
+	out2, err := mgr.RunAction("opt_arg", map[string]string{})
+	if err != nil {
+		t.Fatalf("RunAction opt_arg: %v", err)
+	}
+	if strings.TrimSpace(out2) != "prefix::suffix" {
+		t.Fatalf("expected omitted optional arg to expand to empty string, got %q", out2)
+	}
+
+	// LiveSessionCount drops to 0 after process exits
+	_, blk, err := mgr.CreateSession(SpawnOptions{
+		Label:   "short",
+		Command: []string{"/bin/sh", "-c", "true"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	_, _ = blk.Wait()
+	if got := mgr.LiveSessionCount(); got != 0 {
+		t.Fatalf("expected LiveSessionCount=0 after child exit, got %d", got)
+	}
+}
+
+func TestManagerCloseCancelsPersistTimerAndPreventsLateFlush(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "nested", "state.json")
+	mgr := NewManager(ManagerConfig{
+		ComputerID: "computer:close-test",
+		StatePath:  stateFile,
+	})
+
+	_, blk, err := mgr.CreateSession(SpawnOptions{
+		Label:   "long-lived",
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+
+	mgr.Close()
+	mgr.FlushState()
+
+	// Wait longer than the 100ms persist debounce to ensure no timer fires after Close.
+	time.Sleep(150 * time.Millisecond)
+
+	if _, err := os.Stat(stateFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no state file after Close, got err=%v", err)
+	}
+	if _, err := blk.Wait(); err != nil {
+		t.Fatalf("expected closed block Wait to complete, got %v", err)
+	}
+}
+
+func TestCloseForwardRequiresIDForSharedPortNumber(t *testing.T) {
+	mgr := NewManager(ManagerConfig{})
+	defer mgr.Close()
+	first, err := mgr.OpenForward("first", "", 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := mgr.OpenForward("second", "", 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ambiguous *AmbiguousError
+	if err := mgr.CloseForward("3000"); !errors.As(err, &ambiguous) {
+		t.Fatalf("closing an ambiguous port returned %v", err)
+	}
+	if len(ambiguous.Matches) != 2 || len(mgr.ListForwards()) != 2 {
+		t.Fatal("ambiguous close must identify and preserve both forwards")
+	}
+	if err := mgr.CloseForward(first.ForwardID); err != nil {
+		t.Fatal(err)
+	}
+	remaining := mgr.ListForwards()
+	if len(remaining) != 1 || remaining[0].ForwardID != second.ForwardID {
+		t.Fatalf("unexpected forwards after closing by id: %v", remaining)
+	}
+	if err := mgr.CloseForward("3000"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -6,6 +6,7 @@ import {
   liteNoStoreJson,
   requireLiteAgentBrowserAccess,
 } from "@/lib/lite-agents/browser-access";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 import {
   getByokProviderPreset,
   readOwnerByokVaultKey,
@@ -24,10 +25,14 @@ export async function POST(request: Request) {
   });
   if (!access.ok) return access.response;
 
-  const rawText = await request.text();
-  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
-    return liteNoStoreJson({ ok: false, code: "body_too_large", error: "Request body is too large." }, 413);
+  const bounded = await readBoundedText(request, MAX_BODY_BYTES);
+  if (!bounded.ok) {
+    return liteNoStoreJson(
+      { ok: false, code: bounded.status === 413 ? "body_too_large" : "invalid_json", error: bounded.error },
+      bounded.status,
+    );
   }
+  const rawText = bounded.text;
   let body: Record<string, unknown>;
   try {
     const parsed = rawText ? JSON.parse(rawText) : {};

@@ -144,16 +144,26 @@ export async function getStarterCreditLine(
     .maybeSingle();
   if (error || !grant) return null;
   const g = grant as { amount_micro_usd: number | string; created_at: string };
-  const { data: debits, error: debitError } = await table("managed_venice_card_ledger_entries")
-    .select("amount_micro_usd")
-    .eq("user_id", userId)
-    .eq("reason", "managed_venice_debit")
-    .gte("created_at", g.created_at);
-  if (debitError) return null;
-  const spent = (Array.isArray(debits) ? debits : []).reduce(
-    (sum, d) => sum - Math.min(0, Number((d as { amount_micro_usd: number | string }).amount_micro_usd) || 0),
-    0
-  );
+  const PAGE_SIZE = 1000;
+  let spent = 0;
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const q = table("managed_venice_card_ledger_entries")
+      .select("amount_micro_usd")
+      .eq("user_id", userId)
+      .eq("reason", "managed_venice_debit")
+      .gte("created_at", g.created_at) as unknown as {
+        order?: (c: string, o: { ascending: boolean }) => { range?: (a: number, b: number) => Promise<{ data: unknown; error: unknown }> };
+      } & Promise<{ data: unknown; error: unknown }>;
+    const ordered = typeof q.order === "function" ? q.order("id", { ascending: true }) : null;
+    const canPage = Boolean(ordered && typeof ordered.range === "function");
+    const { data: debits, error: debitError } = canPage ? await ordered!.range!(from, from + PAGE_SIZE - 1) : await q;
+    if (debitError) return null;
+    const page = (Array.isArray(debits) ? debits : []) as Array<{ amount_micro_usd: number | string }>;
+    for (const d of page) {
+      spent -= Math.min(0, Number(d.amount_micro_usd) || 0);
+    }
+    if (!canPage || page.length < PAGE_SIZE) break;
+  }
   const remaining = Math.max(0, Number(g.amount_micro_usd) - spent);
   if (remaining <= 0) return null;
   return { remainingMicroUsd: remaining, label: `$${(remaining / MICRO_USD_PER_USD).toFixed(2)} Starter credit` };

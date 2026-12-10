@@ -44,6 +44,8 @@ export async function submitBankrTransfer(params: SubmitTransferParams): Promise
       amount: params.amountDisplay,
       isNativeToken: params.isNativeToken ?? false,
     }),
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!response.ok) {
@@ -82,8 +84,10 @@ export async function waitForTransferReceipt(params: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getTransactionReceipt", params: [params.txHash] }),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
       });
-      if (!response.ok) continue;
+      if (!response.ok) { await response.body?.cancel?.().catch(() => {}); continue; }
       const payload = (await response.json()) as { result?: { status?: string } | null };
       const status = payload.result?.status;
       if (typeof status === "string") return /^0x0*1$/i.test(status) ? "mined" : "failed";
@@ -145,17 +149,29 @@ export async function markWithdrawalClaimBroadcastAttempted(params: {
     };
   }
   try {
-    const table = params.db.from("bankr_withdrawals") as {
-      update?: (values: Record<string, unknown>) => {
-        eq?: (col: string, val: string) => Promise<{ error?: ClaimQueryError | null }>;
-      };
+    type CasChain = {
+      eq?: (col: string, val: string) => CasChain & Promise<{ data?: unknown[] | null; error?: ClaimQueryError | null }>;
+      select?: (cols: string) => Promise<{ data?: unknown[] | null; error?: ClaimQueryError | null }>;
+      then?: Promise<{ data?: unknown[] | null; error?: ClaimQueryError | null }>["then"];
     };
-    const result = await table
+    const table = params.db.from("bankr_withdrawals") as {
+      update?: (values: Record<string, unknown>) => CasChain;
+    };
+    let q = table
       .update?.({
         stage: BANKR_WITHDRAWAL_STAGE_BROADCAST_ATTEMPTED,
         updated_at: new Date().toISOString(),
       })
       ?.eq?.("id", params.claimId);
+    if (q && typeof q.eq === "function") {
+      q = q.eq("status", "in_flight");
+      if (q && typeof q.eq === "function") {
+        q = q.eq("stage", BANKR_WITHDRAWAL_STAGE_PRE_SEND);
+      }
+    }
+    const result = q
+      ? (typeof q.select === "function" ? await q.select("id") : await q)
+      : undefined;
     if (!result) {
       return {
         ok: false,
@@ -166,6 +182,12 @@ export async function markWithdrawalClaimBroadcastAttempted(params: {
       return {
         ok: false,
         errorMessage: `Failed to record broadcast stage before transfer: ${result.error.message ?? "unknown error"}`,
+      };
+    }
+    if (Array.isArray(result.data) && result.data.length === 0) {
+      return {
+        ok: false,
+        errorMessage: "Failed to record broadcast stage before transfer: claim is no longer active in pre-send stage",
       };
     }
     return { ok: true };

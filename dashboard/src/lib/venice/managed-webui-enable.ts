@@ -287,8 +287,8 @@ async function applyManagedVeniceToRunningWebUI(params: {
     throw new Error(`Agent config fetch returned ${configRes.status}: ${errText}`);
   }
 
-  const currentConfig = (await configRes.json()) as Record<string, unknown>;
-  const nextConfig = buildManagedVeniceRemoteConfig(currentConfig, {
+  const rawCfg = await configRes.json().catch(() => null); if (!rawCfg || typeof rawCfg !== "object" || Array.isArray(rawCfg)) throw new Error("Agent config returned non-object JSON");
+  const nextConfig = buildManagedVeniceRemoteConfig(rawCfg as Record<string, unknown>, {
     model: params.model,
     proxyBaseUrl: params.proxyBaseUrl,
   });
@@ -590,8 +590,8 @@ async function applyVeniceByokToRunningWebUI(params: {
     throw new Error(`Agent config fetch returned ${configRes.status}: ${errText}`);
   }
 
-  const currentConfig = (await configRes.json()) as Record<string, unknown>;
-  const nextConfig = buildVeniceByokRemoteConfig(currentConfig, { model: params.model });
+  const rawCfg = await configRes.json().catch(() => null); if (!rawCfg || typeof rawCfg !== "object" || Array.isArray(rawCfg)) throw new Error("Agent config returned non-object JSON");
+  const nextConfig = buildVeniceByokRemoteConfig(rawCfg as Record<string, unknown>, { model: params.model });
 
   await params.putConfig({
     api,

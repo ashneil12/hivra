@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -264,7 +266,7 @@ async function deleteLinkedProviderResources(params: {
  * host record and its linked instances. Provider teardown must happen first:
  * otherwise the UI hides the host while the real server/VM keeps running.
  */
-export async function DELETE(
+async function handleDELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -423,4 +425,15 @@ export async function DELETE(
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handleDELETE(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

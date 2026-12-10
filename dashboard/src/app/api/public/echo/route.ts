@@ -86,14 +86,38 @@ async function handleEcho(request: NextRequest) {
   const method = request.method.toUpperCase();
   let bodyBuf = Buffer.alloc(0);
   if (method !== "GET" && method !== "HEAD") {
-    const arrayBuf = await request.arrayBuffer();
-    if (arrayBuf.byteLength > MAX_BODY_BYTES) {
-      return NextResponse.json(
-        { ok: false, error: `Body exceeds ${MAX_BODY_BYTES} byte limit.` },
-        { status: 413, headers: responseHeaders() },
-      );
+    if (request.body && typeof request.body.getReader === "function") {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_BODY_BYTES) {
+            await reader.cancel().catch(() => {});
+            return NextResponse.json(
+              { ok: false, error: `Body exceeds ${MAX_BODY_BYTES} byte limit.` },
+              { status: 413, headers: responseHeaders() },
+            );
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      bodyBuf = Buffer.concat(chunks);
+    } else {
+      const arrayBuf = await request.arrayBuffer();
+      if (arrayBuf.byteLength > MAX_BODY_BYTES) {
+        return NextResponse.json(
+          { ok: false, error: `Body exceeds ${MAX_BODY_BYTES} byte limit.` },
+          { status: 413, headers: responseHeaders() },
+        );
+      }
+      bodyBuf = Buffer.from(arrayBuf);
     }
-    bodyBuf = Buffer.from(arrayBuf);
   }
 
   const sanitizedHeaders: Record<string, string> = {};

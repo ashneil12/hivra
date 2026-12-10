@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { ApprovalChoice, InboxPrompt } from "@/lib/agent-inbox/types";
 
@@ -69,24 +69,47 @@ export function InboxAnswer({
   onAnswered?: () => void;
   now?: number;
 }) {
+  const [seenPromptId, setSeenPromptId] = useState(prompt.promptId);
   const [sent, setSent] = useState<ApprovalChoice | null>(prompt.answeredChoice);
   const [busy, setBusy] = useState<ApprovalChoice | null>(null);
   const [step, setStep] = useState<"choose" | "deny" | "always">("choose");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const activePromptIdRef = useRef(prompt.promptId);
+  if (seenPromptId !== prompt.promptId) {
+    setSeenPromptId(prompt.promptId);
+    setSent(prompt.answeredChoice);
+    setBusy(null);
+    setStep("choose");
+    setReason("");
+    setError(null);
+  }
+  if (activePromptIdRef.current !== prompt.promptId) {
+    activePromptIdRef.current = prompt.promptId;
+    submittingRef.current = false;
+  }
   const left = minutesLeft(prompt.expiresAt, now);
 
   const answer = async (choice: ApprovalChoice) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    const targetPromptId = prompt.promptId;
     setBusy(choice);
     setError(null);
     try {
-      await sendInboxAnswer(agentId, prompt.promptId, choice, choice === "deny" ? reason.trim() || undefined : undefined);
+      await sendInboxAnswer(agentId, targetPromptId, choice, choice === "deny" ? reason.trim() || undefined : undefined);
+      if (activePromptIdRef.current !== targetPromptId) return;
       setSent(choice);
       onAnswered?.();
     } catch (cause) {
+      if (activePromptIdRef.current !== targetPromptId) return;
       setError(cause instanceof Error ? cause.message : "Hivra could not send your answer.");
     } finally {
-      setBusy(null);
+      if (activePromptIdRef.current === targetPromptId) {
+        submittingRef.current = false;
+        setBusy(null);
+      }
     }
   };
 

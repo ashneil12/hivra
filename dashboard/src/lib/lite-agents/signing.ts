@@ -31,9 +31,11 @@ export function liteSignedMessage(
   timestamp: string,
   body: string,
   version = LITE_SIGNATURE_VERSION,
+  agentId?: string | null,
 ): string {
   const bodySha256 = crypto.createHash("sha256").update(body, "utf8").digest("hex");
-  return `${version}|${method.toUpperCase()}|${path}|${account}|${timestamp}|${bodySha256}`;
+  const base = `${version}|${method.toUpperCase()}|${path}|${account}|${timestamp}|${bodySha256}`;
+  return agentId ? `${base}|${agentId}` : base;
 }
 
 export function liteSignatureHeaders(
@@ -44,14 +46,16 @@ export function liteSignatureHeaders(
   body: string,
   nowMs: number = Date.now(),
   version = LITE_SIGNATURE_VERSION,
+  agentId?: string | null,
 ): Record<string, string> {
   const timestamp = String(Math.floor(nowMs / 1000));
   const signature = crypto
     .createHmac("sha256", secret)
-    .update(liteSignedMessage(method, path, account, timestamp, body, version))
+    .update(liteSignedMessage(method, path, account, timestamp, body, version, agentId))
     .digest("hex");
   return {
     "x-hivra-account": account,
+    ...(agentId ? { "x-hivra-agent": agentId, "x-hivra-signature-agent-bound": "1" } : {}),
     "x-hivra-timestamp": timestamp,
     "x-hivra-signature": signature,
   };

@@ -690,6 +690,7 @@ export class WebUIClient {
     }
 
     const setCookie = res.headers.get("set-cookie");
+    await res.body?.cancel().catch(() => {});
     const cookie = setCookie?.split(";")[0]?.trim();
     if (!cookie) {
       throw new WebUIError("auth: missing session cookie", { status: 502, body: "" });
@@ -698,8 +699,9 @@ export class WebUIClient {
     this.writeCachedAuthCookie(cookie);
   }
 
-  private async fetchWithAuthPath(path: string, init: RequestInit, isStream = false): Promise<Response> {
+  private async fetchWithAuthPath(path: string, init: RequestInit, isStream = false, timeoutMs?: number): Promise<Response> {
     let lastError: unknown = null;
+    const attemptSignal = () => (isStream ? init.signal : timeoutMs ? AbortSignal.timeout(timeoutMs) : init.signal);
 
     const urls = this.urlsForPath(path);
     for (let idx = 0; idx < urls.length; idx += 1) {
@@ -707,7 +709,7 @@ export class WebUIClient {
       const fetchFn = url.startsWith("https://") ? fetchWithInsecureTLS : fetch;
       let res: Response;
       try {
-        res = await fetchFn(url, init);
+        res = await fetchFn(url, { ...init, signal: attemptSignal() });
       } catch (error) {
         lastError = error;
         this.logCandidateFailure(path, url, urls[idx + 1], error);
@@ -725,11 +727,7 @@ export class WebUIClient {
         if (recovered) {
           const headers = this.buildRecoveredBearerHeaders(init.headers);
           try {
-            return await fetchFn(url, {
-              ...init,
-              headers,
-              ...(isStream ? {} : { signal: init.signal }),
-            });
+            return await fetchFn(url, { ...init, headers, ...(isStream ? {} : { signal: attemptSignal() }) });
           } catch (error) {
             lastError = error;
           }
@@ -755,11 +753,7 @@ export class WebUIClient {
       }
 
       try {
-        return await fetchFn(url, {
-          ...init,
-          headers,
-          ...(isStream ? {} : { signal: init.signal }),
-        });
+        return await fetchFn(url, { ...init, headers, ...(isStream ? {} : { signal: attemptSignal() }) });
       } catch (error) {
         lastError = error;
       }
@@ -778,13 +772,12 @@ export class WebUIClient {
         opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
         { profile: opts.profile }
       ),
-      signal: AbortSignal.timeout(this.cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     };
     if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
 
     let res: Response;
     try {
-      res = await this.fetchWithAuthPath(path, init);
+      res = await this.fetchWithAuthPath(path, init, false, this.cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     } catch (err) {
       if (err instanceof WebUIError) {
         throw err;

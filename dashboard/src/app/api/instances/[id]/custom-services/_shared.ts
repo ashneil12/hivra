@@ -4,6 +4,7 @@ import { decryptApiKey } from "@/lib/crypto";
 import {
   buildCustomServicesManifestJson,
   getRuntimeCustomServices,
+  stripTrailingSlashes,
   type StoredCustomService,
 } from "@/lib/custom-services";
 import { sshExec, type SshResult } from "@/lib/hetzner/ssh";
@@ -277,7 +278,34 @@ export async function applyCustomServicesChange(params: {
   }
 
   if (casConflict) {
-    await rollbackVm();
+    let latestConfig: Record<string, unknown> | null = null;
+    try {
+      const { data: latestRow } = await supabaseAdmin!
+        .from("hermes_instances")
+        .select("config")
+        .eq("id", instance.id)
+        .eq("user_id", instance.user_id)
+        .maybeSingle<{ config?: Record<string, unknown> | null }>();
+      latestConfig = latestRow?.config ?? null;
+    } catch {
+      latestConfig = null;
+    }
+    const latestRuntime = getRuntimeCustomServices(latestConfig ?? prevConfig);
+    const latestCaddyfile = buildWebUICaddyfile(caddySiteLabel, containerName, apiServerKey, {
+      browserSidecarEnabled: runtimeAgentSettings.browserSidecarEnabled === true,
+      instanceId: instance.id,
+      customServices: latestRuntime,
+    });
+    await sshExec(
+      ipv4,
+      buildCustomServicesLiveSyncScript({
+        instanceId: instance.id,
+        containerName,
+        caddyfile: latestCaddyfile,
+        manifestJson: buildCustomServicesManifestJson(latestRuntime),
+      }),
+      { timeoutMs: 30_000, ...(sshOptions ?? {}) },
+    ).catch(() => {});
     return {
       ok: false,
       status: 409,

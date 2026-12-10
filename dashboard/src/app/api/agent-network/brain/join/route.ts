@@ -4,6 +4,7 @@ export const revalidate = 0;
 
 import { NextResponse, type NextRequest } from "next/server";
 
+import { isAgentPublicKey, verifyAgentKeyProof } from "@/lib/agent-network/agent-key";
 import { grantPersonalAgentOrgWrite } from "@/lib/agent-network/brain-consent";
 import { consumeBrainNonce, getOrgBrainConfig } from "@/lib/agent-network/brain-store";
 import {
@@ -11,13 +12,20 @@ import {
   registerPrincipalKey,
   transitionPrincipal,
 } from "@/lib/agent-network/store";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const MAX_BRAIN_JOIN_BYTES = 16 * 1024;
+const JOIN_IP_RATE_LIMIT = { limit: 20, windowMs: 60_000 };
+const JOIN_PRINCIPAL_RATE_LIMIT = { limit: 10, windowMs: 60_000 };
 
-function jsonNoStore(body: unknown, status: number): NextResponse {
+function jsonNoStore(body: unknown, status: number, retryAfter?: number): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("Cache-Control", "no-store");
+  if (retryAfter !== undefined) res.headers.set("Retry-After", String(retryAfter));
   return res;
 }
 
@@ -26,9 +34,19 @@ export async function POST(req: NextRequest) {
     return jsonNoStore({ error: "Database not configured" }, 503);
   }
 
+  const ipLimit = enforceRateLimit(`brain_join_ip:${getIP(req)}`, JOIN_IP_RATE_LIMIT);
+  if (!ipLimit.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, retryAfterSeconds(ipLimit.retryAfterMs));
+  }
+
+  const bounded = await readBoundedText(req, MAX_BRAIN_JOIN_BYTES);
+  if (!bounded.ok) {
+    return jsonNoStore({ error: bounded.error }, bounded.status);
+  }
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(bounded.text);
   } catch {
     return jsonNoStore({ error: "Invalid JSON body" }, 400);
   }
@@ -56,6 +74,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const principalLimit = enforceRateLimit(`brain_join_principal:${orgId}:${principalId}`, JOIN_PRINCIPAL_RATE_LIMIT);
+  if (!principalLimit.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, retryAfterSeconds(principalLimit.retryAfterMs));
+  }
+
   try {
     const { data: principal, error } = await supabaseAdmin
       .from("hivra_principals")
@@ -72,6 +95,16 @@ export async function POST(req: NextRequest) {
     }
     if (principal.state !== "pending") {
       return jsonNoStore({ error: "Principal is not pending join" }, 409);
+    }
+
+    // Validate key format and signature proof BEFORE consuming the single-use join nonce
+    // so an attacker or malformed client cannot permanently burn a pending agent's nonce.
+    if (!isAgentPublicKey(publicKey)) {
+      return jsonNoStore({ error: "The key must be a raw Ed25519 public key" }, 422);
+    }
+    const proof = verifyAgentKeyProof({ orgId, principalId, publicKey, nonce, signature });
+    if (!proof.ok) {
+      return jsonNoStore({ error: `Key proof of possession failed (${proof.reason})` }, 422);
     }
 
     const consumed = await consumeBrainNonce(supabaseAdmin, {
@@ -102,11 +135,14 @@ export async function POST(req: NextRequest) {
       actorUserId,
     });
 
-    const { data: org } = await supabaseAdmin
+    const { data: org, error: orgError } = await supabaseAdmin
       .from("hivra_orgs")
       .select("id, kind")
       .eq("id", orgId)
       .maybeSingle();
+    if (orgError) {
+      return jsonNoStore({ error: "Failed to load organization" }, 500);
+    }
 
     if (org?.kind === "personal") {
       const brainConfig = await getOrgBrainConfig(supabaseAdmin, orgId);

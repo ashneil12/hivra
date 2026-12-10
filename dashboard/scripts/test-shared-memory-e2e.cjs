@@ -43,6 +43,18 @@ const EPISODES_HYBRID_REVIEW_MIGRATION = path.join(
   DASHBOARD_DIR,
   "supabase/migrations/20261201170000_shared_memory_episodes_hybrid_review.sql"
 );
+const SUMMARIZER_CONFIG_MIGRATION = path.join(
+  DASHBOARD_DIR,
+  "supabase/migrations/20261202000000_shared_memory_summarizer_config.sql"
+);
+const LOCAL_CLI_SUMMARIZER_MIGRATION = path.join(
+  DASHBOARD_DIR,
+  "supabase/migrations/20261202020000_shared_memory_local_cli_summarizer.sql"
+);
+const EMBEDDINGS_MIGRATION = path.join(
+  DASHBOARD_DIR,
+  "supabase/migrations/20261202030000_shared_memory_local_cli_default_and_embeddings.sql"
+);
 const AGENT_LINK_BIN = path.join(REPO_ROOT, "services/hivra-agent-link/bin/hivra-agent-link.mjs");
 const HIVRA_MEM_BIN = path.join(REPO_ROOT, "services/hivra-agent-link/bin/hivra-mem.mjs");
 
@@ -591,8 +603,7 @@ function createGatewayServer({ db, testEnv, capturedJoinBodies }) {
       if (err instanceof storeMod.AgentNetworkError) {
         return sendJson(res, err.status, { error: err.message });
       }
-      console.error("gateway error:", err);
-      return sendJson(res, 500, { error: "Internal server error" });
+      return sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }
   });
 }
@@ -871,6 +882,9 @@ async function main() {
     await pglite.exec(fs.readFileSync(TIER_A_MIGRATION, "utf8"));
     await pglite.exec(fs.readFileSync(WORKFLOWS_APPS_MIGRATION, "utf8"));
     await pglite.exec(fs.readFileSync(EPISODES_HYBRID_REVIEW_MIGRATION, "utf8"));
+    await pglite.exec(fs.readFileSync(SUMMARIZER_CONFIG_MIGRATION, "utf8"));
+    await pglite.exec(fs.readFileSync(LOCAL_CLI_SUMMARIZER_MIGRATION, "utf8"));
+    await pglite.exec(fs.readFileSync(EMBEDDINGS_MIGRATION, "utf8"));
 
     const db = createPgliteSupabaseAdapter(pglite);
 

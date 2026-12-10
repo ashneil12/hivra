@@ -103,7 +103,7 @@ export function presignExportUrl(config: ExportBucketConfig, input: {
 
 /** A header-signed request (used for the multipart calls, which carry a body). */
 async function signedFetch(config: ExportBucketConfig, input: {
-  method: "POST" | "DELETE";
+  method: "POST" | "DELETE" | "HEAD";
   key: string;
   query: Record<string, string>;
   body?: string;
@@ -124,6 +124,8 @@ async function signedFetch(config: ExportBucketConfig, input: {
   const url = `https://${host(config)}${path}${query ? `?${query}` : ""}`;
   return (input.fetchImpl ?? fetch)(url, {
     method: input.method,
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
     headers: {
       "x-amz-content-sha256": payloadHash,
       "x-amz-date": stamp,
@@ -160,7 +162,14 @@ export async function completeMultipartUpload(config: ExportBucketConfig, key: s
   if (!response.ok || text.includes("<Error>")) throw new Error(`Export bucket did not complete the upload (${response.status})`);
 }
 
+export async function headExportObject(config: ExportBucketConfig, key: string, fetchImpl?: typeof fetch): Promise<boolean> {
+  const response = await signedFetch(config, { method: "HEAD", key, query: {}, fetchImpl });
+  await response.body?.cancel().catch(() => undefined);
+  return response.ok;
+}
+
 export async function abortMultipartUpload(config: ExportBucketConfig, key: string, uploadId: string, fetchImpl?: typeof fetch): Promise<void> {
   const response = await signedFetch(config, { method: "DELETE", key, query: { uploadId }, fetchImpl });
+  await response.body?.cancel().catch(() => undefined);
   if (!response.ok && response.status !== 404) throw new Error(`Export bucket did not abort the upload (${response.status})`);
 }

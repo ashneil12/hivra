@@ -68,7 +68,8 @@ function parseSignedCert(certPem: string): SignedDaemonClientCert {
 
 export function initDaemonCa(options: { commonName?: string; days?: number } = {}): DaemonCaKeypair {
   const cn = sanitizeCommonName(options.commonName);
-  const days = Math.max(30, Math.min(3650, options.days ?? 1825));
+  const rawDays = typeof options.days === "number" && Number.isFinite(options.days) ? Math.trunc(options.days) : 1825;
+  const days = Math.max(30, Math.min(3650, rawDays));
   const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-ca-init-"));
   try {
     const keyPath = path.join(dir, "ca.key");
@@ -96,7 +97,8 @@ export function initDaemonCa(options: { commonName?: string; days?: number } = {
 
 export async function initDaemonCaAsync(options: { commonName?: string; days?: number } = {}): Promise<DaemonCaKeypair> {
   const cn = sanitizeCommonName(options.commonName);
-  const days = Math.max(30, Math.min(3650, options.days ?? 1825));
+  const rawDays = typeof options.days === "number" && Number.isFinite(options.days) ? Math.trunc(options.days) : 1825;
+  const days = Math.max(30, Math.min(3650, rawDays));
   const dir = await mkdtemp(path.join(os.tmpdir(), "hivra-ca-init-"));
   try {
     const keyPath = path.join(dir, "ca.key");
@@ -119,16 +121,40 @@ export async function initDaemonCaAsync(options: { commonName?: string; days?: n
   }
 }
 
+function validateCsrPublicKeyStrength(pubkeyPem: string): void {
+  const { createPublicKey } = require("node:crypto") as typeof import("node:crypto");
+  const keyObj = createPublicKey(pubkeyPem);
+  const type = keyObj.asymmetricKeyType;
+  if (type === "rsa") {
+    const bits = keyObj.asymmetricKeyDetails?.modulusLength ?? 0;
+    if (bits < 2048) {
+      throw new Error(`Refusing weak RSA CSR key (${bits} bits; minimum 2048).`);
+    }
+    return;
+  }
+  if (type === "ec") {
+    const curve = keyObj.asymmetricKeyDetails?.namedCurve ?? "";
+    if (!["prime256v1", "secp384r1", "secp521r1"].includes(curve)) {
+      throw new Error(`Refusing unsupported EC CSR curve: ${curve || "unknown"}.`);
+    }
+    return;
+  }
+  if (type === "ed25519") return;
+  throw new Error(`Refusing unsupported CSR key type: ${type || "unknown"}.`);
+}
+
 export function signDaemonCsr(params: {
   caCertPem: string;
   caKeyPem: string;
   csrPem: string;
   days?: number;
+  subjectCn?: string;
 }): SignedDaemonClientCert {
   if (!params.csrPem.includes("BEGIN CERTIFICATE REQUEST") || params.csrPem.length > 32_768) {
     throw new Error("Invalid PEM certificate signing request.");
   }
-  const days = Math.max(1, Math.min(90, params.days ?? 30));
+  const rawDays = typeof params.days === "number" && Number.isFinite(params.days) ? Math.trunc(params.days) : 30;
+  const days = Math.max(1, Math.min(90, rawDays));
   const serialHex = generatePositiveSerialHex();
   const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-ca-sign-"));
   try {
@@ -147,11 +173,19 @@ export function signDaemonCsr(params: {
       stdio: "pipe",
       timeout: OPENSSL_TIMEOUT_MS,
     });
+    const pubkeyPem = execFileSync("openssl", ["req", "-in", csrPath, "-pubkey", "-noout"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: OPENSSL_TIMEOUT_MS,
+    });
+    validateCsrPublicKeyStrength(pubkeyPem);
+    const subjArgs = params.subjectCn ? ["-subj", `/CN=${sanitizeCommonName(params.subjectCn)}`] : [];
     execFileSync(
       "openssl",
       [
         "x509", "-req", "-in", csrPath, "-CA", caCertPath, "-CAkey", caKeyPath,
         "-set_serial", `0x${serialHex}`, "-days", String(days), "-sha256",
+        ...subjArgs,
         "-extfile", extPath, "-out", outPath,
       ],
       { stdio: "pipe", timeout: OPENSSL_TIMEOUT_MS },
@@ -168,11 +202,13 @@ export async function signDaemonCsrAsync(params: {
   caKeyPem: string;
   csrPem: string;
   days?: number;
+  subjectCn?: string;
 }): Promise<SignedDaemonClientCert> {
   if (!params.csrPem.includes("BEGIN CERTIFICATE REQUEST") || params.csrPem.length > 32_768) {
     throw new Error("Invalid PEM certificate signing request.");
   }
-  const days = Math.max(1, Math.min(90, params.days ?? 30));
+  const rawDays = typeof params.days === "number" && Number.isFinite(params.days) ? Math.trunc(params.days) : 30;
+  const days = Math.max(1, Math.min(90, rawDays));
   const serialHex = generatePositiveSerialHex();
   const dir = await mkdtemp(path.join(os.tmpdir(), "hivra-ca-sign-"));
   try {
@@ -192,11 +228,17 @@ export async function signDaemonCsrAsync(params: {
     await execFileAsync("openssl", ["req", "-in", csrPath, "-verify", "-noout"], {
       timeout: OPENSSL_TIMEOUT_MS,
     });
+    const { stdout: pubkeyPem } = await execFileAsync("openssl", ["req", "-in", csrPath, "-pubkey", "-noout"], {
+      timeout: OPENSSL_TIMEOUT_MS,
+    });
+    validateCsrPublicKeyStrength(String(pubkeyPem));
+    const subjArgs = params.subjectCn ? ["-subj", `/CN=${sanitizeCommonName(params.subjectCn)}`] : [];
     await execFileAsync(
       "openssl",
       [
         "x509", "-req", "-in", csrPath, "-CA", caCertPath, "-CAkey", caKeyPath,
         "-set_serial", `0x${serialHex}`, "-days", String(days), "-sha256",
+        ...subjArgs,
         "-extfile", extPath, "-out", outPath,
       ],
       { timeout: OPENSSL_TIMEOUT_MS },

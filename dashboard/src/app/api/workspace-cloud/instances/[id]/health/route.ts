@@ -4,24 +4,29 @@ import { auth } from "@clerk/nextjs/server";
 
 import { supabaseAdmin } from "@/lib/supabase";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 
 const ROUTE = "/api/workspace-cloud/instances/[id]/health";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * Liveness probe for a Workspace Cloud agent — server-side so the browser
- * never has to reach the agent gateway directly (CORS / mixed-content safe).
- * Owner + lane scoped. Hits the agent's unauthenticated /health endpoint with
- * a short timeout and reports whether it actually answers (distinct from the
- * VM lifecycle status).
- */
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+function noStore(response: Response): Response {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { userId } = await auth();
-    if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
-    if (!supabaseAdmin) return apiError("Database not configured", 500, undefined, undefined, { route: ROUTE });
+    if (!userId) return noStore(apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE }));
+    if (!supabaseAdmin) return noStore(apiError("Database not configured", 500, undefined, undefined, { route: ROUTE }));
     const { id } = await params;
+    if (!UUID_RE.test(id)) return noStore(apiError("Invalid agent ID", 400, undefined, undefined, { route: ROUTE }));
 
-    const { data: inst } = await supabaseAdmin
+    if (!enforceRateLimit(`wc_instance_health_${userId}_${getIP(req)}`, { limit: 60, windowMs: 60_000 }).success) {
+      return noStore(apiError("Too Many Requests", 429, undefined, undefined, { route: ROUTE }));
+    }
+
+    const { data: inst, error: instError } = await supabaseAdmin
       .from("hermes_instances")
       .select("gateway_url")
       .eq("id", id)
@@ -30,22 +35,30 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       .neq("status", "deleted")
       .maybeSingle<{ gateway_url: string | null }>();
 
-    if (!inst) return apiError("Agent not found", 404, undefined, undefined, { route: ROUTE });
-    if (!inst.gateway_url) return apiSuccess({ healthy: false, reason: "no_gateway" });
+    if (instError) return noStore(apiError("Could not load agent", 503, undefined, undefined, { route: ROUTE }));
+    if (!inst) return noStore(apiError("Agent not found", 404, undefined, undefined, { route: ROUTE }));
+    if (!inst.gateway_url) return noStore(apiSuccess({ healthy: false, reason: "no_gateway" }));
 
-    const url = `${inst.gateway_url.replace(/\/$/, "")}/health`;
+    let base = inst.gateway_url.trim();
+    while (base.endsWith("/")) base = base.slice(0, -1);
+    const url = `${base}/health`;
     const started = Date.now();
+    let res: Response | null = null;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(6000), cache: "no-store" });
-      return apiSuccess({
-        healthy: res.ok,
-        code: res.status,
-        latencyMs: Date.now() - started,
-      });
+      res = await fetch(url, { signal: AbortSignal.timeout(6000), cache: "no-store", redirect: "error" });
+      return noStore(
+        apiSuccess({
+          healthy: res.ok,
+          code: res.status,
+          latencyMs: Date.now() - started,
+        }),
+      );
     } catch {
-      return apiSuccess({ healthy: false, reason: "unreachable", latencyMs: Date.now() - started });
+      return noStore(apiSuccess({ healthy: false, reason: "unreachable", latencyMs: Date.now() - started }));
+    } finally {
+      await res?.body?.cancel?.().catch(() => undefined);
     }
   } catch (err) {
-    return handleApiError(err);
+    return noStore(handleApiError(err));
   }
 }

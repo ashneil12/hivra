@@ -30,6 +30,34 @@ func ParsePermissionTier(raw string) (PermissionTier, error) {
 	}
 }
 
+func tierRank(tier PermissionTier) int {
+	switch tier {
+	case TierObserve:
+		return 1
+	case TierWorkspaceCoop:
+		return 2
+	case TierFleetOperator:
+		return 3
+	default:
+		return 0
+	}
+}
+
+// NarrowestTier returns the more restrictive of enforced and requested.
+// An empty enforced tier allows requested; an empty requested tier keeps enforced.
+func NarrowestTier(enforced, requested PermissionTier) PermissionTier {
+	if enforced == "" {
+		return requested
+	}
+	if requested == "" {
+		return enforced
+	}
+	if tierRank(requested) < tierRank(enforced) {
+		return requested
+	}
+	return enforced
+}
+
 func TierAllowsCategory(tier PermissionTier, category string) bool {
 	switch category {
 	case "read", "inspect", "events", "docs":
@@ -340,7 +368,7 @@ func writeManagedFile(agent, kind, targetPath, content string, dryRun, force boo
 		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 			return FileAction{Agent: agent, Kind: kind, Path: targetPath, Status: "error", Note: err.Error()}
 		}
-		if err := os.WriteFile(targetPath, []byte(content), mode); err != nil {
+		if err := writeFileAtomic(targetPath, []byte(content), mode); err != nil {
 			return FileAction{Agent: agent, Kind: kind, Path: targetPath, Status: "error", Note: err.Error()}
 		}
 		return FileAction{Agent: agent, Kind: kind, Path: targetPath, Status: "updated"}
@@ -351,7 +379,7 @@ func writeManagedFile(agent, kind, targetPath, content string, dryRun, force boo
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 		return FileAction{Agent: agent, Kind: kind, Path: targetPath, Status: "error", Note: err.Error()}
 	}
-	if err := os.WriteFile(targetPath, []byte(content), mode); err != nil {
+	if err := writeFileAtomic(targetPath, []byte(content), mode); err != nil {
 		return FileAction{Agent: agent, Kind: kind, Path: targetPath, Status: "error", Note: err.Error()}
 	}
 	return FileAction{Agent: agent, Kind: kind, Path: targetPath, Status: "created"}
@@ -362,8 +390,12 @@ func mergeClaudeHooks(settingsPath string, dryRun bool) FileAction {
 	existed := false
 	if raw, err := os.ReadFile(settingsPath); err == nil {
 		existed = true
-		if err := json.Unmarshal(raw, &root); err != nil {
-			return FileAction{Agent: "claude", Kind: "hook", Path: settingsPath, Status: "skipped_invalid_json", Note: "Refusing to overwrite malformed JSON: " + err.Error()}
+		if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+			note := "Refusing to overwrite non-object JSON"
+			if err != nil {
+				note = "Refusing to overwrite malformed JSON: " + err.Error()
+			}
+			return FileAction{Agent: "claude", Kind: "hook", Path: settingsPath, Status: "skipped_invalid_json", Note: note}
 		}
 	}
 	hooks, _ := root["hooks"].(map[string]any)
@@ -395,8 +427,11 @@ func mergeClaudeHooks(settingsPath string, dryRun bool) FileAction {
 	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
 		return FileAction{Agent: "claude", Kind: "hook", Path: settingsPath, Status: "error", Note: err.Error()}
 	}
-	out, _ := json.MarshalIndent(root, "", "  ")
-	if err := os.WriteFile(settingsPath, append(out, '\n'), 0o644); err != nil {
+	out, merr := json.MarshalIndent(root, "", "  ")
+	if merr != nil {
+		return FileAction{Agent: "claude", Kind: "hook", Path: settingsPath, Status: "error", Note: merr.Error()}
+	}
+	if err := writeFileAtomic(settingsPath, append(out, '\n'), 0o644); err != nil {
 		return FileAction{Agent: "claude", Kind: "hook", Path: settingsPath, Status: "error", Note: err.Error()}
 	}
 	if existed {
@@ -431,8 +466,12 @@ func mergeCodexHooks(hooksPath string, dryRun bool) FileAction {
 	existed := false
 	if raw, err := os.ReadFile(hooksPath); err == nil {
 		existed = true
-		if err := json.Unmarshal(raw, &root); err != nil {
-			return FileAction{Agent: "codex", Kind: "hook", Path: hooksPath, Status: "skipped_invalid_json", Note: "Refusing to overwrite malformed JSON: " + err.Error()}
+		if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+			note := "Refusing to overwrite non-object JSON"
+			if err != nil {
+				note = "Refusing to overwrite malformed JSON: " + err.Error()
+			}
+			return FileAction{Agent: "codex", Kind: "hook", Path: hooksPath, Status: "skipped_invalid_json", Note: note}
 		}
 	}
 	hooks, _ := root["hooks"].(map[string]any)
@@ -454,8 +493,11 @@ func mergeCodexHooks(hooksPath string, dryRun bool) FileAction {
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
 		return FileAction{Agent: "codex", Kind: "hook", Path: hooksPath, Status: "error", Note: err.Error()}
 	}
-	out, _ := json.MarshalIndent(root, "", "  ")
-	if err := os.WriteFile(hooksPath, append(out, '\n'), 0o644); err != nil {
+	out, merr := json.MarshalIndent(root, "", "  ")
+	if merr != nil {
+		return FileAction{Agent: "codex", Kind: "hook", Path: hooksPath, Status: "error", Note: merr.Error()}
+	}
+	if err := writeFileAtomic(hooksPath, append(out, '\n'), 0o644); err != nil {
 		return FileAction{Agent: "codex", Kind: "hook", Path: hooksPath, Status: "error", Note: err.Error()}
 	}
 	if existed {
@@ -469,8 +511,12 @@ func mergeClaudeMCP(claudeJSONPath string, dryRun bool) FileAction {
 	existed := false
 	if raw, err := os.ReadFile(claudeJSONPath); err == nil {
 		existed = true
-		if err := json.Unmarshal(raw, &root); err != nil {
-			return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "skipped_invalid_json", Note: "Refusing to overwrite malformed JSON: " + err.Error()}
+		if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+			note := "Refusing to overwrite non-object JSON"
+			if err != nil {
+				note = "Refusing to overwrite malformed JSON: " + err.Error()
+			}
+			return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "skipped_invalid_json", Note: note}
 		}
 	}
 	servers, _ := root["mcpServers"].(map[string]any)
@@ -492,14 +538,52 @@ func mergeClaudeMCP(claudeJSONPath string, dryRun bool) FileAction {
 		}
 		return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: st}
 	}
-	out, _ := json.MarshalIndent(root, "", "  ")
-	if err := os.WriteFile(claudeJSONPath, append(out, '\n'), 0o600); err != nil {
+	out, merr := json.MarshalIndent(root, "", "  ")
+	if merr != nil {
+		return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "error", Note: merr.Error()}
+	}
+	if err := writeFileAtomic(claudeJSONPath, append(out, '\n'), 0o600); err != nil {
 		return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "error", Note: err.Error()}
 	}
 	if existed {
 		return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "updated"}
 	}
 	return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "created"}
+}
+
+func writeFileAtomic(targetPath string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(targetPath)
+	tmp, err := os.CreateTemp(dir, ".hivra-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, targetPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // CompactContext generates the zero-token session-start context injected by agent hooks.

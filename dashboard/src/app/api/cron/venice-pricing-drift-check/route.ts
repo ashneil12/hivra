@@ -138,6 +138,7 @@ async function fetchLiveVenicePricing(): Promise<Map<string, LiveModelPricing> |
     response = await fetch(VENICE_LIVE_MODELS_URL, {
       headers: { Authorization: `Bearer ${resolvedKey.key}` },
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
   } catch (error) {
@@ -152,6 +153,7 @@ async function fetchLiveVenicePricing(): Promise<Map<string, LiveModelPricing> |
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     log.warn("venice-pricing-drift-check live fetch returned non-2xx", {
       source: SOURCE,
       route: ROUTE,

@@ -56,7 +56,7 @@ interface InstanceIdRow {
   name: string | null;
 }
 
-export async function DELETE(request: NextRequest) {
+async function handleDELETE(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -170,40 +170,74 @@ export async function DELETE(request: NextRequest) {
     }
 
     const cleanupNow = new Date().toISOString();
-    // Revoke Managed Venice proxy keys, active remote-desktop sessions, and
-    // per-user cleanup tables concurrently so no credentials remain usable.
-    const db = supabaseAdmin;
-    await Promise.all([
-      Promise.resolve(
-        db
-          .from("managed_venice_proxy_keys")
-          .update({ status: "revoked", updated_at: cleanupNow })
-          .eq("user_id", userId)
-          .neq("status", "revoked"),
-      ).catch(() => undefined),
-      Promise.resolve(
-        db
-          .from("hivra_remote_desktop_sessions")
-          .update({ revoked_at: cleanupNow })
-          .eq("user_id", userId)
-          .is("revoked_at", null),
-      ).catch(() => undefined),
-      ...(["user_memory", "apple_iap_account_tokens", "device_tokens"] as const).map(async (cleanupTable) => {
-        const { error: cleanupErr } = await db
-          .from(cleanupTable)
-          .delete()
-          .eq("user_id", userId);
-        if (cleanupErr && cleanupTable === "device_tokens") {
-          log.warn("account deletion: device token cleanup failed (continuing)", {
-            source: LOG_SOURCE,
-            route: ROUTE,
-            failureType: "account_delete_device_tokens_failed",
-            userId,
-            errorMessage: cleanupErr.message,
-          });
-        }
-      }),
-    ]);
+    // Revoke Managed Venice proxy keys and active remote-desktop sessions BEFORE
+    // deleting the Clerk user so live credentials are never orphaned on DB error.
+    const proxyRevokeRes = await supabaseAdmin
+      .from("managed_venice_proxy_keys")
+      .update({ status: "revoked", updated_at: cleanupNow })
+      .eq("user_id", userId)
+      .neq("status", "revoked");
+    if (proxyRevokeRes?.error) {
+      return apiError("Could not revoke API proxy keys during account deletion. Please retry.", 500, {
+        failureType: "account_delete_proxy_keys_revoke_failed",
+      });
+    }
+    const rdRevokeRes = await supabaseAdmin
+      .from("hivra_remote_desktop_sessions")
+      .update({ revoked_at: cleanupNow })
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+    if (rdRevokeRes?.error) {
+      return apiError("Could not revoke remote desktop sessions during account deletion. Please retry.", 500, {
+        failureType: "account_delete_rd_sessions_revoke_failed",
+      });
+    }
+    const cliRevokeRes = await supabaseAdmin
+      .from("hivra_cli_tokens")
+      .update({ revoked_at: cleanupNow })
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+    if (cliRevokeRes?.error) {
+      return apiError("Could not revoke CLI tokens during account deletion. Please retry.", 500, {
+        failureType: "account_delete_cli_tokens_revoke_failed",
+      });
+    }
+    const hostRevokeRes = await supabaseAdmin
+      .from("hivra_host_nodes")
+      .update({ status: "revoked", updated_at: cleanupNow })
+      .eq("user_id", userId)
+      .neq("status", "revoked");
+    if (hostRevokeRes?.error) {
+      return apiError("Could not revoke paired host nodes during account deletion. Please retry.", 500, {
+        failureType: "account_delete_host_nodes_revoke_failed",
+      });
+    }
+    for (const cleanupTable of [
+      "hivra_cli_auth_sessions",
+      "mcp_oauth_codes",
+      "hivra_fleet_secrets",
+      "external_secret_vaults",
+      "web_push_subscriptions",
+      "hivra_fleet_model_accounts",
+      "user_api_keys",
+      "user_memory",
+      "apple_iap_account_tokens",
+      "device_tokens",
+    ] as const) {
+      const delRes = await supabaseAdmin
+        .from(cleanupTable)
+        .delete()
+        .eq("user_id", userId);
+      if (delRes?.error) {
+        log.warn(`account deletion: ${cleanupTable} cleanup failed (continuing)`, {
+          source: LOG_SOURCE,
+          route: ROUTE,
+          failureType: `account_delete_${cleanupTable}_failed`,
+          userId,
+          errorMessage: delRes.error.message,
+        });
+      }
+    }
 
     // Clerk user last — after this the session is gone and nothing below the
     // response can be retried under the same identity.
@@ -228,4 +262,10 @@ export async function DELETE(request: NextRequest) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function DELETE(request: NextRequest) {
+  const res = await handleDELETE(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -27,7 +27,15 @@ export async function saveLocalAvatar(input: {
   }
 
   const avatarDir = resolveLocalAvatarDir();
+  const preStat = await lstat(avatarDir).catch(() => null);
+  if (preStat && (!preStat.isDirectory() || preStat.isSymbolicLink())) {
+    throw new Error("Avatar storage path is not a plain directory.");
+  }
   await mkdir(avatarDir, { recursive: true, mode: 0o700 });
+  const postStat = await lstat(avatarDir);
+  if (!postStat.isDirectory() || postStat.isSymbolicLink()) {
+    throw new Error("Avatar storage path is not a plain directory.");
+  }
   const realDir = await realpath(avatarDir);
   const destination = path.resolve(realDir, input.fileName);
 
@@ -49,6 +57,8 @@ export async function readLocalAvatar(
   const avatarDir = resolveLocalAvatarDir();
   let realDir: string;
   try {
+    const dirStat = await lstat(avatarDir);
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return null;
     realDir = await realpath(avatarDir);
   } catch {
     return null;

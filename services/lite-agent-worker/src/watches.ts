@@ -385,6 +385,15 @@ async function safeWatchFetch(
       redirect: "manual",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
+    const etag = response.headers.get("etag");
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    if (response.status === 304) {
+      await response.body?.cancel().catch(() => {});
+      if (!sentEtag) {
+        throw new Error("watch_unsolicited_304");
+      }
+      return { status: 304, etag: etag ?? options.etag ?? null, contentType, text: "", finalUrl: currentUrl };
+    }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       await response.body?.cancel().catch(() => {});
@@ -398,15 +407,7 @@ async function safeWatchFetch(
       currentUrl = nextUrl;
       continue;
     }
-    const etag = response.headers.get("etag");
-    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-    if (response.status === 304) {
-      await response.body?.cancel().catch(() => {});
-      if (!sentEtag) {
-        throw new Error("watch_unsolicited_304");
-      }
-      return { status: 304, etag: etag ?? options.etag ?? null, contentType, text: "", finalUrl: currentUrl };
-    }
+
     const text = await readBoundedText(response, options.maxBytes ?? MAX_PROBE_BYTES);
     return { status: response.status, etag, contentType, text, finalUrl: currentUrl };
   }
@@ -503,7 +504,12 @@ async function probeSingleSource(
       if (tagsRes.status < 200 || tagsRes.status >= 300) {
         throw new Error(`github_tags_http_${tagsRes.status}`);
       }
-      const tags = JSON.parse(tagsRes.text) as Array<{ name?: string; commit?: { sha?: string } }>;
+      let tags: Array<{ name?: string; commit?: { sha?: string } }>;
+      try {
+        tags = JSON.parse(tagsRes.text) as Array<{ name?: string; commit?: { sha?: string } }>;
+      } catch {
+        throw new Error("github_tags_invalid_json");
+      }
       const top = Array.isArray(tags) ? tags.slice(0, 5) : [];
       const key = top.map((t) => `${t.name ?? ""}@${(t.commit?.sha ?? "").slice(0, 12)}`).join("|");
       const fingerprint = await sha256Hex(`gh_tags:${key}`);
@@ -521,7 +527,12 @@ async function probeSingleSource(
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`github_releases_http_${res.status}`);
     }
-    const parsedJson = JSON.parse(res.text) as unknown;
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(res.text) as unknown;
+    } catch {
+      throw new Error("github_releases_invalid_json");
+    }
     const data = (Array.isArray(parsedJson) ? parsedJson[0] ?? {} : parsedJson ?? {}) as {
       tag_name?: string;
       name?: string;

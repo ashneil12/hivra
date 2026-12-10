@@ -12,6 +12,8 @@ import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { runAfterResponse } from "@/lib/hivra/after-response";
 import { agentLinkEndpoint, syncAgentLinkKit } from "@/lib/agent-links/kit-delivery";
+import { resolvePublicHubOrigin } from "@/lib/infrastructure/cli-auth";
+import { trustedAppOrigin } from "@/lib/infrastructure/trusted-app-origin";
 import { removeLink } from "@/lib/agent-links/routes";
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { noStore } from "@/app/api/hivra/managed-sessions/route-support";
@@ -29,7 +31,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ l
     if (!Uuid.safeParse(linkId).success) return noStore(apiError("Not found.", 404));
     const removed = await removeLink(userId, linkId);
     if (!removed.ok) return noStore(apiError(removed.message, removed.status));
-    const endpoint = agentLinkEndpoint(req.nextUrl.origin), agentId = removed.value.agentId;
+    const endpoint = agentLinkEndpoint(trustedAppOrigin() ?? resolvePublicHubOrigin(req)), agentId = removed.value.agentId;
     runAfterResponse(() => syncAgentLinkKit(userId, agentId, endpoint),
       { source: "api/hivra/agent-links/[linkId]", failureType: "agent_link_kit_sync_skipped", userId, agentId });
     return noStore(apiSuccess({ removed: true }));

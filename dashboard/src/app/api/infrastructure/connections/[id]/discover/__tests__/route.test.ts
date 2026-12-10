@@ -20,9 +20,12 @@ import { POST } from "../route";
 
 const CONNECTION_ID = "22222222-2222-4222-8222-222222222222";
 const context = (id = CONNECTION_ID) => ({ params: Promise.resolve({ id }) });
-const request = () => new NextRequest(
+const request = (headers: Record<string, string> = {
+  origin: "http://localhost",
+  "sec-fetch-site": "same-origin",
+}) => new NextRequest(
   `http://localhost/api/infrastructure/connections/${CONNECTION_ID}/discover`,
-  { method: "POST" },
+  { method: "POST", headers },
 );
 
 function failure(code: string, message = "Host discovery failed.") {
@@ -137,5 +140,11 @@ describe("POST /api/infrastructure/connections/[id]/discover", () => {
     expect(body).toMatchObject({ success: false, error: "Host discovery failed." });
     expect(JSON.stringify(body)).not.toContain("private-key");
     expect(JSON.stringify(body)).not.toContain("raw ssh stderr");
+  });
+
+  it("rejects cross-origin discovery requests with 403", async () => {
+    const response = await POST(request({ origin: "https://evil.example", "sec-fetch-site": "cross-site" }), context());
+    expect(response.status).toBe(403);
+    expect(mockDiscover).not.toHaveBeenCalled();
   });
 });

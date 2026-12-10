@@ -42,19 +42,41 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const upstreamAbort = new AbortController();
   request.signal.addEventListener("abort", () => upstreamAbort.abort(), { once: true });
   const encoder = new TextEncoder();
+  let open = true;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let windowTimer: ReturnType<typeof setTimeout> | undefined;
+  const cleanupTimers = () => {
+    open = false;
+    if (heartbeat !== undefined) {
+      clearInterval(heartbeat);
+      heartbeat = undefined;
+    }
+    if (windowTimer !== undefined) {
+      clearTimeout(windowTimer);
+      windowTimer = undefined;
+    }
+  };
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      let open = true;
-      const write = (text: string) => { if (open) controller.enqueue(encoder.encode(text)); };
-      const heartbeat = setInterval(() => write(": keep-alive\n\n"), HEARTBEAT_MS);
-      const windowTimer = setTimeout(() => upstreamAbort.abort(), STREAM_WINDOW_MS);
+      const write = (text: string) => {
+        if (!open) return;
+        try {
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          cleanupTimers();
+          upstreamAbort.abort();
+        }
+      };
+      heartbeat = setInterval(() => write(": keep-alive\n\n"), HEARTBEAT_MS);
+      windowTimer = setTimeout(() => upstreamAbort.abort(), STREAM_WINDOW_MS);
       write("retry: 2000\n\n");
       try {
         for await (const event of streamManagedSessionEvents(userId, agentId, { after, signal: upstreamAbort.signal, resolved: resolvedStream })) {
+          if (!open) break;
           write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
         }
       } catch (error) {
-        if (!upstreamAbort.signal.aborted) {
+        if (open && !upstreamAbort.signal.aborted) {
           const message = error instanceof ManagedSessionError ? error.message : "The DigitalOcean event stream stopped.";
           log.warn("DigitalOcean event relay stopped", {
             source: "hivra/managed-sessions",
@@ -65,14 +87,17 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
           write(`event: relay-error\ndata: ${JSON.stringify({ message })}\n\n`);
         }
       } finally {
-        clearInterval(heartbeat);
-        clearTimeout(windowTimer);
+        cleanupTimers();
         upstreamAbort.abort();
-        open = false;
-        controller.close();
+        try {
+          controller.close();
+        } catch {
+          // Stream already closed or cancelled by client disconnect.
+        }
       }
     },
     cancel() {
+      cleanupTimers();
       upstreamAbort.abort();
     },
   });

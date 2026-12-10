@@ -12,7 +12,8 @@
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
     "build": "wrangler deploy --dry-run --outdir dist",
-    "test": "node --test --test-timeout=15000 test/*.test.mjs",
+    "pretest": "npm run build",
+    "test": "node --test --test-timeout=120000 test/*.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

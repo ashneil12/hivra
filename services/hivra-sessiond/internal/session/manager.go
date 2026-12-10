@@ -212,11 +212,14 @@ type Block struct {
 
 	resumeToken string
 	ptyHandle   *pty.Handle
+	masterClose sync.Once
+	reaping     bool
 	scrollback  *pty.RingBuffer
 	scanner     *osc.Scanner
-	statusStore *osc.StatusStore
-	resumeRec   *osc.ResumeRecord
-	fileLinks   []string
+	statusStore        *osc.StatusStore
+	resumeRec          *osc.ResumeRecord
+	restoredResumeArgv []string
+	fileLinks          []string
 
 	doneCh        chan struct{}
 	streamMu      sync.Mutex
@@ -295,14 +298,21 @@ func (b *Block) WriteInput(data []byte) error {
 	return err
 }
 
+func (b *Block) closeMaster() {
+	if b.ptyHandle != nil && b.ptyHandle.Master != nil {
+		b.masterClose.Do(func() {
+			_ = b.ptyHandle.Master.Close()
+		})
+	}
+}
+
 func (b *Block) Resize(rows, cols uint16) error {
 	b.mu.Lock()
-	h := b.ptyHandle
-	b.mu.Unlock()
-	if h == nil || h.Master == nil {
+	defer b.mu.Unlock()
+	if b.Exited || b.reaping || b.ptyHandle == nil || b.ptyHandle.Master == nil {
 		return nil
 	}
-	return pty.SetWinsize(h.Master, rows, cols)
+	return pty.SetWinsize(b.ptyHandle.Master, rows, cols)
 }
 
 func (b *Block) Capture(opts pty.CaptureOptions) string {
@@ -392,11 +402,14 @@ type ManagerConfig struct {
 }
 
 type Manager struct {
-	mu           sync.RWMutex
-	persistMu    sync.Mutex
-	persistTimer *time.Timer
-	persistDirty bool
-	cfg        ManagerConfig
+	mu              sync.RWMutex
+	writeMu         sync.Mutex
+	persistMu       sync.Mutex
+	persistTimer    *time.Timer
+	persistDirty    bool
+	suppressPersist bool
+	closed          bool
+	cfg             ManagerConfig
 	sessions   []*Session
 	clients    map[string]ClientInfo
 	forwards   map[string]PortForward
@@ -507,6 +520,33 @@ func (m *Manager) ActiveCounts() (sessions int, clients int, idleFor time.Durati
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.sessions), len(m.clients), time.Since(m.lastActive)
+}
+
+func (m *Manager) LiveSessionCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	live := 0
+	for _, s := range m.sessions {
+		hasLive := false
+		for _, w := range s.Windows {
+			for _, b := range w.Blocks {
+				b.mu.Lock()
+				exited := b.Exited
+				b.mu.Unlock()
+				if !exited {
+					hasLive = true
+					break
+				}
+			}
+			if hasLive {
+				break
+			}
+		}
+		if hasLive {
+			live++
+		}
+	}
+	return live
 }
 
 func (m *Manager) ListSessions() []SessionView {
@@ -847,7 +887,7 @@ func (m *Manager) RunOrSplitBlock(opts SpawnOptions) (SessionView, *Block, error
 		blk.mu.Lock()
 		if blk.ptyHandle != nil && blk.ptyHandle.Cmd != nil && blk.ptyHandle.Cmd.Process != nil {
 			_ = syscall.Kill(-blk.ptyHandle.Cmd.Process.Pid, syscall.SIGKILL)
-			_ = blk.ptyHandle.Master.Close()
+			blk.closeMaster()
 		}
 		blk.mu.Unlock()
 		return SessionView{}, nil, ErrNotFound
@@ -887,11 +927,11 @@ func (m *Manager) RunOrSplitBlock(opts SpawnOptions) (SessionView, *Block, error
 	}
 	s.Revision++
 	m.lastActive = time.Now().UTC()
+	view := m.sessionViewLocked(s)
 	winLabel := targetWin.Label
 	blk.mu.Lock()
 	blkLabel := blk.Label
 	blk.mu.Unlock()
-	view := m.sessionViewLocked(s)
 	m.mu.Unlock()
 
 	if newWindow {
@@ -933,10 +973,17 @@ func (m *Manager) spawnBlock(sessID, winID string, opts SpawnOptions) (*Block, e
 		}
 		cmd = exec.Command(shellPath, "-l")
 	} else if opts.Interactive && shellPath != "none" {
-		argv := make([]string, 0, len(opts.Command)+3)
-		argv = append(argv, "-lic", "exec \"$@\"", "--")
-		argv = append(argv, opts.Command...)
-		cmd = exec.Command(shellPath, argv...)
+		if filepath.Base(shellPath) == "fish" {
+			argv := make([]string, 0, len(opts.Command)+4)
+			argv = append(argv, "-li", "-c", "exec $argv", "--")
+			argv = append(argv, opts.Command...)
+			cmd = exec.Command(shellPath, argv...)
+		} else {
+			argv := make([]string, 0, len(opts.Command)+3)
+			argv = append(argv, "-lic", "exec \"$@\"", "--")
+			argv = append(argv, opts.Command...)
+			cmd = exec.Command(shellPath, argv...)
+		}
 	} else {
 		cmd = exec.Command(opts.Command[0], opts.Command[1:]...)
 	}
@@ -1138,6 +1185,10 @@ func (m *Manager) pumpBlock(b *Block) {
 		}
 	}
 
+	b.mu.Lock()
+	b.reaping = true
+	b.mu.Unlock()
+
 	waitErr := b.ptyHandle.Cmd.Wait()
 	code := 0
 	if waitErr != nil {
@@ -1147,15 +1198,18 @@ func (m *Manager) pumpBlock(b *Block) {
 			code = 1
 		}
 	}
-	_ = b.ptyHandle.Master.Close()
 
 	b.mu.Lock()
 	b.Exited = true
 	b.ExitCode = &code
+	b.closeMaster()
 	removed := b.statusStore.ClearTransient()
 	b.mu.Unlock()
 	b.closeAllStreams()
 	close(b.doneCh)
+	m.mu.Lock()
+	m.lastActive = time.Now().UTC()
+	m.mu.Unlock()
 
 	if len(removed) > 0 {
 		m.emit(Event{
@@ -1191,7 +1245,7 @@ func (m *Manager) handleStreamEvents(b *Block, events []osc.StreamEvent) {
 				continue
 			}
 			b.mu.Lock()
-			changed, removed := b.statusStore.Apply(rec)
+			appliedRec, changed, removed := b.statusStore.Apply(rec)
 			b.mu.Unlock()
 			if !changed {
 				continue
@@ -1212,9 +1266,9 @@ func (m *Manager) handleStreamEvents(b *Block, events []osc.StreamEvent) {
 					WindowID:    b.WindowID,
 					BlockID:     b.ID,
 					CreatorName: b.CreatorName,
-					Payload:     map[string]any{"id": rec.ID, "record": rec, "reason": "report"},
+					Payload:     map[string]any{"id": appliedRec.ID, "record": appliedRec, "reason": "report"},
 				})
-				go forwardStatusToMesh(b.SessionID, b.ID, b.Cwd, rec)
+				enqueueStatusToMesh(b.SessionID, b.ID, b.Cwd, appliedRec)
 			}
 		case osc.EventOSC7577:
 			rep, authOK, parseOK := osc.ParseAndVerifyResume(ev.Payload, b.resumeToken, now)
@@ -1446,7 +1500,7 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 	if !b.Exited && b.ptyHandle != nil && b.ptyHandle.Cmd != nil && b.ptyHandle.Cmd.Process != nil {
 		_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGTERM)
 		_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGKILL)
-		_ = b.ptyHandle.Master.Close()
+		b.closeMaster()
 	}
 	b.mu.Unlock()
 	b.closeAllStreams()
@@ -1459,6 +1513,7 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 	}
 	windowRemoved := false
 	if len(w.Blocks) == 0 {
+		windowRemoved = true
 		for i, cw := range s.Windows {
 			if cw.ID == w.ID {
 				s.Windows = append(s.Windows[:i], s.Windows[i+1:]...)
@@ -1602,25 +1657,30 @@ func (m *Manager) ListForwards() []PortForward {
 
 func (m *Manager) CloseForward(idOrPort string) error {
 	m.mu.Lock()
-	var closed *PortForward
-	if f, ok := m.forwards[idOrPort]; ok {
-		delete(m.forwards, idOrPort)
-		cp := f
-		closed = &cp
-	} else if p, err := strconv.Atoi(idOrPort); err == nil {
-		for k, f := range m.forwards {
-			if f.LocalPort == p {
-				delete(m.forwards, k)
-				cp := f
-				closed = &cp
-				break
+	id := idOrPort
+	if port, err := strconv.Atoi(idOrPort); err == nil {
+		var matches []string
+		for key, forward := range m.forwards {
+			if forward.LocalPort == port {
+				matches = append(matches, key)
 			}
 		}
+		if len(matches) > 1 {
+			m.mu.Unlock()
+			sort.Strings(matches)
+			return &AmbiguousError{Kind: "forward", Query: idOrPort, Matches: matches}
+		}
+		if len(matches) == 1 {
+			id = matches[0]
+		}
 	}
-	m.mu.Unlock()
-	if closed == nil {
+	closed, ok := m.forwards[id]
+	if !ok {
+		m.mu.Unlock()
 		return ErrNotFound
 	}
+	delete(m.forwards, id)
+	m.mu.Unlock()
 	m.emit(Event{Type: "preview.closed", SessionID: closed.SessionID, BlockID: closed.BlockID, Payload: map[string]any{"forward_id": closed.ForwardID}})
 	return nil
 }
@@ -1656,13 +1716,21 @@ func (m *Manager) RequestPromptContext(ctx context.Context, req PromptRequest) (
 		return resp, nil
 	case <-ctx.Done():
 		m.mu.Lock()
+		_, existed := m.prompts[req.PromptID]
 		delete(m.prompts, req.PromptID)
 		m.mu.Unlock()
+		if existed {
+			m.emit(Event{Type: "ui.prompt_resolved", Payload: map[string]any{"prompt_id": req.PromptID, "cancelled": true, "reason": "client_disconnected"}})
+		}
 		return PromptResponse{PromptID: req.PromptID, Cancelled: true, Reason: "client_disconnected"}, nil
 	case <-timer.C:
 		m.mu.Lock()
+		_, existed := m.prompts[req.PromptID]
 		delete(m.prompts, req.PromptID)
 		m.mu.Unlock()
+		if existed {
+			m.emit(Event{Type: "ui.prompt_resolved", Payload: map[string]any{"prompt_id": req.PromptID, "cancelled": true, "reason": "timeout"}})
+		}
 		return PromptResponse{PromptID: req.PromptID, Cancelled: true, Reason: "timeout"}, nil
 	}
 }
@@ -1748,11 +1816,13 @@ func (m *Manager) RunAction(name string, args map[string]string) (string, error)
 	if len(act.Args) > 0 && isShellInterpreter(bin) {
 		return "", fmt.Errorf("action %q cannot use shell interpreter %q with templated arguments", name, bin)
 	}
-	keys := make([]string, 0, len(args))
+	keys := make([]string, 0, len(act.Args))
 	for k, v := range args {
 		if strings.ContainsRune(v, 0) {
 			return "", fmt.Errorf("argument %q contains invalid NUL byte", k)
 		}
+	}
+	for k := range act.Args {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -1768,11 +1838,29 @@ func (m *Manager) RunAction(name string, args map[string]string) (string, error)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
-	out, err := cmd.CombinedOutput()
-	if len(out) > 1024*1024 {
-		out = out[:1024*1024]
+	actionEnv := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "HIVRA_SESSIOND_TOKEN=") ||
+			strings.HasPrefix(entry, "LISTEN_FDS=") ||
+			strings.HasPrefix(entry, "LISTEN_PID=") {
+			continue
+		}
+		actionEnv = append(actionEnv, entry)
 	}
-	return string(out), err
+	cmd.Env = actionEnv
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
+	outBuf := &cappedWriter{limit: 1024 * 1024}
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
+	err := cmd.Run()
+	return outBuf.String(), err
 }
 
 type persistedState struct {
@@ -1799,11 +1887,40 @@ type persistedBlock struct {
 	ResumeArgv []string `json:"resume_argv,omitempty"`
 }
 
+type cappedWriter struct {
+	mu    sync.Mutex
+	buf   []byte
+	limit int
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if rem := w.limit - len(w.buf); rem > 0 {
+		if len(p) > rem {
+			w.buf = append(w.buf, p[:rem]...)
+		} else {
+			w.buf = append(w.buf, p...)
+		}
+	}
+	return len(p), nil
+}
+
+func (w *cappedWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.buf)
+}
+
 func (m *Manager) persistState() {
 	if m.cfg.StatePath == "" {
 		return
 	}
 	m.persistMu.Lock()
+	if m.closed {
+		m.persistMu.Unlock()
+		return
+	}
 	m.persistDirty = true
 	if m.persistTimer == nil {
 		m.persistTimer = time.AfterFunc(100*time.Millisecond, func() {
@@ -1823,7 +1940,8 @@ func (m *Manager) FlushState() {
 		m.persistTimer.Stop()
 		m.persistTimer = nil
 	}
-	if !m.persistDirty {
+	if m.closed || !m.persistDirty {
+		m.persistDirty = false
 		m.persistMu.Unlock()
 		return
 	}
@@ -1833,8 +1951,59 @@ func (m *Manager) FlushState() {
 	m.writeStateNow()
 }
 
+// Close cancels pending persistence timers, prevents late flushes, and terminates active session blocks.
+func (m *Manager) Close() {
+	m.persistMu.Lock()
+	m.closed = true
+	if m.persistTimer != nil {
+		m.persistTimer.Stop()
+		m.persistTimer = nil
+	}
+	m.persistDirty = false
+	m.persistMu.Unlock()
+
+	m.mu.Lock()
+	var blocks []*Block
+	for _, s := range m.sessions {
+		for _, w := range s.Windows {
+			blocks = append(blocks, w.Blocks...)
+		}
+	}
+	m.sessions = nil
+	m.mu.Unlock()
+
+	for _, b := range blocks {
+		b.mu.Lock()
+		if !b.Exited && !b.reaping && b.ptyHandle != nil && b.ptyHandle.Cmd != nil && b.ptyHandle.Cmd.Process != nil {
+			_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGTERM)
+			_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGKILL)
+			b.closeMaster()
+		}
+		b.mu.Unlock()
+		b.closeAllStreams()
+	}
+
+	if len(blocks) > 0 {
+		deadline := time.NewTimer(2 * time.Second)
+		defer deadline.Stop()
+		for _, b := range blocks {
+			select {
+			case <-b.doneCh:
+			case <-deadline.C:
+				return
+			}
+		}
+	}
+}
+
 func (m *Manager) writeStateNow() {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
 	m.mu.RLock()
+	if m.suppressPersist {
+		m.mu.RUnlock()
+		return
+	}
 	st := persistedState{
 		Version: 1,
 		SavedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -1853,6 +2022,8 @@ func (m *Manager) writeStateNow() {
 				}
 				if b.resumeRec != nil && b.resumeRec.Summary.Trusted && len(b.resumeRec.FilteredArgv) > 0 {
 					pb.ResumeArgv = append([]string(nil), b.resumeRec.FilteredArgv...)
+				} else if b.resumeRec == nil && len(b.restoredResumeArgv) > 0 {
+					pb.ResumeArgv = append([]string(nil), b.restoredResumeArgv...)
 				}
 				b.mu.Unlock()
 				pw.Blocks = append(pw.Blocks, pb)
@@ -1865,6 +2036,9 @@ func (m *Manager) writeStateNow() {
 
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
+	if m.closed {
+		return
+	}
 	dir := filepath.Dir(m.cfg.StatePath)
 	_ = os.MkdirAll(dir, 0o700)
 	data, err := json.Marshal(st)
@@ -1926,11 +2100,21 @@ func (m *Manager) RestoreFromState() (int, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return 0, err
 	}
+	m.mu.Lock()
+	m.suppressPersist = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.suppressPersist = false
+		m.mu.Unlock()
+	}()
+
 	restored := 0
 	for _, ps := range st.Sessions {
 		var sessID string
-		for wi, pw := range ps.Windows {
-			for bi, pb := range pw.Blocks {
+		for _, pw := range ps.Windows {
+			windowCreated := false
+			for _, pb := range pw.Blocks {
 				restoreCwd := pb.Cwd
 				if restoreCwd != "" {
 					if stInfo, err := os.Stat(restoreCwd); err != nil || !stInfo.IsDir() {
@@ -1948,29 +2132,47 @@ func (m *Manager) RestoreFromState() (int, error) {
 				if len(pb.ResumeArgv) == 0 {
 					opts.Shell = ""
 				}
-				if wi == 0 && bi == 0 {
+				if sessID == "" {
 					opts.Label = ps.Label
 					view, blk, err := m.CreateSession(opts)
 					if err == nil {
+						if len(pb.ResumeArgv) > 0 {
+							blk.mu.Lock()
+							blk.restoredResumeArgv = append([]string(nil), pb.ResumeArgv...)
+							blk.mu.Unlock()
+						}
 						sessID = view.SessionID
+						windowCreated = true
 						_, _ = m.RenameBlock(sessID, blk.ID, pb.Label)
 						restored++
 					}
-				} else if sessID != "" {
+				} else {
 					opts.SessionTarget = sessID
-					if bi > 0 {
+					if windowCreated {
 						opts.SplitDir = pb.SplitDir
 						if opts.SplitDir == "" {
 							opts.SplitDir = "right"
 						}
 						opts.Ratio = pb.Ratio
 					}
-					if _, _, err := m.RunOrSplitBlock(opts); err == nil {
+					if _, blk, err := m.RunOrSplitBlock(opts); err == nil {
+						if len(pb.ResumeArgv) > 0 && blk != nil {
+							blk.mu.Lock()
+							blk.restoredResumeArgv = append([]string(nil), pb.ResumeArgv...)
+							blk.mu.Unlock()
+						}
+						windowCreated = true
 						restored++
 					}
 				}
 			}
 		}
+	}
+	m.mu.Lock()
+	m.suppressPersist = false
+	m.mu.Unlock()
+	if restored > 0 {
+		m.persistState()
 	}
 	return restored, nil
 }

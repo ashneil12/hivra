@@ -101,34 +101,48 @@ export function HivraAgentsPanel({
     onCountsRef.current = onCounts;
   }, [onCounts]);
 
+  const refreshSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
   const refresh = useCallback(async (force = false) => {
+    const seq = ++refreshSeqRef.current;
     setRefreshing(true);
-    const result = await listAgentsResult(force ? { force: true } : undefined);
-    if (!result.error) {
-      const resources = result.agents.filter(
-        (agent) =>
-          agent.status !== "deleted" &&
-          catalogAgent(agent.type)?.resourceKind !== "computer",
-      );
-      setAgents(resources);
-      onCountsRef.current?.({
-        running: resources.filter((agent) => agent.status === "running").length,
-        total: resources.length,
-      });
+    try {
+      const result = await listAgentsResult(force ? { force: true } : undefined);
+      if (!mountedRef.current || seq !== refreshSeqRef.current) return;
+      if (!result.error) {
+        const resources = result.agents.filter(
+          (agent) =>
+            agent.status !== "deleted" &&
+            catalogAgent(agent.type)?.resourceKind !== "computer",
+        );
+        setAgents(resources);
+        onCountsRef.current?.({
+          running: resources.filter((agent) => agent.status === "running").length,
+          total: resources.length,
+        });
+      }
+      setLoadError(result.error);
+      setLoaded(true);
+    } finally {
+      if (mountedRef.current && seq === refreshSeqRef.current) {
+        setRefreshing(false);
+      }
     }
-    setLoadError(result.error);
-    setLoaded(true);
-    setRefreshing(false);
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Owns the initial async inventory request and visibility-aware refresh interval.
     void refresh(false);
     const interval = window.setInterval(
       pollWhenVisible(() => void refresh(true)),
       15_000,
     );
-    return () => window.clearInterval(interval);
+    return () => {
+      mountedRef.current = false;
+      window.clearInterval(interval);
+    };
   }, [refresh]);
 
   const prefetchedRef = useRef(new Set<string>());
@@ -479,24 +493,16 @@ function AgentRow({
 }
 
 function useHermesBrowserReady(instanceId?: string): boolean {
-  const [ready, setReady] = useState(false);
+  const [readyForId, setReadyForId] = useState<string | null>(null);
   useEffect(() => {
     if (!instanceId) return;
     let alive = true;
-    fetch(`/api/instances/${instanceId}/browser-sessions`, {
-      cache: "no-store",
-    })
-      .then((response) => {
-        if (alive) setReady(response.ok);
-      })
-      .catch(() => {
-        /* The browser surface is optional; absence does not imply agent failure. */
-      });
-    return () => {
-      alive = false;
-    };
+    fetch(`/api/instances/${encodeURIComponent(instanceId)}/browser-sessions`, { cache: "no-store" })
+      .then((response) => { if (alive) setReadyForId(response.ok ? instanceId : null); })
+      .catch(() => { if (alive) setReadyForId(null); });
+    return () => { alive = false; };
   }, [instanceId]);
-  return ready;
+  return Boolean(instanceId && readyForId === instanceId);
 }
 
 function HermesBrowserButton({
@@ -512,7 +518,7 @@ function HermesBrowserButton({
       onClick={() => {
         onOpened();
         window.open(
-          `/api/instances/${instanceId}/browser-stream`,
+          `/api/instances/${encodeURIComponent(instanceId)}/browser-stream`,
           "_blank",
           "noopener,noreferrer",
         );

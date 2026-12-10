@@ -867,4 +867,21 @@ describe("removeInstanceDnsBestEffort", () => {
       }),
     );
   });
+
+  it("sets redirect: error and an AbortSignal timeout on Cloudflare API calls", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, result: { id: "rec-1", name: "a.hermesos.cloud", content: "198.51.100.1", type: "A", proxied: false } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    );
+    await createDnsRecord(
+      { apiToken: "tok", zoneId: "zone", domain: "hermesos.cloud" },
+      { fqdn: "a.hermesos.cloud", ip: "198.51.100.1" },
+    );
+    const [, init] = fetchSpy.mock.calls[0]!;
+    expect(init?.redirect).toBe("error");
+    expect(init?.signal).toBeDefined();
+    fetchSpy.mockRestore();
+  });
 });

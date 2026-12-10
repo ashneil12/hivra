@@ -178,9 +178,12 @@ async function readBody(response: Response): Promise<string> {
   while (bytes < PROOF_MAX_BYTES) {
     const { done, value } = await reader.read();
     if (done) break;
-    bytes += value.byteLength;
-    text += decoder.decode(value, { stream: true });
+    const remaining = PROOF_MAX_BYTES - bytes;
+    const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+    bytes += slice.byteLength;
+    text += decoder.decode(slice, { stream: true });
   }
+  text += decoder.decode();
   void reader.cancel().catch(() => undefined);
   return text;
 }
@@ -199,8 +202,14 @@ async function readProof(repo: string): Promise<{ text: string } | { missing: "f
   } catch {
     return { missing: "unreachable" };
   }
-  if (response.status === 404) return { missing: "file_missing" };
-  if (!response.ok) return { missing: "unreachable" };
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => undefined);
+    return { missing: "file_missing" };
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    return { missing: "unreachable" };
+  }
   try {
     return { text: await readBody(response) };
   } catch {

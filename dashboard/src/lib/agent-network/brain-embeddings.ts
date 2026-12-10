@@ -174,6 +174,7 @@ export interface EmbeddingRuntimeOverride {
   allowLoopback?: boolean;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  strict?: boolean;
 }
 
 function fnv1aHash(str: string, seed = 2166136261): number {
@@ -266,9 +267,13 @@ async function fetchRemoteEmbedding(
       method: "POST",
       headers,
       body: JSON.stringify({ model, input: input.slice(0, 8000) }),
+      redirect: "error",
       signal: AbortSignal.timeout(opts.timeoutMs ?? 5000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
     const json = (await res.json()) as {
       model?: string;
       data?: Array<{ embedding?: number[] }>;
@@ -309,6 +314,11 @@ export async function generateTextEmbedding(
         timeoutMs: override.timeoutMs,
       });
       if (remote) return remote;
+      if (override.strict) {
+        throw new Error(`Embedding provider "${override.provider}" failed to return a valid embedding vector.`);
+      }
+    } else if (override.strict) {
+      throw new Error(resolved.ok ? "Embedding provider requires an API key." : resolved.error);
     }
   }
 
@@ -317,8 +327,14 @@ export async function generateTextEmbedding(
   const remoteModel = process.env.HIVRA_BRAIN_EMBEDDING_MODEL?.trim() || "text-embedding-3-small";
 
   if (!override && apiKey && apiUrl && input.length > 0) {
-    const remote = await fetchRemoteEmbedding(apiUrl, remoteModel, input, { apiKey, timeoutMs: 4000 });
-    if (remote) return remote;
+    const baseCandidate = stripTrailingSlashes(apiUrl).replace(/\/embeddings$/i, "");
+    const resolvedEnv = resolveAllowedEmbeddingEndpoint("openai_compatible", baseCandidate, {
+      allowLoopback: process.env.HIVRA_AUTH_MODE === "local",
+    });
+    if (resolvedEnv.ok) {
+      const remote = await fetchRemoteEmbedding(resolvedEnv.embeddingsUrl, remoteModel, input, { apiKey, timeoutMs: 4000 });
+      if (remote) return remote;
+    }
   }
 
   return {
@@ -367,9 +383,26 @@ export async function reindexOrgBrainEmbeddings(
     allowLoopback: options.allowLoopback,
   }).catch(() => null);
 
+  const sources = ["org"];
+  try {
+    const { data: principals } = await db
+      .from("hivra_principals")
+      .select("id")
+      .eq("org_id", orgId);
+    if (Array.isArray(principals)) {
+      for (const p of principals as Array<{ id?: string }>) {
+        if (typeof p?.id === "string" && p.id) {
+          sources.push(`agent/${p.id}`);
+        }
+      }
+    }
+  } catch {
+    // Fall back to org source if principal lookup is unavailable.
+  }
+
   const pages = await listBrainPages(db, {
     orgId,
-    sources: ["org"],
+    sources,
     includeArchived: false,
     limit: Math.max(1, Math.min(options.maxPages ?? 50, 200)),
   });

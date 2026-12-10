@@ -28,6 +28,9 @@ import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
 interface ActiveQuoteUserRow {
   user_id: string;
 }

@@ -6,6 +6,7 @@ import { log } from "@/lib/logger";
 import { grantDuePlanAllowances } from "@/lib/billing/plan-ai-allowance";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 const ROUTE = "/api/cron/plan-ai-allowance";
 

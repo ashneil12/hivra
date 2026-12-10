@@ -1351,6 +1351,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.install_in_process(VALID)[0], 1)
         self.assertEqual(os.listdir(self.path("/elsewhere")), [])
 
+    @unittest.skipIf(os.geteuid() == 0, "requires an unprivileged user")
     def test_refuses_the_real_root_without_privileges(self):
         result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "install", "--source-dir", str(HERE),
                                  "--no-systemctl"], input=json.dumps(VALID).encode(), capture_output=True, timeout=60)

@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,15 +11,18 @@ export const RECURSION_GUARD_ENV = "HIVRA_CAPTURE_HOOK_SKIP";
 export const DEFAULT_LOCAL_CLI_TIMEOUT_MS = 25_000;
 const MAX_SUMMARY_CHARS = 240;
 
-const SAFE_MODEL_RE = /^[A-Za-z0-9._:/-]{1,120}$/;
+const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 
 function sanitizeTag(raw) {
-  return String(raw ?? "")
+  const normalized = String(raw ?? "")
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9._/-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+    .replace(/[^a-z0-9._/-]+/g, "-");
+  let start = 0;
+  let end = normalized.length;
+  while (start < end && normalized.charCodeAt(start) === 45) start += 1;
+  while (end > start && normalized.charCodeAt(end - 1) === 45) end -= 1;
+  return normalized.slice(start, end).slice(0, 48);
 }
 
 function cleanSingleLine(raw) {
@@ -35,8 +39,10 @@ function defaultWhich(binName) {
     if (!dir) continue;
     const candidate = path.join(dir, binName);
     try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
+      if (fs.statSync(candidate).isFile()) {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      }
     } catch {
       // continue searching PATH
     }
@@ -184,6 +190,7 @@ function defaultExecCli(bin, args, prompt, timeoutMs) {
       },
     );
     if (child.stdin) {
+      child.stdin.on("error", () => {});
       child.stdin.end(prompt);
     }
   });
@@ -279,8 +286,10 @@ export function spawnDetachedSummarizeWorker({ stateDir, job, binPath } = {}) {
   try {
     const dir = resolveStateDir(stateDir);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const jobFile = path.join(dir, `pending-summarize-${process.pid}-${Date.now()}.json`);
+    const suffix = crypto.randomBytes(6).toString("hex");
+    const jobFile = path.join(dir, `pending-summarize-${process.pid}-${Date.now()}-${suffix}.json`);
     fs.writeFileSync(jobFile, JSON.stringify({ ...job, stateDir: dir }) + "\n", { mode: 0o600 });
+    try { fs.chmodSync(jobFile, 0o600); } catch {}
 
     const defaultBin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../bin/hivra-agent-link.mjs");
     const entry = binPath || defaultBin;
@@ -290,6 +299,9 @@ export function spawnDetachedSummarizeWorker({ stateDir, job, binPath } = {}) {
       stdio: "ignore",
       env: { ...process.env, [RECURSION_GUARD_ENV]: "1" },
     });
+    child.on("error", () => {
+      try { fs.rmSync(jobFile, { force: true }); } catch {}
+    });
     child.unref();
     return { spawned: true, jobFile };
   } catch {
@@ -297,18 +309,31 @@ export function spawnDetachedSummarizeWorker({ stateDir, job, binPath } = {}) {
   }
 }
 
+const PENDING_JOB_FILE_RE = /^pending-summarize-[A-Za-z0-9._-]+\.json$/;
+
 export async function runSummarizeWorkerFile(jobFilePath, opts = {}) {
+  let safeToDelete = false;
   try {
+    if (typeof jobFilePath !== "string" || !PENDING_JOB_FILE_RE.test(path.basename(jobFilePath))) {
+      return { ok: false, upgraded: 0, lessonsProposed: 0, reason: "invalid_job_file" };
+    }
+    const lst = fs.lstatSync(jobFilePath);
+    if (!lst.isFile() || lst.isSymbolicLink()) {
+      return { ok: false, upgraded: 0, lessonsProposed: 0, reason: "invalid_job_file" };
+    }
+    safeToDelete = true;
     const raw = fs.readFileSync(jobFilePath, "utf8");
     const job = JSON.parse(raw);
     return await runLocalCliSummarizeJob(job, opts);
   } catch {
     return { ok: false, upgraded: 0, lessonsProposed: 0, reason: "bad_job_file" };
   } finally {
-    try {
-      fs.rmSync(jobFilePath, { force: true });
-    } catch {
-      // ignore cleanup error
+    if (safeToDelete) {
+      try {
+        fs.rmSync(jobFilePath, { force: true });
+      } catch {
+        // ignore cleanup error
+      }
     }
   }
 }

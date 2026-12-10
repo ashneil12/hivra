@@ -4,6 +4,7 @@ import {
   resolveStateDir,
   saveConfig,
   signProof,
+  validateGatewayUrl,
 } from "./key-store.mjs";
 
 export const JOIN_PROOF_CONTEXT = "hivra-agent-key-proof:v1";
@@ -11,8 +12,25 @@ export const TOKEN_CHALLENGE_CONTEXT = "hivra-brain-token-challenge:v1";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 const TOKEN_REFRESH_BUFFER_MS = 60_000;
 
+const MAX_TOKEN_CACHE_ENTRIES = 128;
 /** @type {Map<string, { token: string, expiresAtMs: number }>} */
 const tokenCache = new Map();
+
+function cacheToken(dir, entry) {
+  tokenCache.delete(dir);
+  if (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+    const now = Date.now();
+    for (const [k, v] of tokenCache) {
+      if (now >= v.expiresAtMs - TOKEN_REFRESH_BUFFER_MS) tokenCache.delete(k);
+    }
+    while (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+      const oldest = tokenCache.keys().next().value;
+      if (oldest === undefined) break;
+      tokenCache.delete(oldest);
+    }
+  }
+  tokenCache.set(dir, entry);
+}
 
 export function clearTokenCache(stateDir) {
   if (stateDir) {
@@ -22,12 +40,26 @@ export function clearTokenCache(stateDir) {
   }
 }
 
+function stripTrailingSlashes(url) {
+  let out = String(url || "").trim();
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+
 async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   const controller = new AbortController();
   const ms = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(new Error(`request timed out after ${ms}ms`)), ms);
+  timer.unref?.();
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const res = await fetchImpl(url, { redirect: "error", ...init, signal: controller.signal });
+    const rawText = await res.text();
+    return {
+      ok: res.ok,
+      status: res.status,
+      headers: res.headers,
+      text: async () => rawText,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -77,7 +109,7 @@ export async function joinWithNonce({
   if (!gatewayUrl || !orgId || !principalId || !nonce) {
     throw new Error("joinWithNonce requires gatewayUrl, orgId, principalId, and nonce");
   }
-  const baseUrl = String(gatewayUrl).replace(/\/+$/, "");
+  const baseUrl = validateGatewayUrl(gatewayUrl);
   const { publicKey } = ensureAgentKeyPair(stateDir);
   const signature = signProof(stateDir, {
     context: JOIN_PROOF_CONTEXT,
@@ -198,7 +230,7 @@ export async function getAccessToken({
   }
 
   const expiresAtMs = parseExpiryMs(tokenData);
-  tokenCache.set(dir, { token, expiresAtMs });
+  cacheToken(dir, { token, expiresAtMs });
   return token;
 }
 
@@ -233,33 +265,33 @@ export async function callMcp({
   const reqId = rpcRequest && Object.prototype.hasOwnProperty.call(rpcRequest, "id")
     ? rpcRequest.id
     : null;
-  const dir = resolveStateDir(stateDir);
-  const cfg = loadConfig(dir);
-  if (!cfg) {
-    return buildUnavailableJsonRpc(reqId, "not configured");
-  }
-
-  const sendWithToken = async (token) => {
-    return fetchWithTimeout(
-      fetchImpl,
-      `${cfg.gatewayUrl}/api/agent-network/brain/mcp`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(rpcRequest),
-      },
-      timeoutMs,
-    );
-  };
-
   try {
+    const dir = resolveStateDir(stateDir);
+    const cfg = loadConfig(dir);
+    if (!cfg) {
+      return buildUnavailableJsonRpc(reqId, "not configured");
+    }
+
+    const sendWithToken = async (token) => {
+      return fetchWithTimeout(
+        fetchImpl,
+        `${cfg.gatewayUrl}/api/agent-network/brain/mcp`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(rpcRequest),
+        },
+        timeoutMs,
+      );
+    };
     let token = await getAccessToken({ stateDir: dir, fetchImpl, timeoutMs });
     let res = await sendWithToken(token);
 
     if (res.status === 401) {
+      try { await res.body?.cancel?.(); } catch {}
       clearTokenCache(dir);
       token = await getAccessToken({
         stateDir: dir,

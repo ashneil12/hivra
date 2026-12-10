@@ -1,4 +1,5 @@
 "use client";
+import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
 
 import {
   ArrowUpRight,
@@ -14,7 +15,7 @@ import {
   Unplug,
 } from "lucide-react";
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import styles from "./BuzzConnectionsPage.module.css";
 
@@ -120,19 +121,37 @@ export function BuzzConnectionsPage() {
   // Removing the runtime deletes the sidecar and its in-guest secret file.
   const [confirmingRemove, setConfirmingRemove] = useState<string | null>(null);
   const [runtimeDrafts, setRuntimeDrafts] = useState<Record<string, RuntimeDraft>>({});
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     try {
-      setSummary(await api<Summary>("/api/hivra/buzz"));
+      const data = await api<Summary>("/api/hivra/buzz", { signal: controller.signal });
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
+      setSummary(data);
       setError(null);
     } catch (caught) {
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
       setError(caught instanceof Error ? caught.message : "Buzz connections could not be loaded.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    mountedRef.current = true;
+    void load();
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+    };
+  }, [load]);
 
   const activeBindings = useMemo(() => new Set(
     (summary?.bindings ?? []).filter((binding) => binding.status !== "revoked")
@@ -141,45 +160,59 @@ export function BuzzConnectionsPage() {
 
   async function connect(event: FormEvent) {
     event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy("connect"); setError(null); setNotice(null);
     try {
       await api("/api/hivra/buzz", json("POST", { relayUrl }));
+      if (!mountedRef.current) return;
       setRelayUrl("");
       setNotice("Relay identity inspected and pinned to this account.");
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Buzz relay could not be connected.");
-    } finally { setBusy(null); }
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : "Buzz relay could not be connected.");
+    } finally { busyRef.current = false; if (mountedRef.current) setBusy(null); }
   }
 
   async function bindAgent(connectionId: string, agentId: string) {
+    if (busyRef.current) return;
     const inviteCode = invite[connectionId];
     if (!agentId || !inviteCode?.trim()) {
       setError("Choose an agent and paste its one-time Buzz invite.");
       return;
     }
+    busyRef.current = true;
     setBusy(`bind:${connectionId}`); setError(null); setNotice(null);
     try {
       const outcome = await api<{ status: string; reason?: string }>("/api/hivra/buzz/bindings", json("POST", {
         connectionId, agentId, inviteCode: inviteCode.trim(), operationId: crypto.randomUUID(),
       }));
+      if (!mountedRef.current) return;
       setInvite((current) => ({ ...current, [connectionId]: "" }));
+      setSelectedAgent((current) => {
+        const next = { ...current };
+        delete next[connectionId];
+        return next;
+      });
       setNotice(outcome.status === "joined"
         ? "The relay verified this agent's independent identity."
         : "The request is safely saved. Resume it when the relay is reachable.");
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Agent could not join Buzz.");
-    } finally { setBusy(null); }
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : "Agent could not join Buzz.");
+    } finally { busyRef.current = false; if (mountedRef.current) setBusy(null); }
   }
 
   async function action(binding: Binding, kind: "resume" | "health" | "disconnect") {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(`${kind}:${binding.id}`); setError(null); setNotice(null);
     try {
-      const path = `/api/hivra/buzz/bindings/${binding.id}`;
+      const path = `/api/hivra/buzz/bindings/${encodeURIComponent(binding.id)}`;
       const outcome: { status: string; healthy?: boolean; reason?: string } = kind === "disconnect"
         ? await api<{ status: string; healthy?: boolean; reason?: string }>(path, json("DELETE", {}))
         : await api<{ status: string; healthy?: boolean; reason?: string }>(path, json("POST", { action: kind }));
+      if (!mountedRef.current) return;
       setNotice(kind === "health"
         ? outcome.healthy ? "Relay membership is healthy." : "The relay did not confirm membership."
         : kind === "disconnect" && outcome.status === "revoked"
@@ -190,8 +223,8 @@ export function BuzzConnectionsPage() {
       setConfirmingLeave(null);
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Buzz operation could not be completed.");
-    } finally { setBusy(null); }
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : "Buzz operation could not be completed.");
+    } finally { busyRef.current = false; if (mountedRef.current) setBusy(null); }
   }
 
   function runtimeDraft(bindingId: string) {
@@ -206,12 +239,14 @@ export function BuzzConnectionsPage() {
   }
 
   async function runtimeAction(binding: Binding, kind: "install" | "resume" | "health" | "remove") {
+    if (busyRef.current) return;
     const draft = runtimeDraft(binding.id);
     if (kind === "install" && ((draft.provider !== "venice" && !draft.apiKey)
       || !draft.model.trim() || !/^[a-f0-9]{64}$/.test(draft.ownerPublicKey))) {
       setError("Choose a model and enter the 64-character Buzz owner public key. Direct providers also need an API key.");
       return;
     }
+    busyRef.current = true;
     setBusy(`runtime:${kind}:${binding.id}`); setError(null); setNotice(null);
     try {
       const body = kind === "install" ? {
@@ -223,9 +258,10 @@ export function BuzzConnectionsPage() {
         ownerPublicKey: draft.ownerPublicKey,
       } : { action: `runtime_${kind}` };
       const outcome = await api<{ status: string; healthy?: boolean; reason?: string }>(
-        `/api/hivra/buzz/bindings/${binding.id}`,
+        `/api/hivra/buzz/bindings/${encodeURIComponent(binding.id)}`,
         json("POST", body),
       );
+      if (!mountedRef.current) return;
       if (kind === "install") {
         updateRuntimeDraft(binding.id, { apiKey: "" });
       }
@@ -236,8 +272,8 @@ export function BuzzConnectionsPage() {
         : "The Buzz connector change is saved and can be resumed.");
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The Buzz connector change could not be completed.");
-    } finally { setBusy(null); }
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : "The Buzz connector change could not be completed.");
+    } finally { busyRef.current = false; if (mountedRef.current) setBusy(null); }
   }
 
   return (
@@ -312,7 +348,8 @@ export function BuzzConnectionsPage() {
             ) : summary?.connections.length ? summary.connections.map((connection) => {
               const bindings = summary.bindings.filter((binding) => binding.connectionId === connection.id);
               const eligibleAgents = summary.agents.filter((agent) => !activeBindings.has(`${connection.id}:${agent.id}`));
-              const currentAgent = selectedAgent[connection.id] || eligibleAgents[0]?.id || "";
+              const chosenAgent = selectedAgent[connection.id];
+              const currentAgent = (chosenAgent && eligibleAgents.some((a) => a.id === chosenAgent) ? chosenAgent : eligibleAgents[0]?.id) || "";
               return (
                 <article key={connection.id} className={styles.connection}>
                   <div className={styles.connectionHeader}>
@@ -320,7 +357,7 @@ export function BuzzConnectionsPage() {
                       <div className={styles.relayIcon}><RadioTower size={18} /></div>
                       <div><h3>{connection.displayName}</h3><p>{connection.relayUrl}</p></div>
                     </div>
-                    <a href={connection.openUrl} target="_blank" rel="noreferrer" className={styles.openLink}>Open relay <ArrowUpRight size={13} /></a>
+                    {isSafeHttpNavigationUrl(connection.openUrl) ? <a href={connection.openUrl} target="_blank" rel="noreferrer" className={styles.openLink}>Open relay <ArrowUpRight size={13} /></a> : null}
                   </div>
                   <div className={styles.relayMeta}>
                     <div><span>Relay key</span><strong title={connection.relayPublicKey}>{fingerprint(connection.relayPublicKey)}</strong></div>
@@ -419,7 +456,7 @@ export function BuzzConnectionsPage() {
                             <div className={styles.runtimeBar}><span>Installation is pending and safely resumable.</span><button onClick={() => void runtimeAction(binding, "resume")} disabled={busy !== null}>Resume runtime</button></div>
                           )}
                           {binding.status === "joined" && binding.runtimeAdapter === "active" && (
-                            <div className={styles.runtimeBar}><span><span className={styles.healthyDot} /> Owner-only Buzz sidecar active{binding.runtimeLastObservedAt ? ` · checked ${new Date(binding.runtimeLastObservedAt).toLocaleString()}` : ""}</span><div>
+                            <div className={styles.runtimeBar}><span><span className={styles.healthyDot} /> Owner-only Buzz sidecar active{binding.runtimeLastObservedAt && Number.isFinite(Date.parse(binding.runtimeLastObservedAt)) ? ` · checked ${new Date(binding.runtimeLastObservedAt).toLocaleString()}` : ""}</span><div>
                               <button onClick={() => void runtimeAction(binding, "health")} disabled={busy !== null}>Check connector</button>
                               {/* Remove becomes Cancel in place, so it keeps focus and a double tap cannot confirm. */}
                               <button aria-label={confirmingRemove === binding.id ? `Cancel Buzz connector removal for ${binding.agentName}` : undefined}

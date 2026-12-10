@@ -43,39 +43,41 @@ export function useHermesWorkspaceReadiness(instanceId: string | null | undefine
 
   useEffect(() => {
     if (!instanceId || ready) return;
-    let cancelled = false;
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const deadline = Date.now() + POLL_DEADLINE_MS;
     const next = (delay: number) => {
+      if (controller.signal.aborted) return;
       if (Date.now() < deadline) timer = setTimeout(poll, delay);
       else setStopped({ instanceId, round });
     };
 
     const poll = async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/webui-login-url`, {
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/webui-login-url`, {
           cache: "no-store",
           credentials: "same-origin",
+          signal: controller.signal,
         });
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const body = (await res.json().catch(() => null)) as
           | { url?: unknown; retryAfterMs?: unknown }
           | null;
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (res.ok && body && typeof body.url === "string") {
           setReadyFor(instanceId);
           return;
         }
         next(clampPollDelay(body?.retryAfterMs));
       } catch {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         next(POLL_MAX_MS);
       }
     };
 
     void poll();
     return () => {
-      cancelled = true;
+      controller.abort();
       if (timer) clearTimeout(timer);
     };
   }, [instanceId, ready, round]);

@@ -72,9 +72,21 @@ async function handle(req: NextRequest) {
     return apiError("Database not configured", 500);
   }
 
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 8_192) {
+    return apiError("Request body too large", 413);
+  }
   let body: { instanceIds?: unknown };
   try {
-    body = (await req.json()) as { instanceIds?: unknown };
+    const raw = await req.text();
+    if (Buffer.byteLength(raw, "utf8") > 8_192) {
+      return apiError("Request body too large", 413);
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return apiError("Body must be a JSON object", 400);
+    }
+    body = parsed as { instanceIds?: unknown };
   } catch {
     return apiError("Invalid JSON body", 400);
   }
@@ -86,8 +98,9 @@ async function handle(req: NextRequest) {
   if (instanceIds.length > 20) {
     return apiError("Refuse > 20 ids per request (concurrency safety cap)", 400);
   }
-  if (!instanceIds.every((x): x is string => typeof x === "string" && x.length > 0)) {
-    return apiError("instanceIds must be non-empty strings", 400);
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!instanceIds.every((x): x is string => typeof x === "string" && UUID_RE.test(x))) {
+    return apiError("instanceIds must be valid UUIDs", 400);
   }
 
   // Fetch all rows in one query so we know each one exists + is restorable.
@@ -102,7 +115,7 @@ async function handle(req: NextRequest) {
       source: LOG_SOURCE,
       failureType: "row_fetch_failed",
     });
-    return apiError(`row fetch failed: ${rowError.message}`, 500);
+    return apiError("Failed to load target instances", 500);
   }
 
   const rowMap = new Map<string, InstanceRow>();
@@ -264,5 +277,7 @@ async function handle(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  return handle(req);
+  const res = await handle(req);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

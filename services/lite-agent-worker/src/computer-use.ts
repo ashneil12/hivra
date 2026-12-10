@@ -720,6 +720,23 @@ export function replaceVisionFramesForCheckpoint<T extends { role: string; conte
   });
 }
 
+export function describeDisplayPlatformHint(display: string): string {
+  const lower = String(display || "").toLowerCase();
+  if (lower.startsWith("windows:")) {
+    return " Windows desktop: use ctrl+c/v/l/a/w shortcuts (never super+l, which locks Windows).";
+  }
+  if (lower.startsWith("wayland:")) {
+    return " Linux Wayland desktop: use ctrl+c/v/l/a/w shortcuts.";
+  }
+  if (lower.startsWith("x11:")) {
+    return " Linux X11 desktop: use ctrl+c/v/l/a/w shortcuts.";
+  }
+  if (lower.startsWith("macos:")) {
+    return " macOS desktop: use super+c/v/l/a/w (Cmd) shortcuts.";
+  }
+  return "";
+}
+
 export function buildVisionFrameMessage(
   frame: CapturedScreenFrame,
   options?: { unchangedNote?: string },
@@ -728,6 +745,7 @@ export function buildVisionFrameMessage(
   content: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }>;
 } {
   const windowLabel = frame.activeWindow ? `, active window: ${frame.activeWindow}` : "";
+  const platformHint = describeDisplayPlatformHint(frame.display);
   const cropLabel =
     frame.cropOriginX !== undefined &&
     frame.cropOriginY !== undefined &&
@@ -741,7 +759,7 @@ export function buildVisionFrameMessage(
     content: [
       {
         type: "text",
-        text: `${CUA_FRAME_MARKER}from ${frame.targetKind} (${frame.display}, image ${frame.imageWidth}x${frame.imageHeight}, screen ${frame.screenWidth}x${frame.screenHeight}${windowLabel}).${cropLabel}${noteSuffix}]`,
+        text: `${CUA_FRAME_MARKER}from ${frame.targetKind} (${frame.display}, image ${frame.imageWidth}x${frame.imageHeight}, screen ${frame.screenWidth}x${frame.screenHeight}${windowLabel}).${cropLabel}${platformHint}${noteSuffix}]`,
       },
       {
         type: "image_url",

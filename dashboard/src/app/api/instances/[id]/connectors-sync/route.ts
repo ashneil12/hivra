@@ -42,14 +42,15 @@ export async function POST(
       /* no/invalid body — routine sync */
     }
 
-    const { data: instance, error } = await supabaseAdmin!
+    if (!supabaseAdmin) return apiError("Database not configured", 503);
+    const q = supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)
-      .eq("user_id", userId)
-      .single();
+      .eq("user_id", userId);
+    const { data: instance, error } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).single();
 
-    if (error || !instance) {
+    if (error || !instance || instance.status === "deleted" || (instance as { deleted_at?: string | null }).deleted_at) {
       return apiError("Instance not found", 404);
     }
 
@@ -80,7 +81,7 @@ export async function POST(
       // cause is logged server-side.
       const detail = (err instanceof Error ? err.message : String(err)).slice(0, 220);
       return apiError(
-        `Couldn't enable Composio on your agent: ${detail}`,
+        "Couldn't enable Composio on your agent. Check that the agent is running and try again.",
         502,
         { failureType: "connectors_sync_failed" },
         undefined,

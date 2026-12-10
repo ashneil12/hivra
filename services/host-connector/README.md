@@ -44,8 +44,10 @@ It is not the system connector: you start it, and stopping it is the off switch.
   ends, the whole process group is killed, so nothing is left running.
 - **Not a sandbox.** An approved command runs as you and can read and change
   anything you can. `allowedFolders` only sets where it starts. The bridge
-  refuses a folder that is your home, a parent of it, `~/.ssh`, `~/.gnupg` or
-  `~/Library/Keychains`, but that is a guard against mistakes, not a boundary.
+  refuses a folder that is your home, a parent of it, or any secret folder (or a
+  parent containing one, such as `~/.ssh`, `~/.gnupg`, `~/Library/Keychains`,
+  `AppData\Roaming\gnupg`, or Windows credential stores), as a guard against
+  mistakes rather than a sandbox boundary.
 - Every request carries a ticket (it lives 60 s, single use, and is refused if
   issued before the bridge started) bound to you, one agent, this computer and
   the exact argv, cwd, time limit and output cap, signed with `bridgeKey`,
@@ -60,15 +62,17 @@ It is not the system connector: you start it, and stopping it is the off switch.
 - Revoke in the dashboard raises the connector generation; the bridge exits
   with status 3.
 
-**Set up with one command.** In the dashboard, "Set up a computer" shows
-`curl -fsSL <origin>/api/hivra/bridge/install | bash -s -- hvb_<code>`. Run it
-as yourself (not with sudo) on a Mac or Linux machine with Python 3. The code
-works once and expires in 15 minutes. The script installs `hivra_bridge.py` and
-`hivra_connector.py` into `~/.hivra-bridge/`, writes the config (mode 600), makes
-a shared folder `~/Hivra` as the only allowed folder, and starts the bridge at
-login (a launchd user agent `cloud.hivra.bridge` on macOS, a `systemd --user`
-service `hivra-bridge` on Linux). Edit `allowedFolders` in the config to add
-folders. The installer copies served from the dashboard live in
+**Set up with one command.** In the dashboard, "Set up a computer" shows one
+command for macOS / Linux (`curl -fsSL <origin>/api/hivra/bridge/install | bash -s -- hvb_<code>`)
+and one command for Windows PowerShell (`/api/hivra/bridge/install?platform=windows`).
+Run it as your own user account (not with `sudo` or as Administrator) with
+Python 3.8+. The code works once and expires in 15 minutes. The installer puts
+`hivra_bridge.py` and `hivra_connector.py` into `~/.hivra-bridge/`, locks down
+the config permissions (mode `0600` on POSIX, SID-scoped `icacls` on Windows),
+creates a shared `Hivra` folder as the initial allowed folder, and starts the
+bridge at login (`launchd` on macOS, `systemd --user` on Linux, per-user `HKCU`
+Run entry on Windows). Edit `allowedFolders` in the config to add folders. The
+installer copies served from the dashboard live in
 `dashboard/bootstrap/local-bridge/` and must stay identical to these files.
 
 By hand:

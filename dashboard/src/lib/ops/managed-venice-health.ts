@@ -342,6 +342,7 @@ export async function probeManagedVeniceUpstream(
     response = await fetchImpl(VENICE_RATE_LIMITS_URL, {
       headers: { Authorization: `Bearer ${resolved.key}` },
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
@@ -355,6 +356,7 @@ export async function probeManagedVeniceUpstream(
   }
 
   if (response.status === 402) {
+    await response.body?.cancel().catch(() => {});
     return {
       ...base,
       status: "critical",
@@ -366,6 +368,7 @@ export async function probeManagedVeniceUpstream(
   }
 
   if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel().catch(() => {});
     return {
       ...base,
       status: "critical",
@@ -377,6 +380,7 @@ export async function probeManagedVeniceUpstream(
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     // 404/429/5xx: Venice-side wobble or an endpoint move — not a confirmed
     // billing failure. The drought detector catches any sustained real outage.
     return {

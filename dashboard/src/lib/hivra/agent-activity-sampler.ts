@@ -132,7 +132,9 @@ function ms(value: unknown): number | null {
 }
 
 function iso(value: number | null): string | null {
-  return value === null ? null : new Date(value).toISOString();
+  if (value === null || !Number.isFinite(value)) return null;
+  const d = new Date(value);
+  return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
 async function inPool<T>(items: T[], concurrency: number, work: (item: T) => Promise<void>): Promise<void> {
@@ -229,7 +231,7 @@ export async function runAgentActivitySampling(options: AgentActivitySamplingOpt
         p_open_connections: reading.appOpenConnections,
         p_active_runs: reading.runningReplies,
         p_terminal_attached: reading.terminalAttached,
-        p_used_hours: seen.usedHours.map((hour) => new Date(hour).toISOString()),
+        p_used_hours: seen.usedHours.map((hour) => iso(hour)).filter((v): v is string => v !== null),
       };
     }
     const { error } = await db.rpc("hivra_record_agent_activity", args);

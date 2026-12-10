@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { evaluateSpendCircuitBreaker } from "@/lib/agents/spend-breaker";
@@ -30,7 +31,7 @@ async function resolveUserId(request: NextRequest): Promise<string | null> {
   return session.userId ?? null;
 }
 
-export async function GET(request: NextRequest) {
+async function handleGET(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -41,7 +42,14 @@ export async function GET(request: NextRequest) {
     .eq("user_id", userId)
     .order("updated_at", { ascending: false })
     .limit(100);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    logger.warn("infrastructure.spend_budget.list_failed", {
+      source: "infrastructure/spend-budgets",
+      userId,
+      code: error.code,
+    });
+    return NextResponse.json({ error: "Failed to load spend budgets." }, { status: 500 });
+  }
 
   const budgets = (data ?? []).map((row) => ({
     ...row,
@@ -62,7 +70,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ budgets }, { status: 200 });
 }
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -72,7 +80,11 @@ export async function POST(request: NextRequest) {
 
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse(raw.text) as Record<string, unknown>;
+    const parsed = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
@@ -87,17 +99,53 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "scopeType must be user, agent, host, or computer." }, { status: 400 });
   }
 
-  const optPos = (v: unknown): number | null =>
-    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  const parseOptionalPositiveLimit = (
+    v: unknown,
+    field: string,
+  ): { ok: true; value: number | null } | { ok: false; error: string } => {
+    if (v === undefined || v === null) return { ok: true, value: null };
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+      return { ok: false, error: `${field} must be a positive number.` };
+    }
+    return { ok: true, value: v };
+  };
   const nonNeg = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
 
-  const maxUsd = optPos(body.maxUsd);
-  const maxTokens = optPos(body.maxTokens);
-  const maxWallSeconds = optPos(body.maxWallSeconds);
-  const usedUsd = nonNeg(body.usedUsd);
-  const usedTokens = Math.floor(nonNeg(body.usedTokens));
-  const usedWallSeconds = Math.floor(nonNeg(body.usedWallSeconds));
+  const parsedMaxUsd = parseOptionalPositiveLimit(body.maxUsd, "maxUsd");
+  if (!parsedMaxUsd.ok) {
+    return NextResponse.json({ error: parsedMaxUsd.error }, { status: 400 });
+  }
+  const parsedMaxTokens = parseOptionalPositiveLimit(body.maxTokens, "maxTokens");
+  if (!parsedMaxTokens.ok) {
+    return NextResponse.json({ error: parsedMaxTokens.error }, { status: 400 });
+  }
+  const parsedMaxWallSeconds = parseOptionalPositiveLimit(body.maxWallSeconds, "maxWallSeconds");
+  if (!parsedMaxWallSeconds.ok) {
+    return NextResponse.json({ error: parsedMaxWallSeconds.error }, { status: 400 });
+  }
+
+  const { data: existingBudget, error: existingBudgetError } = await supabaseAdmin
+    .from("agent_spend_budgets")
+    .select("used_usd, used_tokens, used_wall_seconds, halted_at")
+    .eq("user_id", userId)
+    .eq("scope_type", scopeType)
+    .eq("scope_id", scopeId)
+    .eq("window_period", windowPeriod)
+    .maybeSingle();
+  if (existingBudgetError) {
+    return NextResponse.json({ error: "Failed to load current spend budget." }, { status: 500 });
+  }
+
+  const maxUsd = parsedMaxUsd.value;
+  const maxTokens = parsedMaxTokens.value;
+  const maxWallSeconds = parsedMaxWallSeconds.value;
+  const existingUsedUsd = nonNeg(existingBudget?.used_usd != null ? Number(existingBudget.used_usd) : 0);
+  const existingUsedTokens = Math.floor(nonNeg(existingBudget?.used_tokens != null ? Number(existingBudget.used_tokens) : 0));
+  const existingUsedWallSeconds = Math.floor(nonNeg(existingBudget?.used_wall_seconds != null ? Number(existingBudget.used_wall_seconds) : 0));
+  const usedUsd = body.usedUsd !== undefined ? Math.max(existingUsedUsd, nonNeg(body.usedUsd)) : existingUsedUsd;
+  const usedTokens = body.usedTokens !== undefined ? Math.max(existingUsedTokens, Math.floor(nonNeg(body.usedTokens))) : existingUsedTokens;
+  const usedWallSeconds = body.usedWallSeconds !== undefined ? Math.max(existingUsedWallSeconds, Math.floor(nonNeg(body.usedWallSeconds))) : existingUsedWallSeconds;
 
   const evaluation = evaluateSpendCircuitBreaker(
     { maxUsd, maxTokens, maxWallSeconds },
@@ -125,7 +173,14 @@ export async function POST(request: NextRequest) {
     )
     .select("id, scope_type, scope_id, window_period, max_usd, max_tokens, max_wall_seconds, used_usd, used_tokens, used_wall_seconds, halted_at")
     .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    logger.warn("infrastructure.spend_budget.upsert_failed", {
+      source: "infrastructure/spend-budgets",
+      userId,
+      code: error.code,
+    });
+    return NextResponse.json({ error: "Failed to save spend budget." }, { status: 500 });
+  }
 
   logger.info("infrastructure.spend_budget.upsert", {
     source: "infrastructure/spend-budgets",
@@ -134,4 +189,21 @@ export async function POST(request: NextRequest) {
     action: evaluation.action,
   });
   return NextResponse.json({ budget: data, evaluation }, { status: 200 });
+}
+
+export async function GET(request: NextRequest) {
+  const res = await handleGET(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

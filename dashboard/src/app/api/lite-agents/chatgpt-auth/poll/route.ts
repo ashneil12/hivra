@@ -6,6 +6,7 @@ import {
   requireLiteAgentBrowserAccess,
 } from "@/lib/lite-agents/browser-access";
 import { pollLiteCodexDeviceAuth } from "@/lib/lite-agents/codex-inference";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 
 const MAX_BODY_BYTES = 4 * 1024;
 
@@ -17,10 +18,11 @@ export async function POST(request: Request) {
   });
   if (!access.ok) return access.response;
 
-  const rawText = await request.text();
-  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
-    return liteNoStoreJson({ error: "body_too_large" }, 413);
+  const bounded = await readBoundedText(request, MAX_BODY_BYTES);
+  if (!bounded.ok) {
+    return liteNoStoreJson({ error: bounded.status === 413 ? "body_too_large" : "invalid_json" }, bounded.status);
   }
+  const rawText = bounded.text;
   let parsed: Record<string, unknown>;
   try {
     const json = rawText ? JSON.parse(rawText) : {};

@@ -29,6 +29,7 @@ program
   .requiredOption("--identity <name>", "identity name (e.g. vex)")
   .option("--flow <id>", "flow to run after browser opens", "login_clerk")
   .option("--headed", "force headed mode (overrides PLAYWRIGHT_HEADLESS)", true)
+  .option("--no-headed", "run headless (overrides PLAYWRIGHT_HEADLESS)")
   .option("--novnc", "do not run a flow; just print a signed noVNC URL and keep the browser open", false)
   .option("--public-base <url>", "public base URL for the noVNC URL (e.g. https://your-vm.example.com)", "")
   .action(async (opts) => {
@@ -52,18 +53,39 @@ program
         if (!opts.publicBase) {
           throw new Error("--public-base required for --novnc mode");
         }
-        const url = mintSignedUrl({
-          baseUrl: opts.publicBase,
-          path: `/browser-sidecar/novnc/vnc.html`,
-          scope: `novnc:${opts.identity}` as const,
-          secret: config.SIGNING_SECRET,
-          ttlMs: NOVNC_TTL_MS,
-        });
+        const wsSigned = new URL(
+          mintSignedUrl({
+            baseUrl: opts.publicBase,
+            path: `/browser-sidecar/novnc/websockify`,
+            scope: `novnc:${opts.identity}` as const,
+            secret: config.SIGNING_SECRET,
+            ttlMs: NOVNC_TTL_MS,
+          }),
+        );
+        const pageSigned = new URL(
+          mintSignedUrl({
+            baseUrl: opts.publicBase,
+            path: `/browser-sidecar/novnc/vnc.html`,
+            scope: `novnc:${opts.identity}` as const,
+            secret: config.SIGNING_SECRET,
+            ttlMs: NOVNC_TTL_MS,
+          }),
+        );
+        pageSigned.searchParams.set("path", `${wsSigned.pathname.slice(1)}${wsSigned.search}`);
+        const url = pageSigned.toString();
         // eslint-disable-next-line no-console
         console.log(`\nnoVNC URL (valid 10 min):\n  ${url}\n`);
         // eslint-disable-next-line no-console
         console.log("Press Ctrl+C when done; the persistent context will be saved on exit.\n");
-        await new Promise((r) => process.on("SIGINT", r));
+        await new Promise<void>((resolve) => {
+          const onSig = () => {
+            process.off("SIGINT", onSig);
+            process.off("SIGTERM", onSig);
+            resolve();
+          };
+          process.on("SIGINT", onSig);
+          process.on("SIGTERM", onSig);
+        });
       } else {
         const runner = new FlowRunner(config, logger, sessions);
         const result = await runner.run({ session_id, flow_id: opts.flow });

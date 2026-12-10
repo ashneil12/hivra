@@ -63,7 +63,8 @@ if [ "$mode" = verify ]; then
 fi
 
 account_file="$STATE/certification-account-email"
-if [ ! -f "$account_file" ] || [ -L "$account_file" ] || [ ! -O "$account_file" ] || [ "$(stat -f %Lp "$account_file")" != 600 ]; then
+account_mode="$(stat -f %Lp "$account_file" 2>/dev/null || stat -c %a "$account_file" 2>/dev/null || true)"
+if [ ! -f "$account_file" ] || [ -L "$account_file" ] || [ ! -O "$account_file" ] || [ "$account_mode" != 600 ]; then
   echo "[certify] configure the existing dedicated standing account in the runner's owner-only account file" >&2
   exit 76
 fi

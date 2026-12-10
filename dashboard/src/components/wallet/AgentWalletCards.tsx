@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useId, useState, useRef } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowUpFromLine, Info } from 'lucide-react';
 import { BillingDialog, billingDialogStyles as dlg } from '@/components/billing/BillingDialog';
@@ -170,16 +170,13 @@ export function WithdrawalDestinationModal({
   const invalid = touched && destination.trim().length > 0 && !isEvmAddressInput(destination);
   // A change needs a fresh sign-in check: Clerk asks the user to confirm it's
   // them, then the save is retried.
-  const stepUpRequest = useStepUpJsonRequest();
+  const stepUpRequest = useStepUpJsonRequest(); const savingRef = useRef(false);
 
   const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
     setTouched(true);
-    if (!isEvmAddressInput(destination)) {
-      setError('Enter a valid 0x EVM address.');
-      return;
-    }
-    setSaving(true);
-    setError(null);
+    if (!isEvmAddressInput(destination)) { setError('Enter a valid 0x EVM address.'); return; }
+    savingRef.current = true; setSaving(true); setError(null);
     try {
       // Lane-aware: the Hermes route is PUT .../withdraw-destination with
       // { destination }; the Hivra route is POST .../set-destination with
@@ -210,9 +207,7 @@ export function WithdrawalDestinationModal({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed.');
-    } finally {
-      setSaving(false);
-    }
+    } finally { savingRef.current = false; setSaving(false); }
   }, [card.instance, destination, onClose, onSaved, stepUpRequest]);
 
   // A backdrop tap must not throw away an address the user has typed.
@@ -320,21 +315,13 @@ export function AgentWalletWithdrawModal({
     selectedBalance && isEvmAddressInput(normalizedRecipient) && !heldUntil && isNonZeroAmountDisplay(normalizedAmount)
   );
 
+  const withdrawSubmittingRef = useRef(false);
   const handleWithdraw = useCallback(async () => {
-    if (!selectedBalance) {
-      setError('No Base token balance is available to withdraw.');
-      return;
-    }
-    if (!isEvmAddressInput(normalizedRecipient)) {
-      setError('Save a withdrawal destination for this wallet first.');
-      return;
-    }
-    if (!isNonZeroAmountDisplay(normalizedAmount)) {
-      setError(`Enter a ${selectedBalance.tokenSymbol} amount greater than zero.`);
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
+    if (withdrawSubmittingRef.current) return;
+    if (!selectedBalance) { setError('No Base token balance is available to withdraw.'); return; }
+    if (!isEvmAddressInput(normalizedRecipient)) { setError('Save a withdrawal destination for this wallet first.'); return; }
+    if (!isNonZeroAmountDisplay(normalizedAmount)) { setError(`Enter a ${selectedBalance.tokenSymbol} amount greater than zero.`); return; }
+    withdrawSubmittingRef.current = true; setSubmitting(true); setError(null);
     const token = {
       symbol: selectedBalance.tokenSymbol,
       tokenAddress: selectedBalance.tokenAddress ?? null,
@@ -375,9 +362,7 @@ export function AgentWalletWithdrawModal({
         failureType: 'agent_wallet_withdraw_request_failed',
       });
       setError(err instanceof Error ? err.message : 'Withdraw failed.');
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { withdrawSubmittingRef.current = false; setSubmitting(false); }
   }, [card.instance, normalizedAmount, normalizedRecipient, onSubmitted, selectedBalance]);
 
   const handleTokenChange = useCallback((nextKey: string) => {
@@ -799,10 +784,10 @@ export function ConnectBankrModal({
   const [replacing, setReplacing] = useState(mode === 'replace');
   const ready = apiKey.trim().length > 0 && consent && (!replacing || replaceConfirmed);
 
+  const connectSubmittingRef = useRef(false);
   const handleConnect = useCallback(async () => {
-    if (!ready) return;
-    setSubmitting(true);
-    setError(null);
+    if (!ready || connectSubmittingRef.current) return;
+    connectSubmittingRef.current = true; setSubmitting(true); setError(null);
     try {
       const response = await fetch(`${agentWalletApiBase(card.instance)}/connect`, {
         method: 'POST',
@@ -862,9 +847,7 @@ export function ConnectBankrModal({
         errorName: err instanceof Error ? err.name : typeof err,
       });
       setError('Connect failed. Check your connection and try again.');
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { connectSubmittingRef.current = false; setSubmitting(false); }
   }, [apiKey, card.instance, hermesLane, onClose, onConnected, ready, replacing, restartAgent]);
 
   return (
@@ -1000,14 +983,14 @@ export function DisconnectBankrModal({
 }) {
   // On by default: after a disconnect the agent keeps the key until it restarts.
   const [restartAgent, setRestartAgent] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState(false); const disconnectSubmittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const hermesLane = card.instance.lane === 'hermes';
 
   const handleDisconnect = useCallback(async () => {
-    setSubmitting(true);
-    setError(null);
+    if (disconnectSubmittingRef.current) return;
+    disconnectSubmittingRef.current = true; setSubmitting(true); setError(null);
     try {
       const response = await fetch(
         `${agentWalletApiBase(card.instance)}/connect`,
@@ -1048,9 +1031,7 @@ export function DisconnectBankrModal({
       }
     } catch {
       setError('Disconnect failed. Check your connection and try again.');
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { disconnectSubmittingRef.current = false; setSubmitting(false); }
   }, [card.instance, hermesLane, onClose, onDisconnected, restartAgent]);
 
   return (

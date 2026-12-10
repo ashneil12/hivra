@@ -13,6 +13,59 @@ export interface OpenBaoClientOptions {
   sleepImpl?: (ms: number) => Promise<void>;
 }
 
+const OPENBAO_MOUNT_SEGMENT_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+const OPENBAO_PATH_SEGMENT_PATTERN = /^[a-zA-Z0-9._:@+-]{1,128}$/;
+
+function normalizeOpenBaoMount(raw: string, fallback: string): string {
+  const trimmed = stripTrailingSlashesLinear(raw.trim().replace(/^\/+/, ""));
+  const value = trimmed || fallback;
+  const segments = value.split("/");
+  if (
+    segments.some(
+      (seg) => !seg || seg === "." || seg === ".." || !OPENBAO_MOUNT_SEGMENT_PATTERN.test(seg),
+    )
+  ) {
+    throw new ProviderError({
+      provider: "OpenBao",
+      code: "request_failed",
+      message: "Invalid OpenBao mount path.",
+    });
+  }
+  return segments.map(encodeURIComponent).join("/");
+}
+
+function normalizeOpenBaoPathSegments(raw: string, required: boolean): string {
+  const trimmed = stripTrailingSlashesLinear(raw.trim().replace(/^\/+/, ""));
+  if (!trimmed) {
+    if (required) {
+      throw new ProviderError({
+        provider: "OpenBao",
+        code: "request_failed",
+        message: "Secret path is required.",
+      });
+    }
+    return "";
+  }
+  const segments = trimmed.split("/");
+  if (
+    segments.some(
+      (seg) =>
+        !seg ||
+        seg === "." ||
+        seg === ".." ||
+        seg.includes("\\") ||
+        !OPENBAO_PATH_SEGMENT_PATTERN.test(seg),
+    )
+  ) {
+    throw new ProviderError({
+      provider: "OpenBao",
+      code: "request_failed",
+      message: "Invalid OpenBao secret path.",
+    });
+  }
+  return segments.map(encodeURIComponent).join("/");
+}
+
 export function normalizeOpenBaoUrl(raw: string): string {
   const trimmed = stripTrailingSlashesLinear(raw.trim());
   if (trimmed.endsWith("/v1")) {
@@ -57,7 +110,7 @@ export class OpenBaoClient {
     secretId: string,
     mountPath = "approle",
   ): Promise<{ clientToken: string; policies: string[]; leaseDurationSeconds: number }> {
-    const cleanMount = stripTrailingSlashesLinear(mountPath.trim().replace(/^\/+/, "")) || "approle";
+    const cleanMount = normalizeOpenBaoMount(mountPath, "approle");
     try {
       const res = await this.http.request<{
         auth?: {
@@ -65,7 +118,7 @@ export class OpenBaoClient {
           policies?: string[];
           lease_duration?: number;
         };
-      }>("POST", `/auth/${encodeURIComponent(cleanMount)}/login`, {
+      }>("POST", `/auth/${cleanMount}/login`, {
         role_id: roleId.trim(),
         secret_id: secretId.trim(),
       });
@@ -108,19 +161,11 @@ export class OpenBaoClient {
     secretPath: string,
     vaultToken: string,
   ): Promise<Record<string, string>> {
-    const cleanMount = stripTrailingSlashesLinear(kvMount.trim().replace(/^\/+/, "")) || "secret";
-    const cleanPath = stripTrailingSlashesLinear(secretPath.trim().replace(/^\/+/, ""));
-    if (!cleanPath) {
-      throw new ProviderError({
-        provider: "OpenBao",
-        code: "request_failed",
-        message: "Secret path is required.",
-      });
-    }
-    const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
+    const cleanMount = normalizeOpenBaoMount(kvMount, "secret");
+    const encodedPath = normalizeOpenBaoPathSegments(secretPath, true);
     const res = await this.http.request<{
       data?: { data?: Record<string, unknown> };
-    }>("GET", `/${encodeURIComponent(cleanMount)}/data/${encodedPath}`, undefined, {
+    }>("GET", `/${cleanMount}/data/${encodedPath}`, undefined, {
       "X-Vault-Token": vaultToken,
     });
     const rawData = res.data?.data ?? {};
@@ -133,12 +178,12 @@ export class OpenBaoClient {
   }
 
   async listKvV2Keys(kvMount: string, prefix: string, vaultToken: string): Promise<string[]> {
-    const cleanMount = stripTrailingSlashesLinear(kvMount.trim().replace(/^\/+/, "")) || "secret";
-    const cleanPrefix = stripTrailingSlashesLinear(prefix.trim().replace(/^\/+/, ""));
-    const suffix = cleanPrefix ? `/${cleanPrefix.split("/").map(encodeURIComponent).join("/")}` : "";
+    const cleanMount = normalizeOpenBaoMount(kvMount, "secret");
+    const encodedPrefix = normalizeOpenBaoPathSegments(prefix, false);
+    const suffix = encodedPrefix ? `/${encodedPrefix}` : "";
     const res = await this.http.request<{ data?: { keys?: string[] } }>(
       "GET",
-      `/${encodeURIComponent(cleanMount)}/metadata${suffix}?list=true`,
+      `/${cleanMount}/metadata${suffix}?list=true`,
       undefined,
       { "X-Vault-Token": vaultToken },
     );

@@ -99,8 +99,8 @@ export const doc: DocPage = {
     {
       heading: "Moving from an older Hermes agent to the official Hermes",
       paragraphs: [
-        "Hermes agents created before the official setup keep running on their older setup and are being moved to the official Hermes, which is what `hermes update` works on. There is no button to press. The older agent's page shows a card titled \"Moving to the official Hermes soon\", with a date once one is planned, and, if you have not already been told, Hivra emails you the day before the move.",
-        "The card says chats, memory, skills, settings, scheduled tasks, chat channels and files come with it. The agent is offline for about 15 minutes during the move. Your old computer is kept for 7 days so the move can be undone. After it finishes, the new agent's **Manage** page shows \"Moved from\" with the old name and an **Undo move** link until the 7 days are up. Undo asks you to confirm and warns that anything done on the new computer since the move will be lost.",
+        "Hermes agents created before the official setup are moved automatically to the official Hermes, which is what `hermes update` works on. Your chats, memory, skills, settings, scheduled tasks, chat channels and files come with it.",
+        "While a move is running, the agent is offline for about 15 minutes and its page shows progress. Your old computer is kept for 7 days so the move can be undone. After it finishes, the new agent's **Manage** page shows \"Moved from\" with the old name and an **Undo move** link until the 7 days are up. Undo asks you to confirm and warns that anything done on the new computer since the move will be lost.",
         "If a move fails, the card says \"Not moved, and nothing was lost.\" and it is tried again after a check. Once the agent has moved, you update it with `hermes update` or **Update Hermes** as above. [Hermes on Hivra](/docs/hermes) covers the move in more detail.",
       ],
     },

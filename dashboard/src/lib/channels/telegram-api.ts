@@ -95,5 +95,6 @@ export async function telegramGetMe(botToken: string, fetchImpl: FetchLike = fet
 /** The deep link that, when opened and Started, sends `/start <payload>` from
  *  the owner — used by the Hivra-lane bux setup-token bind. */
 export function telegramStartLink(username: string, payload = "connect"): string {
-  return `https://t.me/${username}?start=${encodeURIComponent(payload)}`;
+  const clean = username.trim().replace(/^@+/, "");
+  return `https://t.me/${encodeURIComponent(clean)}?start=${encodeURIComponent(payload)}`;
 }

@@ -285,25 +285,16 @@ CONTAINEREOF
     instance?: { config: Record<string, unknown> | null };
   }> {
     sanitizeDockerName(instanceId);
-    const { data: instance, error } = await supabaseAdmin!
-      .from("hermes_instances")
-      .select("id, host_id, config, ipv4_address, proxmox_vmid, proxmox_node, gateway_url")
-      .eq("id", instanceId)
-      .eq("user_id", userId)
-      .maybeSingle<{
-        id: string;
-        host_id: string | null;
-        config: Record<string, unknown> | null;
-        ipv4_address: string | null;
-        proxmox_vmid?: number | null;
-        proxmox_node?: string | null;
-        gateway_url?: string | null;
-      }>();
+    const q = supabaseAdmin!.from("hermes_instances").select("id, status, deleted_at, host_id, config, ipv4_address, proxmox_vmid, proxmox_node, gateway_url").eq("id", instanceId).eq("user_id", userId);
+    const { data: instance, error } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).maybeSingle<{
+      id: string; status?: string | null; deleted_at?: string | null; host_id: string | null; config: Record<string, unknown> | null;
+      ipv4_address: string | null; proxmox_vmid?: number | null; proxmox_node?: string | null; gateway_url?: string | null;
+    }>();
 
     if (error) {
       throw new Error("Instance lookup failed");
     }
-    if (!instance) {
+    if (!instance || instance.status === "deleted" || instance.deleted_at) {
       throw new InstanceAccessError();
     }
     const guestTarget = getHermesGuestSshTarget(instance);
@@ -458,28 +449,30 @@ CONTAINEREOF
     }
     const assignment = shellSourced ? `k + "='" + str(v) + "'"` : `k + "=" + str(v)`;
     const updatesB64 = Buffer.from(JSON.stringify(updates)).toString("base64");
+    const escapedEnvPath = envPath.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\0/g, "\\0");
 
     const pythonScript = `
 import json, re, sys, base64
 try:
-    with open('${envPath}', 'r') as f: content = f.read()
+    with open('${escapedEnvPath}', 'r') as f: content = f.read()
 except FileNotFoundError:
     content = ''
 
 updates = json.loads(base64.b64decode('${updatesB64}').decode('utf-8'))
 for k, v in updates.items():
+    ek = re.escape(k)
     if v == '' or v is None:
-        content = re.sub(r'^' + k + r'=.*\\n?', '', content, flags=re.MULTILINE)
+        content = re.sub(r'^' + ek + r'=.*\\n?', '', content, flags=re.MULTILINE)
     else:
         line = ${assignment}
-        if re.search(r'^' + k + r'=', content, flags=re.MULTILINE):
-            content = re.sub(r'^' + k + r'=.*', lambda m: line, content, flags=re.MULTILINE)
+        if re.search(r'^' + ek + r'=', content, flags=re.MULTILINE):
+            content = re.sub(r'^' + ek + r'=.*', lambda m: line, content, flags=re.MULTILINE)
         else:
             content += '\\n' + line + '\\n'
 
 content = re.sub(r'\\n{2,}', '\\n', content)
 
-with open('${envPath}', 'w') as f:
+with open('${escapedEnvPath}', 'w') as f:
     f.write(content.strip() + '\\n')
 `;
 
@@ -564,22 +557,23 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
            echo "[]";
            exit 0;
         fi
-        cd ${hermesHome}/profiles
-        echo "["
-        first=1
-        for d in */; do
-           if [ "$d" = "*/" ]; then break; fi
-           name="\${d%/}"
-           running="false"
-           if [ -f "$name/gateway.pid" ]; then
-              pid=$(python3 -c "import json, sys; d=sys.stdin.read().strip(); print(json.loads(d).get(\\"pid\\", \\"\\")) if d.startswith(\\"{\\") else print(d)" < "$name/gateway.pid" 2>/dev/null)
-              if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then running="true"; fi
-           fi
-           if [ $first -eq 0 ]; then echo ","; fi
-           first=0
-           echo "{ \\"name\\": \\"$name\\", \\"running\\": $running }"
-        done
-        echo "]"
+        python3 -c '
+        import json, os, sys
+        d = os.path.join(sys.argv[1], "profiles")
+        out = []
+        for entry in (sorted(os.listdir(d)) if os.path.isdir(d) else []):
+            full = os.path.join(d, entry)
+            if not os.path.isdir(full): continue
+            running, pf = False, os.path.join(full, "gateway.pid")
+            if os.path.isfile(pf):
+                try:
+                    raw = open(pf, "r", encoding="utf-8", errors="ignore").read().strip()
+                    pid = int(json.loads(raw).get("pid") if raw.startswith("{") else raw)
+                    if pid > 0: os.kill(pid, 0); running = True
+                except Exception: running = False
+            out.append({"name": entry, "running": running})
+        print(json.dumps(out))
+        ' "${hermesHome}"
       '
     `;
 
@@ -707,24 +701,23 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
   }) {
     const normalizedModel = normalizeModelValue(params.model || "", params.provider);
     const safeName = sanitizeDockerName(params.name);
-    const { data: profile, error } = await supabaseAdmin!
-       .from("profiles")
-       .insert({
-          instance_id: instanceId,
-          user_id: userId,
-          name: params.name,
-          provider: params.provider,
-          model: normalizedModel,
-          avatar_url: params.avatarUrl,
-          system_prompt: params.agentSettings?.systemPrompt,
-          gateway_port: await this.allocatePort(instanceId),
-          status: "creating"
-       }).select().single();
-       
-    if (error || !profile) throw new Error("Could not create profile record");
+    const { ip, guestTarget, instance } = await this.getGuestSshForInstance(instanceId, userId);
+
+    let profile: { id: string; [key: string]: unknown } | null = null;
+    let lastInsertError: { code?: string; message?: string } | null = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const { data: inserted, error } = await supabaseAdmin!.from("profiles").insert({
+        instance_id: instanceId, user_id: userId, name: params.name, provider: params.provider,
+        model: normalizedModel, avatar_url: params.avatarUrl, system_prompt: params.agentSettings?.systemPrompt,
+        gateway_port: await this.allocatePort(instanceId), status: "creating",
+      }).select().single();
+      if (!error && inserted) { profile = inserted; break; }
+      lastInsertError = error;
+      if (error?.code !== "23505") break;
+    }
+    if (!profile) throw new Error(lastInsertError?.message ? `Could not create profile record: ${lastInsertError.message}` : "Could not create profile record");
 
     try {
-      const { ip, guestTarget, instance } = await this.getGuestSshForInstance(instanceId, userId);
       const hermesHome = await this.getHermesHomeForInstance(instanceId, userId, instance);
       const containerName = this.buildContainerName(instanceId);
 
@@ -790,7 +783,7 @@ if completed.returncode != 0:
           model: normalizedModel,
           agentSettings: params.agentSettings,
           honchoSettings: params.honchoSettings
-        }).join("\\n");
+        }).join("\n");
         injectScript += `echo "${b64(envLines)}" | base64 -d > "$profile_dir/.env"\n`;
       } else if (hasEnvOverrides) {
         const patchDict: Record<string, string> = buildProviderEnvResetMap();
@@ -843,7 +836,7 @@ if completed.returncode != 0:
           configLines.push(`  base_url: ${yamlQuoted(resolvedBaseUrl)}`);
         }
 
-        const configContent = configLines.join('\\n');
+        const configContent = configLines.join('\n');
         injectScript += `echo "${b64(configContent)}" | base64 -d > "$profile_dir/config.yaml"\n`;
       }
 
@@ -1025,12 +1018,13 @@ docker exec ${containerName}-browser sh -c "rm -rf /workspace/profiles/${safeNam
   }
 
   static async allocatePort(instanceId: string): Promise<number> {
-     const { data: profiles } = await supabaseAdmin!
+     if (!supabaseAdmin) throw new Error("Database not configured");
+     const { data: profiles, error: profilesError } = await supabaseAdmin
         .from("profiles")
         .select("gateway_port")
         .eq("instance_id", instanceId)
         .order("gateway_port", { ascending: true });
-
+     if (profilesError) throw new Error("Failed to load allocated profile ports");
      const usedPorts = new Set(
        (profiles || [])
          .map((profile) => profile.gateway_port)
@@ -1047,13 +1041,14 @@ docker exec ${containerName}-browser sh -c "rm -rf /workspace/profiles/${safeNam
     const { ip, guestTarget } = await this.getGuestSshForInstance(instanceId, userId);
     const containerName = this.buildContainerName(instanceId);
 
-    const { data: instance } = await supabaseAdmin!
+    if (!supabaseAdmin) throw new Error("Database not configured");
+    const { data: instance, error: instError } = await supabaseAdmin
        .from("hermes_instances")
        .select("subdomain, gateway_url, config, backend")
        .eq("id", instanceId)
        .eq("user_id", userId)
        .single();
-
+    if (instError && instError.code !== "PGRST116") throw new Error("Failed to load instance for routing");
     if (!instance) throw new Error("Instance not found");
 
     const backend = typeof instance.backend === "string" ? instance.backend : null;
@@ -1068,12 +1063,12 @@ docker exec ${containerName}-browser sh -c "rm -rf /workspace/profiles/${safeNam
       return;
     }
 
-    const { data: profiles } = await supabaseAdmin!
+    const { data: profiles, error: routeProfilesErr } = await supabaseAdmin
        .from("profiles")
        .select("name, gateway_port")
        .eq("instance_id", instanceId)
        .not("gateway_port", "is", null);
-
+    if (routeProfilesErr) throw new Error("Failed to load profile routes");
     const profileRoutes = (profiles || []).map(p => ({ name: p.name, port: p.gateway_port! }));
 
     const a2aSettings = (instance.config as Record<string, unknown>)?.a2a as A2ASettings | undefined;

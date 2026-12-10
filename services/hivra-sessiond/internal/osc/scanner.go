@@ -91,13 +91,12 @@ func (s *Scanner) Feed(chunk []byte) []StreamEvent {
 				s.state = stNormal
 			} else if b == 0x1b {
 				s.state = stOscEsc
-			} else if s.buf.Len() < MaxOSC7577Bytes+64 {
+			} else if !s.overflow && s.buf.Len() < MaxOSC7577Bytes+64 {
 				s.buf.WriteByte(b)
-			} else {
-				// Abort oversized/unterminated OSC so scanner cannot wedge.
+			} else if !s.overflow {
+				// Discard oversized OSC payload until terminating BEL or ST.
 				s.buf.Reset()
 				s.overflow = true
-				s.state = stNormal
 			}
 		case stOscEsc:
 			if b == '\\' {
@@ -113,6 +112,11 @@ func (s *Scanner) Feed(chunk []byte) []StreamEvent {
 				s.buf.Reset()
 				s.overflow = false
 				s.state = stOsc
+			} else if b == 'c' {
+				s.buf.Reset()
+				s.overflow = false
+				events = append(events, StreamEvent{Kind: EventRIS})
+				s.state = stNormal
 			} else if b == 0x1b {
 				s.buf.Reset()
 				s.overflow = false

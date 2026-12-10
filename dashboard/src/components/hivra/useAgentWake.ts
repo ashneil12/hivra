@@ -93,7 +93,7 @@ export function useAgentWake(
   // first time, used only if that read finds it asleep.
   const earlyRef = useRef<{ agentId: string; answer: Promise<WakeAgentResult> } | null>(null);
   const sendOwnedWakeRef = useRef(sendOwnsWake);
-
+  const aliveRef = useRef(true);
   // A page opened afresh wakes a sleeping agent at once anyway, so the request can go out
   // beside the first read instead of after it. An agent that is awake answers at once.
   useEffect(() => {
@@ -105,13 +105,17 @@ export function useAgentWake(
 
   // A page opened afresh (or left) starts without a hold from an earlier visit.
   useEffect(() => {
+    aliveRef.current = true;
     releaseAutoWake(agentId);
-    return () => releaseAutoWake(agentId);
+    return () => { aliveRef.current = false; requestedRef.current = null; releaseAutoWake(agentId); };
   }, [agentId]);
 
   const resting = rest?.agentId === agentId ? rest.reason : null;
 
   useEffect(() => {
+    if (requestedRef.current && requestedRef.current.agentId !== agentId) {
+      requestedRef.current = null;
+    }
     const leftRetainedChat = sendOwnedWakeRef.current && !sendOwnsWake;
     sendOwnedWakeRef.current = sendOwnsWake;
     if (view === "awake") {
@@ -167,8 +171,8 @@ export function useAgentWake(
     earlyRef.current = null;
     const answer = early && early.agentId === agentId ? early.answer : (consumePrewake(agentId) ?? wakeAgent(agentId));
     void answer.then((result) => {
-      // Another agent, or the agent woke by itself: this answer no longer matters.
-      if (requestedRef.current !== mine) return;
+      // Another agent, unmount, or the agent woke by itself: this answer no longer matters.
+      if (!aliveRef.current || requestedRef.current !== mine) return;
       if (result.state === "failed") {
         setFailure(result.message);
         return;
@@ -188,14 +192,17 @@ export function useAgentWake(
     const onVisible = () => { if (document.visibilityState === "visible") comeBack(); };
     // A click inside the agent's own frame never reaches this window, but it takes focus
     // from it: the window blurs and the frame becomes the active element.
+    let blurTimer: number | null = null;
     const onBlur = () => {
-      window.setTimeout(() => { if (document.activeElement instanceof HTMLIFrameElement) comeBack(); }, 0);
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => { blurTimer = null; if (document.activeElement instanceof HTMLIFrameElement) comeBack(); }, 0);
     };
     const events = ["pointerdown", "keydown", "touchstart"] as const;
     for (const name of events) window.addEventListener(name, comeBack, { passive: true });
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("blur", onBlur);
     return () => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
       for (const name of events) window.removeEventListener(name, comeBack);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("blur", onBlur);

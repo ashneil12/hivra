@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import {
@@ -55,11 +56,12 @@ export async function GET(request: NextRequest) {
   if (hostNodeId) query = query.eq("host_node_id", hostNodeId);
 
   const { data, error } = await query;
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ grants: data ?? [] }, { status: 200 });
+  if (error) { logger.warn("infrastructure.ssh_access.list_failed", { source: "infrastructure/ssh-access", userId, code: error.code }); return NextResponse.json({ error: "Failed to list SSH access grants." }, { status: 500 }); }
+  return NextResponse.json({ grants: data ?? [] }, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Same-origin request required." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -69,7 +71,11 @@ export async function POST(request: NextRequest) {
 
   let body: { hostNodeId?: unknown; loginUser?: unknown; publicKey?: unknown; ttlHours?: unknown };
   try {
-    body = JSON.parse(raw.text) as typeof body;
+    const parsed = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = parsed as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
@@ -93,7 +99,7 @@ export async function POST(request: NextRequest) {
     .eq("user_id", userId)
     .neq("status", "revoked")
     .maybeSingle();
-  if (hostErr) return NextResponse.json({ error: hostErr.message }, { status: 500 });
+  if (hostErr) { logger.warn("infrastructure.ssh_access.host_lookup_failed", { source: "infrastructure/ssh-access", userId, code: hostErr.code }); return NextResponse.json({ error: "Failed to verify host node." }, { status: 500 }); }
   if (!hostRow) return NextResponse.json({ error: "Host node not found." }, { status: 404 });
 
   const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
@@ -113,7 +119,7 @@ export async function POST(request: NextRequest) {
     .select("id, host_node_id, login_user, key_type, fingerprint, status, expires_at, created_at")
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.ssh_access.create_failed", { source: "infrastructure/ssh-access", userId, code: error.code }); return NextResponse.json({ error: "Failed to create SSH access grant." }, { status: 500 }); }
 
   let queuedCommandId: string | null = null;
   let queueWarning: string | null = null;
@@ -132,7 +138,13 @@ export async function POST(request: NextRequest) {
     );
     queuedCommandId = queued.id;
   } catch (err) {
-    queueWarning = err instanceof Error ? err.message : "Could not dispatch SSH key to host.";
+    logger.warn("infrastructure.ssh_access.install_dispatch_failed", {
+      source: "infrastructure/ssh-access",
+      userId,
+      grantId: data.id,
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+    queueWarning = "Could not dispatch SSH key to host.";
   }
 
   logger.info("infrastructure.ssh_access.grant", {
@@ -143,10 +155,11 @@ export async function POST(request: NextRequest) {
     ttlHours,
     queuedCommandId,
   });
-  return NextResponse.json({ grant: data, queuedCommandId, ...(queueWarning ? { queueWarning } : {}) }, { status: 201 });
+  return NextResponse.json({ grant: data, queuedCommandId, ...(queueWarning ? { queueWarning } : {}) }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }
 
 export async function DELETE(request: NextRequest) {
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Same-origin request required." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -163,7 +176,7 @@ export async function DELETE(request: NextRequest) {
     .select("id, host_node_id, login_user")
     .maybeSingle();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.ssh_access.revoke_failed", { source: "infrastructure/ssh-access", userId, code: error.code }); return NextResponse.json({ error: "Failed to revoke SSH access grant." }, { status: 500 }); }
   if (!data) return NextResponse.json({ error: "Active SSH access grant not found." }, { status: 404 });
 
   let queuedCommandId: string | null = null;
@@ -176,8 +189,23 @@ export async function DELETE(request: NextRequest) {
       { isAgentCaller: false },
     );
     queuedCommandId = queued.id;
-  } catch {
-    queuedCommandId = null;
+  } catch (queueErr) {
+    const { error: rollbackErr } = await supabaseAdmin
+      .from("host_ssh_access_grants")
+      .update({ status: "active", revoked_at: null })
+      .eq("id", id)
+      .eq("user_id", userId)
+      .eq("status", "revoked");
+    if (rollbackErr) {
+      logger.error("infrastructure.ssh_access.revoke_rollback_failed", rollbackErr, {
+        source: "infrastructure/ssh-access", userId, grantId: id, failureType: "ssh_revoke_rollback_failed",
+      });
+    }
+    logger.warn("infrastructure.ssh_access.revoke_dispatch_failed", {
+      source: "infrastructure/ssh-access", userId, grantId: id,
+      errorMessage: queueErr instanceof Error ? queueErr.message : String(queueErr),
+    });
+    return NextResponse.json({ error: "Failed to queue SSH key revocation on host; grant remains active for retry." }, { status: 502 });
   }
 
   logger.info("infrastructure.ssh_access.revoke", {
@@ -186,5 +214,5 @@ export async function DELETE(request: NextRequest) {
     grantId: id,
     queuedCommandId,
   });
-  return NextResponse.json({ ok: true, queuedCommandId }, { status: 200 });
+  return NextResponse.json({ ok: true, queuedCommandId }, { status: 200, headers: { "Cache-Control": "no-store" } });
 }

@@ -91,15 +91,19 @@ export function buildColdStorageInstallScript(
   if (!storageKeyB64) {
     return { ok: false, reason: `${COLD_STORAGE_KEY_ENV} missing` };
   }
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(storageKeyB64)) {
+    return { ok: false, reason: `${COLD_STORAGE_KEY_ENV} invalid base64` };
+  }
   const resolved = resolveColdStorageTarget(env);
   if (!resolved.ok) return resolved;
 
   return {
     ok: true,
-    script: `install -d -m 700 /root/.ssh
-base64 -d > /etc/hivra/keys/cold-storage <<'HERMES_COLD_STORAGE_KEY'
+    script: `install -d -m 700 /root/.ssh /etc/hivra/keys
+(umask 077 && base64 -d > /etc/hivra/keys/cold-storage <<'HERMES_COLD_STORAGE_KEY'
 ${storageKeyB64}
 HERMES_COLD_STORAGE_KEY
+)
 chmod 600 /etc/hivra/keys/cold-storage
 touch /root/.ssh/config
 chmod 600 /root/.ssh/config

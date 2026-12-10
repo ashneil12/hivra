@@ -81,7 +81,7 @@ export function supportsPublicLiveModelDiscovery(provider: string): boolean {
   return Boolean(config?.publicUrl);
 }
 
-function normalizeProviderKey(provider: string): string {
+export function normalizeProviderKey(provider: string): string {
   return provider.trim().toLowerCase();
 }
 
@@ -266,14 +266,17 @@ export async function fetchLiveProviderModels(
     cache: "no-store",
     method: "GET",
     headers: request.headers,
+    redirect: "error",
     signal: AbortSignal.timeout(10000),
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`Provider returned HTTP ${response.status}`);
   }
 
-  const payload = await response.json();
+  let payload: unknown;
+  try { payload = await response.json(); } catch { throw new Error("Provider returned invalid JSON"); }
   const models = extractModelArray(payload)
     .filter((entry) => normalizedProvider !== "cometapi" || isCometTextModelEntry(entry))
     .filter((entry) => normalizedProvider !== "gemini" || isGeminiChatModelEntry(entry))

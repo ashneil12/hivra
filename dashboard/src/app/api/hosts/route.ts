@@ -82,11 +82,20 @@ export async function GET() {
     );
 
     // 2. Fetch all active instances to compute per-host usage stats
-    const { data: instances } = await supabaseAdmin
+    const { data: instances, error: instancesError } = await supabaseAdmin
       .from("hermes_instances")
       .select("host_id, cpu_limit, ram_limit")
       .eq("user_id", userId)
       .neq("status", "deleted");
+    if (instancesError) {
+      return apiError("Failed to compute host usage", 500, instancesError, undefined, {
+        source: "hosts-api",
+        route: "/api/hosts",
+        method: "GET",
+        userId,
+        failureType: "db_hosts_usage_query_failed",
+      });
+    }
 
     // Build a usage map keyed by host_id
     const usageByHost = new Map<string, { usedCpu: number; usedRam: number; agentCount: number }>();

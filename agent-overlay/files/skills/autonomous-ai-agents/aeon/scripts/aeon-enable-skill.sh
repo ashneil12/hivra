@@ -14,9 +14,11 @@ SHA="$(_aeon_api GET "repos/$AEON_FORK_REPO/contents/aeon.yml" | python3 -c "imp
 _AEON_RAW=1 _aeon_api GET "repos/$AEON_FORK_REPO/contents/aeon.yml" > "$TMPDIR/aeon.yml"
 
 SLUG="$SLUG" SCHEDULE="$SCHEDULE" SRC="$TMPDIR/aeon.yml" python3 <<'PY'
-import os, re, pathlib, sys
+import json, os, re, pathlib, sys
 p = pathlib.Path(os.environ["SRC"])
 slug, schedule = os.environ["SLUG"], os.environ["SCHEDULE"]
+if any(ord(ch) < 32 or ord(ch) == 127 for ch in schedule):
+    sys.exit("Invalid schedule: control characters and newlines are not allowed")
 text = p.read_text()
 pattern = re.compile(r'^(\s+)' + re.escape(slug) + r':\s*\{[^}]*\}\s*(#.*)?$', re.MULTILINE)
 m = pattern.search(text)
@@ -24,7 +26,8 @@ if not m:
     sys.exit(f"Skill '{slug}' not found in aeon.yml - check spelling against aeon-list-skills.sh")
 indent, trailing = m.group(1), (m.group(2) or "")
 suffix = f" {trailing}" if trailing else ""
-new_line = f'{indent}{slug}: {{ enabled: true, schedule: "{schedule}" }}{suffix}'
+safe_schedule = json.dumps(schedule)
+new_line = f'{indent}{slug}: {{ enabled: true, schedule: {safe_schedule} }}{suffix}'
 text = pattern.sub(lambda _: new_line, text, count=1)
 p.write_text(text)
 PY

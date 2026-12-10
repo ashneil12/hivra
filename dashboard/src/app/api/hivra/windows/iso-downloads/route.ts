@@ -11,6 +11,7 @@ import {
   readBoundedJson,
 } from "@/app/api/infrastructure/connections/request-security";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import {
   getWindowsIsoDownloadStatus,
   startWindowsIsoDownload,
@@ -30,6 +31,13 @@ export async function POST(request: NextRequest) {
   if (!userId) return noStore(apiError("Unauthorized", 401));
   if (request.nextUrl.search || !isSameOriginMutationRequest(request)) return noStore(apiError("Open the ISO download guide from this dashboard.", 403));
   if (!hasStrictJsonContentType(request)) return noStore(apiError("Send ISO download settings as JSON.", 415));
+  const limited = enforceAuthenticatedRouteRateLimit(request, {
+    routeKey: "hivra_windows_iso_download_start",
+    userId,
+    limit: 10,
+    windowMs: 5 * 60_000,
+  });
+  if (limited) return noStore(limited);
   const parsedBody = await readBoundedJson(request, 8 * 1024, 5000);
   if (!parsedBody.ok) return noStore(apiError("Send complete ISO download settings of at most 8 KB.", parsedBody.reason === "too_large" ? 413 : 400));
   try {
@@ -43,6 +51,13 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const { userId } = await auth();
   if (!userId) return noStore(apiError("Unauthorized", 401));
+  const limited = enforceAuthenticatedRouteRateLimit(request, {
+    routeKey: "hivra_windows_iso_download_status",
+    userId,
+    limit: 60,
+    windowMs: 60_000,
+  });
+  if (limited) return noStore(limited);
   const allowed = ["connectionId", "targetId", "expectedConnectionRevision", "taskId"];
   for (const key of allowed) {
     if (request.nextUrl.searchParams.getAll(key).length !== 1) return noStore(apiError("Choose one exact ISO download task.", 400));

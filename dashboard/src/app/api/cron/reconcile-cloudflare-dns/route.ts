@@ -98,7 +98,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "cloudflare_dns_reconcile_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Cloudflare DNS reconcile failed";
-    return apiError(message, 500);
+    return apiError("Cloudflare DNS reconcile failed", 500);
   }
 }

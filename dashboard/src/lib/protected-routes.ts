@@ -22,3 +22,7 @@ export const PROTECTED_ROUTE_MATCHERS = [
 export function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PATH_PATTERNS.some((pattern) => pattern.test(pathname));
 }
+
+export function isProtectedApiPath(pathname: string): boolean {
+  return pathname.startsWith("/api/") && isProtectedPath(pathname);
+}

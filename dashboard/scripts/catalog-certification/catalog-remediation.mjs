@@ -93,12 +93,28 @@ export function chooseRemediation({ certificationRows, remediationRows, openPrs 
   for (const row of latest.values()) {
     if (row.passed || !ACTIONABLE_FAILURES.has(row.failure?.category)) continue;
     const fingerprint = remediationFingerprint(row);
-    const branchPrefix = `catalog-fix/${row.profileId}`;
-    if ([...openBranches].some((branch) => branch === branchPrefix || branch.startsWith(`${branchPrefix}-`))) {
+    const escapedProfile = String(row.profileId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const branchRe = new RegExp(`^catalog-fix/${escapedProfile}(?:-\\d{14})?$`);
+    if ([...openBranches].some((branch) => branchRe.test(branch))) {
       continue;
     }
     const failureMs = parseTime(row.finishedAt ?? row.startedAt);
-    const currentAttempts = remediationRows.map((attempt) => {
+    // Collapse ledger rows by runId (keeping the latest row per run) so a finished
+    // attempt's earlier "started" row does not self-block retries for STARTED_STALE_MS.
+    const latestByRun = new Map();
+    const standalone = [];
+    for (const attempt of remediationRows) {
+      if (attempt.runId) {
+        const prev = latestByRun.get(attempt.runId);
+        const prevMs = prev ? parseTime(prev.finishedAt ?? prev.startedAt) : -1;
+        const curMs = parseTime(attempt.finishedAt ?? attempt.startedAt);
+        if (!prev || curMs >= prevMs) latestByRun.set(attempt.runId, attempt);
+      } else {
+        standalone.push(attempt);
+      }
+    }
+    const collapsedAttempts = [...standalone, ...latestByRun.values()];
+    const currentAttempts = collapsedAttempts.map((attempt) => {
       if (attempt.status === "pr-open" && attempt.branch && !openBranches.has(attempt.branch)) {
         return { ...attempt, status: "stale-pr-open" };
       }

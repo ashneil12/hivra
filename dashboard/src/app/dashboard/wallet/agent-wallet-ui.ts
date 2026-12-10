@@ -49,7 +49,7 @@ export function formatWalletAmountCompact(
     return formatWalletAmountDisplay(normalized);
   }
 
-  const kept = fraction.slice(0, cap).replace(/0+$/, "");
+  const keptRaw = fraction.slice(0, cap); let kEnd = keptRaw.length; while (kEnd > 0 && keptRaw.charCodeAt(kEnd - 1) === 48) kEnd -= 1; const kept = keptRaw.slice(0, kEnd);
   const wholeIsZero = /^0+$/.test(whole);
   if (wholeIsZero && kept === "" && /[1-9]/.test(fraction)) {
     // Dust: non-zero, but below the smallest amount the cap can show.

@@ -195,7 +195,7 @@ export async function runParkIdleHivraAgentsSweep(
 
       // Only flip a row that is still `running` — never clobber a status a
       // concurrent lifecycle action (the owner clicking Start) just set.
-      const { data: flipped } = await supabaseAdmin
+      const { data: flipped, error: flipError } = await supabaseAdmin
         .from("hivra_agents")
         .update({ status: "stopped" })
         .eq("id", row.id)
@@ -205,6 +205,7 @@ export async function runParkIdleHivraAgentsSweep(
         // Never flip a row that is mid-operation (a start, resize or update owns it).
         .is("operation_id", null)
         .select("id");
+      if (flipError) throw new Error(flipError.message || "failed to update parked agent status");
 
       if (flipped && flipped.length > 0) {
         await logHivraAgentEvent({

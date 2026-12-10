@@ -116,7 +116,7 @@ export async function probeLocalLlmRuntimes({ fetchImpl = globalThis.fetch, time
       port: 11434,
       parseModels: (body) =>
         Array.isArray(body?.models)
-          ? body.models.map((m) => String(m?.name || "")).filter(Boolean).slice(0, 25)
+          ? body.models.map((m) => String(m?.name || "").trim().slice(0, 120)).filter(Boolean).slice(0, 25)
           : [],
     },
     {
@@ -125,7 +125,7 @@ export async function probeLocalLlmRuntimes({ fetchImpl = globalThis.fetch, time
       port: 1234,
       parseModels: (body) =>
         Array.isArray(body?.data)
-          ? body.data.map((m) => String(m?.id || "")).filter(Boolean).slice(0, 25)
+          ? body.data.map((m) => String(m?.id || "").trim().slice(0, 120)).filter(Boolean).slice(0, 25)
           : [],
     },
     {
@@ -134,7 +134,7 @@ export async function probeLocalLlmRuntimes({ fetchImpl = globalThis.fetch, time
       port: 8000,
       parseModels: (body) =>
         Array.isArray(body?.data)
-          ? body.data.map((m) => String(m?.id || "")).filter(Boolean).slice(0, 25)
+          ? body.data.map((m) => String(m?.id || "").trim().slice(0, 120)).filter(Boolean).slice(0, 25)
           : [],
     },
   ];
@@ -171,7 +171,7 @@ const WELL_KNOWN_PORT_LABELS = new Map([
   [5432, "PostgreSQL"],
   [6379, "Redis"],
   [8888, "Jupyter"],
-  [45821, "Hivra Host Daemon"],
+  [41235, "Hivra Host Daemon"],
 ]);
 
 function inferPortLabel(port, processName = "") {

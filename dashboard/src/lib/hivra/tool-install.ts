@@ -140,8 +140,16 @@ const FORBIDDEN_ENV_VALUE_RE = /[\u0000-\u001f\u007f]/;
  * sent are dropped (no smuggling arbitrary env onto the box).
  */
 /** Substitute `{ENV_KEY}` placeholders from the collected env values. */
-function fillPlaceholders(s: string, env: Record<string, string>): string {
-  return s.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, k) => (k in env ? env[k] : m));
+function fillPlaceholders(s: string, env: Record<string, string>): { value: string; unresolved: boolean } {
+  let unresolved = false;
+  const value = s.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, k) => {
+    if (Object.prototype.hasOwnProperty.call(env, k)) {
+      return env[k];
+    }
+    unresolved = true;
+    return m;
+  });
+  return { value, unresolved };
 }
 
 export function resolveToolMcpSpec(
@@ -175,8 +183,8 @@ export function resolveToolMcpSpec(
     const headers: Record<string, string> = {};
     for (const [h, tpl] of Object.entries(tool.mcp.headers ?? {})) {
       const filled = fillPlaceholders(tpl, env);
-      if (/\{[A-Za-z_][A-Za-z0-9_]*\}/.test(filled)) continue; // unresolved -> drop
-      headers[h] = filled;
+      if (filled.unresolved) continue;
+      headers[h] = filled.value;
     }
     return {
       spec: { name: tool.mcp.name, transport: "http", url: String(tool.mcp.url), headers },
@@ -189,7 +197,7 @@ export function resolveToolMcpSpec(
       transport: "stdio",
       command: String(tool.mcp.command),
       // Arg placeholders let tools that only take CLI-flag credentials work.
-      args: (tool.mcp.args ?? []).map((a) => fillPlaceholders(String(a), env)),
+      args: (tool.mcp.args ?? []).map((a) => fillPlaceholders(String(a), env).value),
       env,
     },
   };

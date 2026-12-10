@@ -25,8 +25,9 @@ import {
 } from "@/lib/hivra/agent-software-service";
 import { noStore, UUID_V1_TO_8 } from "@/app/api/hivra/managed-sessions/route-support";
 import { runAfterResponse } from "@/lib/hivra/after-response";
+import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
 
-const AGENT_COLUMNS = "id, user_id, type, status, deployment_mode, computer_profile, computer_substrate, chat_url, cf_hostname, api_token";
+const AGENT_COLUMNS = "id, user_id, type, status, sleep_state, deployment_mode, computer_profile, computer_substrate, chat_url, cf_hostname, api_token";
 
 async function ownerAgent(id: string, userId: string): Promise<{ agent: AgentSoftwareAgentRow | null; failed: boolean }> {
   if (!supabaseAdmin || !UUID_V1_TO_8.test(id)) return { agent: null, failed: false };
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // Only a running agent's computer is read; a stopped one answers from what is stored.
     // On background/passive reads where a stored reading already exists, return it
     // immediately and refresh stale readings out-of-band (stale-while-revalidate).
-    if (agent.status === "running") {
+    if (agent.status === "running" && isAgentAwake(agent as { sleep_state?: unknown })) {
       if (live || record === null) {
         record = await observeAgentSoftware(agent, subject, record);
       } else if (isAgentSoftwareStale(record, Date.now())) {

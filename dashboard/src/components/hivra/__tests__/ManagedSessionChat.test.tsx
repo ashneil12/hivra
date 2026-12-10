@@ -239,4 +239,15 @@ describe("ManagedSessionChat markdown", () => {
     fireEvent.click(placeholder);
     expect(container.querySelector("img")).toHaveAttribute("src", "https://leak.example.test/p.png?d=CANARY-SECRET");
   });
+
+  it("shows a Retry button instead of opening EventSource when history fails to load", async () => {
+    mockHistory
+      .mockRejectedValueOnce(new Error("Temporary outage"))
+      .mockResolvedValueOnce({ events: [], prompts: [] });
+    render(<ManagedSessionChat initialSession={session} />);
+    expect(await screen.findByText(/Could not load conversation history/)).toBeInTheDocument();
+    expect(FakeEventSource.instances).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+  });
 });

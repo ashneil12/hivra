@@ -117,7 +117,7 @@ describe("/api/hivra/bridge", () => {
   });
 
   it("re-syncs every agent's kit after an enroll and after a revoke", async () => {
-    jest.mocked(enrollComputer).mockResolvedValue({ ok: true, value: { computer: { id: REQUEST_ID, label: "Mac" } as never, command: "x", expiresAt: "2026-11-12T10:15:00Z" } });
+    jest.mocked(enrollComputer).mockResolvedValue({ ok: true, value: { computer: { id: REQUEST_ID, label: "Mac" } as never, command: "x", windowsCommand: "y", expiresAt: "2026-11-12T10:15:00Z" } });
     jest.mocked(revokeComputer).mockResolvedValue({ ok: true, value: { generation: 2 } });
     for (const body of [{ action: "enroll", label: "Mac" }, { action: "revoke", computerId: REQUEST_ID }]) {
       jest.mocked(runAfterResponse).mockClear();

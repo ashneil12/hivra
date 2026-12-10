@@ -173,7 +173,8 @@ export function CommandPanel({
   // dispatched — so Getting-started retires live (the digest won't refetch to show
   // the new session) regardless of whether the agent finishes the run, and a
   // second tap can't re-inject.
-  const [firstTaskSent, setFirstTaskSent] = useState(false);
+  const [firstTaskSentFor, setFirstTaskSentFor] = useState<string | null>(null);
+  const firstTaskSent = firstTaskSentFor === instanceId;
   const handleSendFirstTask = useCallback(() => {
     if (workflowsSectionVisible) {
       workflowsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -182,8 +183,8 @@ export function CommandPanel({
     const sent = onRunWorkflow?.(
       'What can you do for me? Give me three concrete tasks I could hand you right now, then start on whichever is most useful.',
     );
-    if (sent) setFirstTaskSent(true);
-  }, [workflowsSectionVisible, onRunWorkflow]);
+    if (sent) setFirstTaskSentFor(instanceId);
+  }, [workflowsSectionVisible, onRunWorkflow, instanceId]);
 
   // Running any workflow injects its prompt AND completes the first-task step, so
   // running a workflow retires Getting-started even if the agent's run doesn't
@@ -191,10 +192,10 @@ export function CommandPanel({
   const runWorkflow = useCallback(
     (prompt: string): boolean => {
       const sent = onRunWorkflow?.(prompt) ?? false;
-      if (sent) setFirstTaskSent(true);
+      if (sent) setFirstTaskSentFor(instanceId);
       return sent;
     },
-    [onRunWorkflow],
+    [onRunWorkflow, instanceId],
   );
 
   // "Connect your first app" onboarding step → scroll to the Apps section (the
@@ -214,9 +215,10 @@ export function CommandPanel({
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/activity`, { cache: 'no-store' });
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/activity`, { cache: 'no-store', signal: controller.signal });
         const json = (await res.json().catch(() => null)) as
           | { success?: boolean; data?: InstanceActivityDigest }
           | null;
@@ -242,6 +244,7 @@ export function CommandPanel({
     })();
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [instanceId, instanceStatus]);
 
@@ -257,9 +260,10 @@ export function CommandPanel({
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: 'no-store' });
+        const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, { cache: 'no-store', signal: controller.signal });
         const j = (await r.json().catch(() => null)) as { data?: { statuses?: StatusMap } } | null;
         if (!alive) return;
         if (r.ok && j?.data?.statuses) {
@@ -283,28 +287,28 @@ export function CommandPanel({
     })();
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [instanceId, instanceStatus, statusesVersion]);
 
   // ── Today's brief: prefer the agent-written brief (the latest run of the box's
   // seeded "Daily brief" job) over the static heuristic. Null until/unless the box
   // returns one, so the panel degrades gracefully to the heuristic copy. ──
+  const activeInstanceIdRef = useRef(instanceId);
   const [agentBrief, setAgentBrief] = useState<string | null>(null);
   useEffect(() => {
+    activeInstanceIdRef.current = instanceId;
     let alive = true;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const r = await fetch(`/api/instances/${instanceId}/daily-brief`, { cache: 'no-store' });
+        const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/daily-brief`, { cache: 'no-store', signal: controller.signal });
         const j = (await r.json().catch(() => null)) as { data?: { text?: string | null } } | null;
         const text = j?.data?.text;
         if (alive && typeof text === 'string' && text.trim()) setAgentBrief(text.trim());
-      } catch {
-        /* keep the heuristic */
-      }
+      } catch { /* keep the heuristic */ }
     })();
-    return () => {
-      alive = false;
-    };
+    return () => { alive = false; controller.abort(); setAgentBrief(null); };
   }, [instanceId]);
 
   const quickConnects = useMemo(
@@ -353,18 +357,16 @@ export function CommandPanel({
   // Result of pushing the composio entry to the box (shown under the key panel).
   // Awaited (not fire-and-forget) so a failed write is visible, not swallowed.
   const [syncStatus, setSyncStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [seenInstanceId, setSeenInstanceId] = useState(instanceId);
+  if (seenInstanceId !== instanceId) { setSeenInstanceId(instanceId); setAgentBrief(null); setFirstTaskSentFor(null); setConnectError(null); setSyncStatus(null); }
   const pushComposioToBox = useCallback(() => {
-    const guardKey = `hivra_connectors_synced:${instanceId}`;
+    const targetId = instanceId; const guardKey = `hivra_connectors_synced:${targetId}`;
     // Claim the guard synchronously so the composioReady effect doesn't also sync.
-    try {
-      sessionStorage.setItem(guardKey, '1');
-    } catch {
-      /* ignore */
-    }
+    try { sessionStorage.setItem(guardKey, '1'); } catch { /* ignore */ }
     setSyncStatus({ ok: true, msg: 'Connecting Composio to your agent…' });
     void (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/connectors-sync`, {
+        const res = await fetch(`/api/instances/${encodeURIComponent(targetId)}/connectors-sync`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ force: true }),
@@ -373,6 +375,7 @@ export function CommandPanel({
         const j = (await res.json().catch(() => null)) as
           | { data?: { applied?: boolean; reason?: string; restarted?: boolean }; error?: string }
           | null;
+        if (activeInstanceIdRef.current !== targetId) return;
         if (res.ok && j?.data?.applied) {
           setSyncStatus({
             ok: true,
@@ -381,11 +384,7 @@ export function CommandPanel({
               : 'Connected to your agent.',
           });
         } else {
-          try {
-            sessionStorage.removeItem(guardKey);
-          } catch {
-            /* ignore */
-          }
+          try { sessionStorage.removeItem(guardKey); } catch { /* ignore */ }
           const why = j?.error || j?.data?.reason || `sync failed (${res.status})`;
           setSyncStatus({
             ok: false,
@@ -393,12 +392,8 @@ export function CommandPanel({
           });
         }
       } catch {
-        try {
-          sessionStorage.removeItem(guardKey);
-        } catch {
-          /* ignore */
-        }
-        setSyncStatus({ ok: false, msg: "Key saved, but couldn't reach your agent to enable it. It'll retry automatically." });
+        try { sessionStorage.removeItem(guardKey); } catch { /* ignore */ }
+        if (activeInstanceIdRef.current === targetId) setSyncStatus({ ok: false, msg: "Key saved, but couldn't reach your agent to enable it. It'll retry automatically." });
       }
     })();
   }, [instanceId]);
@@ -415,23 +410,20 @@ export function CommandPanel({
     } catch {
       /* sessionStorage unavailable — fall through and sync anyway */
     }
-    void fetch(`/api/instances/${instanceId}/connectors-sync`, {
+    const controller = new AbortController();
+    void fetch(`/api/instances/${encodeURIComponent(instanceId)}/connectors-sync`, {
       method: 'POST',
       cache: 'no-store',
+      signal: controller.signal,
     })
       .then(async (res) => {
         const j = (await res.json().catch(() => null)) as
           | { data?: { applied?: boolean; reason?: string }; error?: string }
           | null;
+        if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId) return;
         if (res.ok && j?.data?.applied) {
-          try {
-            sessionStorage.setItem(key, '1');
-          } catch {
-            /* ignore */
-          }
+          try { sessionStorage.setItem(key, '1'); } catch { /* ignore */ }
         } else {
-          // Surface a persistent sync failure so a returning user whose box never
-          // got the composio entry isn't left silently broken.
           const why = j?.error || j?.data?.reason || `sync failed (${res.status})`;
           setSyncStatus({
             ok: false,
@@ -440,6 +432,7 @@ export function CommandPanel({
         }
       })
       .catch(() => {});
+    return () => { controller.abort(); };
   }, [composioReady, instanceId]);
 
   const connectedChannelCount = useMemo(

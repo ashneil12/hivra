@@ -145,11 +145,13 @@ def guest_ips():
                 continue
             vmid = int(m.group(1))
             main, cloudinit = conf_lines(os.path.join(directory, name))
-            for key in [k for k in main if re.match(r'^(ipconfig|net)\d+$', k)]:
-                value = main[key]
+            for key in [k for k in (set(main) | set(cloudinit)) if re.match(r'^(ipconfig|net)\d+$', k)]:
+                value = main.get(key)
                 if kind == "qemu" and key.startswith("ipconfig"):
                     value = cloudinit.get(key) or value
                 elif kind == "qemu":
+                    continue
+                if not value:
                     continue
                 ip = ip_from(value)
                 if ip:
@@ -221,7 +223,8 @@ def parse_raw(text):
         if not m:
             continue
         rtype, sec, serial, body = m.group(1), int(m.group(2)), m.group(4), m.group(5)
-        ev = events.setdefault(serial, {"at": sec, "argv": {}, "syscall": {}, "login": {}})
+        ev_key = (sec, serial)
+        ev = events.setdefault(ev_key, {"at": sec, "serial": serial, "argv": {}, "syscall": {}, "login": {}})
         fields = dict(FIELD.findall(body.split("\x1d")[0]))
         if rtype == "SYSCALL":
             ev["syscall"] = fields
@@ -343,7 +346,22 @@ def interpret(args, ips):
             return vmid, "lxc", "files", None, "pct"
         return None
     if tool == "pvesh" and len(rest) >= 2:
-        path = rest[1]
+        positionals = []
+        skip_next = False
+        for arg in rest:
+            if skip_next:
+                skip_next = False
+                continue
+            if arg in ("--output-format", "-o", "--timeout", "--noheader", "--noborder"):
+                if arg in ("--output-format", "-o", "--timeout"):
+                    skip_next = True
+                continue
+            if arg.startswith("-"):
+                continue
+            positionals.append(arg)
+        if len(positionals) < 2:
+            return None
+        path = positionals[1]
         m = re.match(r'^/?nodes/[^/]+/(qemu|lxc)/(\d+)/(.+)$', path)
         if not m:
             return None
@@ -370,7 +388,7 @@ def interpret(args, ips):
 
 def events_from(raw_events, sessions, ips, keys, nets):
     out = []
-    for serial in sorted(raw_events, key=lambda s: (raw_events[s]["at"], int(s))):
+    for serial in sorted(raw_events, key=lambda k: (raw_events[k]["at"], int(raw_events[k].get("serial", 0)))):
         ev = raw_events[serial]
         sc = ev["syscall"]
         if not sc or sc.get("key", "").strip('"') != KEY or sc.get("success") == "no":

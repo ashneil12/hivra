@@ -385,6 +385,11 @@ case "$state" in queued|running)
   active_task=$(cat -- "$ACTIVE" 2>/dev/null || true)
   case "$unit_state" in active|activating) [ "$active_task" = ${shellQuote(taskId)} ] || exit 6;;
   *)
+    IFS="$(printf '\t')" read -r latest_protocol latest_state latest_bytes latest_message <"$STATUS"
+    if [ "$latest_protocol" = "${WINDOWS_ISO_DOWNLOAD_PROTOCOL}" ] && { [ "$latest_state" = "succeeded" ] || [ "$latest_state" = "failed" ]; }; then
+      cat -- "$STATUS"
+      exit 0
+    fi
     if [ -f "$PART_PATH_FILE" ]; then part=$(cat -- "$PART_PATH_FILE"); case "$part" in /*.hivra-${taskId}.part) rm -f -- "$part";; esac; fi
     rm -f -- "$REQUEST" "$PART_PATH_FILE"
     if [ "$active_task" = ${shellQuote(taskId)} ]; then rm -f -- "$ACTIVE"; fi
@@ -526,7 +531,7 @@ done
 created=0
 cleanup() { status=$?; if [ "$status" -ne 0 ] && [ "$created" -eq 1 ]; then
   tags=$(qm config "$VMID" 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p' || true)
-  case ";$tags;" in *\\;${operationTag}\\;*\\;${agentTag}\\;*) qm stop "$VMID" --timeout 30 9>&- >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 9>&- >/dev/null 2>&1 || true;; esac
+  case ";$tags;" in *\\;${operationTag}\\;*) case ";$tags;" in *\\;${agentTag}\\;*) qm stop "$VMID" --timeout 30 9>&- >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 9>&- >/dev/null 2>&1 || true;; esac;; esac
 fi; exit "$status"; }
 trap cleanup EXIT
 verify_iso || { echo iso-evidence-changed >&2; exit 4; }

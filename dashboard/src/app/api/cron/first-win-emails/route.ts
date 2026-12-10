@@ -45,9 +45,8 @@ async function handle(req: NextRequest) {
     log.info("first-win-emails cron complete", { source: LOG_SOURCE, ...summary });
     return apiSuccess({ ok: true, enabled: true, ...summary });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.error("first-win-emails cron failed", err, { source: LOG_SOURCE });
-    return apiError(`first-win email sweep failed: ${message}`, 500);
+    return apiError("First-win email sweep failed", 500);
   }
 }
 

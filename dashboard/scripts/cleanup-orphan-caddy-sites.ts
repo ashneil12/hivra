@@ -159,10 +159,11 @@ done
 }
 
 function buildLiveVmScript(): string {
-  // Emit one line per running VM: vmid|ip (from ipconfig0: ip=10.x.x.x/nn).
+  // Emit one line per existing VM (running, stopped, or paused) so paused/stopped
+  // tenants are never misclassified as dead-route orphans: vmid|ip.
   return `#!/usr/bin/env bash
 set -uo pipefail
-for v in $(qm list | awk 'NR>1 && $3 == "running" {print $1}'); do
+for v in $(qm list | awk 'NR>1 && $1 ~ /^[0-9]+$/ {print $1}'); do
   ip="$(qm config "$v" 2>/dev/null | grep -oE 'ip=10\\.[0-9]+\\.[0-9]+\\.[0-9]+' | head -n1 | cut -d= -f2 || true)"
   echo "$v|$ip"
 done
@@ -213,6 +214,7 @@ function hostnamesForRow(row: {
   if (row.subdomain) {
     hosts.push(`${row.subdomain}.hermesos.cloud`);
     hosts.push(`${row.subdomain}.agents.hermesos.cloud`);
+    hosts.push(`${row.subdomain}.hivra.cloud`);
   }
   return hosts;
 }
@@ -255,6 +257,36 @@ async function classifyInstances(supabase: any): Promise<InstanceClassification>
           }
         } else {
           liveHosts.add(host);
+        }
+      }
+    }
+    if (rows.length < PAGE) break;
+  }
+
+  // Also load hivra_agents computers so Hivra computer .caddy sites are never treated as dead routes.
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("hivra_agents")
+      .select("id, subdomain, gateway_url, status, deleted_at")
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) {
+      if (/does not exist|42P01/i.test(error.message)) break;
+      throw new Error(`hivra_agents query failed: ${error.message}`);
+    }
+    const rows = (data ?? []) as Array<{
+      id: string;
+      subdomain: string | null;
+      gateway_url: string | null;
+      status: string | null;
+      deleted_at: string | null;
+    }>;
+    for (const row of rows) {
+      const dead = row.deleted_at != null || row.status === "deleted" || row.status === "archived";
+      for (const host of hostnamesForRow(row)) {
+        if (!dead) liveHosts.add(host);
+        else if (!deadHosts.has(host)) {
+          deadHosts.set(host, { id: row.id, state: row.status ?? "deleted" });
         }
       }
     }
@@ -432,6 +464,10 @@ async function main() {
       args.apply ? `removed: ${totalRemoved}.` : "Re-run with --apply to remove."
     }`,
   );
+  const hasErrors = results.some((r) => Boolean(r.error) || (args.apply && !r.reloadOk));
+  if (hasErrors) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((err) => {

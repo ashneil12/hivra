@@ -24,7 +24,8 @@ export async function POST(request: NextRequest) {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
 
-    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await request.json().catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
     if (!agentId) return apiError("agentId is required", 400);
 

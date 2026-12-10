@@ -107,11 +107,18 @@ export function ModelAccessControl({
           body: JSON.stringify({ key: checkedKey }),
           signal: controller.signal,
         });
-        const result = await response.json() as VeniceKeyCheckResult;
+        const result = (await response.json().catch(() => null)) as VeniceKeyCheckResult | null;
         if (controller.signal.aborted) return;
-        setKeyCheck(result.ok
-          ? { state: "ok", models: choicesFromVeniceKeyCheck(result.models) }
-          : { state: result.reason === "invalid_key" ? "invalid" : "unreachable" });
+        if (!result || typeof result !== "object") {
+          setKeyCheck({ state: "unreachable" });
+          return;
+        }
+        if (response.ok !== false && result.ok) {
+          setKeyCheck({ state: "ok", models: choicesFromVeniceKeyCheck(Array.isArray(result.models) ? result.models : []) });
+        } else {
+          const reason = !result.ok ? result.reason : undefined;
+          setKeyCheck({ state: reason === "invalid_key" ? "invalid" : "unreachable" });
+        }
       } catch {
         if (!controller.signal.aborted) setKeyCheck({ state: "unreachable" });
       }

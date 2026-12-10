@@ -73,6 +73,11 @@ describe("composio mcp-server helpers (SDK-free)", () => {
       expect(extractComposioRedirectUrl('{"error":"nope"}')).toBeNull();
       expect(extractComposioRedirectUrl("")).toBeNull();
     });
+
+    it("rejects non-Composio or plaintext redirect_url values", () => {
+      expect(extractComposioRedirectUrl('{"redirect_url":"https://evil.example/phish"}')).toBeNull();
+      expect(extractComposioRedirectUrl('{"redirect_url":"http://connect.composio.dev/link/lk_123"}')).toBeNull();
+    });
   });
 
   describe("parseComposioToolResult", () => {

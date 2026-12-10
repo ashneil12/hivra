@@ -35,9 +35,7 @@ describe("GET /api/mobile/personas", () => {
       isCustom: false,
     });
     expect(json.data.personas[0].suggestedFirstTasks.length).toBeGreaterThanOrEqual(2);
-    expect(response.headers.get("cache-control")).toBe(
-      "public, s-maxage=300, stale-while-revalidate=600"
-    );
+    expect(response.headers.get("cache-control")).toBe("private, max-age=300");
   });
 
   it("never serves engine jargon fields to the phone", async () => {

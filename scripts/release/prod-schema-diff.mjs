@@ -25,7 +25,7 @@ export const QUERIES = {
   views: `select c.relname as name, c.relkind as kind, md5(pg_get_viewdef(c.oid)) as h
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind in ('v','m')`,
-  columns: `select a.attrelid::regclass::text as t, a.attname as c,
+  columns: `select c.relname as t, a.attname as c,
       format_type(a.atttypid, a.atttypmod) as type, a.attnotnull as not_null,
       pg_get_expr(d.adbin, d.adrelid) as def
     from pg_attribute a
@@ -165,10 +165,11 @@ export function renderMarkdown(diff, labelA = 'canary', labelB = 'prod') {
 }
 
 async function query(ref, token, sql) {
-  const res = await fetch(`https://api.supabase.com/v1/projects/${ref}/database/query`, {
+  const res = await fetch(`https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/database/query`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ query: sql, read_only: true }),
+    signal: AbortSignal.timeout(30_000),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`query failed (${res.status}): ${text.slice(0, 300)}`);

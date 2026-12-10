@@ -1088,3 +1088,7 @@
 @media (prefers-reduced-motion: reduce) {
   .switch::after { transition: none; }
 }
+
+.page[data-stage="review"] .stage {
+  padding-bottom: calc(10.5rem + env(safe-area-inset-bottom, 0px));
+}

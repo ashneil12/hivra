@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 
 import { apiError } from "@/lib/api-response";
 import { inspectActivityCollectorToken, type ActivityCollectorClaims } from "@/lib/activity-observability/auth";
@@ -44,6 +45,8 @@ async function loadCollectingAgent(resourceId:string,userId:string):Promise<{age
 /** Direct evidence for Activity that a correctly signed credential ran out. Best effort; the response is 401 either way. */
 async function recordExpiredCredential(claims:ActivityCollectorClaims,resourceId:string|undefined):Promise<void>{
   if(!supabaseAdmin||!resourceId||!claims.resourceIds.includes(resourceId)) return;
+  const debounce=enforceRateLimit(`activity_expired_db:${resourceId}`,{limit:1,windowMs:60_000});
+  if(!debounce.success) return;
   try {
     const {agent}=await loadCollectingAgent(resourceId,claims.userId);
     if(agent&&!(await recordCollectorRejected(supabaseAdmin,{agentId:agent.id,userId:claims.userId,reason:"expired"}))) log.warn("activity collector rejection not recorded",{source:"activity-ingest",route:ROUTE,agentId:agent.id});
@@ -51,6 +54,8 @@ async function recordExpiredCredential(claims:ActivityCollectorClaims,resourceId
 }
 
 export async function POST(request:NextRequest){
+  const ipRl=enforceRateLimit(`activity_ingest_ip:${getIP(request)}`,{limit:240,windowMs:60_000});
+  if(!ipRl.success) return apiError("Too Many Requests",429);
   const inspection=inspectActivityCollectorToken(request.headers.get("authorization"));
   const resourceId=request.headers.get("x-hivra-resource-id")?.trim().toLowerCase();
   if(inspection.status==="expired"){
@@ -60,6 +65,8 @@ export async function POST(request:NextRequest){
   if(inspection.status!=="valid") return apiError("Unauthorized",401,undefined,undefined,{source:"activity-ingest",route:ROUTE,failureType:"invalid_collector_token",logLevel:"warn"});
   const claims=inspection.claims;
   if(!resourceId||!claims.resourceIds.includes(resourceId)) return apiError("Resource outside collector scope",403,undefined,undefined,{source:"activity-ingest",route:ROUTE,failureType:"resource_outside_scope",logLevel:"warn"});
+  const resRl=enforceRateLimit(`activity_ingest_res:${resourceId}`,{limit:120,windowMs:60_000});
+  if(!resRl.success) return apiError("Too Many Requests",429);
   const contentType=request.headers.get("content-type")?.toLowerCase()??"";
   if(!contentType.startsWith("application/json")) return apiError("OTLP JSON required",415);
   const declared=Number(request.headers.get("content-length")??0);

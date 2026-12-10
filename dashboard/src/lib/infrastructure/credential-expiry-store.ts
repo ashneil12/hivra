@@ -27,11 +27,13 @@ type ExpiryRow = {
 };
 
 function toDto(row: ExpiryRow): CredentialExpiryDto | null {
+  const declaredDate = new Date(row.declared_at);
+  if (!Number.isFinite(declaredDate.getTime())) return null;
   const parsed = CredentialExpiryDtoSchema.safeParse({
     source: "owner-declared",
     noExpiry: row.no_expiry,
     expiresOn: row.expires_on,
-    declaredAt: new Date(row.declared_at).toISOString(),
+    declaredAt: declaredDate.toISOString(),
   });
   return parsed.success ? parsed.data : null;
 }
@@ -43,6 +45,7 @@ function toDto(row: ExpiryRow): CredentialExpiryDto | null {
 export function validateDeclaredExpiry(expiry: ProviderTokenExpiryInput, now: Date): string | null {
   if (expiry.mode === "none") return null;
   const date = Date.parse(`${expiry.date}T00:00:00Z`);
+  if (!Number.isFinite(date)) return "Enter a valid calendar expiry date.";
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   if (date < today - 24 * 60 * 60_000) return "That date has already passed. A token past its expiry date no longer works.";
   if (date > today + MAX_DECLARED_YEARS * 366 * 24 * 60 * 60_000) return `Choose a date within ${MAX_DECLARED_YEARS} years, or No expiry.`;

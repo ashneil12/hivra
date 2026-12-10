@@ -124,7 +124,6 @@ class AgentSoftwareEntry {
         if (state.supported && state.view.kind === "updating" && this.followingSince === null) this.followingSince = Date.now();
         this.set({ state, loading: false, error: null });
       } catch (error) {
-        this.readAt = Date.now();
         this.set({ loading: false, error: error instanceof Error ? error.message : "Couldn't check this agent's software." });
       } finally {
         this.inflight = null;

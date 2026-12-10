@@ -55,8 +55,29 @@ function signatureMatches(
   timestamp: string,
   signature: string,
   rawBody: string,
+  agentId: string | null,
+  requireAgentBound: boolean,
 ): boolean {
-  const expected = liteSignatureHeaders(
+  const sigBuf = Buffer.from(signature, "hex");
+  if (agentId) {
+    const boundExpected = liteSignatureHeaders(
+      secret,
+      "POST",
+      callbackPath,
+      ownerId,
+      rawBody,
+      Number(timestamp) * 1000,
+      signatureVersion,
+      agentId,
+    )["x-hivra-signature"];
+    if (timingSafeEqual(sigBuf, Buffer.from(boundExpected, "hex"))) {
+      return true;
+    }
+    if (requireAgentBound) {
+      return false;
+    }
+  }
+  const legacyExpected = liteSignatureHeaders(
     secret,
     "POST",
     callbackPath,
@@ -65,7 +86,7 @@ function signatureMatches(
     Number(timestamp) * 1000,
     signatureVersion,
   )["x-hivra-signature"];
-  return timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"));
+  return timingSafeEqual(sigBuf, Buffer.from(legacyExpected, "hex"));
 }
 
 export type VerifiedLiteInternalRequest =
@@ -134,6 +155,9 @@ export async function verifyLiteInternalRequest(
     return { ok: false, response: hidden() };
   }
 
+  const requireAgentBound =
+    request.headers.get("x-hivra-signature-agent-bound") === "1" ||
+    process.env.HIVRA_LITE_REQUIRE_AGENT_BOUND_SIGNATURE === "1";
   const authorized = candidateSecrets.some((secret) =>
     signatureMatches(
       secret,
@@ -143,6 +167,8 @@ export async function verifyLiteInternalRequest(
       timestamp,
       signature,
       rawBody,
+      agentId,
+      requireAgentBound,
     ),
   );
   if (!authorized) {

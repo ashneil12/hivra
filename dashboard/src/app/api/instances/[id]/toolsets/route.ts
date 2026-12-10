@@ -168,7 +168,17 @@ export async function PUT(
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
 
-    const body = toolsetToggleSchema.parse(await req.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return apiError("Invalid JSON request body", 400);
+    }
+    const parsedToggle = toolsetToggleSchema.safeParse(rawBody);
+    if (!parsedToggle.success) {
+      return apiError(parsedToggle.error.issues[0]?.message || "Invalid toolset toggle payload", 400);
+    }
+    const body = parsedToggle.data;
     const { id } = await params;
     const backend = await getInstanceBackend(id, userId);
     if (isWebfreeBackend(backend)) {
@@ -193,14 +203,14 @@ export async function PUT(
       throw new Error("Database not configured");
     }
 
-    const { data: instance, error } = await supabaseAdmin
+    const q = supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)
-      .eq("user_id", userId)
-      .single();
+      .eq("user_id", userId);
+    const { data: instance, error } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).single();
 
-    if (error || !instance) {
+    if (error || !instance || instance.status === "deleted" || (instance as { deleted_at?: string | null }).deleted_at) {
       return apiError("Instance not found", 404);
     }
 

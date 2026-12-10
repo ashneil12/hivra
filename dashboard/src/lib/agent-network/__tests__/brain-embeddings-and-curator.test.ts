@@ -504,4 +504,17 @@ describe("brain-mcp Wave 4 tools (episode, zoom, propose_lesson, source_node_id)
     expect(fallback.model).toBe(LOCAL_EMBEDDING_MODEL);
     expect(fallback.vector).toHaveLength(EMBEDDING_DIMS);
   });
+
+  it("throws instead of falling back to local-trigram-v1 when strict: true and remote provider fails", async () => {
+    const failingFetch = jest.fn().mockResolvedValue({ ok: false, status: 401 });
+    await expect(
+      generateTextEmbedding("connectivity test", {
+        provider: "openrouter",
+        model: "openai/text-embedding-3-small",
+        apiKey: "sk-bad-key",
+        fetchImpl: failingFetch as unknown as typeof fetch,
+        strict: true,
+      }),
+    ).rejects.toThrow(/failed to return a valid embedding vector/i);
+  });
 });
