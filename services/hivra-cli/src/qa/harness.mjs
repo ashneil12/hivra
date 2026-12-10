@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
 import { createCuaBackend, enforceCuaWindowSafety, handleCuaTool, runCuaScript, stopAllCuaBackends } from "../cua/index.mjs";
+import { detectPartialClaimsInTexts, evaluateGoalContract, extractGoalTargetsFromTitle, getJsonPath, normalizeGoalContract, tryParseJson } from "../goal-contract.mjs";
 import { createVerifiedCheckpoint } from "../local-memory.mjs";
 import { SecretRedactor } from "../redactor.mjs";
 import { runLocalChromeCdpSteps, runSidecarBrowserSteps, scrubBrowserText } from "./browser-cdp.mjs";
@@ -18,37 +19,6 @@ const sharedRedactor = new SecretRedactor();
 
 function scrubText(input) {
   return scrubSecretsFromText(sharedRedactor.redactText(String(input ?? "")));
-}
-
-function getJsonPath(root, dottedPath) {
-  const segments = String(dottedPath || "").split(".").filter(Boolean);
-  let cur = root;
-  for (const seg of segments) {
-    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
-    cur = Array.isArray(cur) ? cur[Number(seg)] : Object.hasOwn(cur, seg) ? cur[seg] : undefined;
-  }
-  return cur;
-}
-
-function tryParseJson(raw) {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) return undefined;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i];
-      if ((line.startsWith("{") && line.endsWith("}")) || (line.startsWith("[") && line.endsWith("]"))) {
-        try {
-          return JSON.parse(line);
-        } catch {
-          // keep scanning
-        }
-      }
-    }
-  }
-  return undefined;
 }
 
 async function runCliScenario({ scenario, target }) {
@@ -113,6 +83,7 @@ async function runCliScenario({ scenario, target }) {
     status: failures.length === 0 ? "pass" : "fail",
     detail: failures.length === 0 ? `CLI scenario passed (exit ${lastExec.exitCode}).` : failures.join("; "),
     executedAgainst: target.env === "local" ? "installed_binary" : "live_service",
+    rawOutput: stdoutClean.slice(0, 65536),
     evidence: {
       exitCode: lastExec.exitCode,
       commands,
@@ -192,6 +163,7 @@ async function runHttpScenario({ scenario, fetchImpl }) {
         return "live_service";
       }
     })(),
+    rawOutput: lastBody.slice(0, 65536),
     evidence: {
       url: lastUrl,
       status: lastStatus,
@@ -521,6 +493,42 @@ function applyEnvironmentOverrides(rawPlanInput, envOverride) {
   return { ...parsed, environment: nextEnv };
 }
 
+function mergeGoalContracts(planContract, overrideContract, expectList) {
+  const cleanExpect = (Array.isArray(expectList) ? expectList : expectList ? [expectList] : []).filter(Boolean);
+  const hasOverride = Boolean(overrideContract && typeof overrideContract === "object" && !Array.isArray(overrideContract));
+  if (!planContract && !hasOverride && cleanExpect.length === 0) return null;
+  const basePlan = planContract ? { ...planContract } : {};
+  if (hasOverride) {
+    if (overrideContract.operator !== undefined && overrideContract.countOperator === undefined && (overrideContract.expectedCount !== undefined || overrideContract.expectedState === undefined)) {
+      delete basePlan.countOperator;
+    }
+    if (overrideContract.operator !== undefined && overrideContract.stateOperator === undefined && overrideContract.expectedState !== undefined) {
+      delete basePlan.stateOperator;
+    }
+    if (overrideContract.expectedCount !== undefined && overrideContract.minCount === undefined) {
+      delete basePlan.minCount;
+    }
+  }
+  const merged = {
+    ...basePlan,
+    ...(hasOverride ? overrideContract : {}),
+    assertions: [
+      ...(Array.isArray(planContract?.assertions) ? planContract.assertions : []).filter((a) => {
+        if (hasOverride && overrideContract.expectedCount !== undefined && (a.kind === "count_condition" || a.kind === "ratio_target")) {
+          return false;
+        }
+        if (hasOverride && overrideContract.expectedState !== undefined && a.kind === "state_condition") {
+          return false;
+        }
+        return true;
+      }),
+      ...(hasOverride && Array.isArray(overrideContract.expectations) ? overrideContract.expectations : []),
+      ...(hasOverride && Array.isArray(overrideContract.assertions) ? overrideContract.assertions : []),
+    ],
+  };
+  return normalizeGoalContract(merged, cleanExpect);
+}
+
 export async function runQaPlan({
   planInput,
   repoDir = process.cwd(),
@@ -534,6 +542,8 @@ export async function runQaPlan({
   cookiesDir,
   recordCheckpoint = false,
   checkpointGoal = "",
+  goalContractOverride = null,
+  expect = [],
   localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -545,6 +555,7 @@ export async function runQaPlan({
   const runId = `qa-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
   const effectiveInput = applyEnvironmentOverrides(planInput, envOverride);
   const { plan, planSha256 } = validateQaPlan(effectiveInput);
+  const effectiveGoalContract = mergeGoalContracts(plan.goalContract || null, goalContractOverride, expect);
   const build = captureBuildStamp(repoDir);
   const effectiveArtifactDir = artifactDir || path.join(os.tmpdir(), `hivra-qa-artifacts-${runId}`);
 
@@ -569,6 +580,24 @@ export async function runQaPlan({
       evidence: {},
       artifacts: [],
     }));
+    const blockedGoalContract = effectiveGoalContract
+      ? {
+          checked: true,
+          passed: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          expectedCount: effectiveGoalContract.expectedCount ?? null,
+          minCount: effectiveGoalContract.minCount ?? effectiveGoalContract.expectedCount ?? null,
+          achievedCount: 0,
+          unit: effectiveGoalContract.unit ?? null,
+          expectedState: effectiveGoalContract.expectedState ?? null,
+          actualState: null,
+          assertions: [],
+          failures: [`Target unavailable: ${msg}`],
+          summary: `RED / INCOMPLETE (target unavailable: ${msg.slice(0, 80)})`,
+        }
+      : null;
     const built = buildQaReceipt({
       runId,
       plan,
@@ -576,6 +605,7 @@ export async function runQaPlan({
       build,
       targetParity: { checked: false, passed: false, detail: msg },
       hygiene: { checked: false, passed: true, leakedProcesses: [], detail: "Skipped (target unavailable)." },
+      goalContract: blockedGoalContract,
       scenarios: blockedScenarios,
       totalDurationMs: Date.now() - startedAt,
       hmacKey,
@@ -584,6 +614,8 @@ export async function runQaPlan({
     const savedPath = receiptOutputPath ? writeQaReceiptFile(receiptOutputPath, receipt) : null;
     return {
       ok: false,
+      verdict: built.payload.verdict,
+      ...(blockedGoalContract ? { goalContract: blockedGoalContract } : {}),
       blockedEnv: err instanceof QaEnvironmentBlockedError,
       receipt,
       coverage: built.coverage,
@@ -593,7 +625,9 @@ export async function runQaPlan({
 
   let targetParity = { checked: false, passed: true, detail: "No preflight parity configured." };
   let hygiene = { checked: false, passed: true, leakedProcesses: [], detail: "No orphan-process check configured." };
+  let goalContractResult = null;
   const scenarioResults = [];
+  const scenarioObservedTexts = [];
   let teardownResult = null;
   const spawnedChromePids = new Set();
   const runChromeUserDataDirs = new Set();
@@ -716,6 +750,10 @@ export async function runQaPlan({
             ? "runner_http"
             : target.env;
 
+      if (res.rawOutput) scenarioObservedTexts.push(res.rawOutput);
+      else if (res.evidence?.stdoutExcerpt) scenarioObservedTexts.push(res.evidence.stdoutExcerpt);
+      if (res.evidence?.bodyExcerpt && !res.rawOutput) scenarioObservedTexts.push(res.evidence.bodyExcerpt);
+      if (res.evidence?.outputExcerpt) scenarioObservedTexts.push(res.evidence.outputExcerpt);
       scenarioResults.push({
         scenarioId: scenario.id,
         title: scenario.title,
@@ -816,6 +854,51 @@ export async function runQaPlan({
         }
       }
     }
+
+    // 5. Goal-contract verification (executed on target before teardown so ephemeral/remote state is live)
+    const titleTargets = extractGoalTargetsFromTitle(checkpointGoal || plan.title || "");
+    const intrinsicBatchPartials = detectPartialClaimsInTexts(scenarioObservedTexts, { strictBatchOnly: true }).partials;
+    const observedPartials = detectPartialClaimsInTexts(scenarioObservedTexts, { strictBatchOnly: false }).partials;
+    const matchingTitleTarget = !effectiveGoalContract
+      ? titleTargets.find((t) => observedPartials.some((p) => p.expected === t.count)) || null
+      : null;
+    const contractToEvaluate =
+      effectiveGoalContract ||
+      (matchingTitleTarget ? { expectedCount: matchingTitleTarget.count, unit: matchingTitleTarget.unit } : null);
+    if (contractToEvaluate || intrinsicBatchPartials.length > 0) {
+      try {
+        goalContractResult = await evaluateGoalContract({
+          goalContract: contractToEvaluate,
+          cwd: repoDir,
+          env,
+          execCommand: (cmd) => target.exec(cmd, { timeoutMs: 60_000 }),
+          observedTexts: scenarioObservedTexts,
+          driftTexts: [checkpointGoal || plan.title || ""].filter(Boolean),
+          allowIntrinsicDriftCheck: true,
+        });
+      } catch (gcErr) {
+        const gcMsg = scrubText(gcErr instanceof Error ? gcErr.message : String(gcErr));
+        const safeContract = contractToEvaluate || {};
+        goalContractResult = {
+          checked: true,
+          passed: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          expectedCount: safeContract.expectedCount ?? null,
+          minCount: safeContract.minCount ?? null,
+          achievedCount: null,
+          countOperator: safeContract.countOperator || ">=",
+          unit: safeContract.unit ?? null,
+          expectedState: safeContract.expectedState ?? null,
+          actualState: null,
+          stateOperator: safeContract.stateOperator || "==",
+          assertions: [],
+          failures: [`Goal-contract probe failed: ${gcMsg}`],
+          summary: `RED / INCOMPLETE (probe error: ${gcMsg.slice(0, 80)})`,
+        };
+      }
+    }
   } finally {
     if (!cuaBackend && ranDesktopCua) {
       await stopAllCuaBackends().catch(() => {});
@@ -847,6 +930,7 @@ export async function runQaPlan({
     build,
     targetParity,
     hygiene,
+    goalContract: goalContractResult,
     scenarios: scenarioResults,
     totalDurationMs: Date.now() - startedAt,
     hmacKey,
@@ -856,15 +940,16 @@ export async function runQaPlan({
   const savedPath = receiptOutputPath ? writeQaReceiptFile(receiptOutputPath, receipt) : null;
 
   let checkpoint = null;
-  if (recordCheckpoint && built.coverage.passed) {
+  if (recordCheckpoint && (built.coverage.passed || (goalContractResult?.checked && !goalContractResult.passed))) {
     const passedChecks = scenarioResults
       .filter((s) => s.status === "pass")
       .map((s) => `${s.scenarioId} (${s.driver}/${s.executedAgainst}): ${s.detail}`);
     const created = createVerifiedCheckpoint({
       cwd: repoDir,
-      goal: checkpointGoal || `QA plan "${plan.title || runId}" verified (${built.payload.summary.passed}/${built.payload.summary.total} passed)`,
+      goal: checkpointGoal || `QA plan "${plan.title || runId}" (${built.payload.summary.passed}/${built.payload.summary.total} scenario(s) passed)`,
       verifiedChecks: passedChecks,
       receiptDigest: `${built.integrity.alg}:${built.integrity.digest}`,
+      goalContract: goalContractResult,
       localMemoryDir,
       homeDir,
       env,
@@ -874,11 +959,14 @@ export async function runQaPlan({
       path: created.page.filePath,
       receiptDigest: `${built.integrity.alg}:${built.integrity.digest}`,
       trust: created.page.trust,
+      ...(goalContractResult?.checked ? { stamp: goalContractResult.stamp } : {}),
     };
   }
 
   return {
     ok: built.coverage.passed,
+    verdict: built.payload.verdict,
+    ...(goalContractResult?.checked ? { goalContract: goalContractResult } : {}),
     blockedEnv: built.coverage.summary.requiredBlockedEnv > 0 && built.coverage.summary.requiredFailed === 0,
     receipt,
     coverage: built.coverage,

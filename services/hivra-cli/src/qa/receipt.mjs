@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { compareValues } from "../goal-contract.mjs";
 import { targetBoundarySatisfies } from "./plan.mjs";
 
 function stableStringify(value) {
@@ -99,6 +100,49 @@ export function evaluateQaReceiptCoverage(payload) {
 
   const parityPassed = payload?.targetParity ? payload.targetParity.passed === true : true;
   const hygienePassed = payload?.hygiene ? payload.hygiene.passed === true : true;
+  const gc = payload?.goalContract && typeof payload.goalContract === "object" ? payload.goalContract : null;
+  let goalContractPassed = true;
+  if (gc) {
+    if (gc.checked === false) {
+      if (
+        gc.passed === false ||
+        gc.status === "RED" ||
+        gc.verdict === "INCOMPLETE" ||
+        (Array.isArray(gc.failures) && gc.failures.length > 0)
+      ) {
+        goalContractPassed = false;
+      }
+    } else {
+      goalContractPassed =
+        gc.passed === true &&
+        gc.status === "GREEN" &&
+        gc.verdict === "VERIFIED" &&
+        (!Array.isArray(gc.failures) || gc.failures.length === 0) &&
+        (!Array.isArray(gc.assertions) ||
+          gc.assertions.every(
+            (a) =>
+              a &&
+              a.passed === true &&
+              !(a.kind === "command" && typeof a.exitCode === "number" && a.exitCode !== 0),
+          ));
+
+      if (goalContractPassed && gc.expectedCount !== null && gc.expectedCount !== undefined) {
+        const expOk = typeof gc.expectedCount === "number" && Number.isFinite(gc.expectedCount);
+        const achOk = typeof gc.achievedCount === "number" && Number.isFinite(gc.achievedCount);
+        const op = typeof gc.countOperator === "string" && gc.countOperator.trim() ? gc.countOperator.trim() : ">=";
+        if (!expOk || !achOk || !compareValues(gc.achievedCount, op, String(gc.expectedCount))) {
+          goalContractPassed = false;
+        }
+      }
+
+      if (goalContractPassed && gc.expectedState !== null && gc.expectedState !== undefined) {
+        const stateOp = typeof gc.stateOperator === "string" && gc.stateOperator.trim() ? gc.stateOperator.trim() : "==";
+        if (typeof gc.actualState !== "string" || !gc.actualState || !compareValues(gc.actualState, stateOp, String(gc.expectedState))) {
+          goalContractPassed = false;
+        }
+      }
+    }
+  }
   const overallPassed =
     !malformedScenario &&
     rawScenarios.length > 0 &&
@@ -107,13 +151,15 @@ export function evaluateQaReceiptCoverage(payload) {
     requiredBlockedEnv === 0 &&
     boundaryViolations === 0 &&
     parityPassed &&
-    hygienePassed;
+    hygienePassed &&
+    goalContractPassed;
 
   return {
     passed: overallPassed,
     malformedScenario,
     parityPassed,
     hygienePassed,
+    goalContractPassed,
     boundaryViolations,
     summary: {
       total: rawScenarios.length,
@@ -133,6 +179,7 @@ export function buildQaReceipt({
   build,
   targetParity,
   hygiene,
+  goalContract,
   scenarios,
   totalDurationMs,
   hmacKey,
@@ -147,12 +194,19 @@ export function buildQaReceipt({
     build,
     targetParity,
     hygiene,
+    ...(goalContract?.checked ? { goalContract } : {}),
     scenarios,
   };
   const coverage = evaluateQaReceiptCoverage(provisional);
+  const verdict = coverage.passed
+    ? "PASS"
+    : goalContract?.checked && !coverage.goalContractPassed
+      ? "RED / INCOMPLETE"
+      : "FAIL";
   const payload = {
     ...provisional,
     passed: coverage.passed,
+    verdict,
     summary: coverage.summary,
   };
   const integrity = computeReceiptIntegrity(payload, hmacKey);
@@ -202,11 +256,22 @@ export function verifyQaReceipt(receipt, { hmacKey } = {}) {
   if (!receipt.payload.summary || !summaryMatches(receipt.payload.summary, coverage.summary)) {
     return { valid: false, reason: "Receipt payload summary is missing or contradicts evaluated scenario counts." };
   }
+  if (receipt.payload.verdict !== undefined) {
+    const v = String(receipt.payload.verdict);
+    if (!coverage.passed && !["FAIL", "RED / INCOMPLETE", "RED", "INCOMPLETE", "BLOCKED", "BLOCKED_ENV"].includes(v)) {
+      return { valid: false, reason: "Receipt payload verdict contradicts evaluated goal-contract/coverage results." };
+    }
+    if (coverage.passed && v !== "PASS") {
+      return { valid: false, reason: "Receipt payload verdict contradicts passing coverage results." };
+    }
+  }
   return {
     valid: true,
     alg,
     digest,
     passed: coverage.passed,
+    verdict: receipt.payload.verdict || (coverage.passed ? "PASS" : coverage.goalContractPassed ? "FAIL" : "RED / INCOMPLETE"),
+    goalContract: receipt.payload.goalContract || null,
     runId: receipt.payload.runId || null,
     planTitle: receipt.payload.planTitle || null,
     timestamp: receipt.payload.timestamp || null,

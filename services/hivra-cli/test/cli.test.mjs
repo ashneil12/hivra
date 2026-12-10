@@ -5366,3 +5366,841 @@ test("concurrent first reads publish one complete host identity", async (t) => {
   const ids = (await Promise.all(results)).flat();
   assert.deepEqual([...new Set(ids)], [loadOrCreateHostIdentity({ cliDir }).nodeId]);
 });
+
+test("Goal-contract verification catches simulated '115 of 1,004' partial claims across checkpoint, qa run, verifyQaReceipt, and MCP even when unit tests pass", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { runCli, parseFlags } = await import("../src/cli.mjs");
+  const { handleMcpMessage } = await import("../src/mcp-server.mjs");
+  const { installHivraForAgents } = await import("../src/agent-installer.mjs");
+  const { evaluateSessionAntiDelusion, inspectActiveRepoCheckpoint } = await import("../src/local-memory.mjs");
+  const { computeReceiptIntegrity, verifyQaReceipt } = await import("../src/qa/receipt.mjs");
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-goal-contract-"));
+  const repoDir = path.join(tmpDir, "repo");
+  const homeDir = path.join(tmpDir, "home");
+  const cliDir = path.join(tmpDir, "cli");
+  const localMemDir = path.join(homeDir, ".config", "hivra", "local-memory");
+  mkdirSync(repoDir, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(cliDir, { recursive: true });
+
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.name", "QA Bot"], { cwd: repoDir });
+    writeFileSync(path.join(repoDir, "app.js"), "export const ok = true;\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+    const countScript = path.join(repoDir, "probe-count.mjs");
+    writeFileSync(
+      countScript,
+      'import fs from "node:fs"; console.log(fs.readFileSync(process.argv[2], "utf8").trim());\n',
+      "utf8",
+    );
+    const stateFile = path.join(tmpDir, "cert-state.json");
+    writeFileSync(stateFile, JSON.stringify({ certified: 115, total: 1004, state: "PARTIAL" }), "utf8");
+
+    // 1. parseFlags parses repeatable --expect and --expected-count cleanly
+    const pf = parseFlags([
+      "checkpoint",
+      "Certify all 1,004 apps",
+      "--expect",
+      "1004/1004",
+      "--expect=state == READY",
+      "--expected-count",
+      "1004",
+    ]);
+    assert.deepEqual(pf.flags.expect, ["1004/1004", "state == READY"]);
+    assert.equal(pf.flags["expected-count"], "1004");
+
+    // 2. hivra checkpoint rejects simulated '115 of 1,004' partial claim even when unit tests pass
+    let cpOut1 = "";
+    const cpCode1 = await runCli(
+      [
+        "checkpoint",
+        "Certify all 1,004 apps",
+        "--cwd",
+        repoDir,
+        "--run",
+        "node -e 'console.log(\"12/12 unit tests passed\"); process.exit(0)'",
+        "--verified",
+        "Certified 115 of 1,004 apps",
+        "--expect",
+        "1004/1004",
+        "--json",
+      ],
+      { cliDir, homeDir, stdout: { write: (s) => { cpOut1 += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(cpCode1, 1);
+    const cpJson1 = JSON.parse(cpOut1);
+    assert.equal(cpJson1.ok, false);
+    assert.equal(cpJson1.status, "RED");
+    assert.equal(cpJson1.verdict, "INCOMPLETE");
+    assert.equal(cpJson1.stamp, "RED / INCOMPLETE");
+    assert.equal(cpJson1.goalContract.achievedCount, 115);
+    assert.equal(cpJson1.goalContract.expectedCount, 1004);
+    assert.equal(cpJson1.page.trust, "note");
+    assert.equal(cpJson1.page.content.includes("[VERIFIED]"), false);
+    assert.match(cpJson1.page.content, /RED \/ INCOMPLETE/);
+
+    // Active repo checkpoint and anti-delusion guard must block victory claims after RED / INCOMPLETE
+    const activeCp = inspectActiveRepoCheckpoint({ cwd: repoDir, localMemoryDir: localMemDir, homeDir });
+    assert.equal(activeCp.status, "incomplete");
+    assert.match(activeCp.statusLabel, /RED \/ INCOMPLETE/);
+    const antiDel = evaluateSessionAntiDelusion({
+      sessionKey: "goal-contract-test",
+      cwd: repoDir,
+      event: "done",
+      stdinPayload: { last_assistant_message: "Done! All tests pass." },
+      localMemoryDir: localMemDir,
+      homeDir,
+    });
+    assert.equal(antiDel.blocking, true);
+
+    // 3. hivra checkpoint with --expect JSON probe returning 115 of 1,004 rejects even without partial text in --verified
+    let cpOut2 = "";
+    const cpCode2 = await runCli(
+      [
+        "checkpoint",
+        "Certify all 1,004 apps",
+        "--cwd",
+        repoDir,
+        "--run",
+        "node -e 'process.exit(0)'",
+        "--expect",
+        `node "${countScript}" "${stateFile}" => .certified >= 1004`,
+        "--json",
+      ],
+      { cliDir, homeDir, stdout: { write: (s) => { cpOut2 += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(cpCode2, 1);
+    const cpJson2 = JSON.parse(cpOut2);
+    assert.equal(cpJson2.ok, false);
+    assert.equal(cpJson2.status, "RED");
+    assert.equal(cpJson2.verdict, "INCOMPLETE");
+    assert.equal(cpJson2.goalContract.achievedCount, 115);
+    assert.equal(cpJson2.goalContract.expectedCount, 1004);
+
+    // 4. hivra qa run passes unit-test scenario (1/1) yet stamps RED / INCOMPLETE when goalContract sees 115 of 1,004
+    const qaPlanFile = path.join(tmpDir, "goal-qa.json");
+    const receiptFile = path.join(tmpDir, "goal-receipt.json");
+    writeFileSync(
+      qaPlanFile,
+      JSON.stringify({
+        version: 1,
+        title: "Catalog Certification Goal Contract",
+        environment: { env: "local" },
+        goalContract: {
+          expectedCount: 1004,
+          unit: "apps",
+          expectedState: "CERTIFIED",
+          command: `node "${countScript}" "${stateFile}"`,
+          jsonPath: "certified",
+        },
+        scenarios: [
+          {
+            id: "unit-tests",
+            title: "Run unit tests",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: "node -e 'console.log(\"12/12 unit tests pass\")'" }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    let qaOutFail = "";
+    const qaCodeFail = await runCli(
+      ["qa", "run", qaPlanFile, "--cwd", repoDir, "--out", receiptFile, "--checkpoint"],
+      { cliDir, homeDir, stdout: { write: (s) => { qaOutFail += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(qaCodeFail, 1);
+    assert.match(qaOutFail, /RED \/ INCOMPLETE/);
+    assert.match(qaOutFail, /115 \/ 1004 apps/);
+
+    const savedReceipt = JSON.parse(readFileSync(receiptFile, "utf8"));
+    assert.equal(savedReceipt.payload.summary.passed, 1);
+    assert.equal(savedReceipt.payload.summary.failed, 0);
+    assert.equal(savedReceipt.payload.passed, false);
+    assert.equal(savedReceipt.payload.verdict, "RED / INCOMPLETE");
+    assert.equal(savedReceipt.payload.goalContract.status, "RED");
+    assert.equal(savedReceipt.payload.goalContract.verdict, "INCOMPLETE");
+    assert.equal(savedReceipt.payload.goalContract.achievedCount, 115);
+
+    const verifiedFail = verifyQaReceipt(savedReceipt);
+    assert.equal(verifiedFail.valid, true);
+    assert.equal(verifiedFail.passed, false);
+    assert.equal(verifiedFail.verdict, "RED / INCOMPLETE");
+
+    // Forged receipt claiming passed=true despite 115/1004 goalContract MUST fail verifyQaReceipt
+    const forgedPayload = {
+      ...savedReceipt.payload,
+      passed: true,
+      verdict: "PASS",
+      goalContract: { ...savedReceipt.payload.goalContract, passed: true, status: "GREEN", verdict: "VERIFIED" },
+    };
+    const forgedVerdict = verifyQaReceipt({ payload: forgedPayload, integrity: computeReceiptIntegrity(forgedPayload) });
+    assert.equal(forgedVerdict.valid, false);
+    assert.match(forgedVerdict.reason, /contradicts/i);
+
+    // 5. Update live probe state to 1,004 / 1,004 CERTIFIED -> hivra qa run & checkpoint both stamp GREEN / VERIFIED
+    writeFileSync(stateFile, JSON.stringify({ certified: 1004, total: 1004, state: "CERTIFIED" }), "utf8");
+    let qaOutPass = "";
+    const qaCodePass = await runCli(
+      ["qa", "run", qaPlanFile, "--cwd", repoDir, "--out", receiptFile, "--checkpoint", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { qaOutPass += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(qaCodePass, 0);
+    const qaJsonPass = JSON.parse(qaOutPass);
+    assert.equal(qaJsonPass.ok, true);
+    assert.equal(qaJsonPass.verdict, "PASS");
+    assert.equal(qaJsonPass.goalContract.status, "GREEN");
+    assert.equal(qaJsonPass.goalContract.verdict, "VERIFIED");
+    assert.equal(qaJsonPass.checkpoint.trust, "verified");
+
+    // 6. MCP hivra_memory_checkpoint blocks shell --expect in observe tier and catches 115 of 1,004 in workspace-coop tier
+    installHivraForAgents({ homeDir, includeMcp: false, tier: "observe", cliDir });
+    const mcpObs = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 301,
+        method: "tools/call",
+        params: {
+          name: "hivra_memory_checkpoint",
+          arguments: { goal: "Observe check", expect: [`node "${countScript}" "${stateFile}" >= 1004`], cwd: repoDir },
+        },
+      },
+      { cliDir, homeDir, env: { HIVRA_LOCAL_MEMORY_DIR: localMemDir } },
+    );
+    assert.equal(mcpObs.result.isError, true);
+    assert.match(mcpObs.result.content[0].text, /observe/i);
+
+    installHivraForAgents({ homeDir, includeMcp: false, tier: "workspace-coop", cliDir });
+    const mcpPartial = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 302,
+        method: "tools/call",
+        params: {
+          name: "hivra_memory_checkpoint",
+          arguments: {
+            goal: "Certify all 1,004 apps",
+            verified: ["115 of 1,004 apps certified"],
+            expect: ["1004/1004"],
+            cwd: repoDir,
+          },
+        },
+      },
+      { cliDir, homeDir, env: { HIVRA_LOCAL_MEMORY_DIR: localMemDir } },
+    );
+    assert.equal(mcpPartial.result.isError, true);
+    const mcpPartialBody = JSON.parse(mcpPartial.result.content[0].text);
+    assert.equal(mcpPartialBody.status, "RED");
+    assert.equal(mcpPartialBody.verdict, "INCOMPLETE");
+
+    // 7. Plain --expect command exiting 0 while printing "115 of 1,004" is caught, AND intrinsic partial claim without --expect is caught
+    let cpOutPlainExpect = "";
+    const cpPlainCode = await runCli(
+      [
+        "checkpoint",
+        "Certify all 1,004 apps",
+        "--cwd",
+        repoDir,
+        "--run",
+        "node -e 'process.exit(0)'",
+        "--expect",
+        'node -e "console.log(\'115 of 1,004\')"',
+        "--json",
+      ],
+      { cliDir, homeDir, stdout: { write: (s) => { cpOutPlainExpect += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(cpPlainCode, 1);
+    assert.equal(JSON.parse(cpOutPlainExpect).verdict, "INCOMPLETE");
+
+    let cpIntrinsicOut = "";
+    const cpIntrinsicCode = await runCli(
+      [
+        "checkpoint",
+        "Certify all 1,004 apps",
+        "--cwd",
+        repoDir,
+        "--verified",
+        "Certified 115 of 1,004 apps",
+        "--json",
+      ],
+      { cliDir, homeDir, stdout: { write: (s) => { cpIntrinsicOut += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(cpIntrinsicCode, 1);
+    assert.equal(JSON.parse(cpIntrinsicOut).stamp, "RED / INCOMPLETE");
+
+    // 8. CLI hivra qa run --expect + hivra qa verify on RED / INCOMPLETE receipt
+    writeFileSync(stateFile, JSON.stringify({ certified: 115, total: 1004, state: "PARTIAL" }), "utf8");
+    const simplePlanFile = path.join(tmpDir, "simple-qa.json");
+    const cliExpectReceipt = path.join(tmpDir, "cli-expect-receipt.json");
+    writeFileSync(
+      simplePlanFile,
+      JSON.stringify({
+        version: 1,
+        title: "Simple QA Plan With CLI --expect",
+        environment: { env: "local" },
+        scenarios: [
+          {
+            id: "ok-unit",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: "node -e 'console.log(\"ok\")'" }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const qaCliExpectCode = await runCli(
+      [
+        "qa",
+        "run",
+        simplePlanFile,
+        "--cwd",
+        repoDir,
+        "--expect",
+        `node "${countScript}" "${stateFile}" => .certified >= 1004`,
+        "--out",
+        cliExpectReceipt,
+        "--json",
+      ],
+      { cliDir, homeDir, stdout: { write: () => {} }, stderr: { write: () => {} } },
+    );
+    assert.equal(qaCliExpectCode, 1);
+    let verifyCliOut = "";
+    const verifyCliCode = await runCli(
+      ["qa", "verify", cliExpectReceipt],
+      { cliDir, homeDir, stdout: { write: (s) => { verifyCliOut += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(verifyCliCode, 1);
+    assert.match(verifyCliOut, /QA Verdict: RED \/ INCOMPLETE/);
+    assert.match(verifyCliOut, /Contract: RED \/ INCOMPLETE/);
+
+    // 9. hivra version --json includes commit stamp inside git repo
+    let verOut = "";
+    const verCode = await runCli(["version", "--json"], {
+      cliDir,
+      homeDir,
+      stdout: { write: (s) => { verOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(verCode, 0);
+    const verJson = JSON.parse(verOut);
+    assert.ok(typeof verJson.version === "string" && verJson.version.length > 0);
+    assert.ok(typeof verJson.commit === "string" && verJson.commit.length >= 7);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Goal-contract adversarial regressions: non-command QA --expect, strict receipt/state/operator checks, untrusted goal prose, IPv6/ReDoS, and remote exec failures", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { runCli } = await import("../src/cli.mjs");
+  const { evaluateGoalContract, normalizeGoalContract, parseGoalExpectation } = await import("../src/goal-contract.mjs");
+  const { getLocalMemoryStats } = await import("../src/local-memory.mjs");
+  const { validateQaPlan } = await import("../src/qa/plan.mjs");
+  const { buildQaReceipt, computeReceiptIntegrity, verifyQaReceipt } = await import("../src/qa/receipt.mjs");
+  const { runQaPlan } = await import("../src/qa/harness.mjs");
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-gc-adv-"));
+  const repoDir = path.join(tmpDir, "repo");
+  const homeDir = path.join(tmpDir, "home");
+  const cliDir = path.join(tmpDir, "cli");
+  const localMemDir = path.join(homeDir, ".config", "hivra", "local-memory");
+  mkdirSync(repoDir, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(cliDir, { recursive: true });
+
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.name", "QA Bot"], { cwd: repoDir });
+    writeFileSync(path.join(repoDir, "a.js"), "export const a = 1;\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+    // 1. hivra qa run supports non-command --expect ("1004/1004", "state == READY", "count <= 5") without crashing
+    const planFile = path.join(tmpDir, "noncmd.json");
+    writeFileSync(
+      planFile,
+      JSON.stringify({
+        version: 1,
+        title: "Non-Command Expect Plan",
+        environment: { env: "local" },
+        scenarios: [
+          {
+            id: "s1",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: `node -e 'console.log(JSON.stringify({ count: 1004, total: 1004, state: "READY" }))'` }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    for (const [exp, wantCode] of [
+      ["1004/1004", 0],
+      ["state == READY", 0],
+      ["count <= 5", 1],
+    ]) {
+      let out = "";
+      const code = await runCli(["qa", "run", planFile, "--cwd", repoDir, "--expect", exp, "--json"], {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: () => {} },
+      });
+      assert.equal(code, wantCode, `expect "${exp}" exit code`);
+      const parsed = JSON.parse(out);
+      assert.equal(parsed.goalContract.checked, true);
+    }
+
+    // 2. Untrusted goal prose / plan.title / NOT READY NEVER self-satisfy --expect, and checkpoint requires real ground truth
+    let goalBypassOut = "";
+    const goalBypassCode = await runCli(
+      ["checkpoint", "Certified 1004/1004 apps", "--cwd", repoDir, "--expect", "count == 1004", "--verified", "unit tests pass", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { goalBypassOut += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(goalBypassCode, 1);
+    assert.equal(JSON.parse(goalBypassOut).stamp, "RED / INCOMPLETE");
+
+    let notReadyOut = "";
+    const notReadyCode = await runCli(
+      ["checkpoint", "Check", "--cwd", repoDir, "--expect", "state == READY", "--run", "echo NOT READY", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { notReadyOut += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(notReadyCode, 1);
+    assert.equal(JSON.parse(notReadyOut).stamp, "RED / INCOMPLETE");
+
+    let noEvidenceOut = "";
+    const noEvidenceCode = await runCli(
+      ["checkpoint", "Static count only", "--cwd", repoDir, "--expected-count", "10", "--actual-count", "10", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { noEvidenceOut += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(noEvidenceCode, 1);
+    assert.match(JSON.parse(noEvidenceOut).error, /observed ground truth/i);
+
+    const qaTitleRes = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Ensure state READY",
+        environment: { env: "local" },
+        goalContract: { expectedState: "READY" },
+        scenarios: [
+          {
+            id: "s1",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: "echo PARTIAL" }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      },
+      repoDir,
+    });
+    assert.equal(qaTitleRes.ok, false);
+    assert.equal(qaTitleRes.verdict, "RED / INCOMPLETE");
+
+    // 3. getLocalMemoryStats.verifiedCheckpointCount excludes RED / INCOMPLETE checkpoints
+    const memStats = getLocalMemoryStats({ localMemoryDir: localMemDir, homeDir });
+    assert.equal(memStats.checkpointCount >= 1, true);
+    assert.equal(memStats.verifiedCheckpointCount, 0);
+
+    // 4. verifyQaReceipt rejects forged state, achievedCount: null, == mismatch, and contradictory verdict; allows valid <= 5
+    const basePayload = {
+      version: 1,
+      runId: "r-adv",
+      planTitle: "Adv",
+      planSha256: "abc",
+      timestamp: new Date().toISOString(),
+      totalDurationMs: 1,
+      build: { headSha: "non-git", treeHash: "non-git", dirty: false, dirtyHash: null },
+      targetParity: { checked: false, passed: true },
+      hygiene: { checked: false, passed: true },
+      scenarios: [{ scenarioId: "s1", required: true, status: "pass", requiredBoundary: "installed_binary", executedAgainst: "installed_binary" }],
+      summary: { total: 1, passed: 1, failed: 0, blockedEnv: 0, requiredFailed: 0, requiredBlockedEnv: 0 },
+    };
+    for (const forged of [
+      { ...basePayload, passed: true, verdict: "PASS", goalContract: { checked: true, passed: true, status: "GREEN", verdict: "VERIFIED", expectedState: "CERTIFIED", actualState: "PARTIAL", assertions: [], failures: [] } },
+      { ...basePayload, passed: true, verdict: "PASS", goalContract: { checked: true, passed: true, status: "GREEN", verdict: "VERIFIED", expectedCount: 1004, achievedCount: null, assertions: [], failures: [] } },
+      { ...basePayload, passed: true, verdict: "PASS", goalContract: { checked: true, passed: true, status: "GREEN", verdict: "VERIFIED", countOperator: "==", expectedCount: 10, achievedCount: 15, assertions: [], failures: [] } },
+      { ...basePayload, passed: false, verdict: "GREEN / VERIFIED", goalContract: { checked: true, passed: false, status: "RED", verdict: "INCOMPLETE", expectedCount: 10, achievedCount: 5 } },
+    ]) {
+      const vr = verifyQaReceipt({ payload: forged, integrity: computeReceiptIntegrity(forged) });
+      assert.equal(vr.valid, false, "forged goalContract receipt must fail verifyQaReceipt");
+    }
+
+    const gcLe = await evaluateGoalContract({ goalContract: { actualCount: 2 }, expect: ["count <= 5"] });
+    const builtLe = buildQaReceipt({ ...basePayload, plan: { title: "Errors <= 5" }, goalContract: gcLe });
+    assert.equal(builtLe.payload.passed, true);
+    assert.equal(builtLe.payload.verdict, "PASS");
+
+    // 5. mergeGoalContracts preserves countOperator and does NOT duplicate plan.goalContract commands
+    const dupRes = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "No Dup",
+        environment: { env: "local" },
+        goalContract: { command: 'node -e "console.log(12)"', operator: "==", expectedCount: 10 },
+        scenarios: [{ id: "s1", driver: "cli_daemon", boundary: "installed_binary", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      repoDir,
+    });
+    assert.equal(dupRes.goalContract.assertions.filter((a) => a.command).length, 1);
+    const { plan: lePlan } = validateQaPlan({
+      version: 1,
+      title: "LE",
+      environment: { env: "local" },
+      goalContract: { expectedCount: 5, operator: "<=" },
+      scenarios: [{ id: "s1", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }] }],
+    });
+    assert.equal(normalizeGoalContract({ ...(lePlan.goalContract || {}), actualCount: 2 }, []).countOperator, "<=");
+
+    // 6. Remote ephemeral_vm --expect error writes signed RED / INCOMPLETE receipt & tears down VM cleanly
+    const errReceipt = path.join(tmpDir, "vm-err-receipt.json");
+    let vmCleaned = false;
+    const vmErrRes = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "VM Probe Fail",
+        environment: { env: "ephemeral_vm", os: "linux" },
+        scenarios: [{ id: "s1", driver: "cli_daemon", boundary: "live_service", steps: [{ action: "exec", command: "echo ok" }], assert: { exitCode: 0 } }],
+      },
+      expect: ["node check.mjs >= 1004"],
+      receiptOutputPath: errReceipt,
+      hubClient: {
+        launchCloudComputer: async () => ({ id: "vm-err-1", status: "running" }),
+        execOnCloudComputer: async (_id, { command }) => {
+          if (command.includes("check.mjs")) throw new Error("hub 502 timeout");
+          return { exitCode: 0, stdout: "ok", stderr: "" };
+        },
+        mutateCloudComputer: async () => { vmCleaned = true; return { ok: true }; },
+      },
+    });
+    assert.equal(vmCleaned, true);
+    assert.equal(vmErrRes.ok, false);
+    assert.equal(vmErrRes.verdict, "RED / INCOMPLETE");
+    assert.equal(existsSync(errReceipt), true);
+
+    // 7. Un-dotted JSON key, strict booleans, count > N, ratio stdout, mixed assertions, prose contrast, IPv6 ::, linear ReDoS
+    const rUndotted = await evaluateGoalContract({
+      expect: ["probe => certified >= 1004"],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ achieved: 1004, certified: 19 }), stderr: "" }),
+    });
+    assert.equal(rUndotted.passed, false);
+    assert.equal(rUndotted.achievedCount, 19);
+
+    const rBoolStr = await evaluateGoalContract({
+      expect: ["probe => .ok == true"],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ ok: "false" }), stderr: "" }),
+    });
+    assert.equal(rBoolStr.passed, false);
+
+    const rMissingBool = await evaluateGoalContract({
+      expect: ["probe => .state == READY", "probe => .missing == false"],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ state: "READY" }), stderr: "" }),
+    });
+    assert.equal(rMissingBool.passed, false);
+
+    const rBoolWithState = await evaluateGoalContract({
+      expect: ["probe => .ok == false"],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ ok: false, state: "PARTIAL" }), stderr: "" }),
+    });
+    assert.equal(rBoolWithState.passed, true);
+
+    const rGt = await evaluateGoalContract({ goalContract: { actualCount: 11 }, expect: ["count > 10"] });
+    assert.equal(rGt.passed, true);
+
+    const rRatioStdout = await evaluateGoalContract({
+      expect: ["probe >= 1004"],
+      execCommand: async () => ({ exitCode: 0, stdout: "1004/1004\n", stderr: "" }),
+    });
+    assert.equal(rRatioStdout.passed, true);
+
+    const rMixed = await evaluateGoalContract({
+      expect: ["health => .httpStatus == 200", "1004 apps"],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ httpStatus: 200 }), stderr: "" }),
+    });
+    assert.equal(rMixed.passed, false);
+    assert.equal(rMixed.expectedCount, 1004);
+
+    const rEnvState = await evaluateGoalContract({
+      goalContract: { expectedState: "CERTIFIED" },
+      expect: ["probe => .env == production"],
+      observedTexts: [JSON.stringify({ state: "CERTIFIED" })],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ env: "production", state: "CERTIFIED" }), stderr: "" }),
+    });
+    assert.equal(rEnvState.passed, true);
+    assert.equal(rEnvState.actualState, "CERTIFIED");
+
+    const rNoise = await evaluateGoalContract({
+      goalContract: { expectedCount: 1004, command: "probe", jsonPath: "certified" },
+      observedTexts: ["Rated 1 of 5 stars on dashboard"],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ certified: 1004 }), stderr: "" }),
+    });
+    assert.equal(rNoise.passed, true);
+    assert.equal(rNoise.achievedCount, 1004);
+
+    const rIpv6 = parseGoalExpectation("curl -sf http://[::1]:3000/health");
+    assert.equal(rIpv6.kind, "command");
+    assert.equal(rIpv6.command, "curl -sf http://[::1]:3000/health");
+
+    const t0 = performance.now();
+    parseGoalExpectation("a" + " ".repeat(20000) + "b");
+    assert.ok(performance.now() - t0 < 500, "parseGoalExpectation must be linear-time (no ReDoS)");
+
+    // 8. Edge regressions: "19 /1004", full stdout, title-target intrinsic drift, NON-READY/jsonPath state, <=5 errors, strict receipt checks
+    const spaceSlashDrift = await evaluateGoalContract({
+      observedTexts: ["Certified 19 /1004 apps"],
+      allowIntrinsicDriftCheck: true,
+    });
+    assert.equal(spaceSlashDrift.passed, false);
+    assert.equal(spaceSlashDrift.achievedCount, 19);
+    assert.equal(spaceSlashDrift.expectedCount, 1004);
+
+    const longOutRes = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Long Output Drift Check",
+        environment: { env: "local" },
+        goalContract: { expectedCount: 1004, unit: "apps" },
+        scenarios: [
+          {
+            id: "long-stdout",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: 'node -e "console.log(\'1004/1004 apps\\n\' + \'ok line\\n\'.repeat(250) + \'115 of 1,004 apps certified\')"' }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      },
+      repoDir,
+    });
+    assert.equal(longOutRes.ok, false);
+    assert.equal(longOutRes.verdict, "RED / INCOMPLETE");
+
+    const titleIntrinsicRes = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Certify all 1,004 apps",
+        environment: { env: "local" },
+        scenarios: [
+          {
+            id: "partial-echo",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: 'node -e "console.log(\'115 of 1,004 apps certified\')"' }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      },
+      repoDir,
+    });
+    assert.equal(titleIntrinsicRes.ok, false);
+    assert.equal(titleIntrinsicRes.verdict, "RED / INCOMPLETE");
+
+    const rNonReady = await evaluateGoalContract({
+      expect: ["state == READY"],
+      observedTexts: ["NON-READY", "READY=false"],
+    });
+    assert.equal(rNonReady.passed, false);
+
+    const rStatePath = await evaluateGoalContract({
+      goalContract: { expectedState: "CERTIFIED", command: "probe", jsonPath: ".deploy.phase" },
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ deploy: { phase: "PARTIAL" }, target: "CERTIFIED" }), stderr: "" }),
+    });
+    assert.equal(rStatePath.passed, false);
+    assert.equal(rStatePath.actualState, "PARTIAL");
+
+    const rLteErrors = await evaluateGoalContract({
+      goalContract: { actualCount: 2 },
+      expect: ["count <= 5"],
+      observedTexts: ["2 of 5 errors"],
+    });
+    assert.equal(rLteErrors.passed, true);
+
+    for (const forged of [
+      { ...basePayload, passed: true, verdict: "PASS", goalContract: { checked: false, passed: false, status: "RED", verdict: "INCOMPLETE", expectedCount: 1004, achievedCount: 19 } },
+      { ...basePayload, passed: true, verdict: "PASS", goalContract: { checked: true, passed: true, status: "GREEN", verdict: "VERIFIED", countOperator: "==", expectedCount: 0, achievedCount: "" } },
+    ]) {
+      assert.equal(verifyQaReceipt({ payload: forged, integrity: computeReceiptIntegrity(forged) }).valid, false);
+    }
+
+    // 9. Edge regressions: numeric titles without drift, multi count/state conditions, unit-test/json count parity, nested jsonPath, pagination safety
+    const normalTitleQa = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Check 2 endpoints",
+        environment: { env: "local" },
+        scenarios: [
+          {
+            id: "ok-ep",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: "node -e 'console.log(\"ok\")'" }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      },
+      repoDir,
+    });
+    assert.equal(normalTitleQa.ok, true);
+    assert.equal(normalTitleQa.verdict, "PASS");
+
+    const multiCount = await evaluateGoalContract({
+      expect: ["1004 apps", "count <= 2000"],
+      observedTexts: ["certified 10 apps"],
+    });
+    assert.equal(multiCount.passed, false);
+    assert.equal(multiCount.countOperator, ">=");
+    assert.equal(multiCount.achievedCount, 10);
+
+    const multiState = await evaluateGoalContract({
+      expect: ["state == READY", "state != FAILED"],
+      observedTexts: ["state=PARTIAL"],
+    });
+    assert.equal(multiState.passed, false);
+    assert.equal(multiState.stateOperator, "==");
+    assert.equal(multiState.actualState, "PARTIAL");
+
+    let unitBypassOut = "";
+    const unitBypassCode = await runCli(
+      ["checkpoint", "Ship all 5 apps", "--cwd", repoDir, "--verified", "12/12 unit tests pass", "--expected-count", "5", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { unitBypassOut += s; } }, stderr: { write: () => {} } },
+    );
+    assert.equal(unitBypassCode, 1);
+    assert.equal(JSON.parse(unitBypassOut).verdict, "INCOMPLETE");
+
+    const jsonCountPartial = await evaluateGoalContract({
+      expect: ["probe"],
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ count: 115, total: 1004 }), stderr: "" }),
+    });
+    assert.equal(jsonCountPartial.passed, false);
+    assert.equal(jsonCountPartial.achievedCount, 115);
+    assert.equal(jsonCountPartial.expectedCount, 1004);
+
+    const nestedCountPath = await evaluateGoalContract({
+      goalContract: { expectedCount: 1004, command: "probe", jsonPath: "summary.certified", operator: ">=" },
+      execCommand: async () => ({ exitCode: 0, stdout: JSON.stringify({ summary: { certified: 1004 } }), stderr: "" }),
+    });
+    assert.equal(nestedCountPath.passed, true);
+    assert.equal(nestedCountPath.achievedCount, 1004);
+
+    const paginatedQa = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Paginated UI check",
+        environment: { env: "local" },
+        scenarios: [
+          {
+            id: "s1",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            steps: [{ action: "exec", command: "node -e 'console.log(\"Showing Page 1 of 20 results\")'" }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      },
+      expect: ["node -e \"process.exit(0)\""],
+      repoDir,
+    });
+    assert.equal(paginatedQa.ok, true);
+    assert.equal(paginatedQa.verdict, "PASS");
+
+    // 10. Edge regressions: 0/false expected, structured command+expectedState/custom jsonPath/operator, mergeGoalContracts override, missing JSON path !=, nested .data partial, --allow-partial false, 5/5 tests pass, strict receipt checks
+    for (const cfg of [
+      { goalContract: { command: "probe", jsonPath: ".errors", operator: "==", expected: 0 }, stdout: { errors: 0 }, wantPass: true },
+      { goalContract: { command: "probe", jsonPath: ".errors", operator: "!=", expected: 0 }, stdout: { errors: 0 }, wantPass: false },
+      { goalContract: { command: "probe", jsonPath: ".ok", operator: "==", expected: false }, stdout: { ok: false }, wantPass: true },
+      { goalContract: { expectedState: "READY", command: "probe", jsonPath: ".state", operator: "==" }, stdout: { state: "READY" }, wantPass: true },
+      { goalContract: { command: "health", jsonPath: ".httpStatus", operator: "==", expected: 200 }, stdout: { httpStatus: 200 }, wantPass: true },
+      { goalContract: { expectedCount: 1004, command: "probe", jsonPath: ".summary.done_apps", operator: ">=" }, stdout: { summary: { done_apps: 1004 } }, wantPass: true },
+      { goalContract: { command: "probe", jsonPath: ".env", operator: "==", expected: "production" }, stdout: { env: "production", status: "PARTIAL" }, wantPass: true },
+      { goalContract: { expectedState: "FAILED", operator: "!=", actualState: "READY" }, stdout: {}, wantPass: true },
+      { goalContract: { expectedCount: 1004 }, expect: ["probe => .data.processed >= 1004"], stdout: { data: { processed: 1004 } }, wantPass: true },
+      { expect: ["probe => .state != FAILED"], stdout: { other: 123 }, wantPass: false },
+      { expect: ["probe"], stdout: { data: { certified: 19, total: 1004 } }, wantPass: false },
+      { expect: ["probe"], stdout: { passed: true, count: 19, total: 1004 }, wantPass: false },
+      { expect: ["probe => .state != FAILED"], rawStdout: "", wantPass: false },
+      { expect: ["probe => .state != FAILED"], rawStdout: "service unreachable", wantPass: false },
+      { expect: ["probe => .count != 0"], stdout: { state: "READY" }, wantPass: false },
+    ]) {
+      const res = await evaluateGoalContract({
+        goalContract: cfg.goalContract,
+        expect: cfg.expect,
+        execCommand: async () => ({ exitCode: 0, stdout: cfg.rawStdout !== undefined ? cfg.rawStdout : JSON.stringify(cfg.stdout), stderr: "" }),
+      });
+      assert.equal(res.passed, cfg.wantPass, `expected ${cfg.wantPass} for ${JSON.stringify(cfg)}`);
+    }
+
+    let testsPassOut = "";
+    assert.equal(
+      await runCli(["checkpoint", "Ship all 5 apps", "--cwd", repoDir, "--verified", "5/5 tests pass", "--expected-count", "5", "--json"], {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { testsPassOut += s; } },
+        stderr: { write: () => {} },
+      }),
+      1,
+    );
+    assert.equal(JSON.parse(testsPassOut).verdict, "INCOMPLETE");
+
+    let allowPartialFalseOut = "";
+    assert.equal(
+      await runCli(["checkpoint", "Certify all 1004 apps", "--cwd", repoDir, "--verified", "Certified 115 of 1,004 apps", "--allow-partial", "false", "--json"], {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { allowPartialFalseOut += s; } },
+        stderr: { write: () => {} },
+      }),
+      1,
+    );
+    assert.equal(JSON.parse(allowPartialFalseOut).verdict, "INCOMPLETE");
+
+    const overrideOpQa = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Override operator QA",
+        environment: { env: "local" },
+        goalContract: { expectations: ["1004 apps"] },
+        scenarios: [{ id: "s1", driver: "cli_daemon", boundary: "installed_binary", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      goalContractOverride: { expectedCount: 5, operator: "<=", actualCount: 2 },
+      repoDir,
+    });
+    assert.equal(overrideOpQa.ok, true);
+    assert.equal(overrideOpQa.goalContract.countOperator, "<=");
+
+    const overrideCountKeepStateQa = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Override count preserve stateOperator",
+        environment: { env: "local" },
+        goalContract: { expectedState: "READY", actualState: "READY", expectations: ["1004 apps"] },
+        scenarios: [{ id: "s1", driver: "cli_daemon", boundary: "installed_binary", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      goalContractOverride: { expectedCount: 5, operator: "<=", actualCount: 2 },
+      repoDir,
+    });
+    assert.equal(overrideCountKeepStateQa.ok, true);
+    assert.equal(overrideCountKeepStateQa.goalContract.stateOperator, "==");
+
+    for (const forged of [
+      { ...basePayload, passed: true, verdict: "PASS", goalContract: { passed: false, status: "RED", verdict: "INCOMPLETE" } },
+      { ...basePayload, passed: false, verdict: "VERIFIED", goalContract: { checked: true, passed: false, status: "RED", verdict: "INCOMPLETE" } },
+    ]) {
+      assert.equal(verifyQaReceipt({ payload: forged, integrity: computeReceiptIntegrity(forged) }).valid, false);
+    }
+
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
