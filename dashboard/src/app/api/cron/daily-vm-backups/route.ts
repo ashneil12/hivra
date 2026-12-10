@@ -610,6 +610,9 @@ async function handle(req: NextRequest) {
   }
 
   if (!enabled && manualAction !== "apply-one") {
+    if (!manualAction) {
+      await recordCronHeartbeat("daily-vm-backups", { ok: true, detail: "Disabled by configuration" });
+    }
     log.info("daily VM backups dry-run", {
       source: LOG_SOURCE,
       route: ROUTE,
@@ -661,15 +664,8 @@ async function handle(req: NextRequest) {
 
   async function processCandidate(row: BackupCandidate): Promise<void> {
     try {
-      // resolveProxmoxHostEnv is fail-closed and THROWS when a host slug has no
-      // matching PROXMOX_<SLUG>_* overrides — i.e. whenever a PVE host's Vercel
-      // env drifts. It MUST be inside the try. Outside it, every candidate on
-      // that one host became an unhandled rejection, and under Promise.all the
-      // first one aborted the ENTIRE fleet batch: the route 500'd, so the
-      // failure ops event AND the dead-man heartbeat below were both skipped.
-      // Whole-VM vzdump backups for PAID tenants then stopped fleet-wide, with
-      // nothing naming the host at fault — a silent data-loss risk. Inside the
-      // try it is one instance's failure, attributed to its host.
+      // Host configuration errors belong to this candidate. Resolve inside
+      // the try so the other hosts still run and the sweep reports its result.
       const hostEnv = resolveProxmoxHostEnv(
         { hostId: null, hostSlug: row.proxmox_node!, envPrefix: null, failClosed: true },
         process.env

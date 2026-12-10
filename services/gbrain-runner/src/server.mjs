@@ -154,7 +154,7 @@ export function createGbrainRunnerServer({ supervisor, secret } = {}) {
           };
           if (typeof result.body === "string") {
             res.writeHead(result.status, {
-              "Content-Type": "text/plain; charset=utf-8",
+              "Content-Type": result.contentType,
               ...headers,
             });
             res.end(result.body);

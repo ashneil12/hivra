@@ -20,7 +20,7 @@ test('Venice landing renders the launch offer and exact claim handoff', async ({
 
   const promo = page.locator('[data-venice-promo]');
   await expect(promo).toBeVisible();
-  await expect(promo).toContainText('$10');
+  await expect(promo.getByRole('heading', { level: 2 })).toContainText('$10');
   await expect(promo).toContainText('VENICE');
 
   const claim = page.locator('[data-cta="venice-promo-claim"]');

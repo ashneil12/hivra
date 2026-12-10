@@ -309,7 +309,7 @@ pub fn parse_agents_connect_deep_link_with_allowed(
     })
 }
 
-fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
+fn upsert_json_mcp_server(path: &std::path::Path, cli: &std::path::Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -335,8 +335,8 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
         *servers = serde_json::json!({});
     }
     let desired = serde_json::json!({
-        "command": "npx",
-        "args": ["-y", "@hivra/cli", "mcp"]
+        "command": "node",
+        "args": [cli, "mcp"]
     });
     let map = servers.as_object_mut().ok_or_else(|| "MCP servers entry is not a JSON object".to_string())?;
     if map.get("hivra") == Some(&desired) && path.exists() {
@@ -347,7 +347,7 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
     std::fs::write(path, format!("{formatted}\n")).map_err(|e| e.to_string())
 }
 
-fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
+fn upsert_codex_toml_server(path: &std::path::Path, cli: &std::path::Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -367,7 +367,8 @@ fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
     while kept.last().is_some_and(|l| l.trim().is_empty()) {
         kept.pop();
     }
-    let block = "[mcp_servers.hivra]\ncommand = \"npx\"\nargs = [\"-y\", \"@hivra/cli\", \"mcp\"]\n";
+    let entry = serde_json::to_string(cli).map_err(|e| e.to_string())?;
+    let block = format!("[mcp_servers.hivra]\ncommand = \"node\"\nargs = [{entry}, \"mcp\"]\n");
     let merged = if kept.is_empty() {
         block.to_string()
     } else {
@@ -380,6 +381,7 @@ fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
 }
 
 pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &str) -> Result<Vec<String>, String> {
+    let cli = desktop_cli_entry(home)?;
     let hivra_dir = home.join(".hivra");
     std::fs::create_dir_all(&hivra_dir).map_err(|e| e.to_string())?;
     let cli_path = hivra_dir.join("cli.json");
@@ -432,7 +434,7 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
         home.join(".t3"),
     ];
     if let Some(t3_dir) = t3_candidates.iter().find(|p| p.exists()) {
-        if upsert_json_mcp_server(&t3_dir.join("mcp.json")).is_ok() {
+        if upsert_json_mcp_server(&t3_dir.join("mcp.json"), &cli).is_ok() {
             connected.push("T3 Code".to_string());
         }
     }
@@ -441,7 +443,7 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
     let claude_json = home.join(".claude.json");
     let claude_dir = home.join(".claude");
     if claude_json.exists() || claude_dir.exists() {
-        if upsert_json_mcp_server(&claude_json).is_ok() {
+        if upsert_json_mcp_server(&claude_json, &cli).is_ok() {
             connected.push("Claude Code".to_string());
         }
     }
@@ -449,7 +451,7 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
     // Codex
     let codex_dir = home.join(".codex");
     if codex_dir.exists() {
-        if upsert_codex_toml_server(&codex_dir.join("config.toml")).is_ok() {
+        if upsert_codex_toml_server(&codex_dir.join("config.toml"), &cli).is_ok() {
             connected.push("Codex".to_string());
         }
     }
@@ -457,7 +459,7 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
     // Cursor
     let cursor_dir = home.join(".cursor");
     if cursor_dir.exists() {
-        if upsert_json_mcp_server(&cursor_dir.join("mcp.json")).is_ok() {
+        if upsert_json_mcp_server(&cursor_dir.join("mcp.json"), &cli).is_ok() {
             connected.push("Cursor".to_string());
         }
     }
@@ -465,7 +467,7 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
     // Windsurf
     let windsurf_dir = home.join(".codeium").join("windsurf");
     if windsurf_dir.exists() {
-        if upsert_json_mcp_server(&windsurf_dir.join("mcp_config.json")).is_ok() {
+        if upsert_json_mcp_server(&windsurf_dir.join("mcp_config.json"), &cli).is_ok() {
             connected.push("Windsurf".to_string());
         }
     }
@@ -473,7 +475,7 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
     // Antigravity
     let agy_dir = home.join(".gemini").join("antigravity");
     if agy_dir.exists() {
-        if upsert_json_mcp_server(&agy_dir.join("mcp_config.json")).is_ok() {
+        if upsert_json_mcp_server(&agy_dir.join("mcp_config.json"), &cli).is_ok() {
             connected.push("Antigravity".to_string());
         }
     }
@@ -3151,6 +3153,13 @@ fn probe_cli_tools_cached(home: Option<&std::path::Path>) -> CachedCliProbe {
     probe
 }
 
+fn supports_cli_node(version: Option<&str>) -> bool {
+    version
+        .and_then(|v| v.trim().trim_start_matches('v').split('.').next())
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 20)
+}
+
 pub fn detect_cli_install_status() -> CliInstallStatus {
     let home = user_home_dir();
     let tools = probe_cli_tools_cached(home.as_deref());
@@ -3184,7 +3193,7 @@ pub fn detect_cli_install_status() -> CliInstallStatus {
         .map(read_feature_flags_at)
         .unwrap_or_default();
 
-    let node_install_hint = if node_version.is_none() || !npm_installed {
+    let node_install_hint = if !supports_cli_node(node_version.as_deref()) {
         Some(if cfg!(target_os = "macos") {
             "Install Node.js 20+ via https://nodejs.org or `brew install node`.".to_string()
         } else if cfg!(windows) {
@@ -3246,89 +3255,37 @@ pub fn install_cli_shim_at(
     }
 }
 
-pub fn install_hivra_cli_one_click() -> serde_json::Value {
-    let home = user_home_dir();
-    if let Ok(local_entry) = std::env::var("HIVRA_CLI_LOCAL_BIN") {
-        let entry_path = std::path::PathBuf::from(local_entry.trim());
-        if entry_path.is_file() {
-            let bin_dir = home
-                .as_deref()
-                .map(|h| {
-                    if cfg!(windows) {
-                        h.join(".hivra").join("bin")
-                    } else {
-                        h.join(".local").join("bin")
-                    }
-                })
-                .unwrap_or_else(std::env::temp_dir);
-            return match install_cli_shim_at(&bin_dir, &entry_path) {
-                Ok(shim) => {
-                    invalidate_cli_probe_cache();
-                    serde_json::json!({
-                    "ok": true,
-                    "method": "local-shim",
-                    "message": format!("Installed Hivra CLI shim at {}", shim.display()),
-                    "shimPath": shim.to_string_lossy(),
-                    "status": detect_cli_install_status(),
-                })
-                }
-                Err(err) => serde_json::json!({
-                    "ok": false,
-                    "message": format!("Could not write CLI shim: {err}"),
-                    "status": detect_cli_install_status(),
-                }),
-            };
+fn desktop_cli_entry(home: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if let Ok(local) = std::env::var("HIVRA_CLI_LOCAL_BIN") {
+        let path = std::path::PathBuf::from(local.trim());
+        if path.is_file() {
+            return path.canonicalize().map_err(|e| e.to_string());
         }
     }
+    crate::bundled_cli::entry(home).map_err(|e| e.to_string())
+}
 
+pub fn install_hivra_cli_one_click() -> serde_json::Value {
     let before = detect_cli_install_status();
-    if !before.npm_installed {
+    if !supports_cli_node(before.node_version.as_deref()) {
         return serde_json::json!({
-            "ok": false,
-            "needsNode": true,
-            "message": "Node.js / npm is required to install @hivra/cli.",
-            "installHint": before.node_install_hint,
-            "status": before,
+            "ok": false, "needsNode": true, "message": "Install Node.js 20 or later to run Hivra CLI.",
+            "installHint": before.node_install_hint, "status": before
         });
     }
-
-    let npm_program = if cfg!(windows) { "npm.cmd" } else { "npm" };
-    let output = silent_command(npm_program)
-        .args(["install", "-g", "@hivra/cli@latest"])
-        .output();
-
-    match output {
-        Ok(out) if out.status.success() => {
+    let install = || {
+        let home = user_home_dir().ok_or("Could not determine user home directory")?;
+        let entry = desktop_cli_entry(&home)?;
+        let bin = if cfg!(windows) { home.join(".hivra/bin") } else { home.join(".local/bin") };
+        install_cli_shim_at(&bin, &entry)
+    };
+    match install() {
+        Ok(shim) => {
             invalidate_cli_probe_cache();
-            let after = detect_cli_install_status();
-            serde_json::json!({
-                "ok": true,
-                "method": "npm-global",
-                "message": if let Some(ref p) = after.cli_path {
-                    format!("Installed @hivra/cli ({p}).")
-                } else {
-                    "Installed @hivra/cli globally via npm.".to_string()
-                },
-                "status": after,
-            })
+            serde_json::json!({"ok": true, "method": "local-shim", "message": format!("Installed Hivra CLI at {}", shim.display()),
+                "shimPath": shim, "status": detect_cli_install_status()})
         }
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            serde_json::json!({
-                "ok": false,
-                "message": if stderr.is_empty() {
-                    format!("npm install -g @hivra/cli exited with {}", out.status)
-                } else {
-                    stderr
-                },
-                "status": detect_cli_install_status(),
-            })
-        }
-        Err(err) => serde_json::json!({
-            "ok": false,
-            "message": format!("Failed to run npm: {err}"),
-            "status": before,
-        }),
+        Err(err) => serde_json::json!({"ok": false, "message": err, "status": before}),
     }
 }
 
@@ -3363,10 +3320,8 @@ pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> 
     let output = if let Some(bin) = find_hivra_cli_binary(home.as_deref()) {
         silent_command(&bin).args(args).output()
     } else {
-        let npx_bin = if cfg!(windows) { "npx.cmd" } else { "npx" };
-        let mut npx_args = vec!["-y".to_string(), "@hivra/cli".to_string()];
-        npx_args.extend(args.iter().cloned());
-        silent_command(npx_bin).args(&npx_args).output()
+        let home = home.as_deref().ok_or("Could not determine user home directory")?;
+        silent_command("node").arg(desktop_cli_entry(home)?).args(args).output()
     }
     .map_err(|e| format!("Failed to invoke hivra CLI: {e}"))?;
 
@@ -3378,6 +3333,13 @@ pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_cli_requires_node_twenty_or_later() {
+        assert!(!supports_cli_node(None));
+        assert!(!supports_cli_node(Some("v18.20.0")));
+        assert!(supports_cli_node(Some("v20.0.0")));
+    }
 
     #[test]
     fn pairing_code_mask_hides_middle_characters() {
@@ -3524,7 +3486,7 @@ mod tests {
             &std::fs::read_to_string(t3_dir.join("mcp.json")).unwrap()
         ).unwrap();
         assert!(t3_json["mcpServers"]["other"].is_object());
-        assert_eq!(t3_json["mcpServers"]["hivra"]["command"], "npx");
+        assert_eq!(t3_json["mcpServers"]["hivra"]["command"], "node");
 
         let codex_toml = std::fs::read_to_string(codex_dir.join("config.toml")).unwrap();
         assert!(codex_toml.contains("[mcp_servers.other]"));
@@ -3539,7 +3501,7 @@ mod tests {
             &std::fs::read_to_string(t3_dir.join("mcp.json")).unwrap()
         ).unwrap();
         assert!(t3_json_after["mcpServers"]["other"].is_object());
-        assert_eq!(t3_json_after["mcpServers"]["hivra"]["command"], "npx");
+        assert_eq!(t3_json_after["mcpServers"]["hivra"]["command"], "node");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -4069,7 +4031,7 @@ mod tests {
             "[mcp_servers.hivra]\ncommand = \"old\"\n\n[mcp_servers.hivra.env]\nFOO = \"1\"\n\n[mcp_servers.other] # keep me\ncommand = \"npx\"\n",
         )
         .unwrap();
-        upsert_codex_toml_server(&toml_path).unwrap();
+        upsert_codex_toml_server(&toml_path, std::path::Path::new("hivra.mjs")).unwrap();
         let updated_toml = std::fs::read_to_string(&toml_path).unwrap();
         assert!(updated_toml.contains("[mcp_servers.other] # keep me"));
         assert!(!updated_toml.contains("[mcp_servers.hivra.env]"));
@@ -4077,7 +4039,7 @@ mod tests {
         // 4. JSON upsert refuses to wipe unparseable/JSONC config files
         let bad_json = tmp.join("mcp.json");
         std::fs::write(&bad_json, "{ /* user comment */ \"mcpServers\": {} }").unwrap();
-        assert!(upsert_json_mcp_server(&bad_json).is_err());
+        assert!(upsert_json_mcp_server(&bad_json, std::path::Path::new("hivra.mjs")).is_err());
         assert!(std::fs::read_to_string(&bad_json).unwrap().contains("user comment"));
 
         let _ = std::fs::remove_dir_all(&tmp);
@@ -4116,7 +4078,7 @@ mod tests {
         let jsonc = tmp.join("mcp.json");
         let original = "// user comment\n{\"mcpServers\": {\"keep\": {}}}";
         std::fs::write(&jsonc, original).unwrap();
-        assert!(upsert_json_mcp_server(&jsonc).is_err());
+        assert!(upsert_json_mcp_server(&jsonc, std::path::Path::new("hivra.mjs")).is_err());
         assert_eq!(std::fs::read_to_string(&jsonc).unwrap(), original);
 
         let toml = tmp.join("config.toml");
@@ -4124,7 +4086,7 @@ mod tests {
             &toml,
             "[mcp_servers.hivra]\ncommand = \"old\"\n\n[mcp_servers.other] # inline comment\ncommand = \"keep\"\n",
         ).unwrap();
-        upsert_codex_toml_server(&toml).unwrap();
+        upsert_codex_toml_server(&toml, std::path::Path::new("hivra.mjs")).unwrap();
         let updated = std::fs::read_to_string(&toml).unwrap();
         assert!(updated.contains("[mcp_servers.other] # inline comment"));
         assert!(updated.contains("command = \"keep\""));

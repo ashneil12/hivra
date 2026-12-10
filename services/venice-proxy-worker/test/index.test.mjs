@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import test from 'node:test';
+import { test as nodeTest } from 'node:test';
 import * as runtime from 'miniflare';
 import { createWorkerHarness } from '../../../scripts/release/worker-test-harness.mjs';
+
+// Each case boots a local Worker. Keep its individual deadline independent of
+// Node's timeout for the whole test-file process.
+function test(name, run) {
+  return nodeTest(name, { timeout: 15_000 }, run);
+}
 
 const { Response } = runtime;
 const base = 'https://control.example.test';

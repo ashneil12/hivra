@@ -384,7 +384,7 @@ export function ShellTerminalWorkspace({
           flashActionNotice("Cleared finished notifications");
           break;
         case "copy_agent_setup":
-          navigator.clipboard?.writeText("npx @hivra/cli agents install").catch(() => undefined);
+          navigator.clipboard?.writeText("hivra agents install").catch(() => undefined);
           flashActionNotice("Copied setup command");
           break;
         case "copy_attach_command":

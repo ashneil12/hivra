@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { loadCliConfig, saveCliConfig } from "../src/config.mjs";
+import { hostIdentityPath, loadOrCreateHostIdentity, loadCliConfig, saveCliConfig } from "../src/config.mjs";
 import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
@@ -94,7 +94,6 @@ test("host daemon responds to live UDP discovery, enforces pairing code + rotati
 
   try {
     const discovered = await discoverLanHosts({
-      timeoutMs: 600,
       port: daemon.discoveryPort,
       targets: ["127.0.0.1"],
     });
@@ -5326,4 +5325,40 @@ test("CLI, QA Harness, Browser, Session & CUA hardening regressions", async () =
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("reading an invalid host identity preserves the original pairing data for recovery", (t) => {
+  const cliDir = mkdtempSync(path.join(os.tmpdir(), "hivra-invalid-identity-"));
+  t.after(() => rmSync(cliDir, { recursive: true, force: true }));
+  const file = hostIdentityPath(cliDir);
+  mkdirSync(path.dirname(file));
+  for (const original of ["", "{", "null", '{"heartbeatToken":"retained"}']) {
+    writeFileSync(file, original);
+    assert.throws(() => loadOrCreateHostIdentity({ cliDir }), /Invalid host identity/);
+    assert.equal(readFileSync(file, "utf8"), original);
+  }
+});
+
+test("concurrent first reads publish one complete host identity", async (t) => {
+  const { Worker } = await import("node:worker_threads");
+  const cliDir = mkdtempSync(path.join(os.tmpdir(), "hivra-new-identity-"));
+  t.after(() => rmSync(cliDir, { recursive: true, force: true }));
+  const barrier = new Int32Array(new SharedArrayBuffer(4));
+  const configUrl = new URL("../src/config.mjs", import.meta.url).href;
+  const workers = Array.from({ length: 6 }, () => new Worker(`
+    const { parentPort, workerData } = require("node:worker_threads");
+    import(workerData.configUrl).then(({ loadOrCreateHostIdentity }) => {
+      parentPort.postMessage("ready");
+      Atomics.wait(workerData.barrier, 0, 0);
+      parentPort.postMessage(loadOrCreateHostIdentity({ cliDir: workerData.cliDir }).nodeId);
+    });
+  `, { eval: true, workerData: { cliDir, barrier, configUrl } }));
+  t.after(() => Promise.all(workers.map((worker) => worker.terminate())));
+  const { once } = await import("node:events");
+  await Promise.all(workers.map((worker) => once(worker, "message")));
+  const results = workers.map((worker) => once(worker, "message"));
+  Atomics.store(barrier, 0, 1);
+  Atomics.notify(barrier, 0);
+  const ids = (await Promise.all(results)).flat();
+  assert.deepEqual([...new Set(ids)], [loadOrCreateHostIdentity({ cliDir }).nodeId]);
 });

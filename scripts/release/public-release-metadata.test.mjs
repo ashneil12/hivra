@@ -407,7 +407,8 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
   assert.deepEqual(workflowActionReferences(read('.github/workflows/pr-ready.yml'), 'pr-ready.yml'), [
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
   ], 'the PR governance workflow only uses the reviewed checkout action');
-  assert.equal(actionCount, 57, 'review the complete workflow action inventory when it changes');
+  // 61: three pinned checkouts for the contract fixtures, one for the session daemon.
+  assert.equal(actionCount, 61, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {

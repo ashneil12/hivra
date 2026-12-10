@@ -1373,7 +1373,8 @@ test("ecosystem agents (Grok CLI, Devin, Kiro, Factory Droid, Amp, Cline, Roo Co
     assert.equal(grokInvite.json.agent, "grok-bot");
     assert.equal(grokInvite.json.surface, "cloud");
     assert.match(grokInvite.json.peerId, /^cloud:grok-bot:/);
-    assert.match(grokInvite.json.prompt, /@hivra\/agent-link init/);
+    assert.match(grokInvite.json.prompt, /hivra-agent-link init/);
+    assert.deepEqual(grokInvite.json.mcpSnippet.mcpServers.hivra_shared_memory, {command: "hivra-agent-link", args: ["mcp"]});
     assert.match(grokInvite.json.prompt, /short alias "grok"/);
 
     const devinInvite = await run(["agents", "invite", "devin", "--json"]);

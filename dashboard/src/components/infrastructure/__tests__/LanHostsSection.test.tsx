@@ -153,7 +153,7 @@ describe("LanHostsSection", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText("npx @hivra/cli agents install --hub https://hivra.cloud --code hvx_ui_agent_connect_1234567890"),
+        screen.getByText("hivra agents install --hub https://hivra.cloud --code hvx_ui_agent_connect_1234567890"),
       ).toBeTruthy();
     });
     expect(screen.getByText(/Connect T3 Code, Claude Code, Codex, Cursor, Windsurf & Antigravity/)).toBeTruthy();
