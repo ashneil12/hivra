@@ -51,7 +51,7 @@ const LOCAL_CLI_DEFAULT_EMBEDDINGS_MIGRATION = path.resolve(
 );
 const PROJECT_SCOPING_MIGRATION = path.resolve(
   __dirname,
-  "../supabase/migrations/20261210140000_brain_project_scoping_and_hygiene.sql"
+  "../supabase/migrations/20261210150000_brain_project_scoping_and_hygiene.sql"
 );
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

@@ -5031,7 +5031,7 @@ test("Shared Memory v2: project-scoped brief eliminates cross-project bleed, dup
     });
 
     // 1. Brief for hivra: includes hivra + global, excludes dropwave & ephemeral move, lists dropwave in otherProjects
-    const localHivra = buildLocalMemoryBriefData({ project: "hivra", localMemoryDir: localDir });
+    const localHivra = buildLocalMemoryBriefData({ cwd: null, project: "hivra", localMemoryDir: localDir });
     const cloudStructuredDuplicate = {
       pinned: [
         { slug: "checkpoint/hivra", title: "Verified Checkpoint: hivra", memoryScope: "project", projectSlug: "hivra", bodyMd: "Hivra auth pipeline verified on canary." },
