@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 
 import type { BrainPage, BrainPageRevision } from "@/lib/agent-network/brain-types";
 import { AgentMeshAndMovesPanel } from "./AgentMeshAndMovesPanel";
+import { SharedMemoryGbrainSection, type GbrainActionKind } from "./SharedMemoryGbrainSection";
 import styles from "./SharedMemorySettingsPanel.module.css";
 
 export interface SharedMemoryConfigView {
@@ -67,6 +67,8 @@ export interface SharedMemoryStateView {
   policySettings: { networkEnabled: boolean; paused: boolean } | null;
   principals: SharedMemoryPrincipalView[];
   gbrainEligibility: SharedMemoryGbrainEligibilityView | null;
+  managedGbrainAvailable?: boolean;
+  hasGbrainBearerToken?: boolean;
   isSelfHosted: boolean;
   hasWarmStartMemory?: boolean;
   connectedApps?: string[];
@@ -1171,9 +1173,7 @@ export function SharedMemorySettingsPanel() {
     }
   };
 
-  const handleGbrainAction = async (
-    action: "plan" | "connect" | "migrate_to_gbrain" | "migrate_to_hivra_pg",
-  ) => {
+  const handleGbrainAction = async (action: GbrainActionKind) => {
     setBusyAction(`gbrain-${action}`);
     setError(null);
     setNotice(null);
@@ -1185,6 +1185,13 @@ export function SharedMemorySettingsPanel() {
           return;
         }
         body.endpoint = gbrainEndpoint.trim();
+        if (gbrainBearerToken.trim()) {
+          body.bearerToken = gbrainBearerToken.trim();
+        }
+      } else if (action === "migrate_to_gbrain" || action === "migrate_to_hivra_pg") {
+        if (gbrainEndpoint.trim()) {
+          body.endpoint = gbrainEndpoint.trim();
+        }
         if (gbrainBearerToken.trim()) {
           body.bearerToken = gbrainBearerToken.trim();
         }
@@ -1210,12 +1217,22 @@ export function SharedMemorySettingsPanel() {
         setNotice("Checked gbrain launch plan.");
       } else {
         setGbrainBearerToken("");
+        const migratedObj =
+          payload.data?.migrated && typeof payload.data.migrated === "object"
+            ? (payload.data.migrated as { migratedCount?: number })
+            : null;
+        const countSuffix =
+          typeof migratedObj?.migratedCount === "number"
+            ? ` (${migratedObj.migratedCount} pages verified)`
+            : "";
         setNotice(
           action === "connect"
             ? "Connected gbrain endpoint."
-            : action === "migrate_to_gbrain"
-              ? "Transferred shared memory to dedicated gbrain. Running agents switch on their next tool call."
-              : "Transferred shared memory back to Tier A (Hivra Shared Memory).",
+            : action === "provision_managed"
+              ? `Upgraded and transferred shared memory to managed gbrain${countSuffix}. Running agents switch on their next tool call.`
+              : action === "migrate_to_gbrain"
+                ? `Transferred shared memory to dedicated gbrain${countSuffix}. Running agents switch on their next tool call.`
+                : `Transferred shared memory back to Tier A (Hivra Shared Memory)${countSuffix}.`,
         );
         await loadState();
       }
@@ -3003,132 +3020,21 @@ export function SharedMemorySettingsPanel() {
       </section>
 
       {/* 6. Dedicated gbrain Engine (Tier B) */}
-      <section className={styles.section} aria-labelledby="gbrain-engine-heading">
-        <div className={styles.sectionHeader}>
-          <div className={styles.sectionTitleGroup}>
-            <span className={styles.eyebrow}>Dedicated gbrain Engine (Tier B)</span>
-            <h2 id="gbrain-engine-heading" className={styles.heading}>
-              {eligibility?.eligible
-                ? "Dedicated gbrain available"
-                : "gbrain Engine (Self-Hosted or Managed)"}
-            </h2>
-          </div>
-          <span className={styles.badge}>
-            {eligibility?.eligible ? "Managed + Self-Hosted" : "Self-Hosted Unlocked"}
-          </span>
-        </div>
-
-        <p className={styles.subcopy}>
-          Open-source gbrain is never locked — you can run it on your own server or VPS using your
-          own machine&apos;s RAM and disk and connect your endpoint below on any plan. Switching to
-          gbrain keeps Hivra&apos;s episodic zoom trees, Review Memory + 1-click Undo, Morning
-          Brief, and ChatGPT/Claude/Gemini importer active on top.
-        </p>
-
-        {!eligibility?.eligible ? (
-          <>
-            <p className={styles.subcopy}>
-              1-click managed gbrain inside your Hivra workspace runs inside your own workspace
-              compute pool (~0.25 vCPU / 512 MB RAM when awake, 0 MB idle) and requires Power
-              ($19.99/mo), Command ($49/mo), or a self-hosted deployment for the extra RAM headroom.
-            </p>
-            {eligibility?.reason ? (
-              <p className={styles.subcopy}>{eligibility.reason}</p>
-            ) : null}
-            <div className={styles.actionsRow}>
-              <Link href="/dashboard/billing?tab=plans" className={styles.secondaryButton}>
-                View Plans
-              </Link>
-            </div>
-          </>
-        ) : (
-          <p className={styles.subcopy}>
-            Managed workspace pool profile (scale-to-zero):{" "}
-            {pool
-              ? `${pool.reservedCpu} vCPU reserved / ${pool.burstCpu} vCPU burst, ${pool.reservedRamMb} MB RAM, scales to zero after ${pool.scaleToZeroIdleMinutes}m idle`
-              : "0.25 vCPU reserved / 1 vCPU burst, 512 MB RAM, scales to zero after 15m idle"}
-            . Transferring between Hivra Shared Memory and gbrain switches running agents
-            transparently on their next tool call.
-          </p>
-        )}
-
-        <div className={styles.inlineForm}>
-          <div className={styles.field}>
-            <label htmlFor="gbrain-endpoint" className={styles.fieldLabel}>
-              gbrain Endpoint URL (self-hosted or managed)
-            </label>
-            <input
-              id="gbrain-endpoint"
-              className={styles.input}
-              type="url"
-              placeholder="https://gbrain.example.com"
-              value={gbrainEndpoint}
-              onChange={(e) => setGbrainEndpoint(e.target.value)}
-            />
-          </div>
-          <div className={styles.field}>
-            <label htmlFor="gbrain-token" className={styles.fieldLabel}>
-              Bearer Token (optional)
-            </label>
-            <input
-              id="gbrain-token"
-              className={styles.input}
-              type="password"
-              placeholder="Leave blank if unchanged"
-              value={gbrainBearerToken}
-              onChange={(e) => setGbrainBearerToken(e.target.value)}
-            />
-          </div>
-
-          <div className={styles.actionsRow}>
-            {eligibility?.eligible ? (
-              <button
-                type="button"
-                className={styles.secondaryButton}
-                disabled={busyAction !== null}
-                onClick={() => void handleGbrainAction("plan")}
-              >
-                {busyAction === "gbrain-plan" ? "Checking…" : "Check Launch Plan"}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className={styles.secondaryButton}
-              disabled={busyAction !== null}
-              onClick={() => void handleGbrainAction("connect")}
-            >
-              {busyAction === "gbrain-connect" ? "Connecting…" : "Connect gbrain"}
-            </button>
-            {state.config?.backend === "gbrain" ? (
-              <button
-                type="button"
-                className={styles.primaryButton}
-                disabled={busyAction !== null}
-                onClick={() => void handleGbrainAction("migrate_to_hivra_pg")}
-              >
-                {busyAction === "gbrain-migrate_to_hivra_pg"
-                  ? "Transferring…"
-                  : "Transfer to Tier A"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={styles.primaryButton}
-                disabled={busyAction !== null}
-                onClick={() => void handleGbrainAction("migrate_to_gbrain")}
-              >
-                {busyAction === "gbrain-migrate_to_gbrain"
-                  ? "Transferring…"
-                  : "Transfer to gbrain"}
-              </button>
-            )}
-          </div>
-
-          {gbrainPlanResult ? (
-            <pre className={styles.markdownBody}>{gbrainPlanResult}</pre>
-          ) : null}
-        </div>
-      </section>
+      <SharedMemoryGbrainSection
+        backend={state.config?.backend}
+        eligible={Boolean(eligibility?.eligible)}
+        eligibilityReason={eligibility?.reason ?? null}
+        managedGbrainAvailable={Boolean(state.managedGbrainAvailable)}
+        hasGbrainBearerToken={Boolean(state.hasGbrainBearerToken)}
+        pool={pool ?? null}
+        gbrainEndpoint={gbrainEndpoint}
+        onGbrainEndpointChange={setGbrainEndpoint}
+        gbrainBearerToken={gbrainBearerToken}
+        onGbrainBearerTokenChange={setGbrainBearerToken}
+        gbrainPlanResult={gbrainPlanResult}
+        busyAction={busyAction}
+        onAction={(action) => void handleGbrainAction(action)}
+      />
 
       {/* 6b. Optional Small-LLM Episodic Summarizer */}
       <section className={styles.section} aria-labelledby="summarizer-settings-heading">

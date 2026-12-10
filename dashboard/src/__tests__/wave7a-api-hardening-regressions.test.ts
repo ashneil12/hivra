@@ -1,4 +1,5 @@
 import { resolveBrainBackendAdapter } from "@/lib/agent-network/brain-runtime";
+import { encryptGbrainBearerToken } from "@/lib/agent-network/brain-gbrain-credentials";
 import { handleHubMcpPayload } from "@/lib/mcp/hub-mcp-server";
 import { handleInstallMcpPayload } from "@/lib/mcp/install-mcp";
 import type { OrgBrainConfig } from "@/lib/agent-network/brain-types";
@@ -57,6 +58,47 @@ describe("Wave 7A API & MCP security regressions", () => {
         }
       );
       expect(resolved.backend).toBe("gbrain");
+    });
+
+    it("decrypts stored bearerTokenEncrypted for BYO endpoints without ever forwarding platform token", () => {
+      const prevKey = process.env.ENCRYPTION_KEY;
+      process.env.ENCRYPTION_KEY = Buffer.alloc(32, 0xab).toString("hex");
+      try {
+        const encrypted = encryptGbrainBearerToken("byo-user-secret");
+        const resolved = resolveBrainBackendAdapter(
+          fakeDb,
+          {
+            ...baseConfig,
+            gbrainEndpoint: "https://byo.example.com/mcp",
+            gbrainPoolProfile: { hostingMode: "byo_self_hosted", bearerTokenEncrypted: encrypted },
+          },
+          {
+            HIVRA_GBRAIN_MANAGED_ENDPOINT: "https://managed.hivra.cloud",
+            HIVRA_GBRAIN_BEARER_TOKEN: "platform-secret-token",
+          },
+        );
+        expect(resolved.backend).toBe("gbrain");
+      } finally {
+        if (prevKey === undefined) delete process.env.ENCRYPTION_KEY;
+        else process.env.ENCRYPTION_KEY = prevKey;
+      }
+    });
+
+    it("refuses platform token when managed_pool endpoint points to a different org's /orgs/<other>/mcp path", () => {
+      expect(() =>
+        resolveBrainBackendAdapter(
+          fakeDb,
+          {
+            ...baseConfig,
+            gbrainEndpoint: "https://managed.hivra.cloud/orgs/99999999-9999-4999-8999-999999999999/mcp",
+            gbrainPoolProfile: { hostingMode: "managed_pool" },
+          },
+          {
+            HIVRA_GBRAIN_MANAGED_ENDPOINT: "https://managed.hivra.cloud",
+            HIVRA_GBRAIN_BEARER_TOKEN: "platform-secret-token",
+          },
+        ),
+      ).toThrow(/gbrain backend credentials are not configured/i);
     });
   });
 

@@ -5,6 +5,10 @@ import {
   createHivraPostgresBrainAdapter,
   type BrainBackendAdapter,
 } from "./brain-adapter";
+import {
+  isExactManagedGbrainEndpointForOrg,
+  resolveStoredGbrainBearerToken,
+} from "./brain-gbrain-credentials";
 import type { BrainBackend, OrgBrainConfig } from "./brain-types";
 import { AgentNetworkError } from "./store";
 
@@ -25,10 +29,7 @@ export function resolveBrainBackendAdapter(
   env: Record<string, string | undefined> = process.env,
 ): ResolvedBrainBackend {
   if (config?.backend === "gbrain" && config.gbrainEndpoint) {
-    const orgToken =
-      typeof config.gbrainPoolProfile?.bearerToken === "string"
-        ? config.gbrainPoolProfile.bearerToken.trim()
-        : "";
+    const orgToken = resolveStoredGbrainBearerToken(config.gbrainPoolProfile);
     const hostingMode =
       typeof config.gbrainPoolProfile?.hostingMode === "string"
         ? config.gbrainPoolProfile.hostingMode
@@ -42,18 +43,33 @@ export function resolveBrainBackendAdapter(
         return "__invalid__";
       }
     })();
-    const endpointOrigin = (() => {
+    const parsedEndpoint = (() => {
       try {
-        return new URL(config.gbrainEndpoint).origin;
+        return new URL(config.gbrainEndpoint);
       } catch {
         return null;
       }
     })();
-    // Never forward the platform-wide HIVRA_GBRAIN_BEARER_TOKEN to BYO/user-controlled endpoints.
+    const endpointSafeForPlatformToken = (() => {
+      if (!parsedEndpoint || !managedOrigin) return false;
+      if (parsedEndpoint.username || parsedEndpoint.password || parsedEndpoint.search || parsedEndpoint.hash) {
+        return false;
+      }
+      if (parsedEndpoint.origin !== managedOrigin) return false;
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(parsedEndpoint.pathname).toLowerCase();
+      } catch {
+        return false;
+      }
+      if (decodedPath.includes("/orgs/")) {
+        return isExactManagedGbrainEndpointForOrg(config.gbrainEndpoint, config.orgId, env);
+      }
+      return true;
+    })();
+    // Never forward the platform-wide HIVRA_GBRAIN_BEARER_TOKEN to BYO/user-controlled or cross-tenant endpoints.
     const mayUsePlatformToken =
-      hostingMode === "managed_pool" &&
-      managedOrigin !== null &&
-      endpointOrigin === managedOrigin;
+      hostingMode === "managed_pool" && endpointSafeForPlatformToken;
     const serverToken =
       orgToken ||
       (mayUsePlatformToken ? env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() : "");

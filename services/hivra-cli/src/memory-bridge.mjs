@@ -1256,7 +1256,19 @@ export async function runMemoryCommand(
     });
     const gbrainRes =
       engineCfg.localEngine === "gbrain"
-        ? await queryLocalGbrain({ query, limit, cliDir: effectiveCliDir, homeDir, env, whichImpl, execFileImpl }).catch(() => null)
+        ? await queryLocalGbrain({
+            query,
+            limit,
+            project: activeProject,
+            scope,
+            cwd,
+            localMemoryDir: resolvedLocal,
+            cliDir: effectiveCliDir,
+            homeDir,
+            env,
+            whichImpl,
+            execFileImpl,
+          }).catch(() => null)
         : null;
     if (!cfg) {
       return {
