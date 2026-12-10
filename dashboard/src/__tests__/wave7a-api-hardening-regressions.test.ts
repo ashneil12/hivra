@@ -62,7 +62,7 @@ describe("Wave 7A API & MCP security regressions", () => {
 
     it("decrypts stored bearerTokenEncrypted for BYO endpoints without ever forwarding platform token", () => {
       const prevKey = process.env.ENCRYPTION_KEY;
-      process.env.ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+      process.env.ENCRYPTION_KEY = Buffer.alloc(32, 0xab).toString("hex");
       try {
         const encrypted = encryptGbrainBearerToken("byo-user-secret");
         const resolved = resolveBrainBackendAdapter(

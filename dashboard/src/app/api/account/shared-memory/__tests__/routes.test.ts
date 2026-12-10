@@ -133,7 +133,7 @@ describe("Account Shared Memory API routes", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    process.env.ENCRYPTION_KEY = Buffer.alloc(32, 0xab).toString("hex");
     delete process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT;
     delete process.env.HIVRA_GBRAIN_BEARER_TOKEN;
     mockSsrfSafeFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
