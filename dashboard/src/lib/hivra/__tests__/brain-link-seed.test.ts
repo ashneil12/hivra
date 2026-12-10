@@ -339,4 +339,172 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("drops privileges via sudo -u bux, avoids chown -R, and runs init before mutating runtime config", () => {
+    const script = buildBrainLinkSeedScript({
+      runtime: "hermes",
+      gatewayUrl: "https://canary.hermesos.cloud",
+      orgId: "org_1",
+      principalId: "princ_1",
+      joinNonce: "nonce_abc",
+      homeDir: "/home/bux",
+    });
+
+    expect(script).toContain("sudo -u bux");
+    expect(script).not.toContain("chown -R");
+    expect(script).toContain("hivra-agent-link not found on box");
+    expect(script.indexOf("init --stdin-json")).toBeLessThan(script.indexOf('"$NODE" "$TMP"'));
+  });
+
+  it("fails closed without mutating hermes config.yaml when hivra-agent-link is missing", () => {
+    const home = tmpDir("brain-link-missing-bin-");
+    try {
+      const hermesDir = path.join(home, ".hermes");
+      fs.mkdirSync(hermesDir, { recursive: true });
+      const cfgPath = path.join(hermesDir, "config.yaml");
+      const original = "model:\n  default: deepseek-v4\n";
+      fs.writeFileSync(cfgPath, original, { mode: 0o600 });
+
+      const script = buildBrainLinkSeedScript({
+        runtime: "hermes",
+        gatewayUrl: "https://canary.hermesos.cloud",
+        orgId: "org_1",
+        principalId: "princ_1",
+        homeDir: home,
+        linkBinPath: "/nonexistent/hivra-agent-link-missing",
+      });
+
+      let failed = false;
+      try {
+        execFileSync("/bin/bash", ["-c", script], { stdio: "pipe" });
+      } catch (err) {
+        failed = true;
+        const stderr = (err as { stderr?: Buffer }).stderr?.toString("utf8") || "";
+        expect(stderr).toContain("hivra-agent-link not found on box");
+      }
+      expect(failed).toBe(true);
+      expect(fs.readFileSync(cfgPath, "utf8")).toBe(original);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to write through a symlinked config.yaml without touching the symlink target", () => {
+    const home = tmpDir("brain-link-symlink-");
+    const targetDir = tmpDir("brain-link-target-");
+    try {
+      const targetFile = path.join(targetDir, "sensitive.yaml");
+      fs.writeFileSync(targetFile, "untouched: true\n", { mode: 0o600 });
+      fs.mkdirSync(path.join(home, ".hermes"), { recursive: true });
+      fs.symlinkSync(targetFile, path.join(home, ".hermes", "config.yaml"));
+
+      expect(() =>
+        runNodeProgram({ runtime: "hermes", op: "install", homeDir: home }),
+      ).toThrow(/ELOOP|refusing to write unsafe target/);
+      expect(fs.readFileSync(targetFile, "utf8")).toBe("untouched: true\n");
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed instead of wiping an unreadable config.yaml (mode 0000)", () => {
+    const home = tmpDir("brain-link-unreadable-");
+    const hermesDir = path.join(home, ".hermes");
+    const cfgPath = path.join(hermesDir, "config.yaml");
+    try {
+      fs.mkdirSync(hermesDir, { recursive: true });
+      fs.writeFileSync(cfgPath, "model:\n  default: keep-me\n", { mode: 0o000 });
+
+      expect(() =>
+        runNodeProgram({ runtime: "hermes", op: "install", homeDir: home }),
+      ).toThrow(/EACCES|EPERM/);
+
+      fs.chmodSync(cfgPath, 0o600);
+      expect(fs.readFileSync(cfgPath, "utf8")).toBe("model:\n  default: keep-me\n");
+    } finally {
+      try {
+        fs.chmodSync(cfgPath, 0o600);
+      } catch {}
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("merges into existing hermes mcp_servers (including 4-space indent, empty {}, CRLF, and idempotent re-install) and preserves permissions", () => {
+    const home = tmpDir("brain-link-hermes-merge-");
+    try {
+      const hermesDir = path.join(home, ".hermes");
+      fs.mkdirSync(hermesDir, { recursive: true });
+      const cfgPath = path.join(hermesDir, "config.yaml");
+      fs.writeFileSync(
+        cfgPath,
+        "model:\r\n  default: deepseek-v4\r\n\r\nmcp_servers:\r\n    keep_server:\r\n      command: \"keep-bin\"\r\n",
+        { mode: 0o600 },
+      );
+
+      // Install twice to prove idempotency and 4-space indentation matching
+      runNodeProgram({ runtime: "hermes", op: "install", homeDir: home });
+      runNodeProgram({ runtime: "hermes", op: "install", homeDir: home });
+      const installed = fs.readFileSync(cfgPath, "utf8");
+      expect((installed.match(/^mcp_servers:/gm) || []).length).toBe(1);
+      expect((installed.match(/# BEGIN HIVRA_SHARED_MEMORY/g) || []).length).toBe(1);
+      expect(installed).toContain("    keep_server:");
+      expect(installed).toContain(`    ${BRAIN_MCP_SERVER_NAME}:`);
+      expect(fs.statSync(cfgPath).mode & 0o777).toBe(0o600);
+      expect(
+        fs.statSync(path.join(home, ".hermes", "skills", "hivra-shared-memory", "SKILL.md")).mode & 0o777,
+      ).toBe(0o644);
+
+      runNodeProgram({ runtime: "hermes", op: "remove", homeDir: home });
+      const removed = fs.readFileSync(cfgPath, "utf8");
+      expect((removed.match(/^mcp_servers:/gm) || []).length).toBe(1);
+      expect(removed).toContain("    keep_server:");
+      expect(removed).not.toContain(BRAIN_MCP_SERVER_NAME);
+      expect(fs.statSync(cfgPath).mode & 0o777).toBe(0o600);
+
+      // Empty map form: mcp_servers: { }
+      fs.writeFileSync(cfgPath, "mcp_servers: { }\n", { mode: 0o600 });
+      runNodeProgram({ runtime: "hermes", op: "install", homeDir: home });
+      const fromEmpty = fs.readFileSync(cfgPath, "utf8");
+      expect((fromEmpty.match(/^mcp_servers:/gm) || []).length).toBe(1);
+      expect(fromEmpty).toContain(`  ${BRAIN_MCP_SERVER_NAME}:`);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("self-installs complete hivra-agent-link runtime (including peer-roster.mjs) and resolves absolute path across re-installs", () => {
+    const home = tmpDir("brain-link-selfinstall-");
+    try {
+      const hermesDir = path.join(home, ".hermes");
+      fs.mkdirSync(hermesDir, { recursive: true });
+      const cfgPath = path.join(hermesDir, "config.yaml");
+      fs.writeFileSync(cfgPath, "model:\n  default: deepseek-v4\n", { mode: 0o600 });
+
+      const script = buildBrainLinkSeedScript({
+        runtime: "hermes",
+        gatewayUrl: "https://canary.hermesos.cloud",
+        orgId: "org_1",
+        principalId: "princ_1",
+        homeDir: home,
+      });
+
+      // Run twice to prove both initial self-install and re-install keep the absolute binary path
+      execFileSync("/bin/bash", ["-c", script], { stdio: "pipe" });
+      execFileSync("/bin/bash", ["-c", script], { stdio: "pipe" });
+
+      const expectedBin = path.join(home, ".local", "bin", "hivra-agent-link");
+      expect(fs.existsSync(expectedBin)).toBe(true);
+      expect(fs.existsSync(path.join(home, ".hivra", "brain-link", "runtime", "src", "peer-roster.mjs"))).toBe(true);
+      const cfg = fs.readFileSync(cfgPath, "utf8");
+      expect(cfg).toContain(`command: ${JSON.stringify(expectedBin)}`);
+      // Verify the self-installed CLI loads cleanly (proves no ERR_MODULE_NOT_FOUND)
+      const helpOut = execFileSync(process.execPath, [expectedBin, "--help"], {
+        stdio: ["ignore", "pipe", "pipe"],
+      }).toString("utf8");
+      expect(typeof helpOut).toBe("string");
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
