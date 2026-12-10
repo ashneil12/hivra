@@ -190,6 +190,8 @@ type PrivateHivraAgentColumn =
   | "provider_install_stopped_at"
   | "provider_install_outcome"
   | "canary_qa_holder_expires_at"
+  | "custom_services"
+  | "custom_services_version"
   | "proxmox_host"
   | "ip";
 
@@ -215,6 +217,8 @@ export function sanitizeHivraAgentRow<T extends Record<string, unknown>>(row: T)
   delete rest.provider_install_stopped_at;
   delete rest.provider_install_outcome;
   delete rest.canary_qa_holder_expires_at;
+  delete rest.custom_services;
+  delete rest.custom_services_version;
   delete rest.proxmox_host;
   delete rest.ip;
   // A recovered agent can carry failure text from an earlier operation (a
