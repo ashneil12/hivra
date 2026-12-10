@@ -11,7 +11,7 @@ import { absoluteTitle, buildWebsiteMetadata } from "@/lib/metadata";
 import { SITE_URL } from "@/lib/seo-urls";
 import { getAgent } from "@/lib/hivra/agent-catalog";
 import { AGENT_DIRECTORY_SUMMARY, getPublicAgentProfiles } from "@/lib/hivra/public-agent-profiles";
-import { isCatalogAppLaunchable, UNIVERSAL_CATALOG_MANIFESTS } from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppVerified, UNIVERSAL_CATALOG_MANIFESTS } from "@/lib/hivra/catalog-manifests";
 import { HeadingLines, Inline } from "./AgentProse";
 import { TermRows } from "./AgentBlocks";
 import { HUB_CONTENT } from "./content";
@@ -38,7 +38,7 @@ export const metadata: Metadata = {
 export default function AgentsIndexPage() {
   const content = HUB_CONTENT;
   const agents = content.directory.cards.filter(({ slug }) => getAgent(slug)?.available);
-  const certifiedApps = UNIVERSAL_CATALOG_MANIFESTS.filter((manifest) => isCatalogAppLaunchable(manifest));
+  const certifiedApps = UNIVERSAL_CATALOG_MANIFESTS.filter((manifest) => isCatalogAppVerified(manifest));
   const profiles = getPublicAgentProfiles();
   const directory = [...agents, ...profiles.map((profile) => ({
     slug: profile.slug,

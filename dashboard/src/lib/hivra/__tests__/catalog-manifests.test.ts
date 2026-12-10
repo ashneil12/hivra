@@ -12,8 +12,11 @@ import {
   catalogAppToAgentDef,
   CatalogAppManifestSchema,
   getCatalogAppManifest,
+  catalogAppTier,
+  COMMUNITY_CATALOG_DISCLOSURE,
   isCatalogAppId,
   isCatalogAppLaunchable,
+  isCatalogAppVerified,
   UNIVERSAL_CATALOG_IDS,
   UNIVERSAL_CATALOG_MANIFESTS,
   type UniversalCatalogAppId,
@@ -21,7 +24,9 @@ import {
 import {
   getClientCatalogModelMeta,
   getClientCatalogSharedMemoryInput,
+  getClientCatalogTier,
   isClientCatalogAppLaunchable,
+  isClientCatalogAppVerified,
 } from "@/lib/hivra/catalog-manifests/client-index";
 import { getClientCatalogCapabilityLine } from "@/lib/hivra/catalog-manifests/client-launch-index";
 import { inferCatalogSharedMemoryCompatibility } from "@/lib/agent-network/brain-compatibility";
@@ -63,12 +68,19 @@ describe("universal catalog manifests", () => {
       expect(hostingDisclaimer(fromCatalog!, "self-managed")).toBe(
         catalogAppHostingDisclaimer(manifest, "self-managed"),
       );
-      expect(isClientCatalogAppLaunchable(manifest.id, false)).toBe(
-        isCatalogAppLaunchable(manifest, false),
+      expect(isClientCatalogAppLaunchable(manifest.id)).toBe(
+        isCatalogAppLaunchable(manifest),
       );
-      expect(isClientCatalogAppLaunchable(manifest.id, true)).toBe(
-        isCatalogAppLaunchable(manifest, true),
+      expect(isClientCatalogAppVerified(manifest.id)).toBe(
+        isCatalogAppVerified(manifest),
       );
+      expect(getClientCatalogTier(manifest.id)).toBe(catalogAppTier(manifest));
+      expect(fromCatalog?.catalogTier).toBe(catalogAppTier(manifest));
+      if (catalogAppTier(manifest) === "community") {
+        expect(hostingDisclaimer(fromCatalog!, "hivra-managed")).toContain(COMMUNITY_CATALOG_DISCLOSURE);
+      } else {
+        expect(hostingDisclaimer(fromCatalog!, "hivra-managed")).not.toContain(COMMUNITY_CATALOG_DISCLOSURE);
+      }
       expect(getClientCatalogModelMeta(manifest.id)).toEqual({
         name: manifest.name,
         managedVenice: Boolean(manifest.managedVenice),

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { AgentsPage } from "../AgentsPage";
+import { ALL_AGENTS } from "@/lib/hivra/agent-catalog";
 
 const pushMock = jest.fn();
 const listAgentsResultMock = jest.fn();
@@ -144,6 +145,18 @@ describe("AgentsPage", () => {
     );
     expect(screen.queryByText("No agents yet")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("shows Community Catalog disclosure, tier labels, and pagination when universal catalog agents are present", async () => {
+    const expandedAgents = ALL_AGENTS.map((agent) => (agent.catalogTier ? { ...agent, available: true } : agent));
+    render(<AgentsPage agents={expandedAgents} />);
+    await screen.findByRole("heading", { name: "No agents yet" });
+    fireEvent.click(screen.getByText("Browse agents you can launch"));
+    expect(screen.getByTestId("agents-community-disclosure")).toHaveTextContent("locally verified open-source license");
+    expect(screen.getAllByText("Verified").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /Show all \d+ launchable agents/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Show all \d+ launchable agents/ }));
+    expect(screen.getAllByText("Community Catalog").length).toBeGreaterThan(0);
   });
 
   it("uses currentColor on primaryButton icons so CTA icons stay high-contrast", () => {

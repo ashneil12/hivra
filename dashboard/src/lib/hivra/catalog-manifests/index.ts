@@ -9,6 +9,7 @@ import type { AgentDef } from "@/lib/hivra/agent-catalog";
 import type { AgentWakeProfile } from "@/lib/hivra/agent-profiles/types";
 import { isUniversalCatalogEnabled } from "@/lib/hivra/universal-catalog-flag";
 import { hasCurrentCatalogCertification } from "./certification";
+import { COMMUNITY_CATALOG_DISCLOSURE, formatCatalogHostingDisclaimer, type CatalogTier } from "./tier";
 import {
   buildCatalogAppLaunchSpec,
   CATALOG_APP_PORT_MAX,
@@ -34,6 +35,7 @@ import {
 } from "./ids";
 import { UNIVERSAL_CATALOG_MANIFESTS } from "./manifests/index";
 
+export { COMMUNITY_CATALOG_DISCLOSURE, type CatalogTier };
 export {
   buildCatalogAppLaunchSpec,
   CATALOG_APP_PORT_MAX,
@@ -67,8 +69,16 @@ export function getCatalogAppManifest(id: unknown): CatalogAppManifest | undefin
   return typeof id === "string" ? MANIFEST_BY_ID.get(id) : undefined;
 }
 
-export function isCatalogAppLaunchable(manifest: CatalogAppManifest, certifier = false): boolean {
-  return isUniversalCatalogEnabled() && (certifier || hasCurrentCatalogCertification(manifest));
+export function catalogAppTier(manifest: CatalogAppManifest): CatalogTier {
+  return hasCurrentCatalogCertification(manifest) ? "verified" : "community";
+}
+
+export function isCatalogAppVerified(manifest: CatalogAppManifest): boolean {
+  return isUniversalCatalogEnabled() && hasCurrentCatalogCertification(manifest);
+}
+
+export function isCatalogAppLaunchable(manifest: CatalogAppManifest): boolean {
+  return Boolean(manifest) && isUniversalCatalogEnabled();
 }
 
 /** True when this catalog app renders its own web UI behind Hivra's token gate. */
@@ -102,6 +112,7 @@ export function catalogAppToAgentDef(
     badge: manifest.badge,
     accent: manifest.accent,
     available: enabled,
+    catalogTier: catalogAppTier(manifest),
     ...(manifest.runtime.kind === "cli-web" && manifest.runtime.cliChat ? { cliKind: "generic" as const } : {}),
     surface: webSurface ? "dashboard" : "chat",
     floor: { ...manifest.floor },
@@ -117,19 +128,17 @@ export function catalogAppHostingDisclaimer(
   manifest: CatalogAppManifest,
   deploymentMode: "hivra-managed" | "self-managed" = "hivra-managed",
 ): string {
-  const credentialNotice = deploymentMode === "self-managed"
-    ? "Credentials may be stored on the agent computer. Whoever controls the connected host can access its infrastructure; Hivra does not become the host operator."
-    : "Credentials may be stored on the agent computer. Hivra administrators retain infrastructure access on Hivra-managed hosts.";
-  const upstreamMethod = manifest.runtime.kind === "docker-web" || manifest.runtime.kind === "docker-stack"
-    ? `pulls the official ${manifest.name} container image${manifest.runtime.kind === "docker-stack" ? "s" : ""} (${manifest.license}) unmodified`
-    : `installs the official ${manifest.name} release (${manifest.license}) unmodified`;
-  const surfaceText = catalogAppHasWebSurface(manifest)
-    ? `and serves ${manifest.name}'s own interface through Hivra's authenticated gateway`
-    : `and connects Hivra's chat, terminal and files tabs to it`;
-  const modelText = manifest.managedVenice
-    ? " Models can run through Venice on Hivra credits or your own API key."
-    : "";
-  return `This ${upstreamMethod} on the agent's private virtual machine ${surfaceText}.${modelText} Update it with the Update button. ${credentialNotice} Hivra is an independent hosting service and isn't affiliated with or endorsed by ${manifest.vendor}.`;
+  return formatCatalogHostingDisclaimer({
+    name: manifest.name,
+    vendor: manifest.vendor,
+    license: manifest.license,
+    isContainer: manifest.runtime.kind === "docker-web" || manifest.runtime.kind === "docker-stack",
+    isStack: manifest.runtime.kind === "docker-stack",
+    hasWebSurface: catalogAppHasWebSurface(manifest),
+    managedVenice: Boolean(manifest.managedVenice),
+    tier: catalogAppTier(manifest),
+    deploymentMode,
+  });
 }
 
 /** Sleep/wake profile derived from the manifest's runtime shape and port. */

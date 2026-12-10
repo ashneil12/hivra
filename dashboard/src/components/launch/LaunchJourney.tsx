@@ -40,7 +40,7 @@ import { DigitalOceanLaunchPlan, digitalOceanBalanceProblem } from "./DigitalOce
 const LaunchCapacitySheet = dynamic(() => import("./LaunchCapacitySheet").then((m) => m.LaunchCapacitySheet), { ssr: false });
 import { AttachEntryLink } from "./AttachEntryLink";
 import { fetchCatalogOrder } from "./catalog-claims-client";
-import { LaunchCatalogPage, LaunchCatalogToolbar } from "./LaunchCatalog";
+import { CommunityCatalogDisclosure, LaunchCatalogPage, LaunchCatalogPagination, LaunchCatalogToolbar, LaunchTierBadge } from "./LaunchCatalog";
 const GitHubDeployPanel = dynamic(() => import("./GitHubDeployPanel").then((m) => m.GitHubDeployPanel), { ssr: false });
 import { CLAUDE_SANDBOX_TILE, COMPUTER_TILES, offeredAgentTiles, type ChooseTile } from "./launch-tiles";
 import catalogStyles from "./LaunchCatalog.module.css";
@@ -58,7 +58,7 @@ import { requestManagedVeniceSummary } from "@/lib/billing/managed-venice-client
 import { buildInfrastructureSetupHref, isPortableAgentLaunchId, parsePortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import { FIRST_RUN_AGENTS, type FirstRunAgent } from "@/lib/hivra/first-run-agents";
 import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
-import { isClientCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests/client-index";
+import { getClientCatalogTier, isClientCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests/client-index";
 import {
   describeGitHubRuntimeImages,
   isGithubDeployEnabled,
@@ -1032,7 +1032,7 @@ export function LaunchJourney(
     const linkedProfile = linkedTemplate?.profileId
       ?? (requestedProfileId === "omarchy" && !preparedCanaryAvailable ? null : requestedProfileId);
     const isLinkedCatalogApp = isCatalogAppId(linkedProfile);
-    const requestedProfile = isLinkedCatalogApp && !isClientCatalogAppLaunchable(linkedProfile, catalogCertifier && !selfHosted)
+    const requestedProfile = isLinkedCatalogApp && !isClientCatalogAppLaunchable(linkedProfile)
       ? null : linkedProfile === "hermes" || linkedProfile === "hermes-computer" ? hermesProfile : linkedProfile;
     const freshFromIntent = (): LaunchDraft => {
       const next = createLaunchDraft();
@@ -1113,7 +1113,7 @@ export function LaunchJourney(
     // an unpatched replaceState would drop the router's own entry state.
     const timer = window.setTimeout(() => writeStageHistory(initial.stage, "replace"), 0);
     return () => window.clearTimeout(timer);
-  }, [catalogCertifier, fromLiteParam, legacyHermesLane, linkedLiteHandoff, linkedTemplate, liteHandoffResult, ownerId, preparedCanaryAvailable, requestedProfileParam, inferenceParam, returningDraftId, selfHosted, startParam, targetValuesKey, templateParam, templateResult]);
+  }, [fromLiteParam, legacyHermesLane, linkedLiteHandoff, linkedTemplate, liteHandoffResult, ownerId, preparedCanaryAvailable, requestedProfileParam, inferenceParam, returningDraftId, selfHosted, startParam, targetValuesKey, templateParam, templateResult]);
 
   // Following a plain Launch link while already inside the journey drops the
   // stage from the URL; that is a new start, so Choose opens with nothing picked.
@@ -2314,7 +2314,7 @@ export function LaunchJourney(
       >
         {Icon ? <Icon size={22} aria-hidden /> : <span className={styles.letterIcon} aria-hidden>O.</span>}
         <span className={styles.tileText}>
-          <strong>{tile.name}</strong>
+          <span className={styles.tileTitleRow}><strong>{tile.name}</strong>{tile.catalogTier ? <LaunchTierBadge tier={tile.catalogTier} /> : null}</span>
           {starter ? (
             <>
               <small className={styles.tileHint}>{starter.job}</small>
@@ -2342,11 +2342,17 @@ export function LaunchJourney(
       </div>
     );
   };
-  const offeredAgents = offeredAgentTiles({ selfHosted, hermesProfile: legacyHermesLane ? "hermes" : HERMES_LAUNCH_PROFILE, catalogCertifier });
+  const offeredAgents = offeredAgentTiles({ selfHosted, hermesProfile: legacyHermesLane ? "hermes" : HERMES_LAUNCH_PROFILE });
   if (claudeSandboxTargetId && !selfHosted) offeredAgents.splice(1, 0, CLAUDE_SANDBOX_TILE);
   const orderedByUse = catalogOn && useOrder.length > 0;
   const agentTiles = orderedByUse ? orderCatalogByUse(offeredAgents, useOrder) : offeredAgents;
-  const catalogFiltered = catalogOn && isCatalogFiltered(effectiveCatalogFilter);
+  const verifiedCatalogCount = agentTiles.filter(tile => tile.catalogTier === "verified").length;
+  const communityCatalogCount = agentTiles.filter(tile => tile.catalogTier === "community").length;
+  const hasTieredCatalog = verifiedCatalogCount + communityCatalogCount > 0;
+  const activeTierFilter = effectiveCatalogFilter.tier ?? "all";
+  const tierScopedAgentTiles = activeTierFilter === "all" ? agentTiles : agentTiles.filter(tile => tile.catalogTier === activeTierFilter);
+  const toolbarShown = catalogOn || hasTieredCatalog;
+  const catalogFiltered = toolbarShown && isCatalogFiltered(effectiveCatalogFilter);
   const shownAgentTiles = catalogFiltered ? filterCatalog(agentTiles, effectiveCatalogFilter) : agentTiles;
   const starterTiles = !selfHosted && !catalogCertifier && !catalogFiltered && requestedKindParam === "agent"
     && startParam === "1" && !requestedProfileParam && !templateParam
@@ -2356,7 +2362,7 @@ export function LaunchJourney(
     })
     : [];
   const otherAgentTiles = shownAgentTiles.filter(tile => !starterTiles.some(starter => starter.id === tile.id));
-  const pagedOtherAgentTiles = catalogOn && otherAgentTiles.length > catalogVisibleLimit
+  const pagedOtherAgentTiles = toolbarShown && otherAgentTiles.length > catalogVisibleLimit
     ? otherAgentTiles.slice(0, catalogVisibleLimit)
     : otherAgentTiles;
   const remainingOtherAgentTiles = otherAgentTiles.length - pagedOtherAgentTiles.length;
@@ -2374,18 +2380,7 @@ export function LaunchJourney(
         </>
       ) : null}
       {pagedOtherAgentTiles.length > 0 ? <div className={styles.tileGrid}>{pagedOtherAgentTiles.map(renderTile)}</div> : null}
-      {remainingOtherAgentTiles > 0 ? (
-        <div style={{ marginTop: "1rem", display: "flex", justifyContent: "center" }}>
-          <button
-            type="button"
-            className="action-button"
-            onClick={() => setCatalogPagination((prev) => ({ key: catalogFilterKey, limit: (prev.key === catalogFilterKey ? prev.limit : 48) + 48 }))}
-            style={{ padding: "10px 20px", fontSize: 12 }}
-          >
-            Show more ({remainingOtherAgentTiles} more)
-          </button>
-        </div>
-      ) : null}
+      <LaunchCatalogPagination remaining={remainingOtherAgentTiles} onShowMore={() => setCatalogPagination(prev => ({ key: catalogFilterKey, limit: (prev.key === catalogFilterKey ? prev.limit : 48) + 48 }))} onShowAll={() => setCatalogPagination({ key: catalogFilterKey, limit: otherAgentTiles.length })} />
       {selfHosted || catalogFiltered ? null : <AttachEntryLink className={styles.attachEntry} />}
     </section>
   );
@@ -2704,12 +2699,14 @@ export function LaunchJourney(
               </span>
             </div>
           ) : null}
-          {catalogOn ? (
+          {toolbarShown ? (
             <LaunchCatalogToolbar
               filter={catalogFilter}
               onChange={setCatalogFilter}
               counts={{ all: agentTiles.length + computerTiles.length, agent: agentTiles.length, computer: computerTiles.length }}
-              jobs={catalogJobCounts(agentTiles)}
+              tierCounts={hasTieredCatalog ? { all: agentTiles.length + computerTiles.length, verified: verifiedCatalogCount, community: communityCatalogCount } : null}
+              jobs={catalogOn ? catalogJobCounts(tierScopedAgentTiles) : []}
+              showKinds={catalogOn}
             />
           ) : null}
           {isGithubDeployEnabled() ? (
@@ -2740,6 +2737,7 @@ export function LaunchJourney(
                 ? `${currentProfile.name} runs on a Linux server you connected. Check the settings, then launch. Nothing starts until you do.`
                 : "Hivra picked sensible settings. Check them, change anything you like, then launch. Nothing starts until you do."}</p>
           </div>
+          {getClientCatalogTier(PROFILE_DETAILS[draft.profileId].runtimeId) === "community" ? <CommunityCatalogDisclosure variant="review" /> : null}
           {upgradeNotice}
           {draft.template ? (
             <div className={styles.notice} role="status">

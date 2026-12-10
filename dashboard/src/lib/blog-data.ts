@@ -1,5 +1,5 @@
 import { BlogArticle, BlogSection } from "./blog/types";
-import { getCatalogAppManifest, isCatalogAppLaunchable } from "./hivra/catalog-manifests";
+import { getCatalogAppManifest, isCatalogAppVerified } from "./hivra/catalog-manifests";
 import { isNuphosAgentEnabled } from "./hivra/nuphos-flag";
 import { isOpenBotAgentEnabled } from "./hivra/openbot-flag";
 import { article as whatIsHermesAgent } from "./blog/articles/what-is-hermes-agent";
@@ -153,7 +153,7 @@ export function getPublicBlogArticle(slug: string): BlogArticle | undefined {
   if (slug === nuphosClaudeCodeTeamChat.slug && !isNuphosAgentEnabled()) return undefined;
   if (slug === whatIsZeroClaw.slug) {
     const manifest = getCatalogAppManifest("zeroclaw");
-    if (!manifest || !isCatalogAppLaunchable(manifest)) return undefined;
+    if (!manifest || !isCatalogAppVerified(manifest)) return undefined;
   }
   return BLOG_ARTICLES[slug];
 }

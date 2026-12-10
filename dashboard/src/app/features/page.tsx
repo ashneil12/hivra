@@ -20,7 +20,7 @@ import { plainText, renderInline } from "./_components/Inline";
 import styles from "../../components/public-editorial/secondary-site.module.css";
 import local from "./features.module.css";
 import Link from "next/link";
-import { isCatalogAppLaunchable, UNIVERSAL_CATALOG_MANIFESTS } from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppVerified, UNIVERSAL_CATALOG_MANIFESTS } from "@/lib/hivra/catalog-manifests";
 import { publicManagedSandboxAvailable } from "@/lib/hivra/managed-gvisor-launch-config";
 import { paidKvmSleepAvailable } from "@/lib/hivra/paid-kvm-sleep-availability";
 
@@ -86,7 +86,7 @@ export default async function FeaturesPage() {
             {paidSleep && (
               <p>Turn on idle sleep for a supported paid computer. It can nap and hibernate, then wake with its files intact when you return.</p>
             )}
-            {UNIVERSAL_CATALOG_MANIFESTS.some((manifest) => isCatalogAppLaunchable(manifest)) && (
+            {UNIVERSAL_CATALOG_MANIFESTS.some((manifest) => isCatalogAppVerified(manifest)) && (
               <p>Browse <Link href="/agents#verified-catalog">verified apps</Link> that passed an end-to-end launch check.</p>
             )}
             <ActionLinks items={DIRECTORY_LEAD.actions} />

@@ -1,5 +1,5 @@
 import { getAgent } from "./agent-catalog";
-import { isCatalogAppLaunchable, UNIVERSAL_CATALOG_MANIFESTS } from "./catalog-manifests";
+import { isCatalogAppVerified, UNIVERSAL_CATALOG_MANIFESTS } from "./catalog-manifests";
 import { isNuphosAgentEnabled } from "./nuphos-flag";
 import { isOpenBotAgentEnabled } from "./openbot-flag";
 
@@ -77,7 +77,7 @@ export function getPublicAgentProfiles(): AgentProfile[] {
     });
   }
   for (const manifest of UNIVERSAL_CATALOG_MANIFESTS) {
-    if (manifest.category !== "agent" || !isCatalogAppLaunchable(manifest)) continue;
+    if (manifest.category !== "agent" || !isCatalogAppVerified(manifest)) continue;
     profiles.push({
       slug: manifest.id,
       name: manifest.name,
