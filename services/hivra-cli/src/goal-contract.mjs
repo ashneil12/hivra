@@ -201,23 +201,47 @@ export function compareValues(actual, operator, expectedRaw) {
   return false;
 }
 
+const COMPARISON_OPS = ["===", "==", "!=", ">=", "<=", ">", "<"];
+
+function splitComparison(str, lhsRx = null) {
+  const text = String(str || "").trim();
+  let lhs = "";
+  let rest = text;
+  if (lhsRx) {
+    const m = text.match(lhsRx);
+    if (!m) return null;
+    lhs = m[0];
+    rest = text.slice(lhs.length);
+  }
+  const trimmedRest = rest.trimStart();
+  const op = COMPARISON_OPS.find((candidate) => trimmedRest.startsWith(candidate));
+  if (!op) return null;
+  const rhs = trimmedRest.slice(op.length).trim();
+  if (!rhs) return null;
+  return { lhs, operator: op, rhs };
+}
+
 function parseConditionExpr(condRaw) {
   const cond = String(condRaw || "").trim();
-  const containsMatch = cond.match(/^(?:contains|includes)\s+(.+)$/i);
-  if (containsMatch) {
-    return { operator: "contains", expected: stripQuotedValue(containsMatch[1]), jsonPath: null };
+  const lower = cond.toLowerCase();
+  const kw = lower.startsWith("contains") ? "contains" : lower.startsWith("includes") ? "includes" : null;
+  if (kw && cond.length > kw.length && /\s/.test(cond[kw.length])) {
+    const rhs = cond.slice(kw.length).trim();
+    if (rhs) {
+      return { operator: "contains", expected: stripQuotedValue(rhs), jsonPath: null };
+    }
   }
-  const pathOpMatch = cond.match(/^(\.[a-zA-Z0-9_.-]+|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(===|==|!=|>=|<=|>|<)\s*(.+)$/);
-  if (pathOpMatch) {
+  const pathSplit = splitComparison(cond, /^(?:\.[a-zA-Z0-9_.-]+|[a-zA-Z_][a-zA-Z0-9_.]*)/);
+  if (pathSplit) {
     return {
-      operator: pathOpMatch[2],
-      expected: stripQuotedValue(pathOpMatch[3]),
-      jsonPath: pathOpMatch[1],
+      operator: pathSplit.operator,
+      expected: stripQuotedValue(pathSplit.rhs),
+      jsonPath: pathSplit.lhs,
     };
   }
-  const opOnlyMatch = cond.match(/^(===|==|!=|>=|<=|>|<)\s*(.+)$/);
-  if (opOnlyMatch) {
-    return { operator: opOnlyMatch[1], expected: stripQuotedValue(opOnlyMatch[2]), jsonPath: null };
+  const opOnly = splitComparison(cond, null);
+  if (opOnly) {
+    return { operator: opOnly.operator, expected: stripQuotedValue(opOnly.rhs), jsonPath: null };
   }
   return { operator: "contains", expected: stripQuotedValue(cond), jsonPath: null };
 }
@@ -393,11 +417,11 @@ export function parseGoalExpectation(raw) {
     }
   }
 
-  const pureCond = text.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*(===|==|!=|>=|<=|>|<)\s*(.+)$/);
-  if (pureCond && (PURE_COUNT_LHS_RE.test(pureCond[1]) || PURE_STATE_LHS_RE.test(pureCond[1]))) {
-    const lhs = pureCond[1].toLowerCase();
-    const op = pureCond[2];
-    const rhsRaw = stripQuotedValue(pureCond[3]);
+  const pureSplit = splitComparison(text, /^[a-zA-Z_][a-zA-Z0-9_]*/);
+  if (pureSplit && (PURE_COUNT_LHS_RE.test(pureSplit.lhs) || PURE_STATE_LHS_RE.test(pureSplit.lhs))) {
+    const lhs = pureSplit.lhs.toLowerCase();
+    const op = pureSplit.operator;
+    const rhsRaw = stripQuotedValue(pureSplit.rhs);
     if (PURE_STATE_LHS_RE.test(lhs)) {
       return {
         raw: text,
@@ -690,10 +714,19 @@ function inferObservedCountFromTexts(texts, expectedCount = null, { expectedUnit
         }
       }
     }
-    const m = String(t || "").match(/\b(?:certified|processed|completed|verified|passed|achieved|count)\s*[:=]?\s*(\d[\d,]*)\b/i);
-    if (m) {
-      const n = parseNumberValue(m[1]);
-      if (n !== null) return { count: n, inferredTotal: null, partialHit: null };
+    const str = String(t || "");
+    for (const m of str.matchAll(/\b(?:certified|processed|completed|verified|passed|achieved|count)\b/gi)) {
+      let pos = (m.index ?? 0) + m[0].length;
+      while (pos < str.length && (str[pos] === " " || str[pos] === "\t")) pos += 1;
+      if (pos < str.length && (str[pos] === ":" || str[pos] === "=")) {
+        pos += 1;
+        while (pos < str.length && (str[pos] === " " || str[pos] === "\t")) pos += 1;
+      }
+      const numM = str.slice(pos).match(/^(\d[\d,]*)\b/);
+      if (numM) {
+        const n = parseNumberValue(numM[1]);
+        if (n !== null) return { count: n, inferredTotal: null, partialHit: null };
+      }
     }
   }
   return { count: null, inferredTotal: null, partialHit: null };
@@ -1117,10 +1150,48 @@ export async function evaluateGoalContract({
   };
 }
 
+function stripExampleClausesLinear(text) {
+  const s = String(text || "");
+  let out = "";
+  let i = 0;
+  const parenPrefixes = ["(e.g.", "(such as", "(for example", "(for instance"];
+  const quotePrefixes = ["e.g.", "example", "simulated", "mock", "such as"];
+  while (i < s.length) {
+    const lowerTail = s.slice(i, i + 16).toLowerCase();
+    if (s[i] === "(" && parenPrefixes.some((p) => lowerTail.startsWith(p))) {
+      const closeIdx = s.indexOf(")", i + 1);
+      if (closeIdx !== -1) {
+        out += " ";
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (i === 0 || !/[a-zA-Z0-9_]/.test(s[i - 1])) {
+      const matchedKw = quotePrefixes.find(
+        (kw) => lowerTail.startsWith(kw) && i + kw.length < s.length && /\s/.test(s[i + kw.length]),
+      );
+      if (matchedKw) {
+        let qPos = i + matchedKw.length;
+        while (qPos < s.length && /\s/.test(s[qPos])) qPos += 1;
+        const q = s[qPos];
+        if (q === '"' || q === "'" || q === "`") {
+          const endQuote = s.indexOf(q, qPos + 1);
+          if (endQuote !== -1) {
+            out += " ";
+            i = endQuote + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += s[i];
+    i += 1;
+  }
+  return out;
+}
+
 export function extractGoalTargetsFromTitle(title) {
-  const cleaned = String(title || "")
-    .replace(/\((?:e\.g\.|such as|for example|for instance)[^)]*\)/gi, " ")
-    .replace(/(?:e\.g\.|example|simulated|mock|such as)\s+["'`][^"'`]*["'`]/gi, " ");
+  const cleaned = stripExampleClausesLinear(title);
   const out = [];
   const rx = /\b(?:all\s+)?(\d[\d,]*)\s+(apps?|parts?|items?|files?|routes?|endpoints?|pages?|services?|hosts?|targets?|prs?|tasks?|scenarios?|components?|modules?|records?|rows?|users?|jobs?|packages?|repos?)\b/gi;
   for (const m of cleaned.matchAll(rx)) {

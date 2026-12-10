@@ -5703,7 +5703,7 @@ test("Goal-contract verification catches simulated '115 of 1,004' partial claims
 test("Goal-contract adversarial regressions: non-command QA --expect, strict receipt/state/operator checks, untrusted goal prose, IPv6/ReDoS, and remote exec failures", async () => {
   const { execFileSync } = await import("node:child_process");
   const { runCli } = await import("../src/cli.mjs");
-  const { evaluateGoalContract, normalizeGoalContract, parseGoalExpectation } = await import("../src/goal-contract.mjs");
+  const { evaluateGoalContract, extractGoalTargetsFromTitle, normalizeGoalContract, parseGoalExpectation } = await import("../src/goal-contract.mjs");
   const { getLocalMemoryStats } = await import("../src/local-memory.mjs");
   const { validateQaPlan } = await import("../src/qa/plan.mjs");
   const { buildQaReceipt, computeReceiptIntegrity, verifyQaReceipt } = await import("../src/qa/receipt.mjs");
@@ -5954,8 +5954,18 @@ test("Goal-contract adversarial regressions: non-command QA --expect, strict rec
     assert.equal(rIpv6.command, "curl -sf http://[::1]:3000/health");
 
     const t0 = performance.now();
-    parseGoalExpectation("a" + " ".repeat(20000) + "b");
-    assert.ok(performance.now() - t0 < 500, "parseGoalExpectation must be linear-time (no ReDoS)");
+    for (const pathological of [
+      "a" + " ".repeat(20000) + "b",
+      "p => contains\t" + "\t".repeat(20000),
+      "p => A<" + "\t".repeat(20000),
+      "p => >" + "\t".repeat(20000),
+      "A>" + "\t".repeat(20000),
+    ]) {
+      parseGoalExpectation(pathological);
+    }
+    await evaluateGoalContract({ expect: ["count >= 1"], observedTexts: ["certified" + "\t".repeat(20000)] });
+    extractGoalTargetsFromTitle("(e.g.".repeat(10000));
+    assert.ok(performance.now() - t0 < 500, "goal-contract parsers must be linear-time (no ReDoS)");
 
     // 8. Edge regressions: "19 /1004", full stdout, title-target intrinsic drift, NON-READY/jsonPath state, <=5 errors, strict receipt checks
     const spaceSlashDrift = await evaluateGoalContract({
