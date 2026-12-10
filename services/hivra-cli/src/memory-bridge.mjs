@@ -8,6 +8,9 @@ import { isFeatureEnabled } from "./config.mjs";
 import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { inspectCommandForCheats } from "./accountability/diff-audit.mjs";
+import { isNoopVerificationCommand, parseTestCounts, saveEvidenceReceipt } from "./accountability/evidence.mjs";
+import { captureBuildStamp, verifyQaReceipt } from "./qa/receipt.mjs";
 import { callTool, joinWithNonce } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
 import {
@@ -24,6 +27,7 @@ import {
 import {
   buildLocalMemoryBrief,
   createVerifiedCheckpoint,
+  sanitizeMemorySlug,
   forgetLocalMemory,
   getLocalMemoryStats,
   listLocalMemoryPages,
@@ -699,19 +703,43 @@ export async function runMemoryCommand(
       throw new Error(`Checkpoint workspace directory does not exist or is not a directory: ${cwd}`);
     }
     const goal = positionals.join(" ").trim() || (typeof flags.goal === "string" ? flags.goal.trim() : "");
-    const verifiedChecks = parseListFlag(flags.verified);
+    const selfReportedChecks = parseListFlag(flags.verified);
+    const executedChecks = [];
     const runCommands = parseListFlag(flags.run, { allowSemicolonSplit: false });
     const shellBin = process.platform === "win32" ? (env?.ComSpec || "cmd.exe") : "/bin/sh";
     const shellFlag = process.platform === "win32" ? "/c" : "-c";
     for (const cmdLine of runCommands) {
+      if (isNoopVerificationCommand(cmdLine)) {
+        return {
+          ok: false,
+          error: `No-op check "${scrubSecretsFromText(cmdLine)}" cannot mint a [VERIFIED] checkpoint. Run a real test, build, or verification command.`,
+        };
+      }
+      const cheatCheck = inspectCommandForCheats({ command: cmdLine, strictVerifyCommand: true });
+      if (cheatCheck.blocked) {
+        return {
+          ok: false,
+          error: `Check rejected (${cheatCheck.violations.map((v) => v.detail).join(" ")}). Checkpoint NOT marked [VERIFIED].`,
+        };
+      }
+      const startedAt = Date.now();
+      const childEnv = { ...env };
+      delete childEnv.NODE_TEST_CONTEXT;
       try {
         const out = execFileSync(shellBin, [shellFlag, cmdLine], {
           cwd,
-          env,
+          env: childEnv,
           encoding: "utf8",
           timeout: 120_000,
           maxBuffer: 2 * 1024 * 1024,
         });
+        const counts = parseTestCounts(out);
+        if (counts.failedCount !== null && counts.failedCount > 0) {
+          return {
+            ok: false,
+            error: `Check reported ${counts.failedCount} failed test(s). Checkpoint NOT marked [VERIFIED].`,
+          };
+        }
         const tailLines = String(out || "")
           .trim()
           .split(/\r?\n/)
@@ -719,7 +747,31 @@ export async function runMemoryCommand(
           .slice(-2)
           .map((l) => scrubSecretsFromText(l).slice(0, 140))
           .join(" | ");
-        verifiedChecks.push(`\`${scrubSecretsFromText(cmdLine)}\` -> exit 0${tailLines ? ` (${tailLines})` : ""}`);
+        executedChecks.push(`\`${scrubSecretsFromText(cmdLine)}\` -> exit 0${tailLines ? ` (${tailLines})` : ""}`);
+        try {
+          saveEvidenceReceipt({
+            cwd,
+            kind: "test_runner",
+            producer: "runAndRecordEvidence",
+            claimType: "tests_pass",
+            status: "passed",
+            execution: {
+              command: scrubSecretsFromText(cmdLine),
+              exitCode: 0,
+              durationMs: Date.now() - startedAt,
+              passedCount: counts.passedCount,
+              failedCount: counts.failedCount,
+              skippedCount: counts.skippedCount,
+              stdoutTail: tailLines,
+              stderrTail: "",
+            },
+            cliDir: effectiveCliDir,
+            homeDir,
+            env,
+          });
+        } catch {
+          // Never fail checkpoint if optional receipt mirror cannot write.
+        }
       } catch (err) {
         const detail = scrubSecretsFromText(String(err?.stderr || err?.stdout || err?.message || "non-zero exit").trim())
           .split(/\r?\n/)
@@ -732,20 +784,65 @@ export async function runMemoryCommand(
         };
       }
     }
-    if (verifiedChecks.length === 0) {
+    let receiptDigest = "";
+    const rawReceiptFlag = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
+    if (rawReceiptFlag) {
+      const absReceipt = path.resolve(cwd, rawReceiptFlag);
+      if (!fs.existsSync(absReceipt)) {
+        return {
+          ok: false,
+          error: `QA receipt file not found: ${rawReceiptFlag}. Arbitrary strings cannot mint [VERIFIED] checkpoints.`,
+        };
+      }
+      const hmacEnvName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
+      const qaHmacKey = hmacEnvName ? env?.[hmacEnvName] : undefined;
+      if (hmacEnvName && !qaHmacKey) {
+        return { ok: false, error: `HMAC secret env var "${hmacEnvName}" is unset or empty.` };
+      }
+      try {
+        const parsedReceipt = JSON.parse(fs.readFileSync(absReceipt, "utf8"));
+        const verdict = verifyQaReceipt(parsedReceipt, { hmacKey: qaHmacKey });
+        if (!verdict.valid || !verdict.passed) {
+          return {
+            ok: false,
+            error: `QA receipt rejected (${verdict.reason || "failed/invalid"}). Checkpoint NOT marked [VERIFIED].`,
+          };
+        }
+        const curBuild = captureBuildStamp(cwd);
+        const rBuild = parsedReceipt?.payload?.build || parsedReceipt?.build || {};
+        if (curBuild.headSha && curBuild.headSha !== "non-git") {
+          const headOk = rBuild.headSha && (curBuild.headSha === rBuild.headSha || rBuild.headSha.startsWith(curBuild.headSha) || curBuild.headSha.startsWith(rBuild.headSha));
+          if (!headOk || Boolean(curBuild.dirty) !== Boolean(rBuild.dirty) || (curBuild.dirty && rBuild.dirtyHash && curBuild.dirtyHash !== rBuild.dirtyHash)) {
+            return {
+              ok: false,
+              error: "QA receipt is stale for the current git working tree. Re-run QA before checkpointing.",
+            };
+          }
+        }
+        receiptDigest = verdict.digest || parsedReceipt?.integrity?.digest || "";
+      } catch (err) {
+        return {
+          ok: false,
+          error: `Invalid QA receipt file (${err instanceof Error ? err.message : String(err)}). Checkpoint NOT marked [VERIFIED].`,
+        };
+      }
+    }
+    if (executedChecks.length === 0 && selfReportedChecks.length === 0 && !receiptDigest) {
       return {
         ok: false,
-        error: 'Checkpoint requires observed ground truth. Pass --verified "<command & result>" or --run "<command>".',
+        error: 'Checkpoint requires observed ground truth. Pass --run "<command>" or --receipt <qa-receipt.json>.',
       };
     }
     const constraints = parseListFlag(flags.constraint || flags.constraints);
     const nextSteps = parseListFlag(flags.next);
-    const receiptDigest = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
+    const hasObservedProof = executedChecks.length > 0 || Boolean(receiptDigest);
     const { page, git } = createVerifiedCheckpoint({
       cwd,
       goal,
       constraints,
-      verifiedChecks,
+      verifiedChecks: executedChecks,
+      selfReportedChecks,
+      evidenceSource: hasObservedProof ? "observed" : "self_reported",
       nextSteps,
       receiptDigest,
       localMemoryDir: resolvedLocal,
@@ -786,16 +883,27 @@ export async function runMemoryCommand(
       await syncLocalMemoryToGbrain({ cliDir: effectiveCliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl }).catch(() => {});
     }
 
+    const isVerified = page.trust === "verified";
     return {
       ok: true,
+      trust: page.trust,
+      verified: isVerified,
       page,
       git,
       cloudMirrored,
+      ...(isVerified
+        ? {}
+        : {
+            warning:
+              "Saved as [SELF-REPORTED] only — pass --run \"<command>\" or --receipt <qa-receipt.json> to mint [VERIFIED] ground truth.",
+          }),
       text: [
-        `VERIFIED CHECKPOINT SAVED: ${page.slug}`,
+        `${isVerified ? "VERIFIED" : "SELF-REPORTED (UNVERIFIED)"} CHECKPOINT SAVED: ${page.slug}`,
         git ? `Git state : ${git.headSha} (${git.branch}, ${git.dirty ? `${git.dirtyCount} changed` : "clean"}, dirty_hash=${git.dirtyHash})` : "Git state : non-git workspace",
         cloudMirrored ? "Cloud sync: mirrored to encrypted Hivra Cloud" : "Cloud sync: local only (1-click Cloud Sync available anytime)",
-        "Fresh chats in this repo will now auto-load this verified ground truth on SessionStart.",
+        isVerified
+          ? "Fresh chats in this repo will now auto-load this verified ground truth on SessionStart."
+          : "Warning   : Self-reported --verified notes do NOT satisfy anti-delusion gates. Re-run with --run \"<test-cmd>\" or --receipt <qa-receipt.json>.",
       ].join("\n"),
     };
   }
@@ -925,16 +1033,20 @@ export async function runMemoryCommand(
     const mode = flags.mode === "append" ? "append" : "replace";
     const pinned = Boolean(flags.pinned);
     const rawTags = flags.tags ? parseCsvFlag(flags.tags) : [];
-    const trust = flags.verified ? "verified" : "note";
+    const cleanSlug = sanitizeMemorySlug(slug);
+    const isCheckpointSlug = /^checkpoint\//i.test(cleanSlug);
+    const trust = flags.verified ? (isCheckpointSlug ? "self_reported" : "verified") : "note";
     const tags = trust === "verified" && !rawTags.includes("verified") ? [...rawTags, "verified"] : rawTags;
+    const rawSource = flags.source ? String(flags.source).trim() : "org";
+    const safeSource = rawSource.toLowerCase() === "checkpoint" ? "org" : rawSource || "org";
     const localPage = rememberLocalMemory({
       title,
-      slug,
+      slug: cleanSlug,
       content: cleanBody,
       mode,
       pinned,
       tags,
-      source: flags.source ? String(flags.source) : "org",
+      source: safeSource,
       trust,
       expectedRevision: parseExpectedRevisionFlag(flags["expected-revision"]),
       localMemoryDir: resolvedLocal,

@@ -164,7 +164,7 @@ export function serializeGbrainMarkdownPage(meta, body) {
     `slug: ${JSON.stringify(meta.slug)}`,
     `title: ${JSON.stringify(meta.title)}`,
     `source: ${JSON.stringify(meta.source || "org")}`,
-    `trust: ${JSON.stringify(meta.trust === "verified" ? "verified" : "note")}`,
+    `trust: ${JSON.stringify(meta.trust === "verified" ? "verified" : meta.trust === "self_reported" ? "self_reported" : "note")}`,
     `pinned: ${meta.pinned ? "true" : "false"}`,
     `tags: ${JSON.stringify(meta.tags || [])}`,
     `revision: ${Number(meta.revision) || 1}`,
@@ -215,7 +215,7 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
       slug: typeof meta.slug === "string" ? meta.slug : "",
       title: typeof meta.title === "string" ? meta.title : "",
       source: typeof meta.source === "string" ? meta.source : "org",
-      trust: meta.trust === "verified" ? "verified" : "note",
+      trust: meta.trust === "verified" ? "verified" : meta.trust === "self_reported" ? "self_reported" : "note",
       pinned: Boolean(meta.pinned),
       tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [],
       revision: Number(meta.revision) || 1,
@@ -590,7 +590,7 @@ export function rememberLocalMemory({
       slug: safeSlug,
       title: cleanTitle,
       source: String(source || existing?.source || "org").trim() || "org",
-      trust: trust === "verified" ? "verified" : "note",
+      trust: trust === "verified" && source !== "checkpoint" && /^checkpoint\//i.test(safeSlug) ? "self_reported" : trust === "verified" ? "verified" : trust === "self_reported" ? "self_reported" : "note",
       pinned: Boolean(pinned || (isAppend && existing?.pinned)),
       tags: nextTags,
       revision: existing ? existing.revision + 1 : 1,
@@ -657,7 +657,7 @@ export function listLocalMemoryPages({
   const index = loadIndex(dir);
   const wantTag = typeof tag === "string" && tag.trim() ? tag.trim().toLowerCase() : null;
   const wantSource = typeof source === "string" && source.trim() ? source.trim().toLowerCase() : null;
-  const wantTrust = trust === "verified" || trust === "note" ? trust : null;
+  const wantTrust = trust === "verified" || trust === "self_reported" || trust === "note" ? trust : null;
 
   let items = Object.values(index.pages || {});
   if (wantTag) items = items.filter((p) => Array.isArray(p.tags) && p.tags.includes(wantTag));
@@ -759,6 +759,8 @@ export function createVerifiedCheckpoint({
   goal = "",
   constraints = [],
   verifiedChecks = [],
+  selfReportedChecks = [],
+  evidenceSource = "observed",
   nextSteps = [],
   receiptDigest = "",
   localMemoryDir,
@@ -801,8 +803,17 @@ export function createVerifiedCheckpoint({
   const cleanChecks = (Array.isArray(verifiedChecks) ? verifiedChecks : [verifiedChecks])
     .map((c) => scrubSecretsFromText(String(c || "").trim()))
     .filter(Boolean);
-  if (cleanChecks.length > 0) {
-    lines.push("", "## Verified Ground Truth (Observed)", ...cleanChecks.map((c) => `- [VERIFIED] ${c}`));
+  const cleanSelfReported = (Array.isArray(selfReportedChecks) ? selfReportedChecks : [selfReportedChecks])
+    .map((c) => scrubSecretsFromText(String(c || "").trim()))
+    .filter(Boolean);
+  const isSelfReportedOnly = evidenceSource === "self_reported" && !String(receiptDigest || "").trim();
+  const observedChecks = isSelfReportedOnly ? [] : cleanChecks;
+  const reportedNotes = isSelfReportedOnly ? [...cleanChecks, ...cleanSelfReported] : cleanSelfReported;
+  if (observedChecks.length > 0) {
+    lines.push("", "## Verified Ground Truth (Observed)", ...observedChecks.map((c) => `- [VERIFIED] ${c}`));
+  }
+  if (reportedNotes.length > 0) {
+    lines.push("", "## Self-Reported Notes (Unverified Prose)", ...reportedNotes.map((c) => `- [SELF-REPORTED] ${c}`));
   }
 
   const cleanConstraints = (Array.isArray(constraints) ? constraints : [constraints])
@@ -823,16 +834,21 @@ export function createVerifiedCheckpoint({
     lines.push("", `## Receipt Digest\n\`${String(receiptDigest).trim()}\``);
   }
 
-  const hasVerifiedTruth = cleanChecks.length > 0;
+  const hasVerifiedTruth = observedChecks.length > 0 || Boolean(String(receiptDigest || "").trim());
+  const trustLevel = hasVerifiedTruth ? "verified" : reportedNotes.length > 0 ? "self_reported" : "note";
   const page = rememberLocalMemory({
-    title: `${hasVerifiedTruth ? "Verified" : "Unverified"} Checkpoint: ${repoName}`,
+    title: `${hasVerifiedTruth ? "Verified" : trustLevel === "self_reported" ? "Self-Reported" : "Unverified"} Checkpoint: ${repoName}`,
     slug,
     content: lines.join("\n"),
     mode: "replace",
     pinned: true,
     source: "checkpoint",
-    trust: hasVerifiedTruth ? "verified" : "note",
-    tags: hasVerifiedTruth ? ["checkpoint", "verified", repoSlug] : ["checkpoint", "unverified", repoSlug],
+    trust: trustLevel,
+    tags: hasVerifiedTruth
+      ? ["checkpoint", "verified", repoSlug]
+      : trustLevel === "self_reported"
+        ? ["checkpoint", "self-reported", repoSlug]
+        : ["checkpoint", "unverified", repoSlug],
     evidence: git
       ? {
           repo: repoSlug,
@@ -1041,7 +1057,7 @@ export function buildLocalMemoryBrief({
   if (pinned.length > 0) {
     lines.push("## Pinned Memory");
     for (const p of pinned) {
-      const badge = p.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const badge = p.trust === "verified" ? "[VERIFIED]" : p.trust === "self_reported" ? "[SELF-REPORTED]" : "[NOTE]";
       lines.push(`- ${badge} **${p.title}** (\`${p.slug}\`): ${String(p.excerpt || "").replace(/\s+/g, " ").slice(0, 180)}`);
     }
   }
@@ -1074,7 +1090,7 @@ export function buildLocalMemoryBrief({
   if (recent.length > 0) {
     lines.push("## Recent Local Pages (read with `hivra mem read <slug>` or `hivra mem recall <query>`)");
     for (const r of recent) {
-      const badge = r.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const badge = r.trust === "verified" ? "[VERIFIED]" : r.trust === "self_reported" ? "[SELF-REPORTED]" : "[NOTE]";
       lines.push(`- ${badge} \`${r.slug}\` — ${r.title}`);
     }
   }

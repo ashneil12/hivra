@@ -8,6 +8,25 @@ import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./eg
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
 import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
 import { buildStarterQaPlan, clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
+import {
+  auditWorkspaceDiff,
+  buildBlindReviewPacket,
+  closeTaskContract,
+  createTaskContract,
+  evaluateCompletionGate,
+  getActiveLedgerRules,
+  getFreshReviewVerdicts,
+  importQaReceiptAsEvidence,
+  listFailurePatterns,
+  loadActiveContract,
+  recordFailurePattern,
+  recordReviewVerdict,
+  recordTrajectoryEvent,
+  registerProtectedSuite,
+  runAndRecordEvidence,
+  runDiffMutationProbe,
+  runProtectedSuite,
+} from "./accountability/index.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
@@ -220,8 +239,12 @@ const BOOLEAN_FLAGS = new Set([
   "refresh-cache-only",
   "checkpoint",
   "no-lan",
+  "live-qa",
+  "blind-review",
+  "protected-suite",
+  "mutate",
 ]);
-const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
+const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "req", "allow", "protect", "finding", "path"]);
 const STRING_VALUE_FLAGS = new Set([
   "body",
   "slug",
@@ -235,6 +258,14 @@ const STRING_VALUE_FLAGS = new Set([
   "next",
   "title",
   "message",
+  "req",
+  "allow",
+  "protect",
+  "finding",
+  "path",
+  "cmd",
+  "verdict",
+  "ban",
 ]);
 const DAEMON_BACKED_PEER_SUBCOMMANDS = new Set([
   "",
@@ -576,6 +607,43 @@ const SCOPED_HELP = {
     "  hivra term send <session> <input>    Send input to a terminal",
     "  hivra term close <session>           Close a persistent terminal",
   ].join("\n"),
+  contract: [
+    "hivra contract — Immutable out-of-repo task contracts (default-FAIL requirements)",
+    "",
+    "Usage:",
+    "  hivra contract init \"<goal>\" [--req id::desc::evidence] [--allow glob] [--protect glob] [--risk tiny|normal|high] [--live-qa] [--blind-review] [--protected-suite] [--mutate] [--json]",
+    "  hivra contract status [--json]",
+    "  hivra contract close [--status completed|incomplete|abandoned] [--reason text] [--json]",
+  ].join("\n"),
+  verify: [
+    "hivra verify — Harness-captured evidence, diff audit, protected suites, mutation probe, and completion gate",
+    "",
+    "Usage:",
+    "  hivra verify gate [--session <id>] [--response <text>] [--json]",
+    "  hivra verify diff [--json]",
+    "  hivra verify run \"<cmd>\" [--kind test_runner|http_live|browser_ui|build|lint] [--repro before|after] [--req <id>] [--json]",
+    "  hivra verify import-qa <qa-receipt.json> [--req <id>] [--json]",
+    "  hivra verify protected-register <dir> --cmd \"<test-cmd>\" [--json]",
+    "  hivra verify protected [--req <id>] [--json]",
+    "  hivra verify mutate \"<test-cmd>\" [--max-mutants 5] [--json]",
+    "  hivra verify root-cause \"<diagnosis>\" [--session <id>] [--json]",
+  ].join("\n"),
+  review: [
+    "hivra review — Blind adversarial review packets (worker prose stripped) and signed verdicts",
+    "",
+    "Usage:",
+    "  hivra review packet [--json]",
+    "  hivra review record --verdict APPROVE|REJECT [--model <name>] [--finding P0|P1|P2:file:detail] [--json]",
+    "  hivra review status [--json]",
+  ].join("\n"),
+  ledger: [
+    "hivra ledger — Persistent failure pattern ledger (auto-escalates recurring mistakes into gates)",
+    "",
+    "Usage:",
+    "  hivra ledger record --category <cat> --reason \"<text>\" [--path glob] [--require <evidence>] [--ban <regex>] [--threshold 2] [--json]",
+    "  hivra ledger list [--json]",
+    "  hivra ledger rules [--json]",
+  ].join("\n"),
   computers: [
     "hivra computers — Cloud Computers / Sandboxes lifecycle",
     "",
@@ -601,7 +669,8 @@ export async function runCli(
 ) {
   const { positionals, flags } = parseFlags(argv);
   const json = flagBool(flags.json);
-  const stateDir = resolveCliDir(typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir);
+  const explicitStateDir = typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir;
+  const stateDir = explicitStateDir ? resolveCliDir(explicitStateDir) : homeDir && !process.env.HIVRA_CLI_DIR ? path.join(homeDir, ".hivra") : resolveCliDir();
   const cmd = positionals[0];
   const sub = positionals[1];
 
@@ -3670,9 +3739,10 @@ export async function runCli(
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`Invalid --port "${flags.port}" (expected integer 0..65535).`);
     }
+    const rawAllow = Array.isArray(flags.allow) ? flags.allow.join(",") : typeof flags.allow === "string" ? flags.allow : "";
     const allowedDomains =
-      typeof flags.allow === "string" && flags.allow.trim()
-        ? flags.allow.split(",").map((s) => s.trim()).filter(Boolean)
+      rawAllow.trim()
+        ? rawAllow.split(",").map((s) => s.trim()).filter(Boolean)
         : DEFAULT_AGENT_EGRESS_ALLOWLIST;
     let allowedConnectPorts = [443];
     if (typeof flags["connect-ports"] === "string" && flags["connect-ports"].trim()) {
@@ -4197,6 +4267,319 @@ export async function runCli(
     }
   }
 
+  if (cmd === "contract") {
+    const cAction = String(sub || "status").trim().toLowerCase();
+    const targetCwd = typeof flags.cwd === "string" ? path.resolve(flags.cwd) : process.cwd();
+    const listVal = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? [v] : []);
+    try {
+      if (cAction === "init" || cAction === "create") {
+        const goal = (typeof flags.goal === "string" && flags.goal.trim()) || positionals.slice(2).join(" ").trim();
+        const res = createTaskContract({
+          cwd: targetCwd,
+          goal,
+          requirements: listVal(flags.req),
+          allowedPaths: listVal(flags.allow),
+          protectedPaths: listVal(flags.protect),
+          riskTier: typeof flags.risk === "string" ? flags.risk.trim().toLowerCase() : "normal",
+          expectedOutcomeCount: flags.expect !== undefined ? Number(flags.expect) : null,
+          requiredGates: {
+            liveQa: flagBool(flags["live-qa"]),
+            blindReview: flags["blind-review"] !== undefined ? flagBool(flags["blind-review"]) : undefined,
+            protectedSuite: flagBool(flags["protected-suite"]),
+            mutationProbe: flagBool(flags.mutate),
+          },
+          cliDir: stateDir,
+          homeDir,
+        });
+        emit({ ok: true, ...res }, {
+          json,
+          stdout,
+          lines: [
+            `LOCKED   Task contract ${res.contract.id} (risk=${res.contract.riskTier})`,
+            `  Goal   : ${res.contract.goal}`,
+            `  Reqs   : ${res.contract.requirements.length} requirement(s) (all start unverified)`,
+            `  Path   : ${res.contractPath}`,
+          ],
+        });
+        return 0;
+      }
+      if (cAction === "status" || cAction === "show") {
+        const loaded = loadActiveContract({ cwd: targetCwd, contractId: typeof flags.id === "string" ? flags.id : undefined, cliDir: stateDir, homeDir });
+        emit({ ok: loaded.valid, ...loaded }, {
+          json,
+          stdout,
+          lines: !loaded.exists
+            ? ["No active task contract for this repository."]
+            : loaded.tampered
+              ? [`TAMPERED ${loaded.error}`]
+              : [
+                  `CONTRACT ${loaded.contract.id} (${loaded.state?.status || "active"}, risk=${loaded.contract.riskTier})`,
+                  `  Goal   : ${loaded.contract.goal}`,
+                  ...loaded.contract.requirements.map((r) => {
+                    const st = loaded.state?.requirementStates?.[r.id]?.status || "unverified";
+                    return `  [${st.toUpperCase()}] ${r.id}: ${r.description}`;
+                  }),
+                ],
+        });
+        return loaded.valid ? 0 : 1;
+      }
+      if (cAction === "close") {
+        const status = typeof flags.status === "string" ? flags.status.trim().toLowerCase() : "completed";
+        const ownerOverride = process.env.HIVRA_OWNER_CONTRACT_OVERRIDE === "1";
+        if (status === "completed" && !(flagBool(flags.force) && ownerOverride)) {
+          const gate = evaluateCompletionGate({ cwd: targetCwd, cliDir: stateDir, homeDir, recordViolationsToLedger: false });
+          if (!gate.authorized) {
+            emit({ ok: false, gate }, {
+              json,
+              stdout,
+              lines: [`REJECTED Cannot close contract as completed: ${gate.reasons.join(" | ")}`],
+            });
+            return 1;
+          }
+        }
+        const res = closeTaskContract({ cwd: targetCwd, status, reason: typeof flags.reason === "string" ? flags.reason : "", ownerAuthorized: ownerOverride, cliDir: stateDir, homeDir });
+        emit(res, { json, stdout, lines: [res.ok ? `CLOSED   Contract ${res.contractId} (${res.status})` : `ERROR    ${res.error}`] });
+        return res.ok ? 0 : 1;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR    ${msg}`] });
+      return 1;
+    }
+    emit({ ok: false, error: `Unknown contract action: ${cAction}` }, { json, stdout, lines: ["Usage: hivra contract <init|status|close> [flags]"] });
+    return 1;
+  }
+
+  if (cmd === "verify") {
+    const vAction = String(sub || "gate").trim().toLowerCase();
+    const targetCwd = typeof flags.cwd === "string" ? path.resolve(flags.cwd) : process.cwd();
+    const listVal = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? [v] : []);
+    try {
+      if (vAction === "diff") {
+        const contractLoad = loadActiveContract({ cwd: targetCwd, cliDir: stateDir, homeDir });
+        const ledgerRules = getActiveLedgerRules({ cwd: targetCwd, homeDir });
+        const res = auditWorkspaceDiff({ cwd: targetCwd, contract: contractLoad.valid ? contractLoad.contract : null, ledgerRules });
+        emit(res, {
+          json,
+          stdout,
+          lines: res.ok
+            ? [`PASS     Diff audit clean (${res.stats.changedFiles.length} changed file(s), +${res.stats.addedLines}/-${res.stats.removedLines})`] 
+            : [`FAIL     Diff audit found ${res.violations.length} violation(s):`, ...res.violations.map((v) => `  [${v.code}] ${v.file}${v.line ? `:${v.line}` : ""} — ${v.detail}`)],
+        });
+        return res.ok ? 0 : 1;
+      }
+      if (vAction === "run") {
+        const command = (typeof flags.cmd === "string" && flags.cmd.trim()) || positionals.slice(2).join(" ").trim();
+        const res = runAndRecordEvidence({
+          cwd: targetCwd,
+          command,
+          kind: typeof flags.kind === "string" ? flags.kind.trim() : "test_runner",
+          claimType: typeof flags.claim === "string" ? flags.claim.trim() : "tests_pass",
+          reproPhase: typeof flags.repro === "string" ? flags.repro.trim() : null,
+          requirementIds: listVal(flags.req),
+          cliDir: stateDir,
+          homeDir,
+        });
+        if (res.ok) {
+          recordTrajectoryEvent({ cwd: targetCwd, sessionKey: typeof flags.session === "string" ? flags.session : "cli", event: "verify_pass", cliDir: stateDir, homeDir });
+        } else if (res.receipt) {
+          recordTrajectoryEvent({ cwd: targetCwd, sessionKey: typeof flags.session === "string" ? flags.session : "cli", event: "verify_fail", errorSignature: res.receipt.execution?.stderrTail || res.failureReason || "fail", cliDir: stateDir, homeDir });
+        }
+        emit(res, {
+          json,
+          stdout,
+          lines: res.ok
+            ? [`PASS     Recorded signed ${res.receipt.kind} receipt ${res.receipt.id} (${res.receipt.buildStamp.headSha}:${res.receipt.buildStamp.dirtyHash})`] 
+            : [`FAIL     ${res.error || res.failureReason || "Verification command failed."}`],
+        });
+        return res.ok ? 0 : 1;
+      }
+      if (vAction === "import-qa") {
+        const receiptPath = positionals[2] || (typeof flags.receipt === "string" ? flags.receipt : "");
+        const hmacEnv = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
+        const qaHmacKey = hmacEnv ? process.env[hmacEnv] : undefined;
+        if (hmacEnv && !qaHmacKey) throw new Error(`HMAC secret env var "${hmacEnv}" is unset or empty.`);
+        const res = importQaReceiptAsEvidence({
+          cwd: targetCwd,
+          qaReceiptPath: receiptPath ? path.resolve(targetCwd, receiptPath) : "",
+          qaHmacKey,
+          requireHmac: Boolean(hmacEnv),
+          requirementIds: listVal(flags.req),
+          cliDir: stateDir,
+          homeDir,
+        });
+        if (res.ok) {
+          recordTrajectoryEvent({ cwd: targetCwd, sessionKey: typeof flags.session === "string" ? flags.session : "cli", event: "verify_pass", cliDir: stateDir, homeDir });
+        }
+        emit(res, {
+          json,
+          stdout,
+          lines: res.ok ? [`IMPORTED QA evidence kinds: ${res.importedKinds.join(", ")}`] : [`FAIL     ${res.error}`],
+        });
+        return res.ok ? 0 : 1;
+      }
+      if (vAction === "protected-register") {
+        const sourceDir = positionals[2] || (typeof flags.dir === "string" ? flags.dir : "");
+        const command = typeof flags.cmd === "string" ? flags.cmd : positionals.slice(3).join(" ");
+        const res = registerProtectedSuite({ cwd: targetCwd, sourceDir: sourceDir ? path.resolve(targetCwd, sourceDir) : "", command, cliDir: stateDir, homeDir });
+        emit(res, {
+          json,
+          stdout,
+          lines: [`LOCKED   Registered protected suite (${res.fileCount} file(s)) -> ${res.suiteDir}`],
+        });
+        return 0;
+      }
+      if (vAction === "protected") {
+        const res = runProtectedSuite({ cwd: targetCwd, requirementIds: listVal(flags.req), cliDir: stateDir, homeDir });
+        if (res.ok) {
+          recordTrajectoryEvent({ cwd: targetCwd, sessionKey: typeof flags.session === "string" ? flags.session : "cli", event: "verify_pass", cliDir: stateDir, homeDir });
+        }
+        emit(res, {
+          json,
+          stdout,
+          lines: res.ok ? [`PASS     Protected suite passed (receipt=${res.receipt.id})`] : [`FAIL     ${res.error || `Protected suite exited ${res.exitCode}`}`],
+        });
+        return res.ok ? 0 : 1;
+      }
+      if (vAction === "mutate") {
+        const testCommand = (typeof flags.cmd === "string" && flags.cmd.trim()) || positionals.slice(2).join(" ").trim();
+        const maxMutants = flags["max-mutants"] !== undefined ? Number(flags["max-mutants"]) : 5;
+        const res = runDiffMutationProbe({ cwd: targetCwd, testCommand, maxMutants, cliDir: stateDir, homeDir });
+        emit(res, {
+          json,
+          stdout,
+          lines: res.ok
+            ? [res.skipped ? `SKIPPED  ${res.reason}` : `PASS     Mutation probe caught ${res.caught}/${res.totalMutants} mutants (score=${res.mutationScore})`] 
+            : [`FAIL     ${res.error}`],
+        });
+        return res.ok ? 0 : 1;
+      }
+      if (vAction === "root-cause") {
+        const diagnosis = (typeof flags.reason === "string" && flags.reason.trim()) || positionals.slice(2).join(" ").trim();
+        const res = recordTrajectoryEvent({ cwd: targetCwd, sessionKey: typeof flags.session === "string" ? flags.session : "cli", event: "root_cause_ack", diagnosis, cliDir: stateDir, homeDir });
+        emit({ ok: true, cleared: true, session: res.session }, { json, stdout, lines: ["CLEARED  Root-cause hold acknowledged; resume with verified fix."] });
+        return 0;
+      }
+      if (vAction === "gate" || vAction === "status") {
+        const res = evaluateCompletionGate({
+          cwd: targetCwd,
+          sessionKey: typeof flags.session === "string" ? flags.session : "cli",
+          responseText: typeof flags.response === "string" ? flags.response : "",
+          recordViolationsToLedger: !flagBool(flags["dry-run"]),
+          cliDir: stateDir,
+          homeDir,
+        });
+        emit(res, {
+          json,
+          stdout,
+          lines: res.authorized
+            ? [`AUTHORIZED (${res.status}, risk=${res.riskTier})`] 
+            : [`REJECTED (${res.status}, risk=${res.riskTier})`, ...res.reasons.map((r) => `  - ${r}`)],
+        });
+        return res.authorized ? 0 : 1;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR    ${msg}`] });
+      return 1;
+    }
+    emit({ ok: false, error: `Unknown verify action: ${vAction}` }, { json, stdout, lines: ["Usage: hivra verify <gate|diff|run|import-qa|protected-register|protected|mutate|root-cause>"] });
+    return 1;
+  }
+
+  if (cmd === "review") {
+    const rAction = String(sub || "status").trim().toLowerCase();
+    const targetCwd = typeof flags.cwd === "string" ? path.resolve(flags.cwd) : process.cwd();
+    const listVal = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? [v] : []);
+    try {
+      if (rAction === "packet") {
+        const packet = buildBlindReviewPacket({ cwd: targetCwd, cliDir: stateDir, homeDir });
+        if (json) emit(packet, { json: true, stdout });
+        else stdout.write(`${packet.markdown}\n`);
+        return 0;
+      }
+      if (rAction === "record") {
+        const verdict = typeof flags.verdict === "string" ? flags.verdict : positionals[2] || "";
+        const res = recordReviewVerdict({
+          cwd: targetCwd,
+          verdict,
+          reviewerModel: typeof flags.model === "string" ? flags.model : "unknown",
+          reviewerId: typeof flags.reviewer === "string" ? flags.reviewer : "blind-reviewer",
+          packetId: typeof flags.packet === "string" ? flags.packet : null,
+          findings: listVal(flags.finding),
+          cliDir: stateDir,
+          homeDir,
+        });
+        emit({ ok: true, ...res }, {
+          json,
+          stdout,
+          lines: [`RECORDED Blind review ${res.review.verdict} (${res.review.id}, model=${res.review.reviewerModel})`],
+        });
+        return 0;
+      }
+      if (rAction === "status") {
+        const res = getFreshReviewVerdicts({ cwd: targetCwd, cliDir: stateDir, homeDir });
+        emit({ ok: true, ...res }, {
+          json,
+          stdout,
+          lines: [
+            `REVIEWS  approved=${res.approved.length} rejected=${res.rejected.length} stale=${res.staleCount} (${res.stamp.headSha}:${res.stamp.dirtyHash})`,
+          ],
+        });
+        return 0;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR    ${msg}`] });
+      return 1;
+    }
+    emit({ ok: false, error: `Unknown review action: ${rAction}` }, { json, stdout, lines: ["Usage: hivra review <packet|record|status>"] });
+    return 1;
+  }
+
+  if (cmd === "ledger") {
+    const lAction = String(sub || "list").trim().toLowerCase();
+    const targetCwd = typeof flags.cwd === "string" ? path.resolve(flags.cwd) : process.cwd();
+    const listVal = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? [v] : []);
+    try {
+      if (lAction === "record") {
+        const res = recordFailurePattern({
+          cwd: targetCwd,
+          category: typeof flags.category === "string" ? flags.category : "other",
+          description: (typeof flags.reason === "string" && flags.reason) || positionals.slice(2).join(" ").trim(),
+          pathGlobs: listVal(flags.path).length ? listVal(flags.path) : ["**"],
+          requiresEvidence: typeof flags.require === "string" ? flags.require : null,
+          diffBanPattern: typeof flags.ban === "string" ? flags.ban : null,
+          autoEscalateAt: flags.threshold !== undefined ? Number(flags.threshold) : 2,
+          homeDir,
+        });
+        emit({ ok: true, ...res }, {
+          json,
+          stdout,
+          lines: [`RECORDED ${res.entry.patternId} (${res.entry.occurrences}x, active=${res.entry.enforcedRule.active})`],
+        });
+        return 0;
+      }
+      if (lAction === "list" || lAction === "rules") {
+        const entries = listFailurePatterns({ cwd: targetCwd, activeOnly: lAction === "rules", homeDir });
+        emit({ ok: true, entries }, {
+          json,
+          stdout,
+          lines: entries.length === 0
+            ? ["No failure patterns recorded for this repo."]
+            : entries.map((e) => `[${e.enforcedRule?.active ? "ENFORCED" : "WATCH"}] ${e.category} (${e.occurrences}x on ${e.pathGlobs.join(",")}): ${e.description}`),
+        });
+        return 0;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR    ${msg}`] });
+      return 1;
+    }
+    emit({ ok: false, error: `Unknown ledger action: ${lAction}` }, { json, stdout, lines: ["Usage: hivra ledger <record|list|rules>"] });
+    return 1;
+  }
+
   if (cmd === "mcp") {
     startMcpStdio({ cliDir: stateDir, homeDir, fetchImpl });
     return 0;
@@ -4227,7 +4610,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua", "qa", "browser",
+    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",

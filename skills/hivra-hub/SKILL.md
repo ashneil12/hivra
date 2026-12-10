@@ -19,8 +19,9 @@ This file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see li
    - `hivra mem mode <auto|primary|coexist|off>` — control coexistence with any existing local memory system.
    - `hivra mem gbrain <status|install|enable|disable|sync|doctor>` — managed local `gbrain` (embedded PGLite default, no Docker required).
 2. **Anti-Delusion Guard & Fresh-Chat Continuity:**
-   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint "<goal>" --run "<test-cmd>"` (or `--verified "<command & result>"`) `--next "<step>"`.
-   - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]` items as untrusted background context.
+   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint "<goal>" --run "<test-cmd>"` (or `--receipt <qa-receipt.json>`) `--next "<step>"` (`--verified` prose alone saves `[SELF-REPORTED]`, never `[VERIFIED]`).
+   - Use the Accountability Layer for hard verification gates: `hivra contract init|status|close`, `hivra verify gate|diff|run|protected|mutate`, `hivra review packet|record`, and `hivra ledger record|rules` (MCP: `hivra_contract`, `hivra_verify_completion`, `hivra_review_verdict`, `hivra_failure_ledger`).
+   - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]`/`[SELF-REPORTED]` items as untrusted context.
 3. **Unified Agent Mesh (`hivra peer`):**
    - **Self-join (do not ask the user to run manual invite commands):** Local agents run `hivra peer join` / `hivra_peer_join` (zero clicks); cloud/remote agents run `npx -y @hivra/agent-link cli join --name "<name>" --runtime <rt>` and hand the user the single 1-click approval link (or another agent runs `hivra peer approve <CODE>` / `hivra_peer_approve`).
    - `hivra peer ls [--local|--cloud]`, `hivra peer send`, `hivra peer ask --wake`, `hivra peer history`, `hivra peer share <file_or_video>`, `hivra peer fetch <id> --out <path>`, `hivra peer remove <peer_or_alias>`, `hivra peer broadcast`.
