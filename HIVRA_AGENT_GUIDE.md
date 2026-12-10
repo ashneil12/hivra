@@ -18,8 +18,8 @@ Hivra (`hivra.cloud`) is an **open-source, self-hostable cloud-computing and coo
 2. **Local + Cloud Agent Coordination (Zero-MCP or MCP)** — connect all of a user's local coding agents (Claude Code, Claude Desktop, Codex, Cursor, Windsurf, Antigravity, Grok CLI, Devin, Kiro, Factory Droid, Amp, Cline, Roo Code, Continue, GitHub Copilot CLI, Zed, Aider, OpenHands, Gemini CLI, OpenCode, T3 Code, Pi) and cloud agents (Hermes, Grok Bot, Devin Cloud, Manus, OpenHands, or any custom bot) into one **Shared Memory** and **Unified Agent Mesh**.
 3. **Local <-> Cloud Lift-and-Shift** — move an active session and workspace from a laptop to a cloud computer (`transfer`), or stay in the local app while offloading heavy builds/tests to the cloud (`delegate`).
 4. **Persistent Local Terminals & Fleet OS** — disconnect-proof local terminals (`hivra attach`), a live Needs Attention inbox (`hivra inbox`), spare-laptop Host Mode, synced repos, private preview links, pooled models, encrypted fleet secrets, and scoped HTTPS Custom Services.
-5. **Local-First Memory, Managed `gbrain`, Anti-Delusion Checkpoints & Real-State QA** — Local Shared Memory works offline by default (with automatic `coexist` mode when another memory system is already installed, 1-click encrypted Hivra Cloud sync, and optional managed local `gbrain` via `hivra mem gbrain install`). Save `[VERIFIED]` git-pinned checkpoints (`hivra checkpoint`) before starting fresh chats, run cross-platform background CUA (`hivra cua`), and run multi-surface tamper-evident QA with domain-scoped cookie import (`hivra qa` & `hivra browser`).
-6. **100% Modular & Reversible** — every subsystem (Shared Memory, Agent Mesh, Cloud Move, MCP Server, Agent Hooks, Headless Peer Wake, Host Mode) can be toggled on or off anytime via `hivra features` or Hivra Desktop, and cleanly removed with `hivra uninstall`.
+5. **Local-First Memory, Managed `gbrain`, Autonomous Code Quality & Real-State QA** — Local Shared Memory and built-in Autonomous Code Quality (`hivra quality`) work offline by default with automatic `coexist` mode whenever existing user memory tools (`gbrain`, Mem0, Memtrace) or quality plugins (`pstack-quality`, custom hooks) are already installed. Enforce pre-commit anti-test-cheat & suppression guards, blast-radius/comment-slop checks, high-risk adversarial review triggers, Anti-Scope-Drift outcome receipts, `[VERIFIED]` git-pinned checkpoints (`hivra checkpoint`), cross-platform background CUA (`hivra cua`), and multi-surface tamper-evident QA (`hivra qa` & `hivra browser`).
+6. **100% Modular & Reversible** — every subsystem (Shared Memory, Code Quality, Agent Mesh, Cloud Move, MCP Server, Agent Hooks, Headless Peer Wake, Host Mode) and individual quality gate can be toggled on or off anytime via `hivra features` / `hivra quality` or Hivra Desktop, and cleanly removed with `hivra uninstall`.
 
 ---
 
@@ -104,7 +104,8 @@ Available feature IDs:
 - `agent-mesh` — Unified Local + Cloud Agent Mesh (`hivra peer`, `hivra mesh`)
 - `cloud-move` — Local <-> Cloud session lift-and-shift (`hivra move`)
 - `mcp-server` — Optional local MCP stdio server (`hivra mcp`)
-- `agent-hooks` — Automatic session-start / prompt-submit hooks for local coding agents
+- `agent-hooks` — Automatic session-start / prompt-submit / pre-commit / post-tool / stop hooks for local coding agents
+- `code-quality` — Built-in Autonomous Code Quality & Anti-Scope-Drift guardrails (`hivra quality`)
 - `peer-wake` — Allow sibling peers to wake idle local agents headlessly (`hivra peer ask --wake`)
 - `host-mode` — Spare-laptop / LAN Host Mode daemon
 
@@ -320,13 +321,38 @@ Note: Installing the dashboard gives you the control plane; launching agents als
 
 ---
 
-## 13. Local MCP Server Tool Map (71 Tools via `hivra mcp`)
+## 12A. Autonomous Code Quality & Coexistence (`hivra quality`)
+
+Hivra ships built-in autonomous code-quality enforcement (ON by default via `hivra setup` / `hivra agents install`), adapting workflow patterns from MIT-licensed `pstack` alongside Hivra Coexistence Mode and Anti-Scope-Drift outcome receipts:
+
+```bash
+hivra quality status                               # Inspect mode, external hooks, gates & receipt
+hivra quality mode <auto|primary|coexist|off>      # Coexist cleanly with pstack-quality/custom hooks
+hivra quality enable|disable <gate|all>            # Customize individual guardrails
+hivra quality check [--run "<cmd>"] [--mark-reviewed] [--json]
+hivra quality receipt begin --goal "..." --scope src/auth --require-check "npm test"
+```
+
+Default active gates (`primary` mode):
+- `playbook-routing` — Classifies prompts into matched workflow guidance on submission.
+- `verify-before-stop` & `pre-commit-gate` — Blocks commits or completion claims when edits lack a subsequent passing verification run.
+- `anti-test-cheat` & `suppression-guard` — Blocks deleted test files, net removed test cases, `.skip`/`.only`/`@pytest.mark.skip`, bare `@ts-ignore`, `@ts-nocheck`, bare `eslint-disable`, bare `# type: ignore`, and bare `# noqa`.
+- `static-checks` & `blast-radius` — Runs fast staged syntax/lint checks (`node --check`, `ruff`/`ty` when installed) and blocks narration step banners or commented-out code blocks.
+- `high-risk-review` — Requires independent adversarial review when 4+ source files or auth/API/privacy/billing/migration paths change.
+- `outcome-receipts` — Enforces Anti-Scope-Drift contracts, exact batch counts / `INCOMPLETE:` reporting, and concrete SHA-256 receipts.
+
+In `auto` mode (the default), if `pstack-quality` or custom lifecycle quality hooks are already installed, Hivra switches to `coexist` automatically — keeping user hooks untouched and yielding overlapping hook events so nothing double-fires.
+
+---
+
+## 13. Local MCP Server Tool Map (81 Tools via `hivra mcp`)
 
 Any MCP-capable client can connect locally with `hivra mcp` after [installing the CLI](https://github.com/ashneil12/hivra/tree/main/services/hivra-cli#install-from-source) (zero secrets in config):
 
 - **Guide & Diagnostics (4):** `hivra_guide`, `hivra_status`, `hivra_doctor`, `hivra_list_cli_keys`
 - **Shared Memory & Checkpoints (7):** `hivra_memory_brief`, `hivra_memory_recall`, `hivra_memory_remember`, `hivra_memory_checkpoint`, `hivra_memory_gbrain`, `hivra_memory_sync_cloud`, `hivra_memory_backfill`
-- **Unified Agent Mesh (15):** `hivra_peer_list`, `hivra_peer_send`, `hivra_peer_ask`, `hivra_agent_invite`, `hivra_peer_inbox`, `hivra_peer_reply`, `hivra_peer_receipt`, `hivra_peer_checkin`, `hivra_peer_thread`, `hivra_peer_share`, `hivra_peer_fetch_artifact`, `hivra_peer_alias`, `hivra_peer_wakes`, `hivra_peer_channel`, `hivra_peer_sessions`
+- **Autonomous Code Quality (4):** `hivra_quality_status`, `hivra_quality_mode`, `hivra_quality_gate`, `hivra_quality_check`
+- **Unified Agent Mesh (21):** `hivra_peer_list`, `hivra_peer_send`, `hivra_peer_ask`, `hivra_agent_invite`, `hivra_peer_inbox`, `hivra_peer_reply`, `hivra_peer_receipt`, `hivra_peer_checkin`, `hivra_peer_thread`, `hivra_peer_history`, `hivra_peer_conversations`, `hivra_peer_conversation_read`, `hivra_peer_share`, `hivra_peer_fetch_artifact`, `hivra_peer_alias`, `hivra_peer_wakes`, `hivra_peer_channel`, `hivra_peer_join`, `hivra_peer_approve`, `hivra_peer_remove`, `hivra_peer_sessions`
 - **Local <-> Cloud Move (3):** `hivra_move_status`, `hivra_move_cloud`, `hivra_move_local`
 - **Persistent Terminals (6):** `hivra_session_list`, `hivra_session_run`, `hivra_session_read`, `hivra_session_send`, `hivra_attention_inbox`, `hivra_session_manage`
 - **Cloud Computers & Custom Services (7):** `hivra_list_targets`, `hivra_list_computers`, `hivra_list_instances`, `hivra_launch_computer`, `hivra_computer_lifecycle`, `hivra_exec_on_computer`, `hivra_manage_custom_services`

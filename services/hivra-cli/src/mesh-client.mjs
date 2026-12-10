@@ -16,8 +16,8 @@ import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir 
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadCliConfig, loadFeatures, stripTrailingSlashes } from "./config.mjs";
 import { HubClient } from "./hub-client.mjs";
-import { autoEnrollSharedMemory } from "./memory-bridge.mjs";
 import { parseHookCliArgs, readHookStdinFast, resolveEffectiveCliDir } from "./hook-utils.mjs";
+import { evaluateQualityHook } from "./code-quality.mjs";
 import { resolveEffectiveMemoryMode } from "./local-gbrain.mjs";
 import {
   captureLocalTurnNote,
@@ -25,6 +25,7 @@ import {
   evaluateSessionAntiDelusion,
 } from "./local-memory.mjs";
 import {
+  autoEnrollSharedMemory,
   getMemoryBriefSafe,
   getSharedMemoryLocalStatus,
   readBriefCache,
@@ -1812,27 +1813,50 @@ function readDelegationBanner(homeDir = os.homedir()) {
   }
 }
 
-function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking = false, stopHookActive = false, cursorLoopCount = 0 }) {
+function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking = false, denyPreTool = false, stopSuppressed = false, stopHookActive = false, cursorLoopCount = 0 }) {
   if (!combinedContext) return null;
   if (event === "pre-compact") return null;
   if (event === "done") {
-    if (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0)) {
+    if (stopSuppressed || stopHookActive || (runtime === "cursor" && cursorLoopCount > 0)) {
       return null;
     }
     if (runtime === "cursor") {
       return blocking ? { followup_message: combinedContext } : null;
     }
+    if (runtime === "antigravity") {
+      return blocking ? { decision: "continue", reason: combinedContext } : { systemMessage: combinedContext };
+    }
     return blocking ? { decision: "block", reason: combinedContext } : { systemMessage: combinedContext };
+  }
+  if (event === "working" && denyPreTool) {
+    if (runtime === "cursor") {
+      return { permission: "deny", user_message: combinedContext, agent_message: combinedContext };
+    }
+    if (runtime === "antigravity") {
+      return { decision: "deny", reason: combinedContext };
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: combinedContext,
+      },
+    };
   }
   if (runtime === "cursor") {
     return { additional_context: combinedContext };
+  }
+  if (runtime === "antigravity") {
+    return { injectSteps: [{ systemMessage: { systemMessage: combinedContext } }] };
   }
   const hookEventName =
     event === "session-start"
       ? "SessionStart"
       : event === "prompt"
         ? "UserPromptSubmit"
-        : "PreToolUse";
+        : event === "post-tool"
+          ? "PostToolUse"
+          : "PreToolUse";
   return {
     hookSpecificOutput: {
       hookEventName,
@@ -1894,15 +1918,17 @@ export async function runAgentHook({
     stdinPayload?.session_id ?? stdinPayload?.thread_id ?? stdinPayload?.["thread-id"] ?? stdinPayload?.conversation_id;
   const sessionRef = typeof rawSessionRef === "string" && rawSessionRef.trim() ? rawSessionRef.trim() : undefined;
   const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef, env });
-  const isHotFastEvent = event === "working" || event === "prompt";
+  const isHotFastEvent = event === "working" || event === "prompt" || event === "post-tool";
   const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
+  const continuationActive = Boolean(stdinPayload?.continuationActive === true || stdinPayload?.continuation_active === true);
   const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
-  const stopSuppressed = event === "done" && (stopHookActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
+  const stopSuppressed = event === "done" && (stopHookActive || continuationActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
 
   const stateMap = {
     "session-start": "idle",
     prompt: "working",
     working: "working",
+    "post-tool": "working",
     blocked: "blocked",
     done: "done",
     clear: "idle",
@@ -1917,6 +1943,7 @@ export async function runAgentHook({
   const meshEnabled = Boolean(features["agent-mesh"]);
   const coexistence = resolveEffectiveMemoryMode({ cliDir: effectiveCliDir, homeDir, env });
   const memoryEnabled = Boolean(features["shared-memory"]) && coexistence.effectiveMode !== "off";
+  const qualityEnabled = Boolean(features["code-quality"]);
   const moveEnabled = Boolean(features["cloud-move"]);
   const wakeEnabled = Boolean(features["peer-wake"]);
 
@@ -1984,7 +2011,7 @@ export async function runAgentHook({
 
   // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
   const [tickRes, brief] = await Promise.all([
-    meshSocketExists
+    meshSocketExists && event !== "post-tool"
       ? meshHttpRequest({
           socketPath,
           method: "POST",
@@ -2075,7 +2102,7 @@ export async function runAgentHook({
     }
   }
 
-  if (memoryEnabled && event === "done" && !stopHookActive && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
+  if (memoryEnabled && event === "done" && !stopSuppressed && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
     try {
       captureLocalTurnNote({
         stdinPayload,
@@ -2129,7 +2156,31 @@ export async function runAgentHook({
   }
 
   let blockingReason = false;
-  if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !(event === "done" && stopHookActive)) {
+  let denyPreTool = false;
+  if (qualityEnabled && ["prompt", "working", "post-tool", "done"].includes(event) && !stopSuppressed) {
+    try {
+      const qualityRes = evaluateQualityHook({
+        event,
+        stdinPayload,
+        cwd: effectiveCwd,
+        cliDir: effectiveCliDir,
+        homeDir,
+        env,
+      });
+      if (qualityRes?.context) {
+        contextParts.push(qualityRes.context);
+      }
+      if (qualityRes?.blocking) {
+        blockingReason = true;
+      }
+      if (qualityRes?.denyPreTool) {
+        denyPreTool = true;
+      }
+    } catch {
+      // Never break hook execution on malformed workspace inputs.
+    }
+  }
+  if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !stopSuppressed && !denyPreTool) {
     try {
       const guard = evaluateSessionAntiDelusion({
         sessionKey: sessionRef || peerId,
@@ -2183,17 +2234,20 @@ export async function runAgentHook({
     event,
     combinedContext,
     blocking: blockingReason,
+    denyPreTool,
+    stopSuppressed,
     stopHookActive,
     cursorLoopCount,
   });
   if (!hookOutput) {
-    return { emitted: false, peerId, blocking: false, additionalContext: null };
+    return { emitted: false, peerId, blocking: false, denyPreTool: false, additionalContext: null };
   }
 
   return {
     emitted: true,
     peerId,
-    blocking: blockingReason && !stopHookActive,
+    blocking: blockingReason && !stopSuppressed,
+    denyPreTool,
     additionalContext: combinedContext,
     hookOutput,
   };

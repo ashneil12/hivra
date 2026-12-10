@@ -32,6 +32,7 @@ import {
   rememberLocalMemory,
   resolveLocalMemoryDir,
 } from "./local-memory.mjs";
+import { recordExternalVerification } from "./code-quality.mjs";
 import { runLocalMemoryBackfill } from "./memory-backfill.mjs";
 
 export {
@@ -752,6 +753,19 @@ export async function runMemoryCommand(
       homeDir,
       env,
     });
+    if (runCommands.length > 0) {
+      try {
+        recordExternalVerification({
+          cwd,
+          cliDir: effectiveCliDir,
+          homeDir,
+          env,
+          command: runCommands.join(" && "),
+        });
+      } catch {
+        // Non-fatal quality sync.
+      }
+    }
 
     // Mirror to Cloud Brain if enrolled (best-effort, never blocks local checkpoint)
     let cloudMirrored = false;

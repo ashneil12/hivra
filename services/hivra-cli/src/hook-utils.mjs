@@ -115,7 +115,7 @@ export function readHookStdinFast({ maxBytes = 512 * 1024, idleTimeoutMs = 150, 
 export function readFeaturesSnapshot(cliDir, homeDir = os.homedir(), env = process.env) {
   const dir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const file = path.join(dir, "features.json");
-  if (!fs.existsSync(file)) return { agentHooks: true, agentMesh: true, sharedMemory: true };
+  if (!fs.existsSync(file)) return { agentHooks: true, agentMesh: true, sharedMemory: true, codeQuality: true };
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     const map = parsed?.features && typeof parsed.features === "object" ? parsed.features : parsed;
@@ -123,9 +123,10 @@ export function readFeaturesSnapshot(cliDir, homeDir = os.homedir(), env = proce
       agentHooks: map?.["agent-hooks"] !== false,
       agentMesh: map?.["agent-mesh"] !== false,
       sharedMemory: map?.["shared-memory"] !== false,
+      codeQuality: map?.["code-quality"] !== false,
     };
   } catch {
-    return { agentHooks: true, agentMesh: true, sharedMemory: true };
+    return { agentHooks: true, agentMesh: true, sharedMemory: true, codeQuality: true };
   }
 }
 
@@ -136,6 +137,18 @@ export function isMemoryModeOff(cliDir, homeDir = os.homedir(), env = process.en
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     return parsed?.memoryMode === "off";
+  } catch {
+    return false;
+  }
+}
+
+export function isQualityModeOff(cliDir, homeDir = os.homedir(), env = process.env) {
+  const dir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const file = path.join(dir, "quality-engine.json");
+  if (!fs.existsSync(file)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed?.qualityMode === "off";
   } catch {
     return false;
   }

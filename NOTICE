@@ -15,6 +15,12 @@ A historical attribution copy for Marketing Skills by Corey Haines and contribut
 THIRD_PARTY_LICENSES/marketing-skills.txt. The current source tree no longer
 distributes that internal tooling bundle.
 
+The built-in code quality gates in services/hivra-cli/ adapt playbook routing,
+evidence tracking, pre-commit anti-test-cheat/suppression checks, and
+stop verification patterns from cursor/plugins (pstack v0.15.51) under the
+MIT License (Copyright (c) 2026 Lauren Tan). The full MIT notice is retained
+at THIRD_PARTY_LICENSES/pstack-quality.txt.
+
 The App Store verification build acquires four Apple root CA certificates
 directly from Apple's public certificate-authority pages. Their official source
 URLs, exact hashes, and byte lengths are recorded in

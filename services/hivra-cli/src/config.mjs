@@ -172,6 +172,12 @@ export const FEATURE_CATALOG = [
     defaultEnabled: true,
   },
   {
+    id: "code-quality",
+    name: "Autonomous Code Quality",
+    description: "Playbook routing, pre-commit anti-test-cheat & suppression guards, blast-radius checks, high-risk review triggers, and Anti-Scope-Drift outcome receipts.",
+    defaultEnabled: true,
+  },
+  {
     id: "peer-wake",
     name: "Headless Peer Wake",
     description: "Allow sibling peers to wake idle local agents on `hivra peer ask --wake`.",
@@ -208,6 +214,8 @@ const FEATURE_ALIASES = {
   "mcp_server": "mcp-server",
   hooks: "agent-hooks",
   "agent_hooks": "agent-hooks",
+  quality: "code-quality",
+  "code_quality": "code-quality",
   wake: "peer-wake",
   "peer_wake": "peer-wake",
   "cloud-wake": "cloud-peer-wake",
