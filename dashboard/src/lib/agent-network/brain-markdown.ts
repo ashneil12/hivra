@@ -20,6 +20,9 @@ export interface SerializableBrainPage {
   updatedBy?: string | null;
   updatedByPrincipalId?: string | null;
   updatedByUserId?: string | null;
+  memoryScope?: "project" | "global" | "ephemeral" | null;
+  projectSlug?: string | null;
+  expiresAt?: string | null;
   bodyMd?: string;
   body?: string;
 }
@@ -35,6 +38,9 @@ export interface ParsedBrainMarkdownPage {
   revision: number;
   updatedAt: string | null;
   updatedBy: string | null;
+  memoryScope?: "project" | "global" | "ephemeral";
+  projectSlug?: string | null;
+  expiresAt?: string | null;
   bodyMd: string;
   wikilinks: string[];
 }
@@ -185,6 +191,9 @@ export function serializeBrainPageToMarkdown(page: SerializableBrainPage): strin
     `revision: ${yamlScalar(revision)}`,
     `updated_at: ${yamlScalar(updatedAt)}`,
     `updated_by: ${yamlScalar(updatedBy)}`,
+    ...(page.memoryScope ? [`memory_scope: ${yamlScalar(page.memoryScope)}`] : []),
+    ...(page.projectSlug ? [`project_slug: ${yamlScalar(page.projectSlug)}`] : []),
+    ...(page.expiresAt ? [`expires_at: ${yamlScalar(page.expiresAt)}`] : []),
     "---",
   ];
 
@@ -350,6 +359,20 @@ export function parseBrainPageFromMarkdown(
       ? frontmatter.updated_by.trim()
       : null;
 
+  const memoryScopeRaw = typeof frontmatter.memory_scope === "string" ? frontmatter.memory_scope.trim().toLowerCase() : "";
+  const memoryScope =
+    memoryScopeRaw === "project" || memoryScopeRaw === "global" || memoryScopeRaw === "ephemeral"
+      ? (memoryScopeRaw as "project" | "global" | "ephemeral")
+      : undefined;
+  const projectSlug =
+    typeof frontmatter.project_slug === "string" && frontmatter.project_slug.trim()
+      ? frontmatter.project_slug.trim()
+      : undefined;
+  const expiresAt =
+    typeof frontmatter.expires_at === "string" && frontmatter.expires_at.trim()
+      ? frontmatter.expires_at.trim()
+      : undefined;
+
   return {
     slug,
     title,
@@ -358,6 +381,9 @@ export function parseBrainPageFromMarkdown(
     tags,
     pinned,
     status,
+    ...(memoryScope ? { memoryScope } : {}),
+    ...(projectSlug !== undefined ? { projectSlug } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
     revision,
     updatedAt,
     updatedBy,

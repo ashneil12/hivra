@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
 import { TEST_FILE_RX } from "./diff-audit.mjs";
-import { saveEvidenceReceipt } from "./evidence.mjs";
+import { resolveStrictShell, saveEvidenceReceipt } from "./evidence.mjs";
 import { recordFailurePattern } from "./failure-ledger.mjs";
 import {
   captureWorkspaceStamp,
@@ -249,8 +249,7 @@ export function runProtectedSuite({
     return { ok: false, tampered: true, error: integrity.error };
   }
 
-  const shellBin = process.platform === "win32" ? env?.ComSpec || "cmd.exe" : "/bin/sh";
-  const shellFlag = process.platform === "win32" ? "/c" : "-c";
+  const shell = resolveStrictShell(env);
   const startedAt = Date.now();
   let exitCode = 0;
   let stdout = "";
@@ -262,7 +261,7 @@ export function runProtectedSuite({
   };
   delete childEnv.NODE_TEST_CONTEXT;
   try {
-    stdout = execFileSync(shellBin, [shellFlag, integrity.manifest.command], {
+    stdout = execFileSync(shell.bin, [...shell.argsPrefix, integrity.manifest.command], {
       cwd: path.resolve(cwd),
       env: childEnv,
       encoding: "utf8",
@@ -490,14 +489,13 @@ export function runDiffMutationProbe({
     };
   }
 
-  const shellBin = process.platform === "win32" ? env?.ComSpec || "cmd.exe" : "/bin/sh";
-  const shellFlag = process.platform === "win32" ? "/c" : "-c";
+  const shell = resolveStrictShell(env);
   const tmpCopy = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mutate-"));
   const runCmd = () => {
     try {
       const childEnv = { ...env };
       delete childEnv.NODE_TEST_CONTEXT;
-      execFileSync(shellBin, [shellFlag, cleanCmd], {
+      execFileSync(shell.bin, [...shell.argsPrefix, cleanCmd], {
         cwd: tmpCopy,
         env: childEnv,
         encoding: "utf8",

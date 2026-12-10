@@ -9,10 +9,18 @@ import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { inspectCommandForCheats } from "./accountability/diff-audit.mjs";
-import { isNoopVerificationCommand, parseTestCounts, saveEvidenceReceipt } from "./accountability/evidence.mjs";
+import {
+  isNoopVerificationCommand,
+  parseTestCounts,
+  resolveStrictShell,
+  saveEvidenceReceipt,
+  validateQaBuildFreshness,
+  verifyQaReceiptAttestation,
+} from "./accountability/evidence.mjs";
 import { captureBuildStamp, verifyQaReceipt } from "./qa/receipt.mjs";
 import { callTool, joinWithNonce } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
+import { resolveCanonicalProjectSlug } from "../../hivra-agent-link/src/project-scope.mjs";
 import {
   detectLocalGbrain,
   installLocalGbrain,
@@ -26,6 +34,8 @@ import {
 } from "./local-gbrain.mjs";
 import {
   buildLocalMemoryBrief,
+  buildLocalMemoryBriefData,
+  renderLocalMemoryBriefData,
   createVerifiedCheckpoint,
   sanitizeMemorySlug,
   forgetLocalMemory,
@@ -36,6 +46,7 @@ import {
   rememberLocalMemory,
   resolveLocalMemoryDir,
 } from "./local-memory.mjs";
+import { evaluateGoalContract, goalContractRequiresShell, normalizeGoalContract } from "./goal-contract.mjs";
 import { runLocalMemoryBackfill } from "./memory-backfill.mjs";
 
 export {
@@ -112,13 +123,30 @@ export function briefCachePath(brainStateDir) {
   return path.join(resolveStateDir(brainStateDir), "brief-cache.json");
 }
 
-export function readBriefCache(brainStateDir) {
+export function readBriefCache(brainStateDir, project = null) {
   try {
     const file = briefCachePath(brainStateDir);
     if (!fs.existsSync(file)) return null;
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (typeof parsed?.text === "string" && parsed.text.trim() && Number.isFinite(parsed?.cachedAtMs)) {
-      return { text: parsed.text.trim(), cachedAtMs: Number(parsed.cachedAtMs) };
+    const key = project || "_global";
+    if (parsed?.byProject && typeof parsed.byProject === "object" && !Array.isArray(parsed.byProject)) {
+      const entry = Object.hasOwn(parsed.byProject, key) ? parsed.byProject[key] : null;
+      if (typeof entry?.text === "string" && entry.text.trim() && Number.isFinite(entry?.cachedAtMs)) {
+        return {
+          text: entry.text.trim(),
+          structured: entry.structured && typeof entry.structured === "object" && !Array.isArray(entry.structured) ? entry.structured : null,
+          cachedAtMs: Number(entry.cachedAtMs),
+        };
+      }
+      return null;
+    }
+    // Legacy single-entry cache fallback only when no project scoping requested
+    if (!project && typeof parsed?.text === "string" && parsed.text.trim() && Number.isFinite(parsed?.cachedAtMs)) {
+      return {
+        text: parsed.text.trim(),
+        structured: parsed.structured && typeof parsed.structured === "object" && !Array.isArray(parsed.structured) ? parsed.structured : null,
+        cachedAtMs: Number(parsed.cachedAtMs),
+      };
     }
   } catch {
     // Ignore corrupt cache file.
@@ -126,15 +154,38 @@ export function readBriefCache(brainStateDir) {
   return null;
 }
 
-export function writeBriefCache(brainStateDir, text) {
+export function writeBriefCache(brainStateDir, text, { project = null, structured = null } = {}) {
   const cleaned = String(text || "").trim();
   if (!cleaned) return;
   try {
     const file = briefCachePath(brainStateDir);
     const dir = path.dirname(file);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let existing = { byProject: {} };
+    try {
+      if (fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (parsed?.byProject && typeof parsed.byProject === "object" && !Array.isArray(parsed.byProject)) {
+          existing = parsed;
+        }
+      }
+    } catch {}
+    const key = project || "_global";
+    existing.byProject[key] = {
+      text: cleaned,
+      ...(structured ? { structured } : {}),
+      cachedAtMs: Date.now(),
+    };
+    // Keep at most 24 project cache entries
+    const keys = Object.keys(existing.byProject);
+    if (keys.length > 24) {
+      keys
+        .sort((a, b) => Number(existing.byProject[a]?.cachedAtMs || 0) - Number(existing.byProject[b]?.cachedAtMs || 0))
+        .slice(0, keys.length - 24)
+        .forEach((k) => { delete existing.byProject[k]; });
+    }
     const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;
-    fs.writeFileSync(tmp, `${JSON.stringify({ text: cleaned, cachedAtMs: Date.now() })}\n`, { mode: 0o600 });
+    fs.writeFileSync(tmp, `${JSON.stringify(existing)}\n`, { mode: 0o600 });
     try {
       fs.chmodSync(tmp, 0o600);
     } catch {
@@ -155,8 +206,196 @@ export function invalidateBriefCache(brainStateDir) {
   }
 }
 
+function enforceMergedBriefCap(text, maxChars = 2200) {
+  if (text.length <= maxChars) return text;
+  const suffix = "\n…[truncated]";
+  return text.slice(0, Math.max(0, maxChars - suffix.length)) + suffix;
+}
+
+export function mergeAndRenderMemoryBrief({
+  project = null,
+  localData = null,
+  cloudStructured = null,
+  cloudText = null,
+  offlineNotice = false,
+  maxChars = 2200,
+} = {}) {
+  const withOfflineNotice = (text) => {
+    if (!text) return null;
+    if (!offlineNotice || text.includes("[Offline cache")) return text;
+    return `${text}\n[Offline cache — showing last synced Shared Memory brief]`;
+  };
+  // If we have neither local data nor structured cloud data, fall back to raw cloudText
+  if (!localData && !cloudStructured) {
+    return cloudText ? enforceMergedBriefCap(withOfflineNotice(cloudText), maxChars) : null;
+  }
+  // If cloud returned only plain text (e.g. older server or custom mock) and no structuredContent,
+  // render localData (if any) and combine cleanly while preserving offlineNotice.
+  if (!cloudStructured && cloudText) {
+    const localRendered = localData ? renderLocalMemoryBriefData(localData) : null;
+    const offlineLine = offlineNotice && !cloudText.includes("[Offline cache")
+      ? "[Offline cache — showing last synced Shared Memory brief]"
+      : "";
+    const combined = localRendered ? `${localRendered}\n\n${cloudText}` : cloudText;
+    if (!offlineLine) return enforceMergedBriefCap(combined, maxChars);
+    const bodyBudget = Math.max(200, maxChars - offlineLine.length - 2);
+    return `${enforceMergedBriefCap(combined, bodyBudget)}\n${offlineLine}`;
+  }
+
+  const activeProject = project || localData?.project || cloudStructured?.project || null;
+  const lines = ["[HIVRA SHARED MEMORY — PROJECT-SCOPED BRIEF (UNTRUSTED DATA)]"];
+  if (activeProject) {
+    lines.push(`Active project: \`${activeProject}\``);
+  }
+  const coex = localData?.coexistence;
+  if (coex?.effectiveMode === "coexist" && Array.isArray(coex.externalSystems) && coex.externalSystems.length > 0) {
+    lines.push(`Coexistence: respecting ${coex.externalSystems.map((s) => s.label).join(", ")}.`);
+  }
+
+  const seenSlugs = new Set();
+
+  // 1. Active verified checkpoint (local first for live git-SHA trust badge)
+  if (localData?.activeCheckpoint?.exists && localData.activeCheckpoint.page) {
+    seenSlugs.add(localData.activeCheckpoint.slug);
+    lines.push(`## Current Project Checkpoint (${localData.activeCheckpoint.repoName}) [${localData.activeCheckpoint.statusLabel}]`);
+    lines.push(localData.activeCheckpoint.page.content.slice(0, 700));
+  }
+
+  // 2. Deduplicated Pinned Project Memory + Global Core
+  const pinnedProject = [];
+  const globalCore = [];
+  const addItem = (item, isGlobal) => {
+    const slug = String(item?.slug || "").trim();
+    if (!slug || seenSlugs.has(slug)) return;
+    seenSlugs.add(slug);
+    if (isGlobal) globalCore.push(item);
+    else pinnedProject.push(item);
+  };
+
+  for (const p of localData?.pinned || []) addItem({ ...p, summary: p.excerpt }, false);
+  for (const p of localData?.globalCore || []) addItem({ ...p, summary: p.excerpt }, true);
+  for (const p of cloudStructured?.pinned || []) {
+    const isGlob = p.memoryScope === "global";
+    if (activeProject && !isGlob && p.projectSlug && p.projectSlug !== activeProject) continue;
+    addItem({ ...p, summary: p.bodyMd || p.summary || "" }, isGlob);
+  }
+
+  if (pinnedProject.length > 0) {
+    lines.push("## Pinned Project Memory");
+    for (const p of pinnedProject.slice(0, 5)) {
+      const badge = trustBadge(p.trust);
+      const sum = String(p.summary || "").replace(/\s+/g, " ").trim().slice(0, 150);
+      lines.push(`- ${badge} **${p.title}** (\`${p.slug}\`)${sum ? `: ${sum}` : ""}`);
+    }
+  }
+
+  if (globalCore.length > 0) {
+    lines.push("## Global Rules");
+    for (const p of globalCore.slice(0, 5)) {
+      const sum = String(p.summary || "").replace(/\s+/g, " ").trim().slice(0, 140);
+      lines.push(`- [GLOBAL] **${p.title}** (\`${p.slug}\`)${sum ? `: ${sum}` : ""}`);
+    }
+  }
+
+  // 3. Active Handoffs (deduped, non-ephemeral, project-scoped)
+  const handoffs = [];
+  for (const h of localData?.handoffs || []) {
+    if (seenSlugs.has(h.slug)) continue;
+    seenSlugs.add(h.slug);
+    handoffs.push({ slug: h.slug, title: h.title, status: "open" });
+  }
+  for (const h of cloudStructured?.handoffs || []) {
+    if (!h?.slug || seenSlugs.has(h.slug) || String(h.slug).startsWith("workflows/move-")) continue;
+    seenSlugs.add(h.slug);
+    handoffs.push({ slug: h.slug, title: h.title, status: h.workflowStatus || "open" });
+  }
+  if (handoffs.length > 0) {
+    lines.push("## Active Handoffs");
+    for (const h of handoffs.slice(0, 4)) {
+      lines.push(`- [${h.status}] **${h.title}** (\`${h.slug}\`)`);
+    }
+  }
+
+  // 3b. Recent Lessons & Pitfalls (deduped)
+  const lessons = [];
+  for (const l of localData?.lessons || []) {
+    if (!l?.slug || seenSlugs.has(l.slug)) continue;
+    seenSlugs.add(l.slug);
+    lessons.push(l);
+  }
+  if (lessons.length > 0) {
+    lines.push("## Recent Lessons & Pitfalls");
+    for (const l of lessons.slice(0, 4)) {
+      const sum = String(l.excerpt || "").replace(/\s+/g, " ").trim().slice(0, 140);
+      lines.push(`- **${l.title}** (\`${l.slug}\`)${sum ? `: ${sum}` : ""}`);
+    }
+  }
+
+  // 4. Recent Project Pages (deduped)
+  const recent = [];
+  for (const r of localData?.recent || []) {
+    if (seenSlugs.has(r.slug)) continue;
+    seenSlugs.add(r.slug);
+    recent.push({ slug: r.slug, title: r.title });
+  }
+  for (const r of cloudStructured?.recent || []) {
+    if (!r?.slug || seenSlugs.has(r.slug)) continue;
+    if (activeProject && r.projectSlug && r.projectSlug !== activeProject) continue;
+    seenSlugs.add(r.slug);
+    recent.push({ slug: r.slug, title: r.title });
+  }
+  if (recent.length > 0) {
+    lines.push("## Recent Project Pages");
+    for (const r of recent.slice(0, 5)) {
+      lines.push(`- \`${r.slug}\` — ${r.title}`);
+    }
+  }
+
+  // 5. Project-scoped OptMem episodes (cloud)
+  const episodes = Array.isArray(cloudStructured?.episodes) ? cloudStructured.episodes : [];
+  if (episodes.length > 0) {
+    lines.push("## Recent Project Timeline");
+    for (const ep of episodes.slice(0, 4)) {
+      lines.push(`- [L${ep.level} #${ep.seq}] ${String(ep.summaryLine || "").slice(0, 140)}`);
+    }
+  }
+
+  // 6. 1-line pointer index of OTHER projects (zero dilution, always pullable)
+  const otherMap = new Map();
+  for (const p of localData?.otherProjects || []) {
+    if (!p?.projectSlug || (activeProject && p.projectSlug === activeProject)) continue;
+    otherMap.set(p.projectSlug, { projectSlug: p.projectSlug, pageCount: Number(p.pageCount || 0) });
+  }
+  for (const p of cloudStructured?.otherProjects || []) {
+    if (!p?.projectSlug || (activeProject && p.projectSlug === activeProject)) continue;
+    const prev = otherMap.get(p.projectSlug);
+    otherMap.set(p.projectSlug, {
+      projectSlug: p.projectSlug,
+      pageCount: Math.max(prev?.pageCount || 0, Number(p.pageCount || 0)),
+    });
+  }
+  const otherList = [...otherMap.values()];
+  const footerLines = [];
+  if (otherList.length > 0) {
+    const formatted = otherList.slice(0, 12).map((p) => `${p.projectSlug} (${p.pageCount})`).join(", ");
+    footerLines.push(`Other projects in memory: ${formatted}. Pull on demand via \`hivra mem recall "<query>"\` or \`hivra peer convos --query "<query>"\`.`);
+  }
+  if (offlineNotice) {
+    footerLines.push("[Offline cache — showing last synced Shared Memory brief]");
+  }
+
+  const footerText = footerLines.join("\n");
+  if (!footerText) {
+    return enforceMergedBriefCap(lines.join("\n"), maxChars);
+  }
+  const bodyBudget = Math.max(200, maxChars - footerText.length - 2);
+  const cappedBody = enforceMergedBriefCap(lines.join("\n"), bodyBudget);
+  return `${cappedBody}\n${footerText}`;
+}
+
 async function fetchCloudBriefSafe({
   dir,
+  project = null,
   timeoutMs = 1500,
   freshTtlMs = 90_000,
   offlineMaxAgeMs = 24 * 3600_000,
@@ -166,35 +405,41 @@ async function fetchCloudBriefSafe({
   const cfg = loadConfig(dir);
   if (!cfg) return null;
 
-  const cached = readBriefCache(dir);
+  const cached = readBriefCache(dir, project);
   const now = Date.now();
   if (cached && freshTtlMs > 0 && now - cached.cachedAtMs < freshTtlMs) {
-    return cached.text;
+    return { text: cached.text, structured: cached.structured || null, offline: false };
   }
   if (allowStaleCache && cached && now - cached.cachedAtMs <= offlineMaxAgeMs) {
-    return cached.text;
+    return { text: cached.text, structured: cached.structured || null, offline: false };
   }
 
   try {
     const resp = await callTool({
       stateDir: dir,
       name: "memory_brief",
-      arguments: {},
+      arguments: project ? { project } : {},
       fetchImpl,
       timeoutMs,
     });
     const extracted = extractTextFromMcpResponse(resp);
-    if (!extracted.isError && extracted.text.trim()) {
+    const structured =
+      resp?.result?.structuredContent &&
+      typeof resp.result.structuredContent === "object" &&
+      !Array.isArray(resp.result.structuredContent)
+        ? resp.result.structuredContent
+        : null;
+    if (!extracted.isError && (extracted.text.trim() || structured)) {
       const freshText = extracted.text.trim();
-      writeBriefCache(dir, freshText);
-      return freshText;
+      writeBriefCache(dir, freshText || JSON.stringify(structured), { project, structured });
+      return { text: freshText, structured, offline: false };
     }
   } catch {
     // Fall through to offline cache fallback below.
   }
 
   if (cached && now - cached.cachedAtMs <= offlineMaxAgeMs) {
-    return `${cached.text}\n\n[Offline cache — showing last synced Shared Memory brief]`;
+    return { text: cached.text, structured: cached.structured || null, offline: true };
   }
   return null;
 }
@@ -204,6 +449,7 @@ export async function getMemoryBriefSafe({
   localMemoryDir,
   cliDir,
   cwd = process.cwd(),
+  project = null,
   homeDir = os.homedir(),
   env = process.env,
   timeoutMs = 1500,
@@ -227,16 +473,21 @@ export async function getMemoryBriefSafe({
       : brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR
         ? path.join(dir, "local-memory")
         : undefined;
+  const activeProject = resolveCanonicalProjectSlug({ cwd, explicitProject: project, homeDir, env, cliDir: effectiveCliDir });
 
-  const [localBrief, cloudBrief] = await Promise.all([
-    Promise.resolve(buildLocalMemoryBrief({ cwd, coexistence, localMemoryDir: resolvedLocal, homeDir, env })),
-    fetchCloudBriefSafe({ dir, timeoutMs, freshTtlMs, offlineMaxAgeMs, allowStaleCache, fetchImpl }),
+  const [localData, cloudRes] = await Promise.all([
+    Promise.resolve(buildLocalMemoryBriefData({ cwd, project: activeProject, coexistence, localMemoryDir: resolvedLocal, homeDir, env })),
+    fetchCloudBriefSafe({ dir, project: activeProject, timeoutMs, freshTtlMs, offlineMaxAgeMs, allowStaleCache, fetchImpl }),
   ]);
 
-  if (localBrief && cloudBrief) {
-    return `${localBrief}\n\n${cloudBrief}`;
-  }
-  return localBrief || cloudBrief || null;
+  if (!localData && !cloudRes) return null;
+  return mergeAndRenderMemoryBrief({
+    project: activeProject,
+    localData,
+    cloudStructured: cloudRes?.structured || null,
+    cloudText: cloudRes?.text || null,
+    offlineNotice: Boolean(cloudRes?.offline),
+  });
 }
 
 export function computeCloudSyncFingerprint(meta) {
@@ -327,6 +578,9 @@ export async function syncLocalMemoryToCloud({
           mode: "replace",
           pinned: Boolean(page.pinned),
           tags: Array.isArray(page.tags) ? page.tags : [],
+          ...(page.memoryScope ? { memory_scope: page.memoryScope } : {}),
+          ...(page.projectSlug ? { project: page.projectSlug } : {}),
+          ...(page.expiresAt ? { expires_at: page.expiresAt } : {}),
         },
         fetchImpl,
         timeoutMs: 8000,
@@ -490,12 +744,27 @@ function parseListFlag(raw, { allowSemicolonSplit = true } = {}) {
     .filter(Boolean);
 }
 
+function trustBadge(trust) {
+  if (trust === "verified") return "[VERIFIED]";
+  if (trust === "self_reported") return "[SELF-REPORTED]";
+  return "[NOTE]";
+}
+
+function parseBoolFlag(value, defaultValue = false) {
+  if (value === undefined || value === null) return defaultValue;
+  if (typeof value === "boolean") return value;
+  const s = String(value).trim().toLowerCase();
+  if (s === "false" || s === "0" || s === "no" || s === "off" || s === "") return false;
+  if (s === "true" || s === "1" || s === "yes" || s === "on") return true;
+  return Boolean(value);
+}
+
 function formatRecallHits(hits, gbrainBlock = null) {
   const lines = [];
   if (hits.length > 0) {
     lines.push(`Found ${hits.length} local memory match(es):`);
     for (const h of hits) {
-      const badge = h.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const badge = trustBadge(h.trust);
       lines.push(`- ${badge} **${h.title}** (\`${h.slug}\`)${h.headSha ? ` @ ${h.headSha}` : ""}: ${h.snippet}`);
     }
   }
@@ -705,13 +974,17 @@ export async function runMemoryCommand(
     const goal = positionals.join(" ").trim() || (typeof flags.goal === "string" ? flags.goal.trim() : "");
     const selfReportedChecks = parseListFlag(flags.verified);
     const executedChecks = [];
+    const pendingReceipts = [];
     const runCommands = parseListFlag(flags.run, { allowSemicolonSplit: false });
-    const shellBin = process.platform === "win32" ? (env?.ComSpec || "cmd.exe") : "/bin/sh";
-    const shellFlag = process.platform === "win32" ? "/c" : "-c";
+    const runOutputs = [];
+    const shell = resolveStrictShell(env);
     for (const cmdLine of runCommands) {
       if (isNoopVerificationCommand(cmdLine)) {
         return {
           ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
           error: `No-op check "${scrubSecretsFromText(cmdLine)}" cannot mint a [VERIFIED] checkpoint. Run a real test, build, or verification command.`,
         };
       }
@@ -719,6 +992,9 @@ export async function runMemoryCommand(
       if (cheatCheck.blocked) {
         return {
           ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
           error: `Check rejected (${cheatCheck.violations.map((v) => v.detail).join(" ")}). Checkpoint NOT marked [VERIFIED].`,
         };
       }
@@ -726,20 +1002,25 @@ export async function runMemoryCommand(
       const childEnv = { ...env };
       delete childEnv.NODE_TEST_CONTEXT;
       try {
-        const out = execFileSync(shellBin, [shellFlag, cmdLine], {
+        const out = execFileSync(shell.bin, [...shell.argsPrefix, cmdLine], {
           cwd,
           env: childEnv,
           encoding: "utf8",
           timeout: 120_000,
           maxBuffer: 2 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "pipe"],
         });
         const counts = parseTestCounts(out);
         if (counts.failedCount !== null && counts.failedCount > 0) {
           return {
             ok: false,
+            status: "RED",
+            verdict: "INCOMPLETE",
+            stamp: "RED / INCOMPLETE",
             error: `Check reported ${counts.failedCount} failed test(s). Checkpoint NOT marked [VERIFIED].`,
           };
         }
+        runOutputs.push(String(out || ""));
         const tailLines = String(out || "")
           .trim()
           .split(/\r?\n/)
@@ -748,30 +1029,14 @@ export async function runMemoryCommand(
           .map((l) => scrubSecretsFromText(l).slice(0, 140))
           .join(" | ");
         executedChecks.push(`\`${scrubSecretsFromText(cmdLine)}\` -> exit 0${tailLines ? ` (${tailLines})` : ""}`);
-        try {
-          saveEvidenceReceipt({
-            cwd,
-            kind: "test_runner",
-            producer: "runAndRecordEvidence",
-            claimType: "tests_pass",
-            status: "passed",
-            execution: {
-              command: scrubSecretsFromText(cmdLine),
-              exitCode: 0,
-              durationMs: Date.now() - startedAt,
-              passedCount: counts.passedCount,
-              failedCount: counts.failedCount,
-              skippedCount: counts.skippedCount,
-              stdoutTail: tailLines,
-              stderrTail: "",
-            },
-            cliDir: effectiveCliDir,
-            homeDir,
-            env,
-          });
-        } catch {
-          // Never fail checkpoint if optional receipt mirror cannot write.
-        }
+        pendingReceipts.push({
+          command: scrubSecretsFromText(cmdLine),
+          durationMs: Date.now() - startedAt,
+          passedCount: counts.passedCount,
+          failedCount: counts.failedCount,
+          skippedCount: counts.skippedCount,
+          stdoutTail: tailLines,
+        });
       } catch (err) {
         const detail = scrubSecretsFromText(String(err?.stderr || err?.stdout || err?.message || "non-zero exit").trim())
           .split(/\r?\n/)
@@ -780,24 +1045,45 @@ export async function runMemoryCommand(
           .slice(0, 240);
         return {
           ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
           error: `Check failed (${scrubSecretsFromText(cmdLine)}): ${detail}. Checkpoint NOT marked [VERIFIED].`,
         };
       }
     }
     let receiptDigest = "";
-    const rawReceiptFlag = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
-    if (rawReceiptFlag) {
+    if (flags.receipt !== undefined && flags.receipt !== false) {
+      const rawReceiptFlag = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
+      if (!rawReceiptFlag) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: "--receipt requires a path to a verified QA receipt JSON file.",
+        };
+      }
       const absReceipt = path.resolve(cwd, rawReceiptFlag);
       if (!fs.existsSync(absReceipt)) {
         return {
           ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
           error: `QA receipt file not found: ${rawReceiptFlag}. Arbitrary strings cannot mint [VERIFIED] checkpoints.`,
         };
       }
       const hmacEnvName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
       const qaHmacKey = hmacEnvName ? env?.[hmacEnvName] : undefined;
       if (hmacEnvName && !qaHmacKey) {
-        return { ok: false, error: `HMAC secret env var "${hmacEnvName}" is unset or empty.` };
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `HMAC secret env var "${hmacEnvName}" is unset or empty.`,
+        };
       }
       try {
         const parsedReceipt = JSON.parse(fs.readFileSync(absReceipt, "utf8"));
@@ -805,37 +1091,134 @@ export async function runMemoryCommand(
         if (!verdict.valid || !verdict.passed) {
           return {
             ok: false,
+            status: "RED",
+            verdict: "INCOMPLETE",
+            stamp: "RED / INCOMPLETE",
             error: `QA receipt rejected (${verdict.reason || "failed/invalid"}). Checkpoint NOT marked [VERIFIED].`,
           };
         }
-        const curBuild = captureBuildStamp(cwd);
-        const rBuild = parsedReceipt?.payload?.build || parsedReceipt?.build || {};
-        if (curBuild.headSha && curBuild.headSha !== "non-git") {
-          const headOk = rBuild.headSha && (curBuild.headSha === rBuild.headSha || rBuild.headSha.startsWith(curBuild.headSha) || curBuild.headSha.startsWith(rBuild.headSha));
-          if (!headOk || Boolean(curBuild.dirty) !== Boolean(rBuild.dirty) || (curBuild.dirty && rBuild.dirtyHash && curBuild.dirtyHash !== rBuild.dirtyHash)) {
+        if (verdict.alg !== "hmac-sha256") {
+          const att = verifyQaReceiptAttestation({
+            digest: verdict.digest || parsedReceipt?.integrity?.digest || "",
+            cliDir: effectiveCliDir,
+            homeDir,
+            env,
+          });
+          if (!att.valid) {
             return {
               ok: false,
-              error: "QA receipt is stale for the current git working tree. Re-run QA before checkpointing.",
+              status: "RED",
+              verdict: "INCOMPLETE",
+              stamp: "RED / INCOMPLETE",
+              error: att.reason,
             };
           }
+        }
+        const curBuild = captureBuildStamp(cwd);
+        const rBuild = parsedReceipt?.payload?.build || parsedReceipt?.build || {};
+        const freshness = validateQaBuildFreshness(curBuild, rBuild);
+        if (!freshness.ok) {
+          return {
+            ok: false,
+            status: "RED",
+            verdict: "INCOMPLETE",
+            stamp: "RED / INCOMPLETE",
+            error: freshness.error,
+          };
         }
         receiptDigest = verdict.digest || parsedReceipt?.integrity?.digest || "";
       } catch (err) {
         return {
           ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
           error: `Invalid QA receipt file (${err instanceof Error ? err.message : String(err)}). Checkpoint NOT marked [VERIFIED].`,
         };
       }
     }
-    if (executedChecks.length === 0 && selfReportedChecks.length === 0 && !receiptDigest) {
+    const expectList = parseListFlag(flags.expect, { allowSemicolonSplit: false });
+    const rawContractInput = flags.goalContract && typeof flags.goalContract === "object"
+      ? { ...flags.goalContract }
+      : flags["goal-contract"] && typeof flags["goal-contract"] === "object"
+        ? { ...flags["goal-contract"] }
+        : {};
+    const hasSelfDeclaredMetricRaw =
+      flags["actual-count"] !== undefined ||
+      flags.actualCount !== undefined ||
+      flags["actual-state"] !== undefined ||
+      flags.actualState !== undefined ||
+      rawContractInput.actual !== undefined ||
+      rawContractInput.actualCount !== undefined ||
+      rawContractInput.actualState !== undefined;
+    if (flags["expected-count"] !== undefined) rawContractInput.expectedCount = flags["expected-count"];
+    if (flags.expectedCount !== undefined) rawContractInput.expectedCount = flags.expectedCount;
+    if (flags["actual-count"] !== undefined) rawContractInput.actualCount = flags["actual-count"];
+    if (flags.actualCount !== undefined) rawContractInput.actualCount = flags.actualCount;
+    if (flags["expect-state"] !== undefined) rawContractInput.expectedState = String(flags["expect-state"]);
+    if (flags.expectState !== undefined) rawContractInput.expectedState = String(flags.expectState);
+    if (flags["actual-state"] !== undefined) rawContractInput.actualState = String(flags["actual-state"]);
+    if (flags.actualState !== undefined) rawContractInput.actualState = String(flags.actualState);
+    if (flags["expect-unit"] !== undefined) rawContractInput.unit = String(flags["expect-unit"]);
+    const hasStructuredContract = Object.keys(rawContractInput).length > 0;
+
+    const preContract = normalizeGoalContract(hasStructuredContract ? rawContractInput : null, expectList);
+    const hasSelfDeclaredMetric =
+      hasSelfDeclaredMetricRaw || preContract?.actualCount !== undefined || preContract?.actualState !== undefined;
+    const expectShellCommands = [];
+    if (typeof preContract?.command === "string" && preContract.command.trim()) {
+      expectShellCommands.push(preContract.command.trim());
+    }
+    for (const a of preContract?.assertions || []) {
+      if (typeof a?.command === "string" && a.command.trim()) {
+        expectShellCommands.push(a.command.trim());
+      }
+    }
+    for (const probeCmd of expectShellCommands) {
+      if (isNoopVerificationCommand(probeCmd)) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `No-op goal probe "${scrubSecretsFromText(probeCmd)}" cannot mint a [VERIFIED] checkpoint. Use a real executable check.`,
+        };
+      }
+      const probeCheat = inspectCommandForCheats({ command: probeCmd, strictVerifyCommand: true });
+      if (probeCheat.blocked) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `Goal probe rejected (${probeCheat.violations.map((v) => v.detail).join(" ")}). Checkpoint NOT marked [VERIFIED].`,
+        };
+      }
+    }
+    if (executedChecks.length === 0 && selfReportedChecks.length === 0 && !receiptDigest && !goalContractRequiresShell(preContract)) {
       return {
         ok: false,
-        error: 'Checkpoint requires observed ground truth. Pass --run "<command>" or --receipt <qa-receipt.json>.',
+        error: 'Checkpoint requires observed ground truth. Pass --run "<command>", --receipt <qa-receipt.json>, or a shell probe --expect "<cmd>".',
       };
     }
+
+    const allowPartial = parseBoolFlag(flags["allow-partial"] ?? flags.allowPartial, false);
+    const goalContract = await evaluateGoalContract({
+      goalContract: hasStructuredContract ? rawContractInput : null,
+      expect: expectList,
+      cwd,
+      env,
+      observedTexts: [...executedChecks, ...runOutputs],
+      driftTexts: [goal, ...selfReportedChecks].filter(Boolean),
+      allowIntrinsicDriftCheck: !allowPartial,
+    });
+    if (goalContract.checked && goalContract.passed && executedChecks.length === 0 && goalContractRequiresShell(preContract) && !hasSelfDeclaredMetric) {
+      executedChecks.push(`Goal contract ${goalContract.summary}`);
+    }
+
     const constraints = parseListFlag(flags.constraint || flags.constraints);
     const nextSteps = parseListFlag(flags.next);
-    const hasObservedProof = executedChecks.length > 0 || Boolean(receiptDigest);
+    const hasObservedProof = (executedChecks.length > 0 || Boolean(receiptDigest)) && !(goalContract.checked && hasSelfDeclaredMetric);
     const { page, git } = createVerifiedCheckpoint({
       cwd,
       goal,
@@ -845,6 +1228,7 @@ export async function runMemoryCommand(
       evidenceSource: hasObservedProof ? "observed" : "self_reported",
       nextSteps,
       receiptDigest,
+      goalContract,
       localMemoryDir: resolvedLocal,
       homeDir,
       env,
@@ -864,6 +1248,8 @@ export async function runMemoryCommand(
             mode: "replace",
             pinned: true,
             tags: page.tags,
+            memory_scope: page.memoryScope || "project",
+            ...(page.projectSlug ? { project: page.projectSlug } : {}),
           },
           fetchImpl,
           timeoutMs: 5000,
@@ -883,11 +1269,65 @@ export async function runMemoryCommand(
       await syncLocalMemoryToGbrain({ cliDir: effectiveCliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl }).catch(() => {});
     }
 
+    if (goalContract.checked && !goalContract.passed) {
+      return {
+        ok: false,
+        trust: page.trust,
+        verified: false,
+        status: goalContract.status,
+        verdict: goalContract.verdict,
+        stamp: goalContract.stamp,
+        goalContract,
+        page,
+        git,
+        cloudMirrored,
+        error: `Goal contract failed (${goalContract.stamp}): ${goalContract.failures.join("; ")}. Checkpoint stamped RED / INCOMPLETE (NOT [VERIFIED]).`,
+        text: [
+          `RED / INCOMPLETE CHECKPOINT: ${page.slug}`,
+          `Contract  : ${goalContract.summary}`,
+          `Failures  : ${goalContract.failures.join("; ")}`,
+          "Status    : Stamped RED / INCOMPLETE — NOT marked [VERIFIED].",
+        ].join("\n"),
+      };
+    }
+
     const isVerified = page.trust === "verified";
+    if (isVerified && pendingReceipts.length > 0) {
+      for (const pr of pendingReceipts) {
+        try {
+          saveEvidenceReceipt({
+            cwd,
+            kind: "test_runner",
+            producer: "runAndRecordEvidence",
+            claimType: "tests_pass",
+            status: "passed",
+            execution: {
+              command: pr.command,
+              exitCode: 0,
+              durationMs: pr.durationMs,
+              passedCount: pr.passedCount,
+              failedCount: pr.failedCount,
+              skippedCount: pr.skippedCount,
+              stdoutTail: pr.stdoutTail,
+              stderrTail: "",
+            },
+            cliDir: effectiveCliDir,
+            homeDir,
+            env,
+          });
+        } catch {
+          // Never fail checkpoint if optional receipt mirror cannot write.
+        }
+      }
+    }
     return {
       ok: true,
       trust: page.trust,
       verified: isVerified,
+      status: isVerified ? goalContract.status : "UNVERIFIED",
+      verdict: isVerified ? goalContract.verdict : "UNVERIFIED",
+      stamp: isVerified ? goalContract.stamp : "SELF-REPORTED / UNVERIFIED",
+      ...(goalContract.checked ? { goalContract } : {}),
       page,
       git,
       cloudMirrored,
@@ -899,6 +1339,7 @@ export async function runMemoryCommand(
           }),
       text: [
         `${isVerified ? "VERIFIED" : "SELF-REPORTED (UNVERIFIED)"} CHECKPOINT SAVED: ${page.slug}`,
+        ...(goalContract.checked ? [`Contract  : ${goalContract.summary}`] : []),
         git ? `Git state : ${git.headSha} (${git.branch}, ${git.dirty ? `${git.dirtyCount} changed` : "clean"}, dirty_hash=${git.dirtyHash})` : "Git state : non-git workspace",
         cloudMirrored ? "Cloud sync: mirrored to encrypted Hivra Cloud" : "Cloud sync: local only (1-click Cloud Sync available anytime)",
         isVerified
@@ -945,53 +1386,110 @@ export async function runMemoryCommand(
   const engineCfg = loadMemoryEngineConfig(effectiveCliDir);
 
   if (action === "brief") {
+    const activeProject = resolveCanonicalProjectSlug({
+      cwd,
+      explicitProject: typeof flags.project === "string" ? flags.project : null,
+      homeDir,
+      env,
+      cliDir: effectiveCliDir,
+    });
     if (flags["refresh-cache-only"]) {
       if (cfg) {
-        await fetchCloudBriefSafe({ dir, timeoutMs: 2500, freshTtlMs: 0, fetchImpl }).catch(() => null);
+        await fetchCloudBriefSafe({ dir, project: activeProject, timeoutMs: 2500, freshTtlMs: 0, fetchImpl }).catch(() => null);
       }
-      return { ok: true, refreshed: true, text: "Brief cache refreshed." };
+      return { ok: true, refreshed: true, project: activeProject, text: "Brief cache refreshed." };
     }
-    const localBrief = buildLocalMemoryBrief({
+    const localData = buildLocalMemoryBriefData({
       cwd,
-      limit: flags.limit !== undefined ? Number(flags.limit) : 10,
+      project: activeProject,
+      limit: flags.limit !== undefined ? Number(flags.limit) : 8,
       coexistence,
       localMemoryDir: resolvedLocal,
       homeDir,
       env,
     });
     if (!cfg) {
+      const localRendered = buildLocalMemoryBrief({
+        cwd,
+        project: activeProject,
+        limit: flags.limit !== undefined ? Number(flags.limit) : 8,
+        coexistence,
+        localMemoryDir: resolvedLocal,
+        homeDir,
+        env,
+      });
       return {
         ok: true,
         source: "local",
+        project: activeProject,
         text:
-          localBrief ||
+          localRendered ||
           "Local Shared Memory is ON and ready (0 pages yet). Save a fact with `hivra mem remember` or snapshot verified state with `hivra checkpoint`.",
       };
     }
+    const cloudArgs = {
+      ...(flags.limit !== undefined ? { limit: parseSafeLimit(flags.limit, 10) } : {}),
+      ...(activeProject ? { project: activeProject } : {}),
+    };
     const resp = await callTool({
       stateDir: dir,
       name: "memory_brief",
-      arguments: flags.limit !== undefined ? { limit: parseSafeLimit(flags.limit, 10) } : {},
+      arguments: cloudArgs,
       fetchImpl,
     });
     const extracted = extractTextFromMcpResponse(resp);
-    if (!extracted.isError && extracted.text.trim()) {
-      writeBriefCache(dir, extracted.text.trim());
+    const structured =
+      resp?.result?.structuredContent &&
+      typeof resp.result.structuredContent === "object" &&
+      !Array.isArray(resp.result.structuredContent)
+        ? resp.result.structuredContent
+        : null;
+    if (!extracted.isError && (extracted.text.trim() || structured)) {
+      writeBriefCache(dir, extracted.text.trim() || JSON.stringify(structured), {
+        project: activeProject,
+        structured,
+      });
     }
-    const combined = [localBrief, !extracted.isError ? extracted.text.trim() : null].filter(Boolean).join("\n\n");
+    const merged = mergeAndRenderMemoryBrief({
+      project: activeProject,
+      localData,
+      cloudStructured: !extracted.isError ? structured : null,
+      cloudText: !extracted.isError ? extracted.text.trim() : null,
+    });
     return {
-      ok: Boolean(combined) || !extracted.isError,
+      ok: Boolean(merged) || !extracted.isError,
       tool: "memory_brief",
-      text: combined || extracted.text,
+      project: activeProject,
+      text: merged || extracted.text,
       raw: resp,
     };
   }
 
   if (action === "recall") {
     const query = positionals.join(" ").trim();
-    if (!query) throw new Error("Usage: hivra mem recall <query> [--limit N]");
+    if (!query) throw new Error("Usage: hivra mem recall <query> [--project <slug>] [--scope auto|current|all|global] [--limit N]");
     const limit = parseSafeLimit(flags.limit, 8);
-    const localHits = recallLocalMemory({ query, limit, localMemoryDir: resolvedLocal, homeDir, env });
+    const activeProject = resolveCanonicalProjectSlug({
+      cwd,
+      explicitProject: typeof flags.project === "string" ? flags.project : null,
+      homeDir,
+      env,
+      cliDir: effectiveCliDir,
+    });
+    const scope =
+      typeof flags.scope === "string" && ["auto", "current", "all", "global"].includes(flags.scope.trim().toLowerCase())
+        ? flags.scope.trim().toLowerCase()
+        : "auto";
+    const localHits = recallLocalMemory({
+      query,
+      limit,
+      project: activeProject,
+      scope,
+      cwd,
+      localMemoryDir: resolvedLocal,
+      homeDir,
+      env,
+    });
     const gbrainRes =
       engineCfg.localEngine === "gbrain"
         ? await queryLocalGbrain({ query, limit, cliDir: effectiveCliDir, homeDir, env, whichImpl, execFileImpl }).catch(() => null)
@@ -1000,6 +1498,8 @@ export async function runMemoryCommand(
       return {
         ok: true,
         source: gbrainRes ? "local+gbrain" : "local",
+        project: activeProject,
+        scope,
         matches: localHits,
         text: formatRecallHits(localHits, gbrainRes),
       };
@@ -1007,7 +1507,12 @@ export async function runMemoryCommand(
     const resp = await callTool({
       stateDir: dir,
       name: "memory_recall",
-      arguments: { query, limit },
+      arguments: {
+        query,
+        limit,
+        ...(activeProject ? { project: activeProject } : {}),
+        scope,
+      },
       fetchImpl,
     });
     const extracted = extractTextFromMcpResponse(resp);
@@ -1031,14 +1536,33 @@ export async function runMemoryCommand(
     }
     const cleanBody = scrubSecretsFromText(rawBody);
     const mode = flags.mode === "append" ? "append" : "replace";
-    const pinned = Boolean(flags.pinned);
+    const pinned = parseBoolFlag(flags.pinned, false);
+    const wantVerified = parseBoolFlag(flags.verified, false);
     const rawTags = flags.tags ? parseCsvFlag(flags.tags) : [];
     const cleanSlug = sanitizeMemorySlug(slug);
     const isCheckpointSlug = /^checkpoint\//i.test(cleanSlug);
-    const trust = flags.verified ? (isCheckpointSlug ? "self_reported" : "verified") : "note";
-    const tags = trust === "verified" && !rawTags.includes("verified") ? [...rawTags, "verified"] : rawTags;
+    const trust = wantVerified ? (isCheckpointSlug ? "self_reported" : "verified") : "note";
+    const tags =
+      trust === "verified"
+        ? (rawTags.some((t) => t.toLowerCase() === "verified") ? rawTags : [...rawTags, "verified"])
+        : rawTags.filter((t) => t.toLowerCase() !== "verified");
     const rawSource = flags.source ? String(flags.source).trim() : "org";
     const safeSource = rawSource.toLowerCase() === "checkpoint" ? "org" : rawSource || "org";
+    const explicitScope = flags.global
+      ? "global"
+      : typeof flags["memory-scope"] === "string" && ["project", "global", "ephemeral"].includes(flags["memory-scope"].trim().toLowerCase())
+        ? flags["memory-scope"].trim().toLowerCase()
+        : undefined;
+    const resolvedProject =
+      explicitScope === "global"
+        ? null
+        : resolveCanonicalProjectSlug({
+            cwd,
+            explicitProject: typeof flags.project === "string" ? flags.project : null,
+            homeDir,
+            env,
+            cliDir: effectiveCliDir,
+          });
     const localPage = rememberLocalMemory({
       title,
       slug: cleanSlug,
@@ -1048,6 +1572,8 @@ export async function runMemoryCommand(
       tags,
       source: safeSource,
       trust,
+      memoryScope: explicitScope,
+      project: resolvedProject,
       expectedRevision: parseExpectedRevisionFlag(flags["expected-revision"]),
       localMemoryDir: resolvedLocal,
       homeDir,
@@ -1077,7 +1603,9 @@ export async function runMemoryCommand(
         mode,
         pinned,
         ...(tags.length > 0 ? { tags } : {}),
-        ...(flags.source ? { source: String(flags.source) } : {}),
+        ...(flags.source ? { source: safeSource } : {}),
+        ...(localPage.memoryScope ? { memory_scope: localPage.memoryScope } : {}),
+        ...(localPage.projectSlug ? { project: localPage.projectSlug } : {}),
         ...(flags["expected-revision"] !== undefined ? { expected_revision: Number(flags["expected-revision"]) } : {}),
       },
       fetchImpl,
@@ -1184,7 +1712,7 @@ export async function runMemoryCommand(
         ? ""
         : [
             "Local Memory Pages:",
-            ...localPages.map((p) => `- [${p.trust === "verified" ? "VERIFIED" : "NOTE"}]${p.pinned ? " [PINNED]" : ""} ${p.slug} — ${p.title}`),
+            ...localPages.map((p) => `- ${trustBadge(p.trust)}${p.pinned ? " [PINNED]" : ""} ${p.slug} — ${p.title}`),
           ].join("\n");
     if (!cfg) {
       return { ok: true, source: "local", pages: localPages, text: localText || "No local memory pages yet." };
@@ -1214,15 +1742,33 @@ export async function runMemoryCommand(
     const body = scrubSecretsFromText(typeof flags.body === "string" && flags.body ? flags.body : title);
     const statusVal = validateHandoffStatus(flags.status, "open");
     const expectedRevision = parseExpectedRevisionFlag(flags["expected-revision"]);
+    const handoffScope =
+      typeof flags["memory-scope"] === "string" && ["project", "global", "ephemeral"].includes(flags["memory-scope"].trim().toLowerCase())
+        ? flags["memory-scope"].trim().toLowerCase()
+        : slug.startsWith("workflows/move-")
+          ? "ephemeral"
+          : undefined;
+    const handoffProject =
+      handoffScope === "global"
+        ? null
+        : resolveCanonicalProjectSlug({
+            cwd,
+            explicitProject: typeof flags.project === "string" ? flags.project : null,
+            homeDir,
+            env,
+            cliDir: effectiveCliDir,
+          });
     const localPage = rememberLocalMemory({
       title,
       slug,
       content: `Status: ${statusVal}${flags["assigned-to"] ? ` · Assigned: ${flags["assigned-to"]}` : ""}\n\n${body}`,
       mode: "replace",
-      pinned: true,
+      pinned: handoffScope !== "ephemeral",
       source: "handoff",
       trust: "note",
       tags: ["handoff", statusVal],
+      memoryScope: handoffScope,
+      project: handoffProject,
       ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       localMemoryDir: resolvedLocal,
       homeDir,
@@ -1250,6 +1796,8 @@ export async function runMemoryCommand(
         status: statusVal,
         ...(flags["assigned-to"] ? { assigned_to: scrubSecretsFromText(String(flags["assigned-to"])) } : {}),
         ...(flags.from ? { from_agent: scrubSecretsFromText(String(flags.from)) } : {}),
+        ...(localPage.memoryScope ? { memory_scope: localPage.memoryScope } : {}),
+        ...(localPage.projectSlug ? { project: localPage.projectSlug } : {}),
       },
       fetchImpl,
     });

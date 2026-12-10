@@ -5,6 +5,12 @@ import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
+import {
+  detectExplicitProjectMention,
+  loadProjectAliases,
+  normalizeProjectSlug,
+  resolveCanonicalProjectSlug,
+} from "../../hivra-agent-link/src/project-scope.mjs";
 import { READ_ONLY_TOOL_NAMES } from "./hook-utils.mjs";
 
 const INDEX_FILENAME = "index.json";
@@ -172,11 +178,15 @@ export function serializeGbrainMarkdownPage(meta, body) {
     `updated_at: ${JSON.stringify(meta.updatedAt)}`,
     `content_sha256: ${JSON.stringify(meta.contentSha256)}`,
   ];
+  if (meta.memoryScope) fm.push(`memory_scope: ${JSON.stringify(meta.memoryScope)}`);
+  if (meta.projectSlug) fm.push(`project_slug: ${JSON.stringify(meta.projectSlug)}`);
+  if (meta.expiresAt) fm.push(`expires_at: ${JSON.stringify(meta.expiresAt)}`);
   if (meta.repo) fm.push(`repo: ${JSON.stringify(meta.repo)}`);
   if (meta.branch) fm.push(`branch: ${JSON.stringify(meta.branch)}`);
   if (meta.headSha) fm.push(`head_sha: ${JSON.stringify(meta.headSha)}`);
   if (meta.dirtyHash) fm.push(`dirty_hash: ${JSON.stringify(meta.dirtyHash)}`);
   if (meta.receiptDigest) fm.push(`receipt_digest: ${JSON.stringify(meta.receiptDigest)}`);
+  if (meta.verdict) fm.push(`verdict: ${JSON.stringify(meta.verdict)}`);
   fm.push("---", "");
   return `${fm.join("\n")}${String(body || "").trim()}\n`;
 }
@@ -222,11 +232,18 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
       createdAt: typeof meta.created_at === "string" ? meta.created_at : new Date().toISOString(),
       updatedAt: typeof meta.updated_at === "string" ? meta.updated_at : new Date().toISOString(),
       contentSha256: typeof meta.content_sha256 === "string" ? meta.content_sha256 : sha256Hex(body),
+      memoryScope:
+        meta.memory_scope === "global" || meta.memory_scope === "ephemeral" || meta.memory_scope === "project"
+          ? meta.memory_scope
+          : null,
+      projectSlug: typeof meta.project_slug === "string" ? normalizeProjectSlug(meta.project_slug) : null,
+      expiresAt: typeof meta.expires_at === "string" ? meta.expires_at : null,
       repo: typeof meta.repo === "string" ? meta.repo : null,
       branch: typeof meta.branch === "string" ? meta.branch : null,
       headSha: typeof meta.head_sha === "string" ? meta.head_sha : null,
       dirtyHash: typeof meta.dirty_hash === "string" ? meta.dirty_hash : null,
       receiptDigest: typeof meta.receipt_digest === "string" ? meta.receipt_digest : null,
+      verdict: typeof meta.verdict === "string" ? meta.verdict : null,
     },
     body,
   };
@@ -511,6 +528,7 @@ export function getLocalMemoryStats({ localMemoryDir, homeDir = os.homedir(), en
   const all = Object.values(index.pages || {});
   const verifiedCount = all.filter((p) => p.trust === "verified").length;
   const checkpointCount = all.filter((p) => p.source === "checkpoint" || p.slug.startsWith("checkpoint/")).length;
+  const verifiedCheckpointCount = all.filter((p) => (p.source === "checkpoint" || p.slug.startsWith("checkpoint/")) && p.trust === "verified").length;
   const pinnedCount = all.filter((p) => p.pinned).length;
   const handoffCount = all.filter((p) => p.source === "handoff" || (Array.isArray(p.tags) && p.tags.includes("handoff"))).length;
   return {
@@ -519,6 +537,7 @@ export function getLocalMemoryStats({ localMemoryDir, homeDir = os.homedir(), en
     pageCount: all.length,
     verifiedCount,
     checkpointCount,
+    verifiedCheckpointCount,
     pinnedCount,
     handoffCount,
     updatedAt: index.updatedAt || null,
@@ -540,6 +559,32 @@ export function readLocalMemoryPage({ slug, localMemoryDir, homeDir = os.homedir
   };
 }
 
+function inferLocalPageScopeAndProject(page, aliases = {}) {
+  const slug = String(page?.slug || "").toLowerCase();
+  const tags = Array.isArray(page?.tags) ? page.tags.map((t) => String(t).toLowerCase()) : [];
+  const rawScope = page?.memoryScope || null;
+  let memoryScope = "project";
+  if (rawScope === "global" || rawScope === "ephemeral" || rawScope === "project") {
+    memoryScope = rawScope;
+  } else if (slug.startsWith("workflows/move-")) {
+    memoryScope = "ephemeral";
+  } else if (page?.source === "preference" || page?.source === "identity" || tags.includes("global") || tags.includes("preference")) {
+    memoryScope = "global";
+  }
+
+  let projectSlug = null;
+  if (memoryScope !== "global") {
+    let rawProj = page?.projectSlug || page?.repo || null;
+    if (!rawProj && slug.startsWith("checkpoint/")) rawProj = slug.slice("checkpoint/".length);
+    if (!rawProj && slug.startsWith("sessions/precompact-")) rawProj = slug.slice("sessions/precompact-".length);
+    const norm = normalizeProjectSlug(rawProj);
+    projectSlug = norm ? (aliases[norm] || norm) : null;
+  }
+  const expiresAt = typeof page?.expiresAt === "string" && page.expiresAt.trim() ? page.expiresAt.trim() : null;
+  const expired = Boolean(expiresAt && Number.isFinite(Date.parse(expiresAt)) && Date.parse(expiresAt) <= Date.now());
+  return { memoryScope, projectSlug, expiresAt, expired };
+}
+
 export function rememberLocalMemory({
   title,
   slug,
@@ -550,6 +595,10 @@ export function rememberLocalMemory({
   source = "org",
   trust = "note",
   evidence = null,
+  memoryScope = null,
+  project = null,
+  projectSlug = null,
+  expiresAt = null,
   expectedRevision,
   localMemoryDir,
   homeDir = os.homedir(),
@@ -597,11 +646,31 @@ export function rememberLocalMemory({
       createdAt: existing?.createdAt || now,
       updatedAt: now,
       contentSha256: sha256Hex(nextBody),
+      ...(() => {
+        const resolvedScope =
+          memoryScope === "global" || memoryScope === "ephemeral" || memoryScope === "project"
+            ? memoryScope
+            : (isAppend ? existing?.memoryScope : null) ??
+              (safeSlug.startsWith("workflows/move-")
+                ? "ephemeral"
+                : nextTags.includes("global") || source === "preference" || source === "identity"
+                  ? "global"
+                  : "project");
+        return {
+          memoryScope: resolvedScope,
+          projectSlug:
+            resolvedScope === "global"
+              ? null
+              : normalizeProjectSlug(project ?? projectSlug ?? evidence?.repo ?? (isAppend ? existing?.projectSlug : null) ?? null),
+        };
+      })(),
+      expiresAt: expiresAt ?? (isAppend ? existing?.expiresAt : null) ?? null,
       repo: evidence?.repo ?? (isAppend ? existing?.repo : null) ?? null,
       branch: evidence?.branch ?? (isAppend ? existing?.branch : null) ?? null,
       headSha: evidence?.headSha ?? (isAppend ? existing?.headSha : null) ?? null,
       dirtyHash: evidence?.dirtyHash ?? (isAppend ? existing?.dirtyHash : null) ?? null,
       receiptDigest: cleanReceipt,
+      verdict: evidence?.verdict ?? (isAppend ? existing?.verdict : null) ?? null,
     };
 
     const markdown = serializeGbrainMarkdownPage(nextMeta, nextBody);
@@ -687,6 +756,9 @@ export function recallLocalMemory({
   query,
   limit = 8,
   trust,
+  project = null,
+  scope = "auto",
+  cwd = null,
   localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -696,13 +768,30 @@ export function recallLocalMemory({
   if (!q) return [];
   const terms = tokenizeQuery(q);
   const qLower = q.toLowerCase();
+  const aliases = loadProjectAliases({ homeDir, env });
+  const currentProject = resolveCanonicalProjectSlug({ cwd, explicitProject: project, homeDir, env, aliases });
+  const effectiveScope = ["auto", "current", "all", "global"].includes(String(scope || "auto").toLowerCase())
+    ? String(scope || "auto").toLowerCase()
+    : "auto";
   const candidates = listLocalMemoryPages({ trust, limit: 5000, localMemoryDir: dir, homeDir, env });
+  const enriched = candidates.map((meta) => ({
+    meta,
+    ...inferLocalPageScopeAndProject(meta, aliases),
+  }));
+  const knownProjects = [...new Set(enriched.map((e) => e.projectSlug).filter(Boolean))];
+  const explicitlyMentioned =
+    effectiveScope === "auto" ? detectExplicitProjectMention(q, knownProjects) : null;
+  const boostProject = explicitlyMentioned || currentProject;
   const scored = [];
 
-  for (const meta of candidates) {
+  for (const item of enriched) {
+    if (item.memoryScope === "ephemeral" || item.expired) continue;
+    if (effectiveScope === "global" && item.memoryScope !== "global") continue;
+    if (effectiveScope === "current" && currentProject && item.projectSlug !== currentProject) continue;
+
     let page = null;
     try {
-      page = readLocalMemoryPage({ slug: meta.slug, localMemoryDir: dir, homeDir, env });
+      page = readLocalMemoryPage({ slug: item.meta.slug, localMemoryDir: dir, homeDir, env });
     } catch {
       continue;
     }
@@ -728,6 +817,14 @@ export function recallLocalMemory({
     if (page.trust === "verified") score += 3;
     if (page.pinned) score += 2;
 
+    if (effectiveScope === "auto") {
+      if (boostProject && item.projectSlug === boostProject) {
+        score = Math.round(score * 1.2 * 100) / 100;
+      } else if (item.memoryScope === "global") {
+        score = Math.round(score * 1.05 * 100) / 100;
+      }
+    }
+
     // Extract best matching snippet around first term hit
     let snippet = page.content.slice(0, 280);
     const firstHit = terms.map((t) => bodyLower.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
@@ -743,6 +840,8 @@ export function recallLocalMemory({
       source: page.source,
       pinned: page.pinned,
       tags: page.tags,
+      memoryScope: item.memoryScope,
+      projectSlug: item.projectSlug,
       updatedAt: page.updatedAt,
       headSha: page.headSha,
       score,
@@ -763,6 +862,7 @@ export function createVerifiedCheckpoint({
   evidenceSource = "observed",
   nextSteps = [],
   receiptDigest = "",
+  goalContract = null,
   localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -776,9 +876,29 @@ export function createVerifiedCheckpoint({
   const repoSlug = git?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
   const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
   const slug = `checkpoint/${repoSlug}`;
+  const contractFailed = Boolean(goalContract?.checked && !goalContract.passed);
+  const cleanChecks = (Array.isArray(verifiedChecks) ? verifiedChecks : [verifiedChecks])
+    .map((c) => scrubSecretsFromText(String(c || "").trim()))
+    .filter(Boolean);
+  const cleanSelfReported = (Array.isArray(selfReportedChecks) ? selfReportedChecks : [selfReportedChecks])
+    .map((c) => scrubSecretsFromText(String(c || "").trim()))
+    .filter(Boolean);
+  const isSelfReportedOnly = evidenceSource === "self_reported";
+  const observedChecks = isSelfReportedOnly ? [] : cleanChecks;
+  const reportedNotes = isSelfReportedOnly ? [...cleanChecks, ...cleanSelfReported] : cleanSelfReported;
+  const hasVerifiedTruth = !isSelfReportedOnly && (observedChecks.length > 0 || Boolean(String(receiptDigest || "").trim())) && !contractFailed;
+  const trustLevel = contractFailed ? "note" : hasVerifiedTruth ? "verified" : (isSelfReportedOnly || reportedNotes.length > 0) ? "self_reported" : "note";
+  const verdict = contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "GREEN / VERIFIED" : "UNVERIFIED";
+  const headingLabel = contractFailed
+    ? "RED / INCOMPLETE Checkpoint"
+    : hasVerifiedTruth
+      ? "Verified Checkpoint"
+      : trustLevel === "self_reported"
+        ? "Self-Reported Checkpoint"
+        : "Unverified Checkpoint";
 
   const lines = [
-    `# Verified Checkpoint — ${repoName}`,
+    `# ${headingLabel} — ${repoName}`,
     "",
     `- **Captured at:** ${new Date().toISOString()}`,
   ];
@@ -800,17 +920,23 @@ export function createVerifiedCheckpoint({
     lines.push("", "## Current Goal [NOTE — Untrusted Prose]", `- [NOTE] ${scrubSecretsFromText(String(goal).trim())}`);
   }
 
-  const cleanChecks = (Array.isArray(verifiedChecks) ? verifiedChecks : [verifiedChecks])
-    .map((c) => scrubSecretsFromText(String(c || "").trim()))
-    .filter(Boolean);
-  const cleanSelfReported = (Array.isArray(selfReportedChecks) ? selfReportedChecks : [selfReportedChecks])
-    .map((c) => scrubSecretsFromText(String(c || "").trim()))
-    .filter(Boolean);
-  const isSelfReportedOnly = evidenceSource === "self_reported" && !String(receiptDigest || "").trim();
-  const observedChecks = isSelfReportedOnly ? [] : cleanChecks;
-  const reportedNotes = isSelfReportedOnly ? [...cleanChecks, ...cleanSelfReported] : cleanSelfReported;
+  if (goalContract?.checked) {
+    const gcBadge = contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "VERIFIED" : "SELF-REPORTED";
+    lines.push(
+      "",
+      "## Goal Contract",
+      `- [${gcBadge}] ${scrubSecretsFromText(goalContract.summary)}`,
+      ...(Array.isArray(goalContract.failures) && goalContract.failures.length > 0
+        ? goalContract.failures.map((f) => `- [INCOMPLETE] ${scrubSecretsFromText(f)}`)
+        : []),
+    );
+  }
   if (observedChecks.length > 0) {
-    lines.push("", "## Verified Ground Truth (Observed)", ...observedChecks.map((c) => `- [VERIFIED] ${c}`));
+    lines.push(
+      "",
+      contractFailed ? "## Sub-Checks Observed (Goal Incomplete)" : "## Verified Ground Truth (Observed)",
+      ...observedChecks.map((c) => `- [${contractFailed ? "NOTE" : "VERIFIED"}] ${c}`),
+    );
   }
   if (reportedNotes.length > 0) {
     lines.push("", "## Self-Reported Notes (Unverified Prose)", ...reportedNotes.map((c) => `- [SELF-REPORTED] ${c}`));
@@ -834,21 +960,24 @@ export function createVerifiedCheckpoint({
     lines.push("", `## Receipt Digest\n\`${String(receiptDigest).trim()}\``);
   }
 
-  const hasVerifiedTruth = observedChecks.length > 0 || Boolean(String(receiptDigest || "").trim());
-  const trustLevel = hasVerifiedTruth ? "verified" : reportedNotes.length > 0 ? "self_reported" : "note";
+  const canonicalProj = resolveCanonicalProjectSlug({ cwd: resolvedCwd, homeDir, env }) || repoSlug;
   const page = rememberLocalMemory({
-    title: `${hasVerifiedTruth ? "Verified" : trustLevel === "self_reported" ? "Self-Reported" : "Unverified"} Checkpoint: ${repoName}`,
+    title: `${contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "Verified" : trustLevel === "self_reported" ? "Self-Reported" : "Unverified"} Checkpoint: ${repoName}`,
     slug,
     content: lines.join("\n"),
     mode: "replace",
     pinned: true,
     source: "checkpoint",
+    memoryScope: "project",
+    project: canonicalProj,
     trust: trustLevel,
-    tags: hasVerifiedTruth
-      ? ["checkpoint", "verified", repoSlug]
-      : trustLevel === "self_reported"
-        ? ["checkpoint", "self-reported", repoSlug]
-        : ["checkpoint", "unverified", repoSlug],
+    tags: contractFailed
+      ? ["checkpoint", "incomplete", "red", repoSlug]
+      : hasVerifiedTruth
+        ? ["checkpoint", "verified", repoSlug]
+        : trustLevel === "self_reported"
+          ? ["checkpoint", "self-reported", repoSlug]
+          : ["checkpoint", "unverified", repoSlug],
     evidence: git
       ? {
           repo: repoSlug,
@@ -856,8 +985,9 @@ export function createVerifiedCheckpoint({
           headSha: git.headSha,
           dirtyHash: git.dirtyHash,
           receiptDigest: receiptDigest || null,
+          verdict,
         }
-      : { repo: repoSlug, receiptDigest: receiptDigest || null },
+      : { repo: repoSlug, receiptDigest: receiptDigest || null, verdict },
     localMemoryDir: dir,
     homeDir,
     env,
@@ -967,6 +1097,18 @@ export function inspectActiveRepoCheckpoint({
   homeDir = os.homedir(),
   env = process.env,
 } = {}) {
+  if (!cwd) {
+    return {
+      exists: false,
+      slug: null,
+      repoName: null,
+      repoSlug: null,
+      git: null,
+      page: null,
+      status: "none",
+      statusLabel: null,
+    };
+  }
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const git = inspectGitWorkspace(cwd);
   const fallbackSlug = deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
@@ -987,6 +1129,7 @@ export function inspectActiveRepoCheckpoint({
     };
   }
   if (cp.trust !== "verified") {
+    const isIncomplete = (cp.tags || []).includes("incomplete") || String(cp.verdict || "").includes("INCOMPLETE");
     return {
       exists: true,
       slug: cpSlug,
@@ -994,10 +1137,12 @@ export function inspectActiveRepoCheckpoint({
       repoSlug,
       git,
       page: cp,
-      status: "unverified",
-      statusLabel: git
-        ? `UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded (${git.headSha})`
-        : "UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded",
+      status: isIncomplete ? "incomplete" : "unverified",
+      statusLabel: isIncomplete
+        ? `RED / INCOMPLETE · goal contract failed${git ? ` (${git.headSha})` : ""} (complete full scope before claiming done)`
+        : git
+          ? `UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded (${git.headSha})`
+          : "UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded",
     };
   }
   const matchesTree = git
@@ -1025,79 +1170,138 @@ export function inspectActiveRepoCheckpoint({
   };
 }
 
-export function buildLocalMemoryBrief({
+export function buildLocalMemoryBriefData({
   cwd = process.cwd(),
-  limit = 10,
+  project = null,
+  limit = 8,
   coexistence = null,
   localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
 } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
-  const pages = listLocalMemoryPages({ limit: 50, localMemoryDir: dir, homeDir, env });
-  if (pages.length === 0) return null;
+  const rawPages = listLocalMemoryPages({ limit: 5000, localMemoryDir: dir, homeDir, env });
+  if (rawPages.length === 0) return null;
 
+  const aliases = loadProjectAliases({ homeDir, env });
+  const activeProject = resolveCanonicalProjectSlug({ cwd, explicitProject: project, homeDir, env, aliases });
   const activeCheckpoint = inspectActiveRepoCheckpoint({ cwd, localMemoryDir: dir, homeDir, env });
+  const activeCpSlug = activeCheckpoint.exists ? activeCheckpoint.slug : null;
+
+  const enriched = rawPages
+    .map((p) => ({ ...p, ...inferLocalPageScopeAndProject(p, aliases) }))
+    .filter((p) => p.memoryScope !== "ephemeral" && !p.expired);
+
+  const matchesActiveScope = (p) => {
+    if (!activeProject) return true;
+    if (p.memoryScope === "global") return true;
+    if (p.projectSlug && p.projectSlug === activeProject) return true;
+    // Legacy unscoped non-checkpoint notes without any project slug stay visible only if not clearly another repo
+    return p.projectSlug === null && p.source !== "checkpoint" && !String(p.slug || "").startsWith("sessions/precompact-");
+  };
+
+  const scopedPages = enriched.filter(matchesActiveScope);
+  const pinned = scopedPages.filter((p) => p.pinned && p.slug !== activeCpSlug && p.memoryScope !== "global").slice(0, 5);
+  const globalCore = scopedPages.filter((p) => p.memoryScope === "global" && p.slug !== activeCpSlug).slice(0, 5);
+  const handoffs = scopedPages
+    .filter((p) => (p.source === "handoff" || (p.tags || []).includes("handoff")) && !(p.tags || []).includes("claimed"))
+    .slice(0, 4);
+  const lessons = scopedPages
+    .filter((p) => (p.tags || []).includes("mistake") || (p.tags || []).includes("lesson"))
+    .slice(0, 4);
+  const shown = new Set([activeCpSlug, ...pinned.map((p) => p.slug), ...globalCore.map((p) => p.slug), ...handoffs.map((h) => h.slug), ...lessons.map((l) => l.slug)]);
+  const recent = scopedPages.filter((p) => !shown.has(p.slug)).slice(0, Math.max(3, Number(limit) || 6));
+
+  // Build 1-line index of other projects in local memory
+  const otherMap = new Map();
+  for (const p of enriched) {
+    if (p.memoryScope !== "project" || !p.projectSlug) continue;
+    if (activeProject && p.projectSlug === activeProject) continue;
+    const prev = otherMap.get(p.projectSlug) || { projectSlug: p.projectSlug, pageCount: 0, lastUpdatedAt: "" };
+    prev.pageCount += 1;
+    if (String(p.updatedAt || "") > prev.lastUpdatedAt) prev.lastUpdatedAt = String(p.updatedAt || "");
+    otherMap.set(p.projectSlug, prev);
+  }
+  const otherProjects = [...otherMap.values()].sort((a, b) => b.lastUpdatedAt.localeCompare(a.lastUpdatedAt));
+
+  return {
+    project: activeProject,
+    coexistence,
+    activeCheckpoint,
+    pinned,
+    globalCore,
+    handoffs,
+    lessons,
+    recent,
+    otherProjects,
+  };
+}
+
+export function buildLocalMemoryBrief(opts = {}) {
+  const data = buildLocalMemoryBriefData(opts);
+  return renderLocalMemoryBriefData(data);
+}
+
+export function renderLocalMemoryBriefData(data) {
+  if (!data) return null;
+
   const lines = ["[HIVRA LOCAL SHARED MEMORY — AUTOMATIC GROUNDED BRIEF]"];
-  if (coexistence?.effectiveMode === "coexist" && Array.isArray(coexistence.externalSystems) && coexistence.externalSystems.length > 0) {
+  if (data.project) {
+    lines.push(`Active project scope: \`${data.project}\``);
+  }
+  if (data.coexistence?.effectiveMode === "coexist" && Array.isArray(data.coexistence.externalSystems) && data.coexistence.externalSystems.length > 0) {
     lines.push(
-      `Coexistence Mode: respecting ${coexistence.externalSystems.map((s) => s.label).join(", ")} (Hivra provides verified checkpoints & cross-agent ground truth).`,
+      `Coexistence Mode: respecting ${data.coexistence.externalSystems.map((s) => s.label).join(", ")} (Hivra provides verified checkpoints & cross-agent ground truth).`,
     );
   }
 
-  // 1. Active repo verified checkpoint first (anti-delusion anchor)
-  if (activeCheckpoint.exists && activeCheckpoint.page) {
-    lines.push(`## Active Repo Checkpoint (${activeCheckpoint.repoName}) [${activeCheckpoint.statusLabel}]`);
-    lines.push(activeCheckpoint.page.content.slice(0, 1400));
+  if (data.activeCheckpoint?.exists && data.activeCheckpoint.page) {
+    lines.push(`## Active Repo Checkpoint (${data.activeCheckpoint.repoName}) [${data.activeCheckpoint.statusLabel}]`);
+    lines.push(data.activeCheckpoint.page.content.slice(0, 900));
   }
 
-  // 2. Pinned core facts & verified notes (excluding the checkpoint already printed)
-  const activeCpSlug = activeCheckpoint.exists ? activeCheckpoint.slug : null;
-  const pinned = pages.filter((p) => p.pinned && p.slug !== activeCpSlug).slice(0, 6);
-  if (pinned.length > 0) {
-    lines.push("## Pinned Memory");
-    for (const p of pinned) {
+  if (data.pinned.length > 0) {
+    lines.push("## Pinned Project Memory");
+    for (const p of data.pinned) {
       const badge = p.trust === "verified" ? "[VERIFIED]" : p.trust === "self_reported" ? "[SELF-REPORTED]" : "[NOTE]";
-      lines.push(`- ${badge} **${p.title}** (\`${p.slug}\`): ${String(p.excerpt || "").replace(/\s+/g, " ").slice(0, 180)}`);
+      lines.push(`- ${badge} **${p.title}** (\`${p.slug}\`): ${String(p.excerpt || "").replace(/\s+/g, " ").slice(0, 160)}`);
     }
   }
 
-  // 3. Open handoffs
-  const handoffs = pages
-    .filter((p) => (p.source === "handoff" || (p.tags || []).includes("handoff")) && !(p.tags || []).includes("claimed"))
-    .slice(0, 4);
-  if (handoffs.length > 0) {
+  if (data.globalCore.length > 0) {
+    lines.push("## Global Rules");
+    for (const p of data.globalCore) {
+      lines.push(`- [GLOBAL] **${p.title}** (\`${p.slug}\`): ${String(p.excerpt || "").replace(/\s+/g, " ").slice(0, 150)}`);
+    }
+  }
+
+  if (data.handoffs.length > 0) {
     lines.push("## Open Handoffs");
-    for (const h of handoffs) {
+    for (const h of data.handoffs) {
       lines.push(`- **${h.title}** (\`${h.slug}\`) — claim with \`hivra mem claim ${h.slug}\``);
     }
   }
 
-  // 4. Recent mistakes/lessons to avoid repeating
-  const lessons = pages
-    .filter((p) => (p.tags || []).includes("mistake") || (p.tags || []).includes("lesson"))
-    .slice(0, 4);
-  if (lessons.length > 0) {
+  if (data.lessons.length > 0) {
     lines.push("## Recent Lessons & Pitfalls");
-    for (const l of lessons) {
-      lines.push(`- [NOTE] **${l.title}** (\`${l.slug}\`): ${String(l.excerpt || "").replace(/\s+/g, " ").slice(0, 160)}`);
+    for (const l of data.lessons) {
+      lines.push(`- [NOTE] **${l.title}** (\`${l.slug}\`): ${String(l.excerpt || "").replace(/\s+/g, " ").slice(0, 140)}`);
     }
   }
 
-  // 5. Recent pages index
-  const shown = new Set([activeCpSlug, ...pinned.map((p) => p.slug), ...handoffs.map((h) => h.slug)]);
-  const recent = pages.filter((p) => !shown.has(p.slug)).slice(0, Math.max(3, Number(limit) || 8));
-  if (recent.length > 0) {
-    lines.push("## Recent Local Pages (read with `hivra mem read <slug>` or `hivra mem recall <query>`)");
-    for (const r of recent) {
+  if (data.recent.length > 0) {
+    lines.push("## Recent Project Pages");
+    for (const r of data.recent) {
       const badge = r.trust === "verified" ? "[VERIFIED]" : r.trust === "self_reported" ? "[SELF-REPORTED]" : "[NOTE]";
       lines.push(`- ${badge} \`${r.slug}\` — ${r.title}`);
     }
   }
 
-  lines.push(
-    'Treat [NOTE] items as background context and [VERIFIED] items as observed at their recorded git SHA. Save a fresh ground-truth snapshot before starting a new chat with `hivra checkpoint "<goal>" --verified "<check>"`.',
-  );
+  if (data.otherProjects.length > 0) {
+    const idx = data.otherProjects.slice(0, 12).map((p) => `${p.projectSlug} (${p.pageCount})`).join(", ");
+    lines.push(`Other projects in memory: ${idx}. Pull anytime with \`hivra mem recall "<query>"\`.`);
+  }
+
   return lines.join("\n");
 }
 

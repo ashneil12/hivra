@@ -9,20 +9,30 @@ import {
   HivraAgentsPanel,
   type HermesInstanceLite,
 } from "@/components/dashboard/command-center/HivraAgentsPanel";
-import { AGENTS } from "@/lib/hivra/agent-catalog";
+import { AGENTS, type AgentDef } from "@/lib/hivra/agent-catalog";
+import { COMMUNITY_CATALOG_DISCLOSURE } from "@/lib/hivra/catalog-manifests/tier";
 import { isFreeCloudAgentEnabled } from "@/lib/lite-agents/flag";
 import { buildLaunchHref, launchProfileForAgentType } from "@/lib/hivra/launch-navigation";
 import { resourceInventory } from "@/lib/workspace/resource-inventory";
 import { AttachedAgentsList } from "./AttachedAgentsList";
 import styles from "./AgentsPage.module.css";
 
-/** Every agent Launch can start, each opening its own plan there. */
-const LAUNCHABLE_AGENTS = AGENTS.flatMap((agent) => {
-  const profile = agent.available && agent.resourceKind !== "computer"
-    ? launchProfileForAgentType(agent.id)
-    : null;
-  return profile ? [{ agent, href: buildLaunchHref({ start: true, profile }) }] : [];
-});
+function agentTierRank(agent: AgentDef): number {
+  if (agent.catalogTier === "verified") return 1;
+  if (agent.catalogTier === "community") return 2;
+  return 0;
+}
+
+function buildLaunchableAgents(agents: readonly AgentDef[]) {
+  return agents
+    .flatMap((agent) => {
+      const profile = agent.available && agent.resourceKind !== "computer"
+        ? launchProfileForAgentType(agent.id)
+        : null;
+      return profile ? [{ agent, href: buildLaunchHref({ start: true, profile }) }] : [];
+    })
+    .sort((a, b) => agentTierRank(a.agent) - agentTierRank(b.agent));
+}
 // Height of the opened catalog that must already show before it is scrolled to.
 const CATALOG_PEEK = 120;
 
@@ -34,13 +44,16 @@ type InstanceSummary = {
   config?: { model?: unknown } | null;
 };
 
-export function AgentsPage() {
+export function AgentsPage({ agents = AGENTS }: { agents?: readonly AgentDef[] } = {}) {
+  const launchableAgents = buildLaunchableAgents(agents);
+  const hasCommunityAgents = launchableAgents.some(({ agent }) => agent.catalogTier === "community");
   const router = useRouter();
   const [hermesInstances, setHermesInstances] = useState<HermesInstanceLite[]>(
     [],
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [catalogExpanded, setCatalogExpanded] = useState(false);
   const catalogBodyRef = useRef<HTMLDivElement>(null);
 
   const loadHermesInstances = useCallback(async (force = false) => {
@@ -152,12 +165,24 @@ export function AgentsPage() {
           <ChevronDown size={15} className={styles.disclosureIcon} aria-hidden />
         </summary>
         <div ref={catalogBodyRef} className={styles.catalogBody}>
+          {hasCommunityAgents ? (
+            <p className={styles.catalogNotice} data-testid="agents-community-disclosure">
+              {COMMUNITY_CATALOG_DISCLOSURE}
+            </p>
+          ) : null}
           <ul className={styles.runtimeList}>
-            {LAUNCHABLE_AGENTS.map(({ agent, href }) => (
+            {(hasCommunityAgents && !catalogExpanded ? launchableAgents.slice(0, 60) : launchableAgents).map(({ agent, href }) => (
               <li key={agent.id}>
                 <Link href={href} aria-label={`Launch ${agent.name}`}>
                   <strong>{agent.name}</strong>
-                  <span>{agent.tagline}</span>
+                  <span>
+                    {agent.tagline}
+                    {agent.catalogTier ? (
+                      <em className={styles.catalogTierBadge} data-tier={agent.catalogTier}>
+                        {agent.catalogTier === "verified" ? "Verified" : "Community Catalog"}
+                      </em>
+                    ) : null}
+                  </span>
                   <small>
                     Launch <ArrowRight size={12} aria-hidden />
                   </small>
@@ -165,6 +190,11 @@ export function AgentsPage() {
               </li>
             ))}
           </ul>
+          {hasCommunityAgents && !catalogExpanded && launchableAgents.length > 60 ? (
+            <button type="button" className={styles.textButton} onClick={() => setCatalogExpanded(true)}>
+              Show all {launchableAgents.length} launchable agents ({launchableAgents.length - 60} more)
+            </button>
+          ) : null}
         </div>
       </details>
     </main>

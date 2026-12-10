@@ -1653,6 +1653,7 @@ export async function moveToCloud({
       body: built.handoff.body_md,
       status: "open",
       from: built.runtime,
+      ...(built.handoff.memory_scope ? { "memory-scope": built.handoff.memory_scope } : {}),
     },
     { brainStateDir: effectiveBrainDir, homeDir },
   ).catch(() => {});

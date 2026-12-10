@@ -8,6 +8,7 @@ import { installRuntimeHooks, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, getAccessToken, joinWithNonce } from "./gateway-client.mjs";
 import { uploadFileToMeshGrant } from "./large-file-transfer.mjs";
 import { getConfigPath, getKeyPath, loadConfig, resolveStateDir } from "./key-store.mjs";
+import { resolveCanonicalProjectSlug } from "./project-scope.mjs";
 import {
   formatGroupedPeerRoster,
   normalizeLocation,
@@ -18,6 +19,7 @@ import {
 const VALUE_FLAGS = new Set([
   "limit",
   "source",
+  "memory-scope",
   "tags",
   "tag",
   "slug",
@@ -58,6 +60,9 @@ const VALUE_FLAGS = new Set([
   "out",
   "kind",
   "alias",
+  "project",
+  "scope",
+  "before",
 ]);
 
 const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
@@ -76,6 +81,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-wait",
   "no-revoke",
   "self",
+  "global",
 ]);
 
 const MAX_CLOUD_ARTIFACT_BYTES = 50 * 1024 * 1024 * 1024;
@@ -561,14 +567,18 @@ export async function runCli(
     if (cmd === "brief") {
       toolName = "memory_brief";
       toolArgs = {};
+      if (typeof flags.project === "string" && flags.project.trim()) toolArgs.project = flags.project.trim();
+      if (flags.limit !== undefined) toolArgs.limit = parseIntFlag(flags.limit, "limit");
     } else if (cmd === "recall") {
       const query = positionals.slice(1).join(" ").trim();
       if (!query) {
-        stderr.write("Usage: hivra-mem recall <query> [--limit N] [--source S]\n");
+        stderr.write("Usage: hivra-mem recall <query> [--project P] [--scope auto|current|all|global] [--limit N] [--source S]\n");
         return 1;
       }
       toolName = "memory_recall";
       toolArgs = { query };
+      if (typeof flags.project === "string" && flags.project.trim()) toolArgs.project = flags.project.trim();
+      if (typeof flags.scope === "string" && flags.scope.trim()) toolArgs.scope = flags.scope.trim();
       if (flags.limit !== undefined) toolArgs.limit = parseIntFlag(flags.limit, "limit");
       if (typeof flags.source === "string") toolArgs.source = flags.source;
     } else if (cmd === "remember") {
@@ -604,6 +614,18 @@ export async function runCli(
       if (typeof flags["source-node-id"] === "string") {
         toolArgs.source_node_id = flags["source-node-id"];
       }
+      if (flags.global === true || flags.global === "true") {
+        toolArgs.memory_scope = "global";
+      } else if (typeof flags["memory-scope"] === "string" && flags["memory-scope"].trim()) {
+        toolArgs.memory_scope = flags["memory-scope"].trim().toLowerCase();
+      }
+      if (toolArgs.memory_scope !== "global") {
+        const resolvedProject = resolveCanonicalProjectSlug({
+          cwd: process.cwd(),
+          explicitProject: typeof flags.project === "string" ? flags.project : null,
+        });
+        if (resolvedProject) toolArgs.project = resolvedProject;
+      }
     } else if (cmd === "episode") {
       const content = positionals.slice(1).join(" ").trim();
       if (!content) {
@@ -619,6 +641,11 @@ export async function runCli(
           .map((t) => t.trim())
           .filter(Boolean);
       }
+      const epProject = resolveCanonicalProjectSlug({
+        cwd: process.cwd(),
+        explicitProject: typeof flags.project === "string" ? flags.project : null,
+      });
+      if (epProject) toolArgs.project = epProject;
     } else if (cmd === "zoom") {
       const nodeId = positionals[1];
       toolName = "memory_zoom";
@@ -688,6 +715,18 @@ export async function runCli(
         toolArgs.expected_revision = parseIntFlag(flags["expected-revision"], "expected-revision", 0);
       }
       if (typeof flags.source === "string") toolArgs.source = flags.source;
+      if (flags.global === true || flags.global === "true") {
+        toolArgs.memory_scope = "global";
+      } else if (typeof flags["memory-scope"] === "string" && flags["memory-scope"].trim()) {
+        toolArgs.memory_scope = flags["memory-scope"].trim().toLowerCase();
+      }
+      if (toolArgs.memory_scope !== "global") {
+        const handoffProject = resolveCanonicalProjectSlug({
+          cwd: process.cwd(),
+          explicitProject: typeof flags.project === "string" ? flags.project : null,
+        });
+        if (handoffProject) toolArgs.project = handoffProject;
+      }
     } else if (cmd === "claim") {
       const slug = positionals[1];
       const status = typeof flags.status === "string" ? flags.status : "";
@@ -1047,6 +1086,7 @@ export async function runCli(
         if (typeof flags.runtime === "string") qs.set("runtime", flags.runtime);
         if (typeof flags.project === "string") qs.set("project", flags.project);
         if (typeof flags.peer === "string") qs.set("peer", flags.peer);
+        if (typeof flags.before === "string") qs.set("before", flags.before);
         if (flags.limit !== undefined) qs.set("limit", String(parseIntFlag(flags.limit, "limit", 1)));
         const suffix = qs.toString() ? `?${qs.toString()}` : "";
         const res = await fetchImpl(`${base}/api/agent-network/mesh/conversations${suffix}`, { headers });
@@ -1056,11 +1096,26 @@ export async function runCli(
           return 1;
         }
         const convos = data?.conversations || [];
+        const totalCount = Number(data?.total_count ?? convos.length);
+        const hasMore = Boolean(data?.has_more);
+        const nextBefore = data?.next_before ?? null;
+        const projects = Array.isArray(data?.projects) ? data.projects : [];
         if (flags.json) {
-          stdout.write(`${JSON.stringify({ ok: true, count: convos.length, conversations: convos })}\n`);
+          stdout.write(
+            `${JSON.stringify({
+              ok: true,
+              count: convos.length,
+              total_count: totalCount,
+              has_more: hasMore,
+              next_before: nextBefore,
+              projects,
+              conversations: convos,
+            })}\n`,
+          );
         } else if (convos.length === 0) {
           stdout.write("No conversations found.\n");
         } else {
+          stdout.write(`Showing ${convos.length} of ${totalCount} conversation(s)${hasMore && nextBefore ? ` (more available: --before ${nextBefore})` : ""}\n`);
           for (const c of convos) {
             const id = c.conversationId || c.conversation_id;
             const rt = c.agentRuntime || c.agent_runtime || "agent";

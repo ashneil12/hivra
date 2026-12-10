@@ -25,7 +25,7 @@ import {
 
 import { getAgent } from "@/lib/hivra/agent-catalog";
 import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
-import { isClientCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests/client-index";
+import { getClientCatalogTier, isClientCatalogAppLaunchable, type CatalogTier } from "@/lib/hivra/catalog-manifests/client-index";
 import { buildClientLaunchTiles } from "@/lib/hivra/catalog-manifests/client-launch-index";
 import type { CatalogAppIconKey } from "@/lib/hivra/catalog-manifests/schema";
 import { HERMES_LAUNCH_PROFILE } from "@/lib/hermes-computer/launch-lane";
@@ -43,7 +43,7 @@ const CATALOG_ICON_MAP: Record<CatalogAppIconKey, LucideIcon> = {
   activity: Activity,
 };
 
-export type ChooseTile = { id: LaunchProfileId; name: string; description: string; icon: LucideIcon | null };
+export type ChooseTile = { id: LaunchProfileId; name: string; description: string; icon: LucideIcon | null; catalogTier?: CatalogTier };
 
 export const CLAUDE_SANDBOX_TILE: ChooseTile = {
   id: "claude-code-sandbox", name: "Claude Code (sandbox)", icon: Code2,
@@ -62,7 +62,7 @@ const AGENT_TILES: readonly ChooseTile[] = [
   { id: "nuphos", name: "Nuphos", description: "Claude Code your team chats with from the Nuphos app, on its own computer.", icon: Users },
   { id: "aeon", name: "Aeon", description: "An agent framework that runs its work on your GitHub.", icon: Triangle },
   { id: "deepseek-harness", name: "DeepSeek Harness", description: "DeepSeek's coding agent, in its own interface. Runs on DeepSeek V4.1 Flash.", icon: Waves },
-  ...buildClientLaunchTiles(CATALOG_ICON_MAP),
+  ...buildClientLaunchTiles(CATALOG_ICON_MAP).map(tile => ({ ...tile, catalogTier: getClientCatalogTier(tile.id) ?? undefined })),
 ];
 
 export const COMPUTER_TILES: readonly ChooseTile[] = [
@@ -76,18 +76,27 @@ export const COMPUTER_TILES: readonly ChooseTile[] = [
 /** The agent tiles Launch shows. Hermes has one tile, for the lane in use, and
  * a self-hosted installation has no Hivra Cloud, so an agent that runs only
  * there isn't offered. */
-export function offeredAgentTiles({ selfHosted, hermesProfile = HERMES_LAUNCH_PROFILE, catalogCertifier = false }: {
+function tileTierRank(tile: ChooseTile): number {
+  if (tile.catalogTier === "verified") return 1;
+  if (tile.catalogTier === "community") return 2;
+  return 0;
+}
+
+export function offeredAgentTiles(options: {
   selfHosted: boolean;
   hermesProfile?: LaunchProfileId;
-  catalogCertifier?: boolean;
 }): ChooseTile[] {
+  const { selfHosted, hermesProfile = HERMES_LAUNCH_PROFILE } = options;
   return AGENT_TILES
     .filter(tile => {
       const runtimeId = PROFILE_DETAILS[tile.id].runtimeId;
       return isCatalogAppId(runtimeId)
-        ? isClientCatalogAppLaunchable(runtimeId, catalogCertifier && !selfHosted)
+        ? isClientCatalogAppLaunchable(runtimeId)
         : getAgent(runtimeId)?.available === true;
     })
     .filter(tile => (tile.id !== "hermes" && tile.id !== "hermes-computer") || tile.id === hermesProfile)
-    .filter(tile => !selfHosted || PROFILE_DETAILS[tile.id].ownServer);
+    .filter(tile => !selfHosted || PROFILE_DETAILS[tile.id].ownServer)
+    .map((tile, index) => ({ tile, index }))
+    .sort((a, b) => tileTierRank(a.tile) - tileTierRank(b.tile) || a.index - b.index)
+    .map(entry => entry.tile);
 }

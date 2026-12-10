@@ -434,6 +434,30 @@
   border-top: 1px solid var(--etched-border);
   padding: 0 18px 18px;
 }
+.catalogNotice {
+  margin: 14px 0 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--etched-border);
+  border-radius: var(--hg-radius-sm);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.catalogTierBadge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--etched-border);
+  border-radius: var(--hg-radius-sm);
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.catalogTierBadge[data-tier="verified"] {
+  border-color: color-mix(in srgb, var(--hg-ok) 45%, transparent);
+  color: var(--hg-ok);
+}
 .runtimeList {
   margin: 0;
   padding: 0;

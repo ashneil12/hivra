@@ -24,7 +24,8 @@ import { getPublicBlogArticle } from "@/lib/blog-data";
 import { getDoc } from "@/lib/docs/registry";
 import { buildAgentLaunchHref } from "@/lib/hivra/launch-navigation";
 import { AGENT_ARTICLE_SLUGS, getPublicAgentProfiles } from "@/lib/hivra/public-agent-profiles";
-import { getCatalogAppManifest, UNIVERSAL_CATALOG_MANIFESTS } from "@/lib/hivra/catalog-manifests";
+import { getCatalogAppManifest, isCatalogAppId, UNIVERSAL_CATALOG_MANIFESTS } from "@/lib/hivra/catalog-manifests";
+import { isClientCatalogAppVerified } from "@/lib/hivra/catalog-manifests/client-index";
 import { hasCurrentCatalogCertification } from "@/lib/hivra/catalog-manifests/certification";
 import { offeredAgentTiles } from "@/components/launch/launch-tiles";
 import { PROFILE_DETAILS } from "@/lib/launch/contracts";
@@ -304,13 +305,13 @@ describe("/agents hub", () => {
     });
   });
 
-  it("covers each Launch agent and excludes catalog apps from the agent directory", () => {
+  it("covers each verified Launch agent and keeps Community Catalog agents and apps out of unverified directory claims", () => {
     jest.replaceProperty(process, "env", { ...process.env, NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG: "1" });
     const { container } = render(<AgentsIndexPage />);
     const linked = [...container.querySelectorAll<HTMLAnchorElement>("#choose-an-agent a")]
       .map((link) => link.getAttribute("href"));
     const offered = offeredAgentTiles({ selfHosted: false }).map(({ id }) => PROFILE_DETAILS[id].runtimeId)
-      .filter((id) => getCatalogAppManifest(id)?.category !== "app");
+      .filter((id) => getCatalogAppManifest(id)?.category !== "app" && (!isCatalogAppId(id) || isClientCatalogAppVerified(id)));
     expect(linked.sort()).toEqual(offered.map((id) => `/agents/${id}`).sort());
   });
 });

@@ -2042,7 +2042,9 @@ export async function runAgentHook({
     try {
       const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
       if (memStatus.enrolled) {
-        const cached = readBriefCache(memStatus.stateDir);
+        const { resolveCanonicalProjectSlug } = await import("../../hivra-agent-link/src/project-scope.mjs");
+        const activeProject = resolveCanonicalProjectSlug({ cwd: effectiveCwd, homeDir, env, cliDir: effectiveCliDir });
+        const cached = readBriefCache(memStatus.stateDir, activeProject);
         if (!cached || Date.now() - cached.cachedAtMs >= 90_000) {
           spawnDetachedHookHelper(
             [
@@ -2050,9 +2052,10 @@ export async function runAgentHook({
               "brief",
               "--refresh-cache-only",
               "--state-dir", effectiveCliDir,
+              ...(activeProject ? ["--project", activeProject] : []),
               ...(brainStateDir ? ["--brain-state-dir", brainStateDir] : []),
             ],
-            { env: { ...env, HOME: homeDir } },
+            { cwd: effectiveCwd || undefined, env: { ...env, HOME: homeDir } },
           );
         }
       }

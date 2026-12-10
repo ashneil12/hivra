@@ -3,18 +3,20 @@
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+import clientMetaJson from "@/lib/hivra/catalog-manifests/client-meta.json";
 import { LaunchJourney } from "../LaunchJourney";
 
 const fetchPlanStrictMock = jest.fn();
 const summaryMock = jest.fn();
 let aboutParam: string | null = null;
+let profileParam: string | null = null;
 let useOrder: string[] = [];
 let claimedPages: string[] = [];
 let myClaims: Record<string, { status: string }> = {};
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn() }),
-  useSearchParams: () => ({ get: (key: string) => (key === "about" ? aboutParam : null), getAll: () => [] }),
+  useSearchParams: () => ({ get: (key: string) => (key === "about" ? aboutParam : key === "profile" ? profileParam : null), getAll: () => [] }),
 }));
 
 jest.mock("@/lib/hivra/agent-api", () => ({
@@ -46,6 +48,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   process.env.NEXT_PUBLIC_HIVRA_LAUNCH_CATALOG = "1";
   aboutParam = null;
+  profileParam = null;
   useOrder = [];
   claimedPages = [];
   myClaims = {};
@@ -76,6 +79,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.NEXT_PUBLIC_HIVRA_LAUNCH_CATALOG;
   delete process.env.NEXT_PUBLIC_HIVRA_MAKER_CLAIMS;
+  delete process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG;
 });
 
 async function openLaunch() {
@@ -95,6 +99,7 @@ async function popLands() {
 describe("the catalog view of Launch", () => {
   it("stays out of the way while its switch is off", async () => {
     delete process.env.NEXT_PUBLIC_HIVRA_LAUNCH_CATALOG;
+    delete process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG;
     await openLaunch();
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     fireEvent.click(tile("Codex")!);
@@ -234,5 +239,111 @@ describe("the catalog view of Launch", () => {
     const page = within(await screen.findByTestId("launch-catalog-page"));
     expect(page.getByRole("heading", { name: "OpenClaw" })).toBeInTheDocument();
     expect(page.getByText("Agent · Messages")).toBeInTheDocument();
+  });
+
+  const VERIFIED_COUNT = clientMetaJson.tuples.filter((tuple) => Boolean(tuple[19])).length;
+  const COMMUNITY_COUNT = clientMetaJson.tuples.length - VERIFIED_COUNT;
+
+  it("exposes Verified and Community Catalog tiers with honest disclosure even when LAUNCH_CATALOG is off", async () => {
+    delete process.env.NEXT_PUBLIC_HIVRA_LAUNCH_CATALOG;
+    process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = "1";
+    await openLaunch();
+
+    const tierGroup = screen.getByRole("group", { name: "Catalog tier" });
+    const allButton = within(tierGroup).getByRole("button", { name: /^All \d+$/ });
+    const allCount = Number(/All (\d+)/.exec(allButton.textContent || "")?.[1] ?? 0);
+    expect(allCount).toBeGreaterThan(VERIFIED_COUNT + COMMUNITY_COUNT);
+    expect(within(tierGroup).getByRole("button", { name: new RegExp(`^Verified ${VERIFIED_COUNT}$`) })).toBeInTheDocument();
+    expect(within(tierGroup).getByRole("button", { name: new RegExp(`^Community Catalog ${COMMUNITY_COUNT}$`) })).toBeInTheDocument();
+    expect(screen.getByTestId("community-catalog-disclosure")).toHaveTextContent("locally verified open-source license, container boot and gateway proxy without per-app live certification");
+
+    expect(tile("ZeroClaw")).toHaveTextContent("Verified");
+    expect(screen.getByRole("button", { name: "Show 48 more" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Show all \(/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show 48 more" }));
+    expect(document.getElementById("launch-computers-heading")).toBeInTheDocument();
+
+    fireEvent.click(within(tierGroup).getByRole("button", { name: new RegExp(`^Verified ${VERIFIED_COUNT}$`) }));
+    expect(document.getElementById("launch-computers-heading")).not.toBeInTheDocument();
+    fireEvent.click(allButton);
+    expect(document.getElementById("launch-computers-heading")).toBeInTheDocument();
+
+    fireEvent.click(within(tierGroup).getByRole("button", { name: /^Community Catalog/ }));
+    expect(tile("ZeroClaw")).not.toBeInTheDocument();
+    const box = screen.getByRole("searchbox", { name: "Search agents and computers" });
+    fireEvent.change(box, { target: { value: "nanobot" } });
+    const nanobotTile = tile("Nanobot")!;
+    expect(nanobotTile).toHaveTextContent("Community Catalog");
+
+    fireEvent.click(nanobotTile);
+    expect(screen.getByRole("heading", { name: /^Review and launch Nanobot/ })).toBeInTheDocument();
+    expect(screen.getByTestId("launch-community-disclosure")).toHaveTextContent("without per-app live certification");
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("shows tier badges and honest tier details on LaunchCatalogPage for Verified and Community apps", async () => {
+    process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = "1";
+    await openLaunch();
+
+    const box = screen.getByRole("searchbox", { name: "Search agents and computers" });
+    fireEvent.change(box, { target: { value: "nanobot" } });
+    fireEvent.click(tile("Nanobot")!);
+
+    const page = within(screen.getByTestId("launch-catalog-page"));
+    expect(page.getByText("Community Catalog (click to try)")).toBeInTheDocument();
+    expect(page.getByText(/locally verified open-source license/i)).toBeInTheDocument();
+
+    fireEvent.click(page.getByRole("button", { name: /Review and launch Nanobot/ }));
+    expect(screen.getByTestId("launch-community-disclosure")).toBeInTheDocument();
+  });
+
+  it("handles tier <-> kind transitions, Verified detail page, and Show all pagination", async () => {
+    process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = "1";
+    await openLaunch();
+
+    const tierGroup = screen.getByRole("group", { name: "Catalog tier" });
+    const showGroup = screen.getByRole("group", { name: "Show" });
+    const codingCount = () => {
+      const jobsRegion = screen.getByRole("region", { name: "Browse by job" });
+      const btn = within(jobsRegion).getAllByRole("button").find((b) => /Coding/.test(b.textContent || ""));
+      return Number(/Coding\s+(\d+)/.exec(btn?.textContent || "")?.[1] ?? 0);
+    };
+    const allCodingCount = codingCount();
+    fireEvent.click(within(tierGroup).getByRole("button", { name: new RegExp(`^Verified ${VERIFIED_COUNT}$`) }));
+    const verifiedCodingCount = codingCount();
+    expect(verifiedCodingCount).toBeGreaterThan(0);
+    expect(verifiedCodingCount).toBeLessThan(allCodingCount);
+    expect(verifiedCodingCount).toBeLessThanOrEqual(VERIFIED_COUNT);
+
+    fireEvent.click(within(showGroup).getByRole("button", { name: /^Computers/ }));
+    expect(screen.getByRole("heading", { name: "A computer" })).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing matches\./)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("community-catalog-disclosure")).not.toBeInTheDocument();
+    expect(within(tierGroup).queryByRole("button", { pressed: true })).not.toBeInTheDocument();
+
+    fireEvent.click(within(tierGroup).getByRole("button", { name: new RegExp(`^Verified ${VERIFIED_COUNT}$`) }));
+    fireEvent.click(tile("ZeroClaw")!);
+    const verifiedPage = within(screen.getByTestId("launch-catalog-page"));
+    expect(verifiedPage.getByText("Verified (live-tested on Hivra)")).toBeInTheDocument();
+    fireEvent.click(verifiedPage.getByRole("button", { name: /Everything you can launch/ }));
+    await popLands();
+    await screen.findByRole("heading", { name: "What do you want to launch?" });
+
+    fireEvent.click(within(screen.getByRole("group", { name: "Catalog tier" })).getByRole("button", { name: /^Community Catalog/ }));
+    const agentSection = document.getElementById("launch-agents-heading")!.closest("section")!;
+    expect(agentSection.querySelectorAll('[data-tier="community"]')).toHaveLength(48);
+    const showAllBtn = [...agentSection.querySelectorAll("button")].find((b) => new RegExp(`^Show all \\(${COMMUNITY_COUNT - 48}\\)$`).test(b.textContent || ""))!;
+    expect(showAllBtn).toBeDefined();
+    fireEvent.click(showAllBtn);
+    expect(agentSection.querySelectorAll('[data-tier="community"]')).toHaveLength(COMMUNITY_COUNT);
+    expect([...agentSection.querySelectorAll("button")].some((b) => /Show 48 more/.test(b.textContent || ""))).toBe(false);
+  });
+
+  it("opens Community Catalog disclosure directly on ?profile deep links", async () => {
+    process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = "1";
+    profileParam = "nanobot";
+    render(<LaunchJourney />);
+    expect(await screen.findByRole("heading", { name: /^Review and launch Nanobot/ })).toBeInTheDocument();
+    expect(screen.getByTestId("launch-community-disclosure")).toBeInTheDocument();
   });
 });

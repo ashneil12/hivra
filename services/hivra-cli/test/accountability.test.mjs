@@ -222,6 +222,7 @@ test("Layer 2 + Diff Audit: blocks cheat commands, stale receipts on 1-byte edit
       repoDir: fx.repoDir,
       receiptOutputPath: qaOutPath,
       autoCheckpoint: false,
+      cliDir: fx.cliDir,
       homeDir: fx.homeDir,
     });
     assert.equal(qaRes.ok, true);
@@ -331,14 +332,16 @@ test("Layer 3 + Supervisor: blind review strips worker prose, blocks on REJECT, 
     assert.equal(stillRejected.authorized, false);
     assert.ok(stillRejected.reasons.some((r) => r.includes("BLIND_REVIEW_REJECTED")));
 
-    // Actually fix auth.mjs (new dirtyHash), re-verify, and obtain fresh APPROVE -> NOW authorized!
+    // Actually fix auth.mjs (new dirtyHash), re-verify, generate fresh blind packet, and obtain fresh APPROVE -> NOW authorized!
     fs.writeFileSync(path.join(fx.repoDir, "auth.mjs"), "export function verifyToken(t, expMs) {\n  return typeof t === \"string\" && t.length > 10 && expMs > Date.now();\n}\n");
     const reVerify = runAndRecordEvidence({ cwd: fx.repoDir, command: "node --test calc.test.mjs", cliDir: fx.cliDir, homeDir: fx.homeDir });
     assert.equal(reVerify.ok, true);
+    const rePacket = buildBlindReviewPacket({ cwd: fx.repoDir, cliDir: fx.cliDir, homeDir: fx.homeDir });
     recordReviewVerdict({
       cwd: fx.repoDir,
       verdict: "APPROVE",
       reviewerModel: "reviewer-b",
+      packetId: rePacket.packetId,
       cliDir: fx.cliDir,
       homeDir: fx.homeDir,
     });
@@ -512,7 +515,7 @@ test("Adversarial hardening regressions: kind spoofing, failed/stale QA import, 
     assert.equal(noopRun.ok, false);
     assert.equal(noopRun.blocked, true);
 
-    // 1b. checkpoint --run with no-op ("true" / "echo pass") MUST be rejected and NOT mint verified receipt
+    // 1b. checkpoint --run with no-op ("true" / "echo NOT READY") MUST be rejected with RED / INCOMPLETE and NOT mint verified receipt; real command printing NOT READY MUST also fail goalContract
     const noopCp = await runMemoryCommand(
       "checkpoint",
       ["Noop run"],
@@ -520,7 +523,184 @@ test("Adversarial hardening regressions: kind spoofing, failed/stale QA import, 
       { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
     );
     assert.equal(noopCp.ok, false);
+    assert.equal(noopCp.stamp, "RED / INCOMPLETE");
     assert.match(noopCp.error, /No-op check/i);
+
+    const realNotReadyCp = await runMemoryCommand(
+      "checkpoint",
+      ["State check"],
+      { expect: "state == READY", run: 'node -e "console.log(\'NOT READY\')"' },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(realNotReadyCp.ok, false);
+    assert.equal(realNotReadyCp.stamp, "RED / INCOMPLETE");
+    assert.equal(realNotReadyCp.goalContract?.checked, true);
+    assert.equal(realNotReadyCp.goalContract?.passed, false);
+    assert.equal(realNotReadyCp.goalContract?.actualState, "NOT READY");
+
+    // 1b3. RED / INCOMPLETE checkpoint MUST NOT leak a passing test_runner receipt into completion gate
+    fs.writeFileSync(path.join(fx.repoDir, "calc.mjs"), "export function isAdult(age) {\n  return age >= 21; // leaky check\n}\n");
+    const leakCp = await runMemoryCommand(
+      "checkpoint",
+      ["Certify all 1004 apps"],
+      { run: 'node -e "console.log(\'12/12 unit tests passed\')"', verified: "Certified 115 of 1,004 apps", expect: "1004/1004" },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(leakCp.ok, false);
+    const gateAfterRedCp = evaluateCompletionGate({ cwd: fx.repoDir, cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, homeDir: fx.homeDir });
+    assert.equal(gateAfterRedCp.authorized, false);
+    assert.ok(gateAfterRedCp.reasons.some((r) => /MISSING_FRESH_EVIDENCE/.test(r)));
+
+    // 1b4. Shell --expect no-op/cheat probes, untrusted --verified prose satisfying --expect, self-declared --actual-count, and contradictory GREEN / VERIFIED on self_reported MUST all fail closed
+    for (const badExpect of ["true", "echo 1004 >= 1004", "node -e 'process.exit(1)' || true", "sh -c true", "pwd"]) {
+      const expRes = await runMemoryCommand(
+        "checkpoint",
+        ["Bypass via expect"],
+        { expect: badExpect },
+        { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+      );
+      assert.equal(expRes.ok, false, `Expected --expect "${badExpect}" to be rejected`);
+      assert.equal(expRes.stamp, "RED / INCOMPLETE");
+    }
+    const proseExpectCp = await runMemoryCommand(
+      "checkpoint",
+      ["Migrate 10 apps"],
+      { expect: "10 apps", verified: "10/10 apps" },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(proseExpectCp.ok, false);
+    assert.equal(proseExpectCp.stamp, "RED / INCOMPLETE");
+
+    const selfReportCp = await runMemoryCommand(
+      "checkpoint",
+      ["Claim done"],
+      { verified: "all tests pass" },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(selfReportCp.ok, true);
+    assert.equal(selfReportCp.trust, "self_reported");
+    assert.equal(selfReportCp.verified, false);
+    assert.notEqual(selfReportCp.stamp, "GREEN / VERIFIED");
+    assert.equal(selfReportCp.page.content.includes("# Verified Checkpoint"), false);
+    assert.equal(selfReportCp.page.content.includes("[VERIFIED]"), false);
+
+    // 1b5. Pipeline / wrapper / bare-interpreter bypasses MUST be rejected in verify run & checkpoint --run
+    for (const bypassCmd of ["sh -c true", "bash -c 'echo ok'", "eval true", "node", "python3", "node --test calc.test.mjs | wc -l", "node -e 'process.exit(1)' || /bin/true", "node -e 'process.exit(1)'; echo ok", "node -e 'process.exit(1)'\ntrue", "node -e 'process.exit(1)' & true", "node -e 'process.exit(1)' &"]) {
+      const r = runAndRecordEvidence({ cwd: fx.repoDir, command: bypassCmd, kind: "test_runner", cliDir: fx.cliDir, homeDir: fx.homeDir });
+      assert.equal(r.ok, false, `Expected "${bypassCmd}" to be blocked`);
+      assert.equal(r.blocked, true, `Expected "${bypassCmd}" blocked=true`);
+    }
+
+    // 1b6. Self-forged unkeyed sha256 QA receipt (not issued by runQaPlan) MUST be rejected by checkpoint --receipt and verify import-qa
+    const { buildQaReceipt, captureBuildStamp } = await import("../src/qa/receipt.mjs");
+    const forgedQa = buildQaReceipt({
+      runId: "forged-1",
+      plan: { title: "Forged", environment: { env: "local" } },
+      planSha256: "abc",
+      build: captureBuildStamp(fx.repoDir),
+      targetParity: { checked: false, passed: true },
+      hygiene: { checked: false, passed: true },
+      scenarios: [{ scenarioId: "s1", driver: "cli_daemon", required: true, status: "pass", requiredBoundary: "installed_binary", executedAgainst: "installed_binary" }],
+      totalDurationMs: 1,
+    });
+    const forgedQaPath = path.join(fx.root, "forged-sha256-qa.json");
+    fs.writeFileSync(forgedQaPath, JSON.stringify({ payload: forgedQa.payload, integrity: forgedQa.integrity }));
+    const forgedImport = importQaReceiptAsEvidence({ cwd: fx.repoDir, qaReceiptPath: forgedQaPath, cliDir: fx.cliDir, homeDir: fx.homeDir });
+    assert.equal(forgedImport.ok, false);
+    assert.match(forgedImport.error, /Unattested sha256/i);
+    const forgedCp = await runMemoryCommand(
+      "checkpoint",
+      ["Forged receipt"],
+      { receipt: forgedQaPath },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(forgedCp.ok, false);
+    assert.equal(forgedCp.stamp, "RED / INCOMPLETE");
+
+    // 1b7. APPROVE review verdict without a fresh signed blind packet MUST throw; --verified false and --tags verified on checkpoint/* MUST NOT verify
+    assert.throws(
+      () => recordReviewVerdict({ cwd: fx.repoDir, verdict: "APPROVE", reviewerModel: "self", cliDir: fx.cliDir, homeDir: fx.homeDir }),
+      /fresh signed blind review packet/i,
+    );
+    const falseVerified = await runMemoryCommand(
+      "remember",
+      ["Not verified"],
+      { slug: "notes/not-verified", body: "plain", verified: "false", tags: "verified,notes" },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(falseVerified.page.trust, "note");
+    assert.equal(falseVerified.page.tags.includes("verified"), false);
+
+    // 1b8. Unquoted verify run, bare --receipt, repeated contract --expect, self-declared --actual-count, and [SELF-REPORTED] badge in mem list
+    let unqOut = "";
+    const unqCode = await runCli(["verify", "run", "node", "--test", "calc.test.mjs", "--cwd", fx.repoDir, "--json"], {
+      cliDir: fx.cliDir,
+      homeDir: fx.homeDir,
+      stdout: { write: (s) => { unqOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(unqCode, 1);
+    assert.match(JSON.parse(unqOut).error, /Quote the verification command/i);
+
+    let bareRcptOut = "";
+    const bareRcptCode = await runCli(["checkpoint", "Goal", "--cwd", fx.repoDir, "--receipt", "--verified", "all pass", "--json"], {
+      cliDir: fx.cliDir,
+      homeDir: fx.homeDir,
+      stdout: { write: (s) => { bareRcptOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(bareRcptCode, 1);
+    assert.equal(JSON.parse(bareRcptOut).stamp, "RED / INCOMPLETE");
+
+    fs.writeFileSync(path.join(fx.repoDir, "calc.mjs"), "export function isAdult(age) {\n  return age >= 18;\n}\n");
+    const selfDeclaredMetricCp = await runMemoryCommand(
+      "checkpoint",
+      ["Migrate 10 apps"],
+      { expect: "10 apps", run: "node --test calc.test.mjs", "actual-count": "10" },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(selfDeclaredMetricCp.verified, false);
+    assert.equal(selfDeclaredMetricCp.trust, "self_reported");
+
+    // goalContract.actual alias AND --receipt + --actual-count MUST NOT mint trust: "verified"
+    const actualAliasCp = await runMemoryCommand(
+      "checkpoint",
+      ["Migrate 10 apps"],
+      { goalContract: { expectedCount: 10, actual: 10 }, run: "node --test calc.test.mjs" },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(actualAliasCp.verified, false);
+    assert.equal(actualAliasCp.trust, "self_reported");
+
+    const realQaPath = path.join(fx.root, "real-qa-for-metric.json");
+    await runQaPlan({
+      planInput: {
+        title: "Real QA",
+        environment: { env: "local" },
+        scenarios: [{ id: "ok1", driver: "cli_daemon", requiredBoundary: "unit_integration", steps: [{ command: "node --test calc.test.mjs" }], assert: { exitCode: 0 } }],
+      },
+      repoDir: fx.repoDir,
+      receiptOutputPath: realQaPath,
+      autoCheckpoint: false,
+      cliDir: fx.cliDir,
+      homeDir: fx.homeDir,
+    });
+    const rcptWithSelfMetric = await runMemoryCommand(
+      "checkpoint",
+      ["Migrate 10 apps"],
+      { expect: "10 apps", receipt: realQaPath, "actual-count": "10" },
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.equal(rcptWithSelfMetric.verified, false);
+    assert.equal(rcptWithSelfMetric.trust, "self_reported");
+
+    const listRes = await runMemoryCommand(
+      "list",
+      [],
+      {},
+      { cliDir: fx.cliDir, localMemoryDir: fx.localMemoryDir, cwd: fx.repoDir, homeDir: fx.homeDir },
+    );
+    assert.match(listRes.text, /\[SELF-REPORTED\]/);
 
     // 1b2. Tricky no-op & exit-masked commands ("exit 0", "/bin/true", "(true)", "false || true", "FOO=\"a b\" true") MUST all be rejected
     for (const badCmd of ["exit 0", "/bin/true", "(true)", "env true", "false || true", "node -e \"process.exit(1)\" || true", "FOO=\"a b\" true"]) {

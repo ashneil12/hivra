@@ -1,5 +1,5 @@
 // Feature switch for the declarative Universal Catalog App & Agent Engine.
-// Off by default; enabling it only exposes entries with a current certification.
+// Off by default; enabling it exposes Verified (live-certified) and Community Catalog entries.
 // Client-safe: read the literal
 // NEXT_PUBLIC env name so Next.js inlines it into browser bundles.
 export function isUniversalCatalogEnabled(

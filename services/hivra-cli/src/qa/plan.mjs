@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
+import { normalizeGoalContract } from "../goal-contract.mjs";
 import { findGitRootFast } from "../local-memory.mjs";
 
 export const QA_TARGET_ENVS = ["local", "cloud_computer", "ephemeral_vm"];
@@ -149,6 +150,11 @@ export function validateQaPlan(rawPlan) {
     };
   }
 
+  const goalContract =
+    parsed.goalContract !== undefined && parsed.goalContract !== null
+      ? normalizeGoalContract(parsed.goalContract)
+      : undefined;
+
   const cpuVal = parsePositiveNumber(envSpec.cpu);
   const ramVal = parsePositiveNumber(envSpec.ram);
   const readyTimeoutVal = parsePositiveNumber(envSpec.readyTimeoutMs);
@@ -167,6 +173,7 @@ export function validateQaPlan(rawPlan) {
       ...(typeof envSpec.sidecarUrl === "string" && envSpec.sidecarUrl.trim() ? { sidecarUrl: envSpec.sidecarUrl.trim() } : {}),
     },
     ...(preflightParity ? { preflightParity } : {}),
+    ...(goalContract ? { goalContract } : {}),
     ...(parsed.hygiene && typeof parsed.hygiene === "object"
       ? {
           hygiene: {

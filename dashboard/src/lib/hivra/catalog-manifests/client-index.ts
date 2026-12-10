@@ -5,6 +5,8 @@
 
 import type { AgentDef } from "@/lib/hivra/agent-catalog";
 import { isUniversalCatalogEnabled } from "@/lib/hivra/universal-catalog-flag";
+import { COMMUNITY_CATALOG_DISCLOSURE, formatCatalogHostingDisclaimer, type CatalogTier } from "./tier";
+export { COMMUNITY_CATALOG_DISCLOSURE, type CatalogTier };
 import rawMeta from "./client-meta.json";
 import type { UniversalCatalogAppId } from "./ids";
 import type { CatalogAppCategory, CatalogSharedMemoryMode } from "./schema";
@@ -68,7 +70,8 @@ function tupleToAgentDef(t: CompactCatalogTuple, catalogEnabled: boolean): Agent
     browser: false,
     ...(badge ? { badge } : {}),
     accent,
-    available: catalogEnabled && certified === 1,
+    available: catalogEnabled,
+    catalogTier: certified === 1 ? "verified" : "community",
     ...(cliChat === 1 ? { cliKind: "generic" as const } : {}),
     surface: webSurface === 1 ? "dashboard" : "chat",
     floor: { cpu: floorCpu, ram: floorRam },
@@ -86,33 +89,41 @@ export function buildClientCatalogAgentDefs(): AgentDef[] {
   return TUPLES.map((t) => tupleToAgentDef(t, enabled));
 }
 
+export function getClientCatalogTier(id: unknown): CatalogTier | null {
+  if (typeof id !== "string") return null;
+  const t = TUPLE_BY_ID.get(id);
+  if (!t) return null;
+  return t[19] === 1 ? "verified" : "community";
+}
+
+export function isClientCatalogAppVerified(id: unknown): boolean {
+  if (typeof id !== "string") return false;
+  const t = TUPLE_BY_ID.get(id);
+  return Boolean(t) && t![19] === 1 && isUniversalCatalogEnabled();
+}
+
 export function clientCatalogHostingDisclaimer(
   id: string,
   deploymentMode: "hivra-managed" | "self-managed" = "hivra-managed",
 ): string | null {
   const t = TUPLE_BY_ID.get(id);
   if (!t) return null;
-  const [, name, vendor, , , , , , license, runtimeKind, webSurface, , , , managedVenice] = t;
-  const credentialNotice = deploymentMode === "self-managed"
-    ? "Credentials may be stored on the agent computer. Whoever controls the connected host can access its infrastructure; Hivra does not become the host operator."
-    : "Credentials may be stored on the agent computer. Hivra administrators retain infrastructure access on Hivra-managed hosts.";
-  const upstreamMethod = runtimeKind === "docker-web" || runtimeKind === "docker-stack"
-    ? `pulls the official ${name} container image${runtimeKind === "docker-stack" ? "s" : ""} (${license}) unmodified`
-    : `installs the official ${name} release (${license}) unmodified`;
-  const surfaceText = webSurface === 1
-    ? `and serves ${name}'s own interface through Hivra's authenticated gateway`
-    : `and connects Hivra's chat, terminal and files tabs to it`;
-  const modelText = managedVenice === 1
-    ? " Models can run through Venice on Hivra credits or your own API key."
-    : "";
-  return `This ${upstreamMethod} on the agent's private virtual machine ${surfaceText}.${modelText} Update it with the Update button. ${credentialNotice} Hivra is an independent hosting service and isn't affiliated with or endorsed by ${vendor}.`;
+  const [, name, vendor, , , , , , license, runtimeKind, webSurface, , , , managedVenice, , , , , certified] = t;
+  return formatCatalogHostingDisclaimer({
+    name,
+    vendor,
+    license,
+    isContainer: runtimeKind === "docker-web" || runtimeKind === "docker-stack",
+    isStack: runtimeKind === "docker-stack",
+    hasWebSurface: webSurface === 1,
+    managedVenice: managedVenice === 1,
+    tier: certified === 1 ? "verified" : "community",
+    deploymentMode,
+  });
 }
 
-export function isClientCatalogAppLaunchable(id: unknown, certifier = false): boolean {
-  if (typeof id !== "string") return false;
-  const t = TUPLE_BY_ID.get(id);
-  if (!t) return false;
-  return isUniversalCatalogEnabled() && (certifier || t[19] === 1);
+export function isClientCatalogAppLaunchable(id: unknown): boolean {
+  return typeof id === "string" && TUPLE_BY_ID.has(id) && isUniversalCatalogEnabled();
 }
 
 export function getClientCatalogModelMeta(id: unknown): { name: string; managedVenice: boolean } | undefined {

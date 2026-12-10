@@ -6,9 +6,10 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Copy, Search, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Copy, Info, Search, ShieldCheck, type LucideIcon } from "lucide-react";
 
 import { getAgent } from "@/lib/hivra/agent-catalog";
+import { COMMUNITY_CATALOG_DISCLOSURE, getClientCatalogTier, type CatalogTier } from "@/lib/hivra/catalog-manifests/client-index";
 import { makerPageHref, type CatalogClaimView } from "@/lib/hivra/catalog-claim-types";
 import { PROFILE_DETAILS, profileHasBrowser, runsOnHivraCloudOnly, type LaunchProfileId } from "@/lib/launch/contracts";
 import {
@@ -19,6 +20,7 @@ import {
   type CatalogFilter,
   type CatalogJobId,
   type CatalogKind,
+  type CatalogTierFilter,
 } from "@/lib/launch/launch-catalog";
 import { capabilitySummary } from "@/lib/launch/launch-plan";
 import { captureLaunchEventOnce } from "@/lib/launch/launch-telemetry";
@@ -34,12 +36,67 @@ const KINDS: readonly { id: CatalogKind; label: string }[] = [
   { id: "computer", label: "Computers" },
 ];
 
-export function LaunchCatalogToolbar({ filter, onChange, counts, jobs }: {
+const TIERS: readonly { id: CatalogTierFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "verified", label: "Verified" },
+  { id: "community", label: "Community Catalog" },
+];
+
+export function LaunchTierBadge({ tier }: { tier: CatalogTier }) {
+  return (
+    <span
+      className={styles.tierBadge}
+      data-tier={tier}
+      title={tier === "verified" ? "Verified: live-tested on Hivra" : COMMUNITY_CATALOG_DISCLOSURE}
+    >
+      {tier === "verified" ? <><ShieldCheck size={11} aria-hidden /> Verified</> : "Community Catalog"}
+    </span>
+  );
+}
+
+export function CommunityCatalogDisclosure({ variant = "choose" }: { variant?: "choose" | "review" }) {
+  return (
+    <div
+      className={styles.communityNotice}
+      role="note"
+      data-testid={variant === "review" ? "launch-community-disclosure" : "community-catalog-disclosure"}
+    >
+      <Info size={15} aria-hidden />
+      <span>{COMMUNITY_CATALOG_DISCLOSURE}</span>
+    </div>
+  );
+}
+
+export function LaunchCatalogPagination({ remaining, onShowMore, onShowAll }: {
+  remaining: number;
+  onShowMore: () => void;
+  onShowAll: () => void;
+}) {
+  if (remaining <= 0) return null;
+  return (
+    <div className={styles.pagination}>
+      <button type="button" className="action-button" onClick={onShowMore} style={{ padding: "10px 20px", fontSize: 12 }}>
+        Show {Math.min(48, remaining)} more
+      </button>
+      {remaining > 48 && (
+        <button type="button" className={journey.inlineAction} onClick={onShowAll}>
+          Show all ({remaining})
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function LaunchCatalogToolbar({ filter, onChange, counts, tierCounts, jobs, showKinds = true }: {
   filter: CatalogFilter;
   onChange: (next: CatalogFilter) => void;
   counts: Record<CatalogKind, number>;
+  tierCounts?: Record<CatalogTierFilter, number> | null;
   jobs: readonly { id: CatalogJobId; label: string; hint: string; count: number }[];
+  showKinds?: boolean;
 }) {
+  const activeTier = filter.tier ?? "all";
+  const hasTiers = Boolean(tierCounts && (tierCounts.verified > 0 || tierCounts.community > 0));
   return (
     <>
       <div className={styles.toolbar}>
@@ -58,20 +115,39 @@ export function LaunchCatalogToolbar({ filter, onChange, counts, jobs }: {
             onChange={event => onChange({ ...filter, query: event.target.value })}
           />
         </label>
-        <div className={styles.kinds} role="group" aria-label="Show">
-          {KINDS.map(kind => (
-            <button
-              key={kind.id}
-              type="button"
-              aria-pressed={filter.kind === kind.id}
-              // Jobs describe agents, so a job and Computers never hold together.
-              onClick={() => onChange({ ...filter, kind: kind.id, job: kind.id === "computer" ? null : filter.job })}
-            >
-              {kind.label} <span>{counts[kind.id]}</span>
-            </button>
-          ))}
-        </div>
+        {showKinds ? (
+          <div className={styles.kinds} role="group" aria-label="Show">
+            {KINDS.map(kind => (
+              <button
+                key={kind.id}
+                type="button"
+                aria-pressed={filter.kind === kind.id}
+                // Jobs describe agents, so a job and Computers never hold together.
+                onClick={() => onChange({ ...filter, kind: kind.id, job: kind.id === "computer" ? null : filter.job, tier: kind.id === "agent" ? filter.tier : "all" })}
+              >
+                {kind.label} <span>{counts[kind.id]}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
+      {hasTiers && tierCounts ? (
+        <div className={styles.tierToolbar}>
+          <div className={styles.kinds} role="group" aria-label="Catalog tier">
+            {TIERS.map(tier => (
+              <button
+                key={tier.id}
+                type="button"
+                aria-pressed={filter.kind !== "computer" && activeTier === tier.id}
+                onClick={() => onChange({ ...filter, tier: tier.id, kind: tier.id === "all" ? "all" : "agent" })}
+              >
+                {tier.label} <span>{tierCounts[tier.id]}</span>
+              </button>
+            ))}
+          </div>
+          {filter.kind !== "computer" && activeTier !== "verified" && tierCounts.community > 0 ? <CommunityCatalogDisclosure variant="choose" /> : null}
+        </div>
+      ) : null}
       {jobs.length > 0 && filter.kind !== "computer" ? (
         <section className={journey.chooseSection} aria-labelledby="launch-jobs-heading">
           <div className={journey.chooseHeading}>
@@ -177,6 +253,7 @@ export function LaunchCatalogPage({ profileId, name, description, icon: Icon, fi
 }) {
   const entry = LAUNCH_CATALOG[profileId];
   const details = PROFILE_DETAILS[profileId];
+  const tier = getClientCatalogTier(details.runtimeId);
   const agent = getAgent(details.runtimeId);
   const computer = details.resourceKind === "computer";
   const job = primaryCatalogJob(profileId);
@@ -212,7 +289,7 @@ export function LaunchCatalogPage({ profileId, name, description, icon: Icon, fi
         <h1 id="launch-about-heading" ref={headingRef} tabIndex={-1}>{name}</h1>
         <p>{description}</p>
       </div>
-      <div className={styles.badges}>{fit}</div>
+      <div className={styles.badges}>{tier ? <LaunchTierBadge tier={tier} /> : null}{fit}</div>
       {entry.cover ? (
         <figure className={styles.cover}>
           {/* eslint-disable-next-line @next/next/no-img-element -- a static picture with its own size */}
@@ -251,6 +328,13 @@ export function LaunchCatalogPage({ profileId, name, description, icon: Icon, fi
           note={profileHasBrowser(profileId) ? "A browser is optional. You choose in review." : null}
         />
         {modelAccess ? <CatalogRow label="Model access" value={modelAccess} note="You choose in review." /> : null}
+        {tier ? (
+          <CatalogRow
+            label="Catalog tier"
+            value={tier === "verified" ? "Verified (live-tested on Hivra)" : "Community Catalog (click to try)"}
+            note={tier === "verified" ? "Passed an end-to-end launch and gateway check." : COMMUNITY_CATALOG_DISCLOSURE}
+          />
+        ) : null}
         <CatalogRow label="Where it runs" value={whereItRuns(profileId, selfHosted)} />
         {entry.sourceUrl && /^https?:\/\//i.test(entry.sourceUrl) ? (
           <CatalogRow

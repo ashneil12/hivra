@@ -9,6 +9,7 @@
 // it, where its maker publishes it, a picture, and a few good first tasks.
 
 import type { UniversalCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { getClientCatalogTier, isClientCatalogAppLaunchable, isClientCatalogAppVerified, type CatalogTier } from "@/lib/hivra/catalog-manifests/client-index";
 import { buildClientLaunchCatalogEntries } from "@/lib/hivra/catalog-manifests/client-launch-index";
 import { LAUNCH_PROFILE_IDS, PROFILE_DETAILS, type LaunchProfileId } from "./contracts";
 
@@ -305,17 +306,19 @@ export function primaryCatalogJob(profileId: LaunchProfileId) {
 }
 
 export type CatalogKind = "all" | "agent" | "computer";
+export type CatalogTierFilter = "all" | CatalogTier;
 
 export interface CatalogFilter {
   query: string;
   kind: CatalogKind;
   job: CatalogJobId | null;
+  tier?: CatalogTierFilter;
 }
 
-export const NO_CATALOG_FILTER: CatalogFilter = { query: "", kind: "all", job: null };
+export const NO_CATALOG_FILTER: CatalogFilter = { query: "", kind: "all", job: null, tier: "all" };
 
 export function isCatalogFiltered(filter: CatalogFilter): boolean {
-  return filter.kind !== "all" || filter.job !== null || searchWords(filter.query).length > 0;
+  return filter.kind !== "all" || filter.job !== null || (filter.tier ?? "all") !== "all" || searchWords(filter.query).length > 0;
 }
 
 /** What a search can match on: the tile as the owner sees it. */
@@ -351,9 +354,15 @@ function searchText(item: CatalogItem): string {
  * to appear somewhere in an item's name, description, jobs or search words. */
 export function filterCatalog<T extends CatalogItem>(items: readonly T[], filter: CatalogFilter): T[] {
   const words = searchWords(filter.query);
+  const tier = filter.tier ?? "all";
   return items.filter(item => {
     if (filter.kind !== "all" && PROFILE_DETAILS[item.id].resourceKind !== filter.kind) return false;
     if (filter.job && !LAUNCH_CATALOG[item.id].jobs.includes(filter.job)) return false;
+    if (tier !== "all") {
+      const runtimeId = PROFILE_DETAILS[item.id].runtimeId;
+      if (tier === "verified" && !isClientCatalogAppVerified(runtimeId)) return false;
+      if (tier === "community" && (!isClientCatalogAppLaunchable(runtimeId) || getClientCatalogTier(runtimeId) !== "community")) return false;
+    }
     if (words.length === 0) return true;
     const text = searchText(item);
     return words.every(word => text.includes(word));

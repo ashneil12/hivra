@@ -44,13 +44,103 @@ const PY_SILENT_EXCEPT_RX = /^\s*except\b[^:]*:\s*pass\s*$/;
 
 const VERIFY_TOOL_TOKEN_RX =
   /\b(?:vitest|jest|pytest|mocha|ava|tap|cargo\s+(?:test|check)|go\s+(?:test|vet)|playwright|tsc\b|typecheck|ruff\s+check|ty\s+check|mypy|eslint|node\s+--test|npm\s+(?:run\s+)?test|pnpm\s+test)\b/i;
-const EXIT_MASK_SUFFIX_RX =
-  /(?:\|\|\s*(?:true|:|exit\s+0|echo\b|printf\b)|;\s*(?:true|:|exit\s+0)\b|\|\s*(?:cat|true)\s*$)/i;
+const MASK_NOOP_HEAD_RX = /^(?:true|:|exit\s+0\b|echo\b|printf\b)/i;
+const PIPE_MASK_FILTER_RX = /^(?:cat|tee|head|tail|wc|true|:|echo|printf|awk|sed|cut|tr|sort|uniq|xargs)(?:\s|$)/i;
+
+function normalizeShellSegmentHead(rawSeg) {
+  let s = String(rawSeg || "").trim();
+  let prev = "";
+  while (s && s !== prev) {
+    prev = s;
+    if ((s.startsWith("(") && s.endsWith(")")) || (s.startsWith("{") && s.endsWith("}"))) {
+      s = s.slice(1, -1).trim();
+    }
+    s = s.replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)\s+/, "").trim();
+    s = s.replace(/^(?:env|command|exec|nohup|time)\s+(?:--\s+)?/, "").trim();
+    s = s.replace(/^\/(?:usr\/)?(?:local\/)?(?:s?bin)\/([a-z0-9._-]+)(?=\s|$)/i, "$1").trim();
+  }
+  return s;
+}
+
+function splitTopLevelShellOps(line) {
+  const str = String(line || "");
+  const parts = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      cur += ch;
+      if (ch === "\\" && quote !== "'" && i + 1 < str.length) {
+        cur += str[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < str.length) {
+      cur += ch + str[i + 1];
+      i += 1;
+      continue;
+    }
+    const two = str.slice(i, i + 2);
+    if (two === "||" || two === "&&") {
+      parts.push({ seg: cur.trim(), opAfter: two });
+      cur = "";
+      i += 1;
+      continue;
+    }
+    if (ch === "&") {
+      const prevCh = i > 0 ? str[i - 1] : "";
+      const nextCh = i + 1 < str.length ? str[i + 1] : "";
+      if (prevCh === ">" || prevCh === "<" || nextCh === ">") {
+        cur += ch;
+        continue;
+      }
+      parts.push({ seg: cur.trim(), opAfter: "&" });
+      cur = "";
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "\n" || ch === "\r") {
+      if (cur.trim()) {
+        parts.push({ seg: cur.trim(), opAfter: ch === "|" ? "|" : ";" });
+        cur = "";
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push({ seg: cur.trim(), opAfter: null });
+  return parts;
+}
 
 export function hasMaskedVerifyCommand(cmdText, { strictVerifyCommand = false } = {}) {
-  for (const line of String(cmdText || "").split(/\r?\n/)) {
-    if (!strictVerifyCommand && !VERIFY_TOOL_TOKEN_RX.test(line)) continue;
-    if (EXIT_MASK_SUFFIX_RX.test(line)) return true;
+  const raw = String(cmdText || "");
+  if (!strictVerifyCommand && !VERIFY_TOOL_TOKEN_RX.test(raw)) return false;
+  const parts = splitTopLevelShellOps(raw);
+  for (let i = 0; i < parts.length; i += 1) {
+    const op = parts[i].opAfter;
+    if (op === "&") {
+      if (strictVerifyCommand || VERIFY_TOOL_TOKEN_RX.test(parts[i].seg)) return true;
+      continue;
+    }
+    if (i >= parts.length - 1) continue;
+    const nextHead = normalizeShellSegmentHead(parts[i + 1].seg);
+    if (op === "||" && (!nextHead || MASK_NOOP_HEAD_RX.test(nextHead))) {
+      if (strictVerifyCommand || VERIFY_TOOL_TOKEN_RX.test(parts[i].seg)) return true;
+    }
+    if (op === "|" && PIPE_MASK_FILTER_RX.test(nextHead)) {
+      if (strictVerifyCommand || VERIFY_TOOL_TOKEN_RX.test(parts[i].seg)) return true;
+    }
+    if (op === ";" && i === parts.length - 2 && (!nextHead || MASK_NOOP_HEAD_RX.test(nextHead))) {
+      if (strictVerifyCommand || parts.slice(0, i + 1).some((p) => VERIFY_TOOL_TOKEN_RX.test(p.seg))) return true;
+    }
   }
   return false;
 }

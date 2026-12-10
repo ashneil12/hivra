@@ -56,33 +56,208 @@ export const CLAIM_EVIDENCE_MATRIX = {
 };
 
 const NOOP_CMD_RX = /^(?:true|:|exit\s+0\b|echo\b|printf\b|which\b|command\s+-v\b|type\b|ls\b|pwd\b|date\b|cat\b|head\b|tail\b|sleep\b|<)/i;
+const BARE_INTERPRETER_RX = /^(?:node|nodejs|python|python3|ruby|perl|php|sh|bash|zsh|dash|ksh|awk|sed|wc|tee|grep|xargs|cut|tr|sort|uniq)(?:\s*(?:[0-9]*>[>&]?\S+|2>&1|\s))*$/i;
 
-function stripShellWrappers(rawSeg) {
-  let s = String(rawSeg || "").trim();
-  let prev = "";
-  while (s && s !== prev) {
-    prev = s;
-    // Unwrap outer subshell/group delimiters
-    if ((s.startsWith("(") && s.endsWith(")")) || (s.startsWith("{") && s.endsWith("}"))) {
-      s = s.slice(1, -1).trim();
-    }
-    // Strip leading VAR="val" / VAR='val' / VAR=val assignments
-    s = s.replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)\s+/, "").trim();
-    // Strip transparent command wrappers
-    s = s.replace(/^(?:env|command|exec|nohup|time)\s+(?:--\s+)?/, "").trim();
-    // Normalize absolute binary paths like /bin/true or /usr/bin/echo -> true / echo
-    s = s.replace(/^\/(?:usr\/)?(?:local\/)?(?:s?bin)\/([a-z0-9._-]+)(?=\s|$)/i, "$1").trim();
+export function resolveStrictShell(env = process.env) {
+  if (process.platform === "win32") {
+    return { bin: env?.ComSpec || "cmd.exe", argsPrefix: ["/c"] };
+  }
+  if (fs.existsSync("/bin/bash")) {
+    return { bin: "/bin/bash", argsPrefix: ["-e", "-o", "pipefail", "-c"] };
+  }
+  return { bin: "/bin/sh", argsPrefix: ["-e", "-c"] };
+}
+
+function unquoteOuter(text) {
+  const s = String(text || "").trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
   }
   return s;
 }
 
-export function isNoopVerificationCommand(cmd) {
-  const segments = String(cmd || "").split(/(?:&&|\|\||\||;|&|\n)/).map((s) => s.trim()).filter(Boolean);
+function stripShellWrappers(rawSeg) {
+  let s = String(rawSeg || "").trim();
+  let prev = "";
+  let depth = 0;
+  while (s && s !== prev && depth < 12) {
+    prev = s;
+    depth += 1;
+    if ((s.startsWith("(") && s.endsWith(")")) || (s.startsWith("{") && s.endsWith("}"))) {
+      s = s.slice(1, -1).trim();
+    }
+    s = s.replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)\s+/, "").trim();
+    s = s.replace(/^(?:env|command|exec|nohup|time)\s+(?:--\s+)?/, "").trim();
+    s = s.replace(/^\/(?:usr\/)?(?:local\/)?(?:s?bin)\/([a-z0-9._-]+)(?=\s|$)/i, "$1").trim();
+    const shC = s.match(/^(?:sh|bash|zsh|dash|ksh)\s+-[a-zA-Z]*c\s+([\s\S]+)$/);
+    if (shC) {
+      s = unquoteOuter(shC[1]);
+      continue;
+    }
+    const evalM = s.match(/^eval\s+([\s\S]+)$/);
+    if (evalM) {
+      s = unquoteOuter(evalM[1]);
+      continue;
+    }
+  }
+  return s;
+}
+
+function splitNoopSegments(cmd) {
+  const str = String(cmd || "");
+  const out = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      cur += ch;
+      if (ch === "\\" && quote !== "'" && i + 1 < str.length) {
+        cur += str[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    const two = str.slice(i, i + 2);
+    if (two === "&&" || two === "||") {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+      i += 1;
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "&" || ch === "\n") {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+export function isNoopVerificationCommand(cmd, _depth = 0) {
+  if (_depth > 6) return true;
+  const segments = splitNoopSegments(cmd);
   if (segments.length === 0) return true;
   return segments.every((seg) => {
     const stripped = stripShellWrappers(seg);
-    return !stripped || NOOP_CMD_RX.test(stripped);
+    if (!stripped) return true;
+    if (NOOP_CMD_RX.test(stripped) || BARE_INTERPRETER_RX.test(stripped)) return true;
+    if (stripped !== seg.trim() && /[;&|\n]/.test(stripped)) {
+      return isNoopVerificationCommand(stripped, _depth + 1);
+    }
+    return false;
   });
+}
+
+function qaAttestationsDir(baseDir) {
+  return path.join(baseDir, "qa-attestations");
+}
+
+export function attestQaReceiptDigest({
+  digest,
+  cwd = process.cwd(),
+  accountabilityDir,
+  cliDir,
+  homeDir = os.homedir(),
+  env = process.env,
+  hmacKey,
+} = {}) {
+  const cleanDigest = String(digest || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{32,128}$/.test(cleanDigest)) return null;
+  const baseDir = resolveAccountabilityDir({ accountabilityDir, cliDir, homeDir, env });
+  const key = loadOrCreateIntegrityKey(baseDir, hmacKey);
+  const stamp = captureWorkspaceStamp(cwd);
+  const signed = signRecord(
+    {
+      schemaVersion: 1,
+      digest: cleanDigest,
+      repoSlug: stamp.repoSlug,
+      headSha: stamp.headSha,
+      dirty: stamp.dirty,
+      dirtyHash: stamp.dirtyHash,
+      attestedAt: new Date().toISOString(),
+    },
+    key,
+  );
+  const filePath = path.join(qaAttestationsDir(baseDir), `${cleanDigest}.json`);
+  writeFileAtomic(filePath, `${JSON.stringify(signed, null, 2)}\n`, { mode: 0o600 });
+  return { filePath, attestation: signed };
+}
+
+export function verifyQaReceiptAttestation({
+  digest,
+  accountabilityDir,
+  cliDir,
+  homeDir = os.homedir(),
+  env = process.env,
+  hmacKey,
+} = {}) {
+  const cleanDigest = String(digest || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{32,128}$/.test(cleanDigest)) {
+    return { valid: false, reason: "Invalid QA receipt digest format." };
+  }
+  const baseDir = resolveAccountabilityDir({ accountabilityDir, cliDir, homeDir, env });
+  const filePath = path.join(qaAttestationsDir(baseDir), `${cleanDigest}.json`);
+  if (!fs.existsSync(filePath)) {
+    return { valid: false, reason: "Unattested sha256 QA receipt rejected. Run hivra qa run or provide an HMAC-signed receipt via --hmac-env." };
+  }
+  try {
+    const key = loadOrCreateIntegrityKey(baseDir, hmacKey);
+    const rec = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const sig = verifySignedRecord(rec, key);
+    if (!sig.valid || String(rec.digest || "").toLowerCase() !== cleanDigest) {
+      return { valid: false, reason: "QA receipt attestation signature is invalid or tampered." };
+    }
+    return { valid: true, attestation: rec };
+  } catch {
+    return { valid: false, reason: "Failed to verify QA receipt attestation." };
+  }
+}
+
+export function validateQaBuildFreshness(currentBuild, qaBuild) {
+  const curHead = String(currentBuild?.headSha || "");
+  const rHead = String(qaBuild?.headSha || "");
+  if (!curHead || curHead === "non-git") {
+    if (rHead !== "non-git") {
+      return { ok: false, error: "QA receipt build headSha does not match non-git workspace." };
+    }
+    return { ok: true };
+  }
+  if (!rHead || rHead === "non-git" || !/^[0-9a-f]{7,40}$/i.test(rHead)) {
+    return { ok: false, error: "QA receipt is missing a valid >=7-char git headSha for staleness verification." };
+  }
+  const headMatches =
+    curHead === rHead ||
+    (rHead.length >= 7 && curHead.startsWith(rHead)) ||
+    (curHead.length >= 7 && rHead.startsWith(curHead));
+  if (!headMatches) {
+    return { ok: false, error: `QA receipt is stale: receipt headSha (${rHead}) does not match current HEAD (${curHead}).` };
+  }
+  if (Boolean(currentBuild.dirty) !== Boolean(qaBuild?.dirty)) {
+    return { ok: false, error: "QA receipt is stale: workspace dirty state changed since QA run." };
+  }
+  if (currentBuild.dirty) {
+    const rDirtyHash = typeof qaBuild?.dirtyHash === "string" ? qaBuild.dirtyHash.trim() : "";
+    if (!rDirtyHash || rDirtyHash.length < 8) {
+      return { ok: false, error: "QA receipt is missing dirtyHash for dirty workspace staleness verification." };
+    }
+    if (currentBuild.dirtyHash !== rDirtyHash) {
+      return {
+        ok: false,
+        error: `QA receipt is stale: workspace dirtyHash (${currentBuild.dirtyHash}) differs from QA receipt (${rDirtyHash}).`,
+      };
+    }
+  }
+  return { ok: true };
 }
 
 function receiptsDirForRepo(baseDir, repoSlug) {
@@ -257,8 +432,7 @@ export function runAndRecordEvidence({
     };
   }
 
-  const shellBin = process.platform === "win32" ? env?.ComSpec || "cmd.exe" : "/bin/sh";
-  const shellFlag = process.platform === "win32" ? "/c" : "-c";
+  const shell = resolveStrictShell(env);
 
   const startedAt = Date.now();
   let exitCode = 0;
@@ -267,7 +441,7 @@ export function runAndRecordEvidence({
   const childEnv = { ...env };
   delete childEnv.NODE_TEST_CONTEXT;
   try {
-    stdout = execFileSync(shellBin, [shellFlag, cleanCmd], {
+    stdout = execFileSync(shell.bin, [...shell.argsPrefix, cleanCmd], {
       cwd,
       env: childEnv,
       encoding: "utf8",
@@ -371,35 +545,25 @@ export function importQaReceiptAsEvidence({
       error: `QA receipt failed verification coverage (passed=${verified.coverage?.summary?.passed ?? 0}, failed=${verified.coverage?.summary?.failed ?? 0}). Cannot import failed QA run as passing evidence.`,
     };
   }
+  if (verified.alg !== "hmac-sha256") {
+    const att = verifyQaReceiptAttestation({
+      digest: verified.digest || raw.integrity?.digest || "",
+      accountabilityDir,
+      cliDir,
+      homeDir,
+      env,
+      hmacKey,
+    });
+    if (!att.valid) {
+      return { ok: false, error: att.reason };
+    }
+  }
   const payload = raw.payload || raw;
   const currentBuild = captureBuildStamp(cwd);
   const qaBuild = payload.build || payload.buildStamp || {};
-  if (currentBuild.headSha && currentBuild.headSha !== "non-git") {
-    if (!qaBuild.headSha || qaBuild.headSha === "non-git") {
-      return { ok: false, error: "QA receipt is missing git build headSha for staleness verification." };
-    }
-    const headMatches =
-      currentBuild.headSha === qaBuild.headSha ||
-      qaBuild.headSha.startsWith(currentBuild.headSha) ||
-      currentBuild.headSha.startsWith(qaBuild.headSha);
-    if (!headMatches) {
-      return {
-        ok: false,
-        error: `QA receipt is stale: receipt headSha (${qaBuild.headSha}) does not match current HEAD (${currentBuild.headSha}).`,
-      };
-    }
-    if (Boolean(currentBuild.dirty) !== Boolean(qaBuild.dirty)) {
-      return {
-        ok: false,
-        error: "QA receipt is stale: workspace dirty state changed since QA run.",
-      };
-    }
-    if (currentBuild.dirty && qaBuild.dirtyHash && currentBuild.dirtyHash !== qaBuild.dirtyHash) {
-      return {
-        ok: false,
-        error: `QA receipt is stale: workspace dirtyHash (${currentBuild.dirtyHash}) differs from QA receipt (${qaBuild.dirtyHash}).`,
-      };
-    }
+  const freshness = validateQaBuildFreshness(currentBuild, qaBuild);
+  if (!freshness.ok) {
+    return { ok: false, error: freshness.error };
   }
 
   const scenarios = Array.isArray(payload.scenarios) ? payload.scenarios : [];

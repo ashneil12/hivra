@@ -27,6 +27,7 @@ export function buildSharedMemoryHandoffPayload({
     title,
     body_md: bodyLines.join("\n"),
     status: "open",
+    memory_scope: "ephemeral",
     from_agent: runtime,
   };
 }

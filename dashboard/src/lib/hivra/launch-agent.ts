@@ -12,7 +12,6 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { log } from "@/lib/logger";
 import { isOpenBotAgentEnabled } from "@/lib/hivra/openbot-flag";
-import { canCertifyCatalog } from "@/lib/hivra/catalog-certifier-access";
 import {
   buildGitHubAppLaunchSpec,
   GitHubDeploySpecSchema,
@@ -1084,9 +1083,8 @@ export async function launchHivraAgentForUser(
     }
     const def = getAgent(type);
     const catalogManifest = getCatalogAppManifest(type);
-    if (catalogManifest && !isCatalogAppLaunchable(catalogManifest,
-      deployment.mode === "hivra-managed" && canCertifyCatalog(userId))) {
-      return apiError("That app isn't certified for launch yet", 400);
+    if (catalogManifest && !isCatalogAppLaunchable(catalogManifest)) {
+      return apiError("Universal catalog apps aren't enabled on this deployment.", 400);
     }
     let parsedGithubDeploySpec: GitHubDeploySpec | null = null;
     if (type === "github-app") {

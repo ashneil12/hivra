@@ -250,6 +250,12 @@ export function recordReviewVerdict({
       }
     }
   }
+  if (normVerdict === "APPROVE" && !attestedPacketId) {
+    throw new Error(
+      "Cannot record APPROVE without a fresh signed blind review packet for the current workspace state. Generate one first with hivra review packet.",
+    );
+  }
+
   const payload = {
     schemaVersion: 1,
     id,
