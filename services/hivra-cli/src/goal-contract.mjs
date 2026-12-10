@@ -1152,23 +1152,29 @@ export async function evaluateGoalContract({
 
 function stripExampleClausesLinear(text) {
   const s = String(text || "");
-  let out = "";
+  if (!s) return s;
+  const lower = s.toLowerCase();
+  const chunks = [];
+  let copyFrom = 0;
   let i = 0;
+  let noMoreCloseParens = false;
   const parenPrefixes = ["(e.g.", "(such as", "(for example", "(for instance"];
   const quotePrefixes = ["e.g.", "example", "simulated", "mock", "such as"];
   while (i < s.length) {
-    const lowerTail = s.slice(i, i + 16).toLowerCase();
-    if (s[i] === "(" && parenPrefixes.some((p) => lowerTail.startsWith(p))) {
+    if (!noMoreCloseParens && lower[i] === "(" && parenPrefixes.some((p) => lower.startsWith(p, i))) {
       const closeIdx = s.indexOf(")", i + 1);
       if (closeIdx !== -1) {
-        out += " ";
+        if (copyFrom < i) chunks.push(s.slice(copyFrom, i));
+        chunks.push(" ");
         i = closeIdx + 1;
+        copyFrom = i;
         continue;
       }
+      noMoreCloseParens = true;
     }
-    if (i === 0 || !/[a-zA-Z0-9_]/.test(s[i - 1])) {
+    if ((i === 0 || !/[a-zA-Z0-9_]/.test(s[i - 1])) && (lower[i] === "e" || lower[i] === "s" || lower[i] === "m")) {
       const matchedKw = quotePrefixes.find(
-        (kw) => lowerTail.startsWith(kw) && i + kw.length < s.length && /\s/.test(s[i + kw.length]),
+        (kw) => lower.startsWith(kw, i) && i + kw.length < s.length && /\s/.test(s[i + kw.length]),
       );
       if (matchedKw) {
         let qPos = i + matchedKw.length;
@@ -1177,17 +1183,20 @@ function stripExampleClausesLinear(text) {
         if (q === '"' || q === "'" || q === "`") {
           const endQuote = s.indexOf(q, qPos + 1);
           if (endQuote !== -1) {
-            out += " ";
+            if (copyFrom < i) chunks.push(s.slice(copyFrom, i));
+            chunks.push(" ");
             i = endQuote + 1;
+            copyFrom = i;
             continue;
           }
         }
       }
     }
-    out += s[i];
     i += 1;
   }
-  return out;
+  if (copyFrom === 0) return s;
+  if (copyFrom < s.length) chunks.push(s.slice(copyFrom));
+  return chunks.join("");
 }
 
 export function extractGoalTargetsFromTitle(title) {
