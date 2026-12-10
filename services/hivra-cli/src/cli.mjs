@@ -7,7 +7,7 @@ import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
 import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
 import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
-import { buildStarterQaPlan, clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
+import { buildStarterQaPlan, captureBuildStamp, clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
@@ -220,8 +220,9 @@ const BOOLEAN_FLAGS = new Set([
   "refresh-cache-only",
   "checkpoint",
   "no-lan",
+  "allow-partial",
 ]);
-const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
+const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect"]);
 const STRING_VALUE_FLAGS = new Set([
   "body",
   "slug",
@@ -233,6 +234,12 @@ const STRING_VALUE_FLAGS = new Set([
   "constraint",
   "constraints",
   "next",
+  "expect",
+  "expected-count",
+  "actual-count",
+  "expect-state",
+  "actual-state",
+  "expect-unit",
   "title",
   "message",
 ]);
@@ -391,7 +398,7 @@ function helpText() {
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|checkpoint|mode|gbrain|sync-cloud|handoff|claim|backfill|scan|status>",
-    "  hivra checkpoint \"<goal>\" (--verified \"<check>\" | --run \"<cmd>\") [--constraint \"...\"] [--next \"...\"] [--json]",
+    "  hivra checkpoint \"<goal>\" (--verified \"<check>\" | --run \"<cmd>\") [--expect \"<cmd/condition>\"] [--expected-count <n>] [--expect-state <s>] [--constraint \"...\"] [--next \"...\"] [--json]",
     "  hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|wakes|channel|sessions|alias|watch|invite>",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
@@ -453,7 +460,7 @@ function helpText() {
     "  hivra computers inspect <name-or-id> [--json]",
     "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
     "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
-    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--json]",
+    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--expect \"<cmd/condition>\"] [--expected-count <n>] [--expect-state <s>] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--json]",
     "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
     "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
     "  hivra browser <status|goto|screenshot> [url] [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
@@ -468,7 +475,7 @@ const SCOPED_HELP = {
     "",
     "Usage:",
     "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
-    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--checkpoint] [--json]",
+    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--expect \"<cmd/condition>\"] [--expected-count <n>] [--expect-state <s>] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--checkpoint] [--json]",
     "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
     "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
   ].join("\n"),
@@ -490,7 +497,7 @@ const SCOPED_HELP = {
     "  hivra mem read <slug> [--json]",
     "  hivra mem forget <slug> [--reason <text>] [--json]",
     "  hivra mem list [--tag <tag>] [--pinned] [--verified] [--limit <n>] [--json]",
-    "  hivra mem checkpoint <goal> (--verified <check> | --run <cmd>) [--constraint <text>] [--next <step>] [--json]",
+    "  hivra mem checkpoint <goal> (--verified <check> | --run <cmd>) [--expect <cmd/condition>] [--expected-count <n>] [--expect-state <s>] [--constraint <text>] [--next <step>] [--json]",
     "  hivra mem handoff <title> --slug <slug> [--status open|in_progress|blocked|done] [--assigned-to <peer>] [--body <md>] [--json]",
     "  hivra mem claim <slug> [--expected-revision <n>] [--status in_progress|done|blocked] [--note <text>] [--json]",
     "  hivra mem mode <auto|primary|coexist|off> [--json]",
@@ -615,7 +622,12 @@ export async function runCli(
   }
 
   if (cmd === "version" || flags.version) {
-    emit({ version: CLI_VERSION, node: process.version }, { json, stdout, lines: [`hivra v${CLI_VERSION}`] });
+    const cliBuild = captureBuildStamp(path.resolve(CLI_DIRNAME, ".."));
+    const commit = cliBuild.headSha && cliBuild.headSha !== "non-git" ? cliBuild.headSha.slice(0, 12) : null;
+    emit(
+      { version: CLI_VERSION, ...(commit ? { commit, dirty: cliBuild.dirty } : {}), node: process.version },
+      { json, stdout, lines: [`hivra v${CLI_VERSION}${commit ? ` (${commit}${cliBuild.dirty ? "-dirty" : ""})` : ""}`] },
+    );
     return 0;
   }
 
@@ -3784,6 +3796,12 @@ export async function runCli(
             ? { sidecarUrl: flags["sidecar-url"].trim() }
             : {}),
         };
+        const gcOverride = {};
+        if (flags["expected-count"] !== undefined) gcOverride.expectedCount = flags["expected-count"];
+        if (flags["actual-count"] !== undefined) gcOverride.actualCount = flags["actual-count"];
+        if (flags["expect-state"] !== undefined) gcOverride.expectedState = String(flags["expect-state"]);
+        if (flags["actual-state"] !== undefined) gcOverride.actualState = String(flags["actual-state"]);
+        if (flags["expect-unit"] !== undefined) gcOverride.unit = String(flags["expect-unit"]);
         const res = await runQaPlan({
           planInput: planText,
           repoDir: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
@@ -3794,6 +3812,8 @@ export async function runCli(
           sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
           recordCheckpoint: Boolean(flags.checkpoint),
           checkpointGoal: typeof flags.goal === "string" ? flags.goal : "",
+          goalContractOverride: Object.keys(gcOverride).length > 0 ? gcOverride : null,
+          expect: flags.expect ?? [],
           homeDir,
           env: process.env,
           envOverride: Object.keys(envOverride).length > 0 ? envOverride : null,
@@ -3831,7 +3851,8 @@ export async function runCli(
           }
         }
       }
-      const statusBadge = res.ok ? "PASS   " : res.blockedEnv ? "BLOCKED" : "FAIL   ";
+      const gcFailed = Boolean(payload.goalContract?.checked && !payload.goalContract.passed);
+      const statusBadge = res.ok ? "PASS   " : gcFailed ? "RED / INCOMPLETE" : res.blockedEnv ? "BLOCKED" : "FAIL   ";
       emit(res, {
         json,
         stdout,
@@ -3841,11 +3862,14 @@ export async function runCli(
           `  Build   : ${payload.build?.headSha?.slice(0, 12) || "unknown"}${payload.build?.dirty ? " (dirty)" : " (clean)"}`,
           `  Parity  : ${payload.targetParity?.checked ? (payload.targetParity.passed ? "PASS" : "FAIL") : "SKIP"}  ${payload.targetParity?.detail || "-"}`,
           `  Hygiene : ${payload.hygiene?.checked ? (payload.hygiene.passed ? "PASS" : "FAIL") : "SKIP"}  ${payload.hygiene?.detail || "-"}`,
+          ...(payload.goalContract?.checked
+            ? [`  Contract: ${payload.goalContract.summary}${gcFailed && payload.goalContract.failures?.length ? ` — ${payload.goalContract.failures.join("; ")}` : ""}`]
+            : []),
           `  Scenarios:`,
           ...scenarioLines,
           `  Digest  : ${res.receipt?.integrity?.alg}:${res.receipt?.integrity?.digest}`,
           ...(res.receiptPath ? [`  Receipt : ${res.receiptPath}`] : []),
-          ...(res.checkpoint ? [`  Checkpt : [VERIFIED] ${res.checkpoint.slug} (${res.checkpoint.path})`] : []),
+          ...(res.checkpoint ? [`  Checkpt : [${res.checkpoint.trust === "verified" ? "VERIFIED" : res.checkpoint.stamp || "RED / INCOMPLETE"}] ${res.checkpoint.slug} (${res.checkpoint.path})`] : []),
         ],
       });
       return res.ok ? 0 : 1;
@@ -3973,11 +3997,12 @@ export async function runCli(
         stdout,
         lines: verdict.valid
           ? [
-              `VALID    Signature verified (${verdict.alg}) · QA Verdict: ${verdict.passed ? "PASS" : "FAIL"}`,
+              `VALID    Signature verified (${verdict.alg}) · QA Verdict: ${verdict.verdict || (verdict.passed ? "PASS" : "FAIL")}`,
               `  Run ID : ${verdict.runId || "unknown"}`,
               `  Plan   : ${verdict.planTitle || "unknown"}`,
               `  Build  : ${verdict.build?.headSha ? `${verdict.build.headSha.slice(0, 12)}${verdict.build.dirty ? " (dirty)" : " (clean)"}` : "unknown"}`,
               `  Checks : ${verdict.coverage?.summary?.passed ?? 0}/${verdict.coverage?.summary?.total ?? 0} passed`,
+              ...(verdict.goalContract?.checked ? [`  Contract: ${verdict.goalContract.summary}`] : []),
               `  Digest : ${verdict.alg}:${verdict.digest}`,
             ]
           : [`INVALID  TAMPER DETECTED — ${verdict.reason}`],

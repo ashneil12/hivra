@@ -32,6 +32,7 @@ import {
   rememberLocalMemory,
   resolveLocalMemoryDir,
 } from "./local-memory.mjs";
+import { evaluateGoalContract, goalContractRequiresShell, normalizeGoalContract } from "./goal-contract.mjs";
 import { runLocalMemoryBackfill } from "./memory-backfill.mjs";
 
 export {
@@ -701,6 +702,7 @@ export async function runMemoryCommand(
     const goal = positionals.join(" ").trim() || (typeof flags.goal === "string" ? flags.goal.trim() : "");
     const verifiedChecks = parseListFlag(flags.verified);
     const runCommands = parseListFlag(flags.run, { allowSemicolonSplit: false });
+    const runOutputs = [];
     const shellBin = process.platform === "win32" ? (env?.ComSpec || "cmd.exe") : "/bin/sh";
     const shellFlag = process.platform === "win32" ? "/c" : "-c";
     for (const cmdLine of runCommands) {
@@ -712,6 +714,7 @@ export async function runMemoryCommand(
           timeout: 120_000,
           maxBuffer: 2 * 1024 * 1024,
         });
+        runOutputs.push(String(out || ""));
         const tailLines = String(out || "")
           .trim()
           .split(/\r?\n/)
@@ -732,12 +735,48 @@ export async function runMemoryCommand(
         };
       }
     }
-    if (verifiedChecks.length === 0) {
+    const expectList = parseListFlag(flags.expect, { allowSemicolonSplit: false });
+    const rawContractInput = flags.goalContract && typeof flags.goalContract === "object"
+      ? { ...flags.goalContract }
+      : flags["goal-contract"] && typeof flags["goal-contract"] === "object"
+        ? { ...flags["goal-contract"] }
+        : {};
+    if (flags["expected-count"] !== undefined) rawContractInput.expectedCount = flags["expected-count"];
+    if (flags.expectedCount !== undefined) rawContractInput.expectedCount = flags.expectedCount;
+    if (flags["actual-count"] !== undefined) rawContractInput.actualCount = flags["actual-count"];
+    if (flags.actualCount !== undefined) rawContractInput.actualCount = flags.actualCount;
+    if (flags["expect-state"] !== undefined) rawContractInput.expectedState = String(flags["expect-state"]);
+    if (flags.expectState !== undefined) rawContractInput.expectedState = String(flags.expectState);
+    if (flags["actual-state"] !== undefined) rawContractInput.actualState = String(flags["actual-state"]);
+    if (flags.actualState !== undefined) rawContractInput.actualState = String(flags.actualState);
+    if (flags["expect-unit"] !== undefined) rawContractInput.unit = String(flags["expect-unit"]);
+    const hasStructuredContract = Object.keys(rawContractInput).length > 0;
+
+    const preContract = normalizeGoalContract(hasStructuredContract ? rawContractInput : null, expectList);
+    if (verifiedChecks.length === 0 && !goalContractRequiresShell(preContract)) {
       return {
         ok: false,
-        error: 'Checkpoint requires observed ground truth. Pass --verified "<command & result>" or --run "<command>".',
+        error: 'Checkpoint requires observed ground truth. Pass --verified "<command & result>", --run "<command>", or a shell probe --expect "<cmd>".',
       };
     }
+
+    const rawAllowPartial = flags["allow-partial"];
+    const allowPartial =
+      rawAllowPartial === true ||
+      (typeof rawAllowPartial === "string" && ["true", "1", "yes", "on"].includes(rawAllowPartial.trim().toLowerCase()));
+    const goalContract = await evaluateGoalContract({
+      goalContract: hasStructuredContract ? rawContractInput : null,
+      expect: expectList,
+      cwd,
+      env,
+      observedTexts: [...verifiedChecks, ...runOutputs],
+      driftTexts: goal ? [goal] : [],
+      allowIntrinsicDriftCheck: !allowPartial,
+    });
+    if (goalContract.checked && goalContract.passed && verifiedChecks.length === 0) {
+      verifiedChecks.push(`Goal contract ${goalContract.summary}`);
+    }
+
     const constraints = parseListFlag(flags.constraint || flags.constraints);
     const nextSteps = parseListFlag(flags.next);
     const receiptDigest = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
@@ -748,6 +787,7 @@ export async function runMemoryCommand(
       verifiedChecks,
       nextSteps,
       receiptDigest,
+      goalContract,
       localMemoryDir: resolvedLocal,
       homeDir,
       env,
@@ -786,13 +826,38 @@ export async function runMemoryCommand(
       await syncLocalMemoryToGbrain({ cliDir: effectiveCliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl }).catch(() => {});
     }
 
+    if (goalContract.checked && !goalContract.passed) {
+      return {
+        ok: false,
+        status: goalContract.status,
+        verdict: goalContract.verdict,
+        stamp: goalContract.stamp,
+        goalContract,
+        page,
+        git,
+        cloudMirrored,
+        error: `Goal contract failed (${goalContract.stamp}): ${goalContract.failures.join("; ")}. Checkpoint stamped RED / INCOMPLETE (NOT [VERIFIED]).`,
+        text: [
+          `RED / INCOMPLETE CHECKPOINT: ${page.slug}`,
+          `Contract  : ${goalContract.summary}`,
+          `Failures  : ${goalContract.failures.join("; ")}`,
+          "Status    : Stamped RED / INCOMPLETE — NOT marked [VERIFIED].",
+        ].join("\n"),
+      };
+    }
+
     return {
       ok: true,
+      status: goalContract.status,
+      verdict: goalContract.verdict,
+      stamp: goalContract.stamp,
+      ...(goalContract.checked ? { goalContract } : {}),
       page,
       git,
       cloudMirrored,
       text: [
         `VERIFIED CHECKPOINT SAVED: ${page.slug}`,
+        ...(goalContract.checked ? [`Contract  : ${goalContract.summary}`] : []),
         git ? `Git state : ${git.headSha} (${git.branch}, ${git.dirty ? `${git.dirtyCount} changed` : "clean"}, dirty_hash=${git.dirtyHash})` : "Git state : non-git workspace",
         cloudMirrored ? "Cloud sync: mirrored to encrypted Hivra Cloud" : "Cloud sync: local only (1-click Cloud Sync available anytime)",
         "Fresh chats in this repo will now auto-load this verified ground truth on SessionStart.",
