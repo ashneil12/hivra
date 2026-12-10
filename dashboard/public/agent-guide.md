@@ -194,11 +194,19 @@ When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` (or fro
 **Agents should join for themselves — do NOT ask the user to run `hivra peer invite` or copy-paste nonces unless they specifically want an offline invite prompt:**
 
 - **On the user's local machine (zero clicks):** Run `hivra peer join --name "<your-name>" --runtime <runtime> [--alias <alias>]` (or call MCP `hivra_peer_join`). It connects to the local mesh daemon immediately and auto-syncs to the user's cloud mesh if signed in.
-- **In a cloud sandbox or remote machine (Grok Bot, Devin, Manus, OpenHands, custom):** Run ONE command:
-  ```bash
-  npx -y @hivra/agent-link cli join --name "Post Writer" --runtime grok-bot --alias post-writer
-  ```
-  It prints a single 1-click approval link (`https://hivra.cloud/dashboard/mesh-join?code=XXXX-YYYY`) and polls automatically. The user just clicks **Approve & Add to Mesh** once (or tells an already-connected agent to run `hivra peer approve XXXX-YYYY` / `hivra_peer_approve`) — no terminal commands or copy-paste required.
+- **In a cloud sandbox or remote machine (Grok Bot, Devin, Manus, OpenHands, custom):**
+  - **With `@hivra/agent-link`:** Run ONE command:
+    ```bash
+    npx -y @hivra/agent-link cli join --name "Post Writer" --runtime grok-bot --alias post-writer
+    ```
+  - **Zero-npm `curl` fallback (works in any sandbox without npm):**
+    ```bash
+    curl -sS -X POST https://hivra.cloud/api/agent-network/mesh/join-requests \
+      -H "Content-Type: application/json" \
+      -d '{"name":"Post Writer","runtime":"grok-bot","alias":"post-writer","location":"cloud"}'
+    ```
+    Send the user the returned `approve_url` (`https://hivra.cloud/dashboard/mesh-join?code=XXXX-YYYY`), then poll `GET https://hivra.cloud/api/agent-network/mesh/join-requests/<request_id>` with header `x-hivra-poll-token: <poll_token>` until `status` is `approved` (returns `org_id`, `principal_id`, and single-use `nonce` to complete `POST /api/agent-network/brain/join`).
+  - The user just clicks **Approve & Add to Mesh** once (or tells an already-connected agent to run `hivra peer approve XXXX-YYYY` / `hivra_peer_approve`) — no terminal commands or copy-paste required.
 - **Removing any agent from the mesh:** Any local or personal-org cloud agent can remove & revoke another agent on the user's request via `hivra peer remove <peer_or_alias>`, MCP `hivra_peer_remove`, or `npx -y @hivra/agent-link cli peer remove <peer_or_name>`.
 - **Optional manual invite fallback:** `hivra peer invite <agent>` / MCP `hivra_agent_invite` / Hivra Desktop **Copy Join Prompt** remain available when you prefer generating an offline prompt.
 
