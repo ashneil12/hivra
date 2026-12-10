@@ -544,6 +544,7 @@ const AGENT_LINK_RUNTIME_REL_PATHS: ReadonlyArray<{ relPath: string; executable?
   { relPath: "src/capture-hook.mjs" },
   { relPath: "src/local-cli-summarizer.mjs" },
   { relPath: "src/peer-roster.mjs" },
+  { relPath: "src/large-file-transfer.mjs" },
   { relPath: "src/cli.mjs" },
 ];
 
