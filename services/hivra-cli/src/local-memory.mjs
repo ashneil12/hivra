@@ -559,7 +559,7 @@ export function readLocalMemoryPage({ slug, localMemoryDir, homeDir = os.homedir
   };
 }
 
-function inferLocalPageScopeAndProject(page, aliases = {}) {
+export function inferLocalPageScopeAndProject(page, aliases = {}) {
   const slug = String(page?.slug || "").toLowerCase();
   const tags = Array.isArray(page?.tags) ? page.tags.map((t) => String(t).toLowerCase()) : [];
   const rawScope = page?.memoryScope || null;

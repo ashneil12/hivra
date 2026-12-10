@@ -14,6 +14,14 @@ import {
   validateGbrainEndpoint,
 } from "@/lib/agent-network/brain-adapter";
 import {
+  encryptGbrainBearerToken,
+  isExactManagedGbrainEndpointForOrg,
+  isManagedGbrainPoolConfigured,
+  resolveManagedGbrainEndpointsForOrg,
+  resolveStoredGbrainBearerToken,
+  sanitizeOrgBrainConfigForClient,
+} from "@/lib/agent-network/brain-gbrain-credentials";
+import {
   getOrgBrainConfig,
   setOrgBrainBackend,
 } from "@/lib/agent-network/brain-store";
@@ -21,6 +29,7 @@ import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
 import { isLocalAuthMode } from "@/lib/self-host/config";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { supabaseAdmin } from "@/lib/supabase";
 
 async function resolveUserPlan(userId: string): Promise<{
@@ -65,6 +74,65 @@ async function resolvePersonalOrgSources(orgId: string): Promise<string[]> {
   return sources;
 }
 
+function buildGbrainPoolProfile(input: {
+  baseProfile: Record<string, unknown>;
+  hostingMode: "managed_pool" | "byo_self_hosted";
+  existingProfile: Record<string, unknown> | null | undefined;
+  sameEndpoint: boolean;
+  newBearerToken: string;
+  clearBearerToken: boolean;
+}): Record<string, unknown> {
+  const next: Record<string, unknown> = {
+    ...input.baseProfile,
+    hostingMode: input.hostingMode,
+  };
+  delete next.bearerToken;
+  delete next.bearerTokenEncrypted;
+
+  if (input.hostingMode === "managed_pool") {
+    return next;
+  }
+
+  if (input.newBearerToken) {
+    next.bearerTokenEncrypted = encryptGbrainBearerToken(input.newBearerToken);
+  } else if (
+    input.sameEndpoint &&
+    !input.clearBearerToken &&
+    typeof input.existingProfile?.bearerTokenEncrypted === "string" &&
+    input.existingProfile.bearerTokenEncrypted.trim().length > 0
+  ) {
+    next.bearerTokenEncrypted = input.existingProfile.bearerTokenEncrypted.trim();
+  }
+  return next;
+}
+
+async function wakeManagedRunnerOrg(input: {
+  wakeEndpoint: string;
+  bearerToken: string;
+  allowPrivateNetwork: boolean;
+}): Promise<void> {
+  const validatedWake = validateGbrainEndpoint(input.wakeEndpoint);
+  const res = await ssrfSafeFetch(
+    validatedWake,
+    {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      headers: {
+        Authorization: `Bearer ${input.bearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    },
+    { allowPrivateNetwork: input.allowPrivateNetwork },
+  );
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new AgentNetworkError(`Managed gbrain runner wake failed (HTTP ${res.status})`, 502);
+  }
+  await res.body?.cancel().catch(() => undefined);
+}
+
 export async function POST(req: NextRequest) {
   try {
     const { userId } = await auth();
@@ -86,6 +154,8 @@ export async function POST(req: NextRequest) {
     const action = record.action;
     const endpoint = typeof record.endpoint === "string" ? record.endpoint.trim() : "";
     const bearerToken = typeof record.bearerToken === "string" ? record.bearerToken.trim() : "";
+    const clearBearerToken = record.clearBearerToken === true;
+    const useManaged = record.useManaged === true;
     const instanceId =
       typeof record.instanceId === "string" && record.instanceId.trim()
         ? record.instanceId.trim()
@@ -111,12 +181,13 @@ export async function POST(req: NextRequest) {
             planKey: plan.planKey,
             eligibility,
             byoSelfHostedAllowed: true,
-          }
+          },
         );
       }
       return apiSuccess({
         action: "plan",
         eligible: true,
+        managedGbrainAvailable: isManagedGbrainPoolConfigured(),
         planKey: plan.planKey,
         isSelfHosted,
         poolProfile: eligibility.poolProfile,
@@ -124,22 +195,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const managedOrigin = (() => {
-      const raw = process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT?.trim();
-      if (!raw) return null;
-      try {
-        return new URL(raw).origin;
-      } catch {
-        return null;
-      }
-    })();
-    const resolveHostingMode = (targetEndpoint: string): "managed_pool" | "byo_self_hosted" => {
-      if (!eligibility.eligible || !managedOrigin) return "byo_self_hosted";
-      try {
-        return new URL(targetEndpoint).origin === managedOrigin ? "managed_pool" : "byo_self_hosted";
-      } catch {
-        return "byo_self_hosted";
-      }
+    const resolveHostingMode = (
+      targetEndpoint: string,
+      targetOrgId: string,
+    ): "managed_pool" | "byo_self_hosted" => {
+      if (!eligibility.eligible) return "byo_self_hosted";
+      return isExactManagedGbrainEndpointForOrg(targetEndpoint, targetOrgId)
+        ? "managed_pool"
+        : "byo_self_hosted";
     };
 
     const { data: org, error: orgError } = await supabaseAdmin
@@ -190,30 +253,145 @@ export async function POST(req: NextRequest) {
       } catch (err) {
         return apiError(err instanceof Error ? err.message : "Invalid gbrain endpoint", 400);
       }
+      const hostingMode = resolveHostingMode(validatedEndpoint, orgId);
+      const sameEndpoint =
+        typeof currentBrainConfig.gbrainEndpoint === "string" &&
+        currentBrainConfig.gbrainEndpoint.trim() === validatedEndpoint;
+      const poolProfile = buildGbrainPoolProfile({
+        baseProfile: { ...eligibility.poolProfile },
+        hostingMode,
+        existingProfile: currentBrainConfig.gbrainPoolProfile,
+        sameEndpoint,
+        newBearerToken: bearerToken,
+        clearBearerToken,
+      });
       const config = await setOrgBrainBackend(db, {
         orgId,
         backend: "gbrain",
         migrationState: "idle",
         gbrainEndpoint: validatedEndpoint,
         gbrainInstanceId: instanceId,
-        gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode: resolveHostingMode(validatedEndpoint) },
+        gbrainPoolProfile: poolProfile,
         actorUserId: userId,
       });
-      return apiSuccess({ action, config });
+      return apiSuccess({ action, config: sanitizeOrgBrainConfigForClient(config) });
+    }
+
+    if (action === "provision_managed" || (action === "migrate_to_gbrain" && useManaged)) {
+      if (!eligibility.eligible) {
+        return apiError(
+          eligibility.reason ??
+            "Managed gbrain requires Power ($19.99/mo), Command ($49/mo), or a self-hosted deployment.",
+          403,
+          undefined,
+          { planKey: plan.planKey, eligibility },
+        );
+      }
+      if (!isManagedGbrainPoolConfigured()) {
+        return apiError(
+          "Managed gbrain pool is not configured on this deployment yet. You can still connect a self-hosted gbrain endpoint.",
+          503,
+        );
+      }
+      const managedEndpoints = resolveManagedGbrainEndpointsForOrg(orgId);
+      const managedToken = process.env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() ?? "";
+      if (!managedEndpoints || !managedToken) {
+        return apiError("Managed gbrain pool credentials are not configured.", 503);
+      }
+      let validatedMcpEndpoint: string;
+      try {
+        validatedMcpEndpoint = validateGbrainEndpoint(managedEndpoints.mcpEndpoint);
+      } catch (err) {
+        return apiError(err instanceof Error ? err.message : "Invalid managed gbrain endpoint", 500);
+      }
+      await wakeManagedRunnerOrg({
+        wakeEndpoint: managedEndpoints.wakeEndpoint,
+        bearerToken: managedToken,
+        allowPrivateNetwork: isSelfHosted,
+      });
+
+      const sourceAdapter = createHivraPostgresBrainAdapter(db);
+      const targetAdapter = createGbrainHttpBrainAdapter({
+        endpoint: validatedMcpEndpoint,
+        bearerToken: managedToken,
+      });
+      const sources = await resolvePersonalOrgSources(orgId);
+      const poolProfile = buildGbrainPoolProfile({
+        baseProfile: { ...eligibility.poolProfile },
+        hostingMode: "managed_pool",
+        existingProfile: currentBrainConfig.gbrainPoolProfile,
+        sameEndpoint: false,
+        newBearerToken: "",
+        clearBearerToken: true,
+      });
+
+      const migrated = await migrateBrainBackend({
+        sourceAdapter,
+        targetAdapter,
+        orgId,
+        sources,
+        actorUserId: userId,
+        onStateChange: async (state) => {
+          await setOrgBrainBackend(db, {
+            orgId,
+            backend: state === "idle" ? "gbrain" : "hivra_pg",
+            migrationState: state,
+            gbrainEndpoint: validatedMcpEndpoint,
+            gbrainInstanceId: instanceId,
+            gbrainPoolProfile: poolProfile,
+            actorUserId: userId,
+          });
+        },
+      });
+      const config = await getOrgBrainConfig(db, orgId);
+      return apiSuccess({
+        action,
+        hostingMode: "managed_pool",
+        migrated,
+        config: sanitizeOrgBrainConfigForClient(config),
+      });
     }
 
     if (action === "migrate_to_gbrain") {
-      if (!endpoint || !bearerToken) {
+      const effectiveEndpoint = endpoint || currentBrainConfig?.gbrainEndpoint || "";
+      if (!effectiveEndpoint) {
         return apiError("`endpoint` and `bearerToken` are required to migrate to gbrain", 400);
       }
       let validatedEndpoint: string;
       try {
-        validatedEndpoint = validateGbrainEndpoint(endpoint);
+        validatedEndpoint = validateGbrainEndpoint(effectiveEndpoint);
       } catch (err) {
         return apiError(err instanceof Error ? err.message : "Invalid gbrain endpoint", 400);
       }
+      const hostingMode = resolveHostingMode(validatedEndpoint, orgId);
+      const sameEndpoint =
+        typeof currentBrainConfig.gbrainEndpoint === "string" &&
+        currentBrainConfig.gbrainEndpoint.trim() === validatedEndpoint;
+      const effectiveToken =
+        bearerToken ||
+        (hostingMode === "managed_pool" && isManagedGbrainPoolConfigured()
+          ? (process.env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() ?? "")
+          : sameEndpoint
+            ? resolveStoredGbrainBearerToken(currentBrainConfig.gbrainPoolProfile)
+            : "");
+      if (!effectiveToken) {
+        return apiError("`endpoint` and `bearerToken` are required to migrate to gbrain", 400);
+      }
+
+      const poolProfile = buildGbrainPoolProfile({
+        baseProfile: { ...eligibility.poolProfile },
+        hostingMode,
+        existingProfile: currentBrainConfig.gbrainPoolProfile,
+        sameEndpoint,
+        newBearerToken: bearerToken,
+        clearBearerToken: false,
+      });
+
       const sourceAdapter = createHivraPostgresBrainAdapter(db);
-      const targetAdapter = createGbrainHttpBrainAdapter({ endpoint: validatedEndpoint, bearerToken });
+      const targetAdapter = createGbrainHttpBrainAdapter({
+        endpoint: validatedEndpoint,
+        bearerToken: effectiveToken,
+      });
       const sources = await resolvePersonalOrgSources(orgId);
 
       const migrated = await migrateBrainBackend({
@@ -229,22 +407,26 @@ export async function POST(req: NextRequest) {
             migrationState: state,
             gbrainEndpoint: validatedEndpoint,
             gbrainInstanceId: instanceId,
-            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode: resolveHostingMode(validatedEndpoint) },
+            gbrainPoolProfile: poolProfile,
             actorUserId: userId,
           });
         },
       });
       const config = await getOrgBrainConfig(db, orgId);
-      return apiSuccess({ action, migrated, config });
+      return apiSuccess({
+        action,
+        migrated,
+        config: sanitizeOrgBrainConfigForClient(config),
+      });
     }
 
     if (action === "migrate_to_hivra_pg") {
       const existingConfig = currentBrainConfig;
       const effectiveEndpoint = endpoint || existingConfig?.gbrainEndpoint || "";
-      if (!effectiveEndpoint || !bearerToken) {
+      if (!effectiveEndpoint) {
         return apiError(
           "`endpoint` (or configured gbrainEndpoint) and `bearerToken` are required to migrate back to hivra_pg",
-          400
+          400,
         );
       }
       let validatedEndpoint: string;
@@ -253,9 +435,36 @@ export async function POST(req: NextRequest) {
       } catch (err) {
         return apiError(err instanceof Error ? err.message : "Invalid gbrain endpoint", 400);
       }
+      const hostingMode = resolveHostingMode(validatedEndpoint, orgId);
+      const sameEndpoint =
+        typeof existingConfig.gbrainEndpoint === "string" &&
+        existingConfig.gbrainEndpoint.trim() === validatedEndpoint;
+      const effectiveToken =
+        bearerToken ||
+        (hostingMode === "managed_pool" && isManagedGbrainPoolConfigured()
+          ? (process.env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() ?? "")
+          : sameEndpoint
+            ? resolveStoredGbrainBearerToken(existingConfig.gbrainPoolProfile)
+            : "");
+      if (!effectiveToken) {
+        return apiError(
+          "`endpoint` (or configured gbrainEndpoint) and `bearerToken` are required to migrate back to hivra_pg",
+          400,
+        );
+      }
+
+      const poolProfile = buildGbrainPoolProfile({
+        baseProfile: { ...eligibility.poolProfile },
+        hostingMode,
+        existingProfile: existingConfig.gbrainPoolProfile,
+        sameEndpoint,
+        newBearerToken: bearerToken,
+        clearBearerToken: false,
+      });
+
       const sourceAdapter = createGbrainHttpBrainAdapter({
         endpoint: validatedEndpoint,
-        bearerToken,
+        bearerToken: effectiveToken,
       });
       const targetAdapter = createHivraPostgresBrainAdapter(db);
       const sources = await resolvePersonalOrgSources(orgId);
@@ -278,18 +487,22 @@ export async function POST(req: NextRequest) {
             migrationState: state,
             gbrainEndpoint: validatedEndpoint,
             gbrainInstanceId: existingConfig?.gbrainInstanceId ?? instanceId,
-            gbrainPoolProfile: { ...eligibility.poolProfile, hostingMode: resolveHostingMode(validatedEndpoint) },
+            gbrainPoolProfile: poolProfile,
             actorUserId: userId,
           });
         },
       });
       const config = await getOrgBrainConfig(db, orgId);
-      return apiSuccess({ action, migrated, config });
+      return apiSuccess({
+        action,
+        migrated,
+        config: sanitizeOrgBrainConfigForClient(config),
+      });
     }
 
     return apiError(
-      "Invalid action. Expected 'plan', 'connect', 'migrate_to_gbrain', or 'migrate_to_hivra_pg'.",
-      400
+      "Invalid action. Expected 'plan', 'provision_managed', 'connect', 'migrate_to_gbrain', or 'migrate_to_hivra_pg'.",
+      400,
     );
   } catch (err) {
     if (err instanceof AgentNetworkError) {

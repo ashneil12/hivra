@@ -30,6 +30,7 @@ const mockOptInPersonalSharedMemory = jest.fn();
 const mockOptOutPersonalSharedMemory = jest.fn();
 const mockTransitionPrincipal = jest.fn();
 const mockMigrateBrainBackend = jest.fn();
+const mockSsrfSafeFetch = jest.fn();
 
 let mockFromHandler: (table: string) => unknown;
 
@@ -90,6 +91,10 @@ jest.mock("@/lib/supabase", () => ({
   },
 }));
 
+jest.mock("@/lib/ssrf-safe-fetch", () => ({
+  ssrfSafeFetch: (...args: unknown[]) => mockSsrfSafeFetch(...args),
+}));
+
 import { GET as rootGET, POST as rootPOST, DELETE as rootDELETE } from "../route";
 import { GET as pagesGET, POST as pagesPOST } from "../pages/route";
 import { GET as pageDetailGET, DELETE as pageDetailDELETE } from "../pages/[pageId]/route";
@@ -122,8 +127,16 @@ function makeReq(url: string, method = "GET", body?: unknown) {
 }
 
 describe("Account Shared Memory API routes", () => {
+  const prevEncryptionKey = process.env.ENCRYPTION_KEY;
+  const prevManagedEndpoint = process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT;
+  const prevManagedToken = process.env.HIVRA_GBRAIN_BEARER_TOKEN;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    delete process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT;
+    delete process.env.HIVRA_GBRAIN_BEARER_TOKEN;
+    mockSsrfSafeFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     mockAuth.mockResolvedValue({ userId: "user_123" });
     mockIsSameOriginMutationRequest.mockReturnValue(true);
     mockIsLocalAuthMode.mockReturnValue(false);
@@ -498,6 +511,166 @@ describe("Account Shared Memory API routes", () => {
       expect(migRes.status).toBe(200);
       expect(mockMigrateBrainBackend).toHaveBeenCalledTimes(1);
     });
+
+    it("encrypts BYO bearer tokens on connect, sanitizes API responses, and reuses stored tokens on transfer", async () => {
+      mockResolveEffectiveSubscription.mockResolvedValue({
+        plan: "fleet",
+        total_cpu_budget: 4,
+        total_ram_budget: 8192,
+      });
+
+      let storedPoolProfile: Record<string, unknown> = {};
+      mockSetOrgBrainBackend.mockImplementation(async (_db: unknown, args: Record<string, unknown>) => {
+        storedPoolProfile = (args.gbrainPoolProfile as Record<string, unknown>) ?? {};
+        return {
+          orgId: ORG_ID,
+          backend: "gbrain",
+          gbrainEndpoint: args.gbrainEndpoint,
+          gbrainPoolProfile: storedPoolProfile,
+        };
+      });
+
+      const connectRes = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "connect",
+          endpoint: "https://byo-gbrain.example.com/mcp",
+          bearerToken: "byo-super-secret",
+        }),
+      );
+      expect(connectRes.status).toBe(200);
+      expect(storedPoolProfile.bearerToken).toBeUndefined();
+      expect(typeof storedPoolProfile.bearerTokenEncrypted).toBe("string");
+      expect(storedPoolProfile.bearerTokenEncrypted).not.toContain("byo-super-secret");
+
+      const connectJson = await connectRes.json();
+      expect(connectJson.data.config.gbrainPoolProfile.bearerTokenEncrypted).toBeUndefined();
+      expect(connectJson.data.config.gbrainPoolProfile.bearerToken).toBeUndefined();
+      expect(connectJson.data.config.gbrainPoolProfile.hasBearerToken).toBe(true);
+
+      // GET /api/account/shared-memory must also sanitize the encrypted token
+      mockGetOrgBrainConfig.mockResolvedValue({
+        orgId: ORG_ID,
+        backend: "gbrain",
+        sharedMemoryOptedInAt: "2026-12-01T00:00:00Z",
+        sharedMemoryOptedOutAt: null,
+        gbrainEndpoint: "https://byo-gbrain.example.com/mcp",
+        gbrainPoolProfile: storedPoolProfile,
+      });
+      const getRes = await rootGET();
+      expect(getRes.status).toBe(200);
+      const getJson = await getRes.json();
+      expect(getJson.data.hasGbrainBearerToken).toBe(true);
+      expect(getJson.data.managedGbrainAvailable).toBe(false);
+      expect(getJson.data.config.gbrainPoolProfile.bearerTokenEncrypted).toBeUndefined();
+
+      // Transfer back to Tier A omitting endpoint & bearerToken reuses stored encrypted token
+      mockMigrateBrainBackend.mockResolvedValue({ ok: true, migratedCount: 5, digestSha256: "def456" });
+      const backRes = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "migrate_to_hivra_pg",
+        }),
+      );
+      expect(backRes.status).toBe(200);
+      expect(mockMigrateBrainBackend).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails closed with 503 if ENCRYPTION_KEY is missing when storing a BYO bearer token", async () => {
+      delete process.env.ENCRYPTION_KEY;
+      const res = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "connect",
+          endpoint: "https://byo-gbrain.example.com/mcp",
+          bearerToken: "byo-super-secret",
+        }),
+      );
+      expect(res.status).toBe(503);
+      expect(mockSetOrgBrainBackend).not.toHaveBeenCalled();
+    });
+
+    it("supports 1-click provision_managed wake + migration for eligible plans when configured", async () => {
+      process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT = "https://gbrain-runner.hivra.cloud/";
+      process.env.HIVRA_GBRAIN_BEARER_TOKEN = "runner-platform-secret";
+
+      // Ineligible plan gets 403
+      mockResolveEffectiveSubscription.mockResolvedValue({ plan: "operator", total_cpu_budget: 2, total_ram_budget: 4096 });
+      const denied = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "provision_managed",
+        }),
+      );
+      expect(denied.status).toBe(403);
+
+      // Eligible fleet plan wakes runner and migrates to /orgs/<orgId>/mcp
+      mockResolveEffectiveSubscription.mockResolvedValue({ plan: "fleet", total_cpu_budget: 4, total_ram_budget: 8192 });
+      mockMigrateBrainBackend.mockResolvedValue({ ok: true, migratedCount: 12, digestSha256: "aaa111" });
+      const okRes = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "provision_managed",
+        }),
+      );
+      expect(okRes.status).toBe(200);
+      expect(mockSsrfSafeFetch).toHaveBeenCalledWith(
+        `https://gbrain-runner.hivra.cloud/orgs/${ORG_ID}/wake`,
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({ Authorization: "Bearer runner-platform-secret" }),
+        }),
+        expect.any(Object),
+      );
+      expect(mockMigrateBrainBackend).toHaveBeenCalledTimes(1);
+
+      // Unconfigured managed pool returns 503
+      delete process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT;
+      const unconf = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "provision_managed",
+        }),
+      );
+      expect(unconf.status).toBe(503);
+    });
+
+    it("rejects cross-tenant managed runner paths from using platform token on connect/migrate", async () => {
+      process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT = "https://gbrain-runner.hivra.cloud";
+      process.env.HIVRA_GBRAIN_BEARER_TOKEN = "runner-platform-secret";
+      mockResolveEffectiveSubscription.mockResolvedValue({
+        plan: "fleet",
+        total_cpu_budget: 4,
+        total_ram_budget: 8192,
+      });
+
+      const victimOrg = "99999999-9999-4999-8999-999999999999";
+      const stealRes = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "migrate_to_hivra_pg",
+          endpoint: `https://gbrain-runner.hivra.cloud/orgs/${victimOrg}/mcp`,
+        }),
+      );
+      expect(stealRes.status).toBe(400);
+      expect(mockMigrateBrainBackend).not.toHaveBeenCalled();
+
+      let savedProfile: Record<string, unknown> = {};
+      mockSetOrgBrainBackend.mockImplementation(async (_db: unknown, args: Record<string, unknown>) => {
+        savedProfile = (args.gbrainPoolProfile as Record<string, unknown>) ?? {};
+        return { orgId: ORG_ID, backend: "gbrain", gbrainPoolProfile: savedProfile };
+      });
+      const connectVictim = await gbrainPOST(
+        makeReq("https://canary.hivra.cloud/api/account/shared-memory/gbrain", "POST", {
+          action: "connect",
+          endpoint: `https://gbrain-runner.hivra.cloud/orgs/${victimOrg}/mcp`,
+        }),
+      );
+      expect(connectVictim.status).toBe(200);
+      expect(savedProfile.hostingMode).toBe("byo_self_hosted");
+    });
+  });
+
+  afterAll(() => {
+    if (prevEncryptionKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = prevEncryptionKey;
+    if (prevManagedEndpoint === undefined) delete process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT;
+    else process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT = prevManagedEndpoint;
+    if (prevManagedToken === undefined) delete process.env.HIVRA_GBRAIN_BEARER_TOKEN;
+    else process.env.HIVRA_GBRAIN_BEARER_TOKEN = prevManagedToken;
   });
 
   describe("/api/account/shared-memory/principals/[principalId]", () => {

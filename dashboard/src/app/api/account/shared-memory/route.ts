@@ -8,6 +8,11 @@ import { auth } from "@clerk/nextjs/server";
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { getAccountMemory } from "@/lib/account-memory";
 import { evaluateGbrainPlanEligibility } from "@/lib/agent-network/brain-adapter";
+import {
+  hasStoredGbrainBearerToken,
+  isManagedGbrainPoolConfigured,
+  sanitizeOrgBrainConfigForClient,
+} from "@/lib/agent-network/brain-gbrain-credentials";
 import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
 import {
   optInPersonalSharedMemory,
@@ -248,6 +253,8 @@ async function handleGET() {
         policySettings: null,
         principals: [],
         gbrainEligibility,
+        managedGbrainAvailable: isManagedGbrainPoolConfigured(),
+        hasGbrainBearerToken: false,
         isSelfHosted,
         hasWarmStartMemory,
         connectedApps,
@@ -312,10 +319,12 @@ async function handleGET() {
       enabled: true,
       optedIn,
       orgId,
-      config,
+      config: sanitizeOrgBrainConfigForClient(config),
       policySettings,
       principals,
       gbrainEligibility,
+      managedGbrainAvailable: isManagedGbrainPoolConfigured(),
+      hasGbrainBearerToken: hasStoredGbrainBearerToken(config?.gbrainPoolProfile),
       isSelfHosted,
       hasWarmStartMemory,
       connectedApps,
@@ -422,7 +431,7 @@ async function handlePOST(req: NextRequest) {
         action,
         orgId,
         optedIn: true,
-        config,
+        config: sanitizeOrgBrainConfigForClient(config),
         ...(record.importWarmStart === true
           ? { importedWarmStart, ...(warmStartSkippedReason ? { warmStartSkippedReason } : {}) }
           : {}),
@@ -437,7 +446,12 @@ async function handlePOST(req: NextRequest) {
         pauseOnly,
       });
       const config = orgId ? await getOrgBrainConfig(supabaseAdmin, orgId) : null;
-      return apiSuccess({ action, orgId, optedIn: false, config });
+      return apiSuccess({
+        action,
+        orgId,
+        optedIn: false,
+        config: sanitizeOrgBrainConfigForClient(config),
+      });
     }
 
     if (action === "set_auto_join") {
@@ -472,7 +486,11 @@ async function handlePOST(req: NextRequest) {
         return apiError("Failed to update auto-join preference", 500);
       }
       const config = await getOrgBrainConfig(supabaseAdmin, orgId);
-      return apiSuccess({ action, orgId, config });
+      return apiSuccess({
+        action,
+        orgId,
+        config: sanitizeOrgBrainConfigForClient(config),
+      });
     }
 
     return apiError("Invalid action. Expected 'opt_in', 'opt_out', or 'set_auto_join'.", 400);

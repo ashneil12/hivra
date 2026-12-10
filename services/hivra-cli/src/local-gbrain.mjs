@@ -7,7 +7,19 @@ import { promisify } from "node:util";
 
 import { resolveCliDir } from "./config.mjs";
 import { resolveEffectiveCliDir } from "./hook-utils.mjs";
-import { parseGbrainMarkdownPage, resolveLocalMemoryDir, sanitizeMemorySlug } from "./local-memory.mjs";
+import {
+  inferLocalPageScopeAndProject,
+  listLocalMemoryPages,
+  parseGbrainMarkdownPage,
+  resolveLocalMemoryDir,
+  sanitizeMemorySlug,
+} from "./local-memory.mjs";
+import {
+  detectExplicitProjectMention,
+  loadProjectAliases,
+  normalizeProjectSlug,
+  resolveCanonicalProjectSlug,
+} from "../../hivra-agent-link/src/project-scope.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -447,6 +459,10 @@ export async function syncLocalMemoryToGbrain({
 export async function queryLocalGbrain({
   query,
   limit = 8,
+  project = null,
+  scope = "auto",
+  cwd = process.cwd(),
+  localMemoryDir,
   cliDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -455,13 +471,15 @@ export async function queryLocalGbrain({
 } = {}) {
   const trimmedQuery = String(query || "").trim();
   if (!trimmedQuery) return null;
-  const status = await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl });
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const status = await detectLocalGbrain({ cliDir: effectiveCliDir, homeDir, env, whichImpl, execFileImpl });
   if (!status.installed || !status.binPath) return null;
   const gHome = resolveGbrainProcessHome(status.brainDir, homeDir);
   const safeLimit = Math.max(1, Math.min(25, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 8));
+  const fetchLimit = Math.min(25, Math.max(safeLimit * 3, 12));
   const safeQuery = trimmedQuery.startsWith("-") ? trimmedQuery.replace(/^-+/, "").trim() : trimmedQuery;
   if (!safeQuery) return null;
-  const res = await runBin(status.binPath, ["search", "--limit", String(safeLimit), "--json", "--", safeQuery], {
+  const res = await runBin(status.binPath, ["search", "--limit", String(fetchLimit), "--json", "--", safeQuery], {
     env: { ...env, GBRAIN_DIR: status.brainDir },
     homeDir: gHome,
     timeoutMs: 6000,
@@ -469,15 +487,120 @@ export async function queryLocalGbrain({
   });
   if (!res.ok || !res.stdout.trim()) return null;
   const parsed = parseJsonSafe(res.stdout);
-  if (Array.isArray(parsed)) {
-    if (parsed.length === 0) return null;
-    const formatted = parsed.slice(0, Math.max(1, Number(limit) || 8)).map((hit) => {
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray(parsed.hits)
+      ? parsed.hits
+      : parsed && typeof parsed === "object" && Array.isArray(parsed.results)
+        ? parsed.results
+        : null;
+  if (Array.isArray(rawList)) {
+    if (rawList.length === 0) return null;
+    const aliases = loadProjectAliases({ homeDir, env, cliDir: effectiveCliDir });
+    const localMetaBySlug = new Map();
+    const knownProjects = [...Object.keys(aliases), ...Object.values(aliases)];
+    try {
+      const localPages = listLocalMemoryPages({ localMemoryDir, homeDir, env, limit: 5000 });
+      for (const page of localPages) {
+        const inferred = inferLocalPageScopeAndProject(page, aliases);
+        if (page?.slug) localMetaBySlug.set(String(page.slug).trim().toLowerCase(), inferred);
+        if (inferred.projectSlug) knownProjects.push(inferred.projectSlug);
+      }
+    } catch {
+      // Best-effort local metadata enrichment
+    }
+
+    const currentProject = resolveCanonicalProjectSlug({
+      cwd,
+      explicitProject: typeof project === "string" && project.trim() ? project : null,
+      homeDir,
+      env,
+      cliDir: effectiveCliDir,
+    });
+    if (currentProject) knownProjects.push(currentProject);
+
+    const effectiveScope = ["auto", "current", "all", "global"].includes(String(scope || "auto").toLowerCase())
+      ? String(scope || "auto").toLowerCase()
+      : "auto";
+
+    const enriched = [];
+    for (const hit of rawList) {
+      if (!hit || typeof hit !== "object") continue;
+      const slug = String(hit.slug || "unknown");
+      const fromLocal = localMetaBySlug.get(slug.trim().toLowerCase());
+      const inferred = inferLocalPageScopeAndProject(
+        {
+          slug,
+          title: hit.title,
+          tags: Array.isArray(hit.tags) ? hit.tags : [],
+          source: hit.source,
+          memoryScope: hit.memoryScope ?? hit.memory_scope ?? fromLocal?.memoryScope ?? null,
+          projectSlug: hit.projectSlug ?? hit.project_slug ?? fromLocal?.projectSlug ?? null,
+          expiresAt: hit.expiresAt ?? hit.expires_at ?? fromLocal?.expiresAt ?? null,
+        },
+        aliases,
+      );
+      if (inferred.memoryScope === "ephemeral" || inferred.expired) continue;
+      if (inferred.projectSlug) knownProjects.push(inferred.projectSlug);
+      enriched.push({
+        ...hit,
+        slug,
+        memoryScope: inferred.memoryScope,
+        projectSlug: inferred.projectSlug,
+      });
+    }
+
+    if (enriched.length === 0) return null;
+
+    let filtered = enriched;
+    if (effectiveScope === "global") {
+      filtered = enriched.filter((hit) => hit.memoryScope === "global");
+    } else if (effectiveScope === "current" && currentProject) {
+      filtered = enriched.filter(
+        (hit) => hit.memoryScope === "global" || hit.projectSlug === currentProject,
+      );
+    }
+
+    if (filtered.length === 0) return null;
+
+    if (effectiveScope === "auto") {
+      const rawMentioned = detectExplicitProjectMention(safeQuery, knownProjects);
+      const mentioned = rawMentioned ? (aliases[rawMentioned] || rawMentioned) : null;
+      const boostProject = mentioned || currentProject;
+      if (boostProject) {
+        const total = filtered.length;
+        filtered = filtered
+          .map((hit, idx) => {
+            const candidateScore =
+              typeof hit.score === "number" && Number.isFinite(hit.score) && hit.score > 0
+                ? hit.score
+                : typeof hit.rank === "number" && Number.isFinite(hit.rank) && hit.rank > 0
+                  ? hit.rank
+                  : (total - idx) / Math.max(1, total);
+            const boostedScore =
+              hit.projectSlug === boostProject ? candidateScore * 1.2 + 0.15 : candidateScore;
+            return { hit, idx, boostedScore };
+          })
+          .sort((a, b) => b.boostedScore - a.boostedScore || a.idx - b.idx)
+          .map((entry) => entry.hit);
+      }
+    }
+
+    const rankedHits = filtered.slice(0, safeLimit);
+    const formatted = rankedHits.map((hit) => {
       const slug = hit.slug || "unknown";
       const title = hit.title || slug;
+      const badge = hit.memoryScope === "global"
+        ? "[global]"
+        : hit.projectSlug
+          ? `[project:${hit.projectSlug}]`
+          : "";
       const snippet = String(hit.chunk_text || hit.snippet || "").replace(/\s+/g, " ").trim().slice(0, 220);
-      return `- **${title}** (\`${slug}\`): ${snippet}`;
+      return badge
+        ? `- **${title}** (\`${slug}\`) ${badge}: ${snippet}`
+        : `- **${title}** (\`${slug}\`): ${snippet}`;
     });
-    return { engine: "gbrain", hits: parsed, text: formatted.join("\n") };
+    return { engine: "gbrain", hits: rankedHits, text: formatted.join("\n") };
   }
   return {
     engine: "gbrain",

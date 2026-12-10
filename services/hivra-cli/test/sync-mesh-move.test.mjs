@@ -11,6 +11,7 @@ import { HubClient } from "../src/hub-client.mjs";
 import { handleMcpMessage, MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
 import { getMemoryBriefSafe, invalidateBriefCache, runMemoryCommand, writeBriefCache } from "../src/memory-bridge.mjs";
 import { planLocalMemoryBackfill, runLocalMemoryBackfill } from "../src/memory-backfill.mjs";
+import { queryLocalGbrain } from "../src/local-gbrain.mjs";
 import { ensureAgentKeyPair, saveConfig as saveBrainConfig } from "../../hivra-agent-link/src/key-store.mjs";
 import {
   askPeer,
@@ -5085,6 +5086,111 @@ test("Shared Memory v2: project-scoped brief eliminates cross-project bleed, dup
       localMemoryDir: localDir,
     });
     assert.equal(explicitOtherHits[0]?.projectSlug, "dropwave");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("queryLocalGbrain enforces Wave 5 project scoping, excludes ephemeral pages, and boosts explicit other-project mentions", async () => {
+  const { rememberLocalMemory } = await import("../src/local-memory.mjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-local-gbrain-scope-"));
+  const cliDir = path.join(tmpRoot, ".hivra");
+  const localDir = path.join(tmpRoot, "memory");
+  try {
+    rememberLocalMemory({
+      title: "Dropwave Billing",
+      slug: "dropwave/billing",
+      content: "Dropwave uses Stripe metered billing.",
+      memoryScope: "project",
+      projectSlug: "dropwave",
+      localMemoryDir: localDir,
+    });
+    rememberLocalMemory({
+      title: "Hivra Billing",
+      slug: "hivra/billing",
+      content: "Hivra uses seat tiers.",
+      memoryScope: "project",
+      projectSlug: "hivra",
+      localMemoryDir: localDir,
+    });
+    rememberLocalMemory({
+      title: "Global Billing Style",
+      slug: "prefs/billing-style",
+      content: "Always show currency clearly.",
+      memoryScope: "global",
+      localMemoryDir: localDir,
+    });
+    rememberLocalMemory({
+      title: "Move Billing Temp",
+      slug: "workflows/move-temp-1",
+      content: "Temporary move handoff.",
+      memoryScope: "ephemeral",
+      projectSlug: "hivra",
+      localMemoryDir: localDir,
+    });
+
+    const mockHits = [
+      { slug: "dropwave/billing", title: "Dropwave Billing", snippet: "Stripe metered billing", score: 0.8 },
+      { slug: "hivra/billing", title: "Hivra Billing", snippet: "Seat tiers", score: 0.8 },
+      { slug: "prefs/billing-style", title: "Global Billing Style", snippet: "Show currency clearly", score: 0.7 },
+      { slug: "workflows/move-temp-1", title: "Move Billing Temp", snippet: "Temporary move handoff", score: 0.99 },
+    ];
+    const execFileImpl = async (_bin, args) => {
+      if (args[0] === "--version") return { stdout: "gbrain 0.9.0\n", stderr: "" };
+      if (args[0] === "engine") return { stdout: JSON.stringify({ ok: true }), stderr: "" };
+      if (args[0] === "search") return { stdout: JSON.stringify(mockHits), stderr: "" };
+      return { stdout: "", stderr: "" };
+    };
+    const whichImpl = () => "/usr/local/bin/gbrain";
+
+    const autoRes = await queryLocalGbrain({
+      query: "billing",
+      limit: 5,
+      project: "hivra",
+      scope: "auto",
+      localMemoryDir: localDir,
+      cliDir,
+      homeDir: tmpRoot,
+      whichImpl,
+      execFileImpl,
+    });
+    assert.ok(autoRes);
+    assert.equal(autoRes.hits.some((h) => h.slug === "workflows/move-temp-1"), false);
+    assert.equal(autoRes.hits[0]?.projectSlug, "hivra");
+    assert.ok(autoRes.text.includes("[project:hivra]"));
+    assert.ok(autoRes.text.includes("[global]"));
+
+    const currentRes = await queryLocalGbrain({
+      query: "billing",
+      limit: 5,
+      project: "hivra",
+      scope: "current",
+      localMemoryDir: localDir,
+      cliDir,
+      homeDir: tmpRoot,
+      whichImpl,
+      execFileImpl,
+    });
+    assert.ok(currentRes);
+    assert.deepEqual(
+      currentRes.hits.map((h) => h.slug),
+      ["hivra/billing", "prefs/billing-style"],
+    );
+
+    const explicitOtherRes = await queryLocalGbrain({
+      query: "Dropwave billing",
+      limit: 5,
+      project: "hivra",
+      scope: "auto",
+      localMemoryDir: localDir,
+      cliDir,
+      homeDir: tmpRoot,
+      whichImpl,
+      execFileImpl,
+    });
+    assert.ok(explicitOtherRes);
+    assert.equal(explicitOtherRes.hits[0]?.projectSlug, "dropwave");
+    assert.ok(explicitOtherRes.text.includes("[project:dropwave]"));
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
