@@ -5,7 +5,10 @@ export const revalidate = 0;
 import { NextResponse, type NextRequest } from "next/server";
 
 import { extractBearerBrainToken, verifyBrainAccessToken } from "@/lib/agent-network/brain-token";
-import { listMeshConversations } from "@/lib/agent-network/mesh-conversations-store";
+import {
+  getMeshConversationsStats,
+  listMeshConversations,
+} from "@/lib/agent-network/mesh-conversations-store";
 import { authorizeMeshAction } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -37,9 +40,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
     const sp = req.nextUrl.searchParams;
     const rawLimit = Number(sp.get("limit") || "50");
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(Math.floor(rawLimit), 200)) : 50;
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(Math.floor(rawLimit), 199)) : 50;
 
-    const conversations = await listMeshConversations(supabaseAdmin, {
+    const filter = {
       orgId,
       principalId,
       orgWide: decision.orgKind === "personal",
@@ -47,11 +50,35 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       runtime: sp.get("runtime"),
       project: sp.get("project"),
       peerId: sp.get("peer") || sp.get("peer_id"),
-      before: sp.get("before"),
-      limit,
-    });
+    };
+    const [rawConversations, stats] = await Promise.all([
+      listMeshConversations(supabaseAdmin, {
+        ...filter,
+        before: sp.get("before"),
+        limit: Math.min(limit + 1, 200),
+      }),
+      getMeshConversationsStats(supabaseAdmin, filter).catch(() => ({ totalCount: 0, projects: [] })),
+    ]);
+    const hasMore = rawConversations.length > limit;
+    const conversations = hasMore ? rawConversations.slice(0, limit) : rawConversations;
+    const totalCount = Math.max(stats.totalCount, conversations.length);
+    const nextBefore =
+      hasMore && conversations.length > 0
+        ? conversations[conversations.length - 1]?.lastMessageAt ?? null
+        : null;
 
-    return jsonNoStore({ ok: true, count: conversations.length, conversations }, 200);
+    return jsonNoStore(
+      {
+        ok: true,
+        count: conversations.length,
+        total_count: totalCount,
+        has_more: hasMore,
+        next_before: nextBefore,
+        projects: stats.projects,
+        conversations,
+      },
+      200,
+    );
   } catch (err) {
     if (err instanceof AgentNetworkError) return jsonNoStore({ error: err.message }, err.status);
     return jsonNoStore({ error: "Internal Server Error" }, 500);

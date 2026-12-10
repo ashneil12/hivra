@@ -20,6 +20,7 @@ jest.mock("@/lib/agent-network/mesh-store", () => ({
 
 jest.mock("@/lib/agent-network/mesh-conversations-store", () => ({
   listMeshConversations: jest.fn(),
+  getMeshConversationsStats: jest.fn(),
   upsertMeshConversation: jest.fn(),
   getMeshConversation: jest.fn(),
 }));
@@ -28,6 +29,7 @@ import { verifyBrainAccessToken } from "@/lib/agent-network/brain-token";
 import { authorizeMeshAction } from "@/lib/agent-network/mesh-store";
 import {
   getMeshConversation,
+  getMeshConversationsStats,
   listMeshConversations,
   upsertMeshConversation,
 } from "@/lib/agent-network/mesh-conversations-store";
@@ -54,6 +56,13 @@ describe("mesh conversation routes", () => {
   });
 
   it("GET /conversations lists and searches org conversations", async () => {
+    (getMeshConversationsStats as jest.Mock).mockResolvedValue({
+      totalCount: 42,
+      projects: [
+        { projectLabel: "hivra", count: 30 },
+        { projectLabel: "dropwave", count: 12 },
+      ],
+    });
     (listMeshConversations as jest.Mock).mockResolvedValue([
       {
         orgId,
@@ -82,11 +91,65 @@ describe("mesh conversation routes", () => {
     const json = await res.json();
     expect(json.ok).toBe(true);
     expect(json.count).toBe(1);
+    expect(json.total_count).toBe(42);
+    expect(json.has_more).toBe(false);
+    expect(json.next_before).toBeNull();
+    expect(json.projects).toEqual([
+      { projectLabel: "hivra", count: 30 },
+      { projectLabel: "dropwave", count: 12 },
+    ]);
     expect(json.conversations[0].conversationId).toBe("antigravity:conv-1");
     expect(listMeshConversations).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ orgId, query: "video", runtime: "antigravity" }),
     );
+
+    // Cursor pagination: when limit+1 rows are returned, has_more is true and next_before is the last returned row's lastMessageAt
+    (listMeshConversations as jest.Mock).mockResolvedValueOnce([
+      {
+        orgId,
+        conversationId: "antigravity:conv-2",
+        sourcePeerId: "local:antigravity:hivra",
+        sourcePrincipalId: principalId,
+        agentRuntime: "antigravity",
+        hostLabel: "mac",
+        projectLabel: "hivra",
+        title: "Second",
+        summary: "Second",
+        turnCount: 3,
+        firstMessageAt: "2026-12-09T00:00:00Z",
+        lastMessageAt: "2026-12-09T12:00:00Z",
+        syncedAt: "2026-12-10T01:00:00Z",
+        contentHash: "def456",
+        metadata: {},
+      },
+      {
+        orgId,
+        conversationId: "antigravity:conv-3",
+        sourcePeerId: "local:antigravity:hivra",
+        sourcePrincipalId: principalId,
+        agentRuntime: "antigravity",
+        hostLabel: "mac",
+        projectLabel: "hivra",
+        title: "Third",
+        summary: "Third",
+        turnCount: 2,
+        firstMessageAt: "2026-12-08T00:00:00Z",
+        lastMessageAt: "2026-12-08T12:00:00Z",
+        syncedAt: "2026-12-10T01:00:00Z",
+        contentHash: "ghi789",
+        metadata: {},
+      },
+    ]);
+    const pagedReq = new NextRequest("https://hivra.cloud/api/agent-network/mesh/conversations?limit=1", {
+      headers: { Authorization: "Bearer hvra_brain_v1.test.sig" },
+    });
+    const pagedRes = await listConversations(pagedReq);
+    expect(pagedRes.status).toBe(200);
+    const pagedJson = await pagedRes.json();
+    expect(pagedJson.count).toBe(1);
+    expect(pagedJson.has_more).toBe(true);
+    expect(pagedJson.next_before).toBe("2026-12-09T12:00:00Z");
   });
 
   it("POST /conversations/sync upserts a batch of conversations and turns", async () => {

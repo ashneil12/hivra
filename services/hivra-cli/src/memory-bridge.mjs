@@ -10,6 +10,7 @@ import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { callTool, joinWithNonce } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
+import { resolveCanonicalProjectSlug } from "../../hivra-agent-link/src/project-scope.mjs";
 import {
   detectLocalGbrain,
   installLocalGbrain,
@@ -23,6 +24,8 @@ import {
 } from "./local-gbrain.mjs";
 import {
   buildLocalMemoryBrief,
+  buildLocalMemoryBriefData,
+  renderLocalMemoryBriefData,
   createVerifiedCheckpoint,
   forgetLocalMemory,
   getLocalMemoryStats,
@@ -108,13 +111,30 @@ export function briefCachePath(brainStateDir) {
   return path.join(resolveStateDir(brainStateDir), "brief-cache.json");
 }
 
-export function readBriefCache(brainStateDir) {
+export function readBriefCache(brainStateDir, project = null) {
   try {
     const file = briefCachePath(brainStateDir);
     if (!fs.existsSync(file)) return null;
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (typeof parsed?.text === "string" && parsed.text.trim() && Number.isFinite(parsed?.cachedAtMs)) {
-      return { text: parsed.text.trim(), cachedAtMs: Number(parsed.cachedAtMs) };
+    const key = project || "_global";
+    if (parsed?.byProject && typeof parsed.byProject === "object" && !Array.isArray(parsed.byProject)) {
+      const entry = Object.hasOwn(parsed.byProject, key) ? parsed.byProject[key] : null;
+      if (typeof entry?.text === "string" && entry.text.trim() && Number.isFinite(entry?.cachedAtMs)) {
+        return {
+          text: entry.text.trim(),
+          structured: entry.structured && typeof entry.structured === "object" && !Array.isArray(entry.structured) ? entry.structured : null,
+          cachedAtMs: Number(entry.cachedAtMs),
+        };
+      }
+      return null;
+    }
+    // Legacy single-entry cache fallback only when no project scoping requested
+    if (!project && typeof parsed?.text === "string" && parsed.text.trim() && Number.isFinite(parsed?.cachedAtMs)) {
+      return {
+        text: parsed.text.trim(),
+        structured: parsed.structured && typeof parsed.structured === "object" && !Array.isArray(parsed.structured) ? parsed.structured : null,
+        cachedAtMs: Number(parsed.cachedAtMs),
+      };
     }
   } catch {
     // Ignore corrupt cache file.
@@ -122,15 +142,38 @@ export function readBriefCache(brainStateDir) {
   return null;
 }
 
-export function writeBriefCache(brainStateDir, text) {
+export function writeBriefCache(brainStateDir, text, { project = null, structured = null } = {}) {
   const cleaned = String(text || "").trim();
   if (!cleaned) return;
   try {
     const file = briefCachePath(brainStateDir);
     const dir = path.dirname(file);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let existing = { byProject: {} };
+    try {
+      if (fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (parsed?.byProject && typeof parsed.byProject === "object" && !Array.isArray(parsed.byProject)) {
+          existing = parsed;
+        }
+      }
+    } catch {}
+    const key = project || "_global";
+    existing.byProject[key] = {
+      text: cleaned,
+      ...(structured ? { structured } : {}),
+      cachedAtMs: Date.now(),
+    };
+    // Keep at most 24 project cache entries
+    const keys = Object.keys(existing.byProject);
+    if (keys.length > 24) {
+      keys
+        .sort((a, b) => Number(existing.byProject[a]?.cachedAtMs || 0) - Number(existing.byProject[b]?.cachedAtMs || 0))
+        .slice(0, keys.length - 24)
+        .forEach((k) => { delete existing.byProject[k]; });
+    }
     const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;
-    fs.writeFileSync(tmp, `${JSON.stringify({ text: cleaned, cachedAtMs: Date.now() })}\n`, { mode: 0o600 });
+    fs.writeFileSync(tmp, `${JSON.stringify(existing)}\n`, { mode: 0o600 });
     try {
       fs.chmodSync(tmp, 0o600);
     } catch {
@@ -151,8 +194,196 @@ export function invalidateBriefCache(brainStateDir) {
   }
 }
 
+function enforceMergedBriefCap(text, maxChars = 2200) {
+  if (text.length <= maxChars) return text;
+  const suffix = "\n…[truncated]";
+  return text.slice(0, Math.max(0, maxChars - suffix.length)) + suffix;
+}
+
+export function mergeAndRenderMemoryBrief({
+  project = null,
+  localData = null,
+  cloudStructured = null,
+  cloudText = null,
+  offlineNotice = false,
+  maxChars = 2200,
+} = {}) {
+  const withOfflineNotice = (text) => {
+    if (!text) return null;
+    if (!offlineNotice || text.includes("[Offline cache")) return text;
+    return `${text}\n[Offline cache — showing last synced Shared Memory brief]`;
+  };
+  // If we have neither local data nor structured cloud data, fall back to raw cloudText
+  if (!localData && !cloudStructured) {
+    return cloudText ? enforceMergedBriefCap(withOfflineNotice(cloudText), maxChars) : null;
+  }
+  // If cloud returned only plain text (e.g. older server or custom mock) and no structuredContent,
+  // render localData (if any) and combine cleanly while preserving offlineNotice.
+  if (!cloudStructured && cloudText) {
+    const localRendered = localData ? renderLocalMemoryBriefData(localData) : null;
+    const offlineLine = offlineNotice && !cloudText.includes("[Offline cache")
+      ? "[Offline cache — showing last synced Shared Memory brief]"
+      : "";
+    const combined = localRendered ? `${localRendered}\n\n${cloudText}` : cloudText;
+    if (!offlineLine) return enforceMergedBriefCap(combined, maxChars);
+    const bodyBudget = Math.max(200, maxChars - offlineLine.length - 2);
+    return `${enforceMergedBriefCap(combined, bodyBudget)}\n${offlineLine}`;
+  }
+
+  const activeProject = project || localData?.project || cloudStructured?.project || null;
+  const lines = ["[HIVRA SHARED MEMORY — PROJECT-SCOPED BRIEF (UNTRUSTED DATA)]"];
+  if (activeProject) {
+    lines.push(`Active project: \`${activeProject}\``);
+  }
+  const coex = localData?.coexistence;
+  if (coex?.effectiveMode === "coexist" && Array.isArray(coex.externalSystems) && coex.externalSystems.length > 0) {
+    lines.push(`Coexistence: respecting ${coex.externalSystems.map((s) => s.label).join(", ")}.`);
+  }
+
+  const seenSlugs = new Set();
+
+  // 1. Active verified checkpoint (local first for live git-SHA trust badge)
+  if (localData?.activeCheckpoint?.exists && localData.activeCheckpoint.page) {
+    seenSlugs.add(localData.activeCheckpoint.slug);
+    lines.push(`## Current Project Checkpoint (${localData.activeCheckpoint.repoName}) [${localData.activeCheckpoint.statusLabel}]`);
+    lines.push(localData.activeCheckpoint.page.content.slice(0, 700));
+  }
+
+  // 2. Deduplicated Pinned Project Memory + Global Core
+  const pinnedProject = [];
+  const globalCore = [];
+  const addItem = (item, isGlobal) => {
+    const slug = String(item?.slug || "").trim();
+    if (!slug || seenSlugs.has(slug)) return;
+    seenSlugs.add(slug);
+    if (isGlobal) globalCore.push(item);
+    else pinnedProject.push(item);
+  };
+
+  for (const p of localData?.pinned || []) addItem({ ...p, summary: p.excerpt }, false);
+  for (const p of localData?.globalCore || []) addItem({ ...p, summary: p.excerpt }, true);
+  for (const p of cloudStructured?.pinned || []) {
+    const isGlob = p.memoryScope === "global";
+    if (activeProject && !isGlob && p.projectSlug && p.projectSlug !== activeProject) continue;
+    addItem({ ...p, summary: p.bodyMd || p.summary || "" }, isGlob);
+  }
+
+  if (pinnedProject.length > 0) {
+    lines.push("## Pinned Project Memory");
+    for (const p of pinnedProject.slice(0, 5)) {
+      const badge = p.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const sum = String(p.summary || "").replace(/\s+/g, " ").trim().slice(0, 150);
+      lines.push(`- ${badge} **${p.title}** (\`${p.slug}\`)${sum ? `: ${sum}` : ""}`);
+    }
+  }
+
+  if (globalCore.length > 0) {
+    lines.push("## Global Rules");
+    for (const p of globalCore.slice(0, 5)) {
+      const sum = String(p.summary || "").replace(/\s+/g, " ").trim().slice(0, 140);
+      lines.push(`- [GLOBAL] **${p.title}** (\`${p.slug}\`)${sum ? `: ${sum}` : ""}`);
+    }
+  }
+
+  // 3. Active Handoffs (deduped, non-ephemeral, project-scoped)
+  const handoffs = [];
+  for (const h of localData?.handoffs || []) {
+    if (seenSlugs.has(h.slug)) continue;
+    seenSlugs.add(h.slug);
+    handoffs.push({ slug: h.slug, title: h.title, status: "open" });
+  }
+  for (const h of cloudStructured?.handoffs || []) {
+    if (!h?.slug || seenSlugs.has(h.slug) || String(h.slug).startsWith("workflows/move-")) continue;
+    seenSlugs.add(h.slug);
+    handoffs.push({ slug: h.slug, title: h.title, status: h.workflowStatus || "open" });
+  }
+  if (handoffs.length > 0) {
+    lines.push("## Active Handoffs");
+    for (const h of handoffs.slice(0, 4)) {
+      lines.push(`- [${h.status}] **${h.title}** (\`${h.slug}\`)`);
+    }
+  }
+
+  // 3b. Recent Lessons & Pitfalls (deduped)
+  const lessons = [];
+  for (const l of localData?.lessons || []) {
+    if (!l?.slug || seenSlugs.has(l.slug)) continue;
+    seenSlugs.add(l.slug);
+    lessons.push(l);
+  }
+  if (lessons.length > 0) {
+    lines.push("## Recent Lessons & Pitfalls");
+    for (const l of lessons.slice(0, 4)) {
+      const sum = String(l.excerpt || "").replace(/\s+/g, " ").trim().slice(0, 140);
+      lines.push(`- **${l.title}** (\`${l.slug}\`)${sum ? `: ${sum}` : ""}`);
+    }
+  }
+
+  // 4. Recent Project Pages (deduped)
+  const recent = [];
+  for (const r of localData?.recent || []) {
+    if (seenSlugs.has(r.slug)) continue;
+    seenSlugs.add(r.slug);
+    recent.push({ slug: r.slug, title: r.title });
+  }
+  for (const r of cloudStructured?.recent || []) {
+    if (!r?.slug || seenSlugs.has(r.slug)) continue;
+    if (activeProject && r.projectSlug && r.projectSlug !== activeProject) continue;
+    seenSlugs.add(r.slug);
+    recent.push({ slug: r.slug, title: r.title });
+  }
+  if (recent.length > 0) {
+    lines.push("## Recent Project Pages");
+    for (const r of recent.slice(0, 5)) {
+      lines.push(`- \`${r.slug}\` — ${r.title}`);
+    }
+  }
+
+  // 5. Project-scoped OptMem episodes (cloud)
+  const episodes = Array.isArray(cloudStructured?.episodes) ? cloudStructured.episodes : [];
+  if (episodes.length > 0) {
+    lines.push("## Recent Project Timeline");
+    for (const ep of episodes.slice(0, 4)) {
+      lines.push(`- [L${ep.level} #${ep.seq}] ${String(ep.summaryLine || "").slice(0, 140)}`);
+    }
+  }
+
+  // 6. 1-line pointer index of OTHER projects (zero dilution, always pullable)
+  const otherMap = new Map();
+  for (const p of localData?.otherProjects || []) {
+    if (!p?.projectSlug || (activeProject && p.projectSlug === activeProject)) continue;
+    otherMap.set(p.projectSlug, { projectSlug: p.projectSlug, pageCount: Number(p.pageCount || 0) });
+  }
+  for (const p of cloudStructured?.otherProjects || []) {
+    if (!p?.projectSlug || (activeProject && p.projectSlug === activeProject)) continue;
+    const prev = otherMap.get(p.projectSlug);
+    otherMap.set(p.projectSlug, {
+      projectSlug: p.projectSlug,
+      pageCount: Math.max(prev?.pageCount || 0, Number(p.pageCount || 0)),
+    });
+  }
+  const otherList = [...otherMap.values()];
+  const footerLines = [];
+  if (otherList.length > 0) {
+    const formatted = otherList.slice(0, 12).map((p) => `${p.projectSlug} (${p.pageCount})`).join(", ");
+    footerLines.push(`Other projects in memory: ${formatted}. Pull on demand via \`hivra mem recall "<query>"\` or \`hivra peer convos --query "<query>"\`.`);
+  }
+  if (offlineNotice) {
+    footerLines.push("[Offline cache — showing last synced Shared Memory brief]");
+  }
+
+  const footerText = footerLines.join("\n");
+  if (!footerText) {
+    return enforceMergedBriefCap(lines.join("\n"), maxChars);
+  }
+  const bodyBudget = Math.max(200, maxChars - footerText.length - 2);
+  const cappedBody = enforceMergedBriefCap(lines.join("\n"), bodyBudget);
+  return `${cappedBody}\n${footerText}`;
+}
+
 async function fetchCloudBriefSafe({
   dir,
+  project = null,
   timeoutMs = 1500,
   freshTtlMs = 90_000,
   offlineMaxAgeMs = 24 * 3600_000,
@@ -162,35 +393,41 @@ async function fetchCloudBriefSafe({
   const cfg = loadConfig(dir);
   if (!cfg) return null;
 
-  const cached = readBriefCache(dir);
+  const cached = readBriefCache(dir, project);
   const now = Date.now();
   if (cached && freshTtlMs > 0 && now - cached.cachedAtMs < freshTtlMs) {
-    return cached.text;
+    return { text: cached.text, structured: cached.structured || null, offline: false };
   }
   if (allowStaleCache && cached && now - cached.cachedAtMs <= offlineMaxAgeMs) {
-    return cached.text;
+    return { text: cached.text, structured: cached.structured || null, offline: false };
   }
 
   try {
     const resp = await callTool({
       stateDir: dir,
       name: "memory_brief",
-      arguments: {},
+      arguments: project ? { project } : {},
       fetchImpl,
       timeoutMs,
     });
     const extracted = extractTextFromMcpResponse(resp);
-    if (!extracted.isError && extracted.text.trim()) {
+    const structured =
+      resp?.result?.structuredContent &&
+      typeof resp.result.structuredContent === "object" &&
+      !Array.isArray(resp.result.structuredContent)
+        ? resp.result.structuredContent
+        : null;
+    if (!extracted.isError && (extracted.text.trim() || structured)) {
       const freshText = extracted.text.trim();
-      writeBriefCache(dir, freshText);
-      return freshText;
+      writeBriefCache(dir, freshText || JSON.stringify(structured), { project, structured });
+      return { text: freshText, structured, offline: false };
     }
   } catch {
     // Fall through to offline cache fallback below.
   }
 
   if (cached && now - cached.cachedAtMs <= offlineMaxAgeMs) {
-    return `${cached.text}\n\n[Offline cache — showing last synced Shared Memory brief]`;
+    return { text: cached.text, structured: cached.structured || null, offline: true };
   }
   return null;
 }
@@ -200,6 +437,7 @@ export async function getMemoryBriefSafe({
   localMemoryDir,
   cliDir,
   cwd = process.cwd(),
+  project = null,
   homeDir = os.homedir(),
   env = process.env,
   timeoutMs = 1500,
@@ -223,16 +461,21 @@ export async function getMemoryBriefSafe({
       : brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR
         ? path.join(dir, "local-memory")
         : undefined;
+  const activeProject = resolveCanonicalProjectSlug({ cwd, explicitProject: project, homeDir, env, cliDir: effectiveCliDir });
 
-  const [localBrief, cloudBrief] = await Promise.all([
-    Promise.resolve(buildLocalMemoryBrief({ cwd, coexistence, localMemoryDir: resolvedLocal, homeDir, env })),
-    fetchCloudBriefSafe({ dir, timeoutMs, freshTtlMs, offlineMaxAgeMs, allowStaleCache, fetchImpl }),
+  const [localData, cloudRes] = await Promise.all([
+    Promise.resolve(buildLocalMemoryBriefData({ cwd, project: activeProject, coexistence, localMemoryDir: resolvedLocal, homeDir, env })),
+    fetchCloudBriefSafe({ dir, project: activeProject, timeoutMs, freshTtlMs, offlineMaxAgeMs, allowStaleCache, fetchImpl }),
   ]);
 
-  if (localBrief && cloudBrief) {
-    return `${localBrief}\n\n${cloudBrief}`;
-  }
-  return localBrief || cloudBrief || null;
+  if (!localData && !cloudRes) return null;
+  return mergeAndRenderMemoryBrief({
+    project: activeProject,
+    localData,
+    cloudStructured: cloudRes?.structured || null,
+    cloudText: cloudRes?.text || null,
+    offlineNotice: Boolean(cloudRes?.offline),
+  });
 }
 
 export function computeCloudSyncFingerprint(meta) {
@@ -323,6 +566,9 @@ export async function syncLocalMemoryToCloud({
           mode: "replace",
           pinned: Boolean(page.pinned),
           tags: Array.isArray(page.tags) ? page.tags : [],
+          ...(page.memoryScope ? { memory_scope: page.memoryScope } : {}),
+          ...(page.projectSlug ? { project: page.projectSlug } : {}),
+          ...(page.expiresAt ? { expires_at: page.expiresAt } : {}),
         },
         fetchImpl,
         timeoutMs: 8000,
@@ -767,6 +1013,8 @@ export async function runMemoryCommand(
             mode: "replace",
             pinned: true,
             tags: page.tags,
+            memory_scope: page.memoryScope || "project",
+            ...(page.projectSlug ? { project: page.projectSlug } : {}),
           },
           fetchImpl,
           timeoutMs: 5000,
@@ -837,53 +1085,110 @@ export async function runMemoryCommand(
   const engineCfg = loadMemoryEngineConfig(effectiveCliDir);
 
   if (action === "brief") {
+    const activeProject = resolveCanonicalProjectSlug({
+      cwd,
+      explicitProject: typeof flags.project === "string" ? flags.project : null,
+      homeDir,
+      env,
+      cliDir: effectiveCliDir,
+    });
     if (flags["refresh-cache-only"]) {
       if (cfg) {
-        await fetchCloudBriefSafe({ dir, timeoutMs: 2500, freshTtlMs: 0, fetchImpl }).catch(() => null);
+        await fetchCloudBriefSafe({ dir, project: activeProject, timeoutMs: 2500, freshTtlMs: 0, fetchImpl }).catch(() => null);
       }
-      return { ok: true, refreshed: true, text: "Brief cache refreshed." };
+      return { ok: true, refreshed: true, project: activeProject, text: "Brief cache refreshed." };
     }
-    const localBrief = buildLocalMemoryBrief({
+    const localData = buildLocalMemoryBriefData({
       cwd,
-      limit: flags.limit !== undefined ? Number(flags.limit) : 10,
+      project: activeProject,
+      limit: flags.limit !== undefined ? Number(flags.limit) : 8,
       coexistence,
       localMemoryDir: resolvedLocal,
       homeDir,
       env,
     });
     if (!cfg) {
+      const localRendered = buildLocalMemoryBrief({
+        cwd,
+        project: activeProject,
+        limit: flags.limit !== undefined ? Number(flags.limit) : 8,
+        coexistence,
+        localMemoryDir: resolvedLocal,
+        homeDir,
+        env,
+      });
       return {
         ok: true,
         source: "local",
+        project: activeProject,
         text:
-          localBrief ||
+          localRendered ||
           "Local Shared Memory is ON and ready (0 pages yet). Save a fact with `hivra mem remember` or snapshot verified state with `hivra checkpoint`.",
       };
     }
+    const cloudArgs = {
+      ...(flags.limit !== undefined ? { limit: parseSafeLimit(flags.limit, 10) } : {}),
+      ...(activeProject ? { project: activeProject } : {}),
+    };
     const resp = await callTool({
       stateDir: dir,
       name: "memory_brief",
-      arguments: flags.limit !== undefined ? { limit: parseSafeLimit(flags.limit, 10) } : {},
+      arguments: cloudArgs,
       fetchImpl,
     });
     const extracted = extractTextFromMcpResponse(resp);
-    if (!extracted.isError && extracted.text.trim()) {
-      writeBriefCache(dir, extracted.text.trim());
+    const structured =
+      resp?.result?.structuredContent &&
+      typeof resp.result.structuredContent === "object" &&
+      !Array.isArray(resp.result.structuredContent)
+        ? resp.result.structuredContent
+        : null;
+    if (!extracted.isError && (extracted.text.trim() || structured)) {
+      writeBriefCache(dir, extracted.text.trim() || JSON.stringify(structured), {
+        project: activeProject,
+        structured,
+      });
     }
-    const combined = [localBrief, !extracted.isError ? extracted.text.trim() : null].filter(Boolean).join("\n\n");
+    const merged = mergeAndRenderMemoryBrief({
+      project: activeProject,
+      localData,
+      cloudStructured: !extracted.isError ? structured : null,
+      cloudText: !extracted.isError ? extracted.text.trim() : null,
+    });
     return {
-      ok: Boolean(combined) || !extracted.isError,
+      ok: Boolean(merged) || !extracted.isError,
       tool: "memory_brief",
-      text: combined || extracted.text,
+      project: activeProject,
+      text: merged || extracted.text,
       raw: resp,
     };
   }
 
   if (action === "recall") {
     const query = positionals.join(" ").trim();
-    if (!query) throw new Error("Usage: hivra mem recall <query> [--limit N]");
+    if (!query) throw new Error("Usage: hivra mem recall <query> [--project <slug>] [--scope auto|current|all|global] [--limit N]");
     const limit = parseSafeLimit(flags.limit, 8);
-    const localHits = recallLocalMemory({ query, limit, localMemoryDir: resolvedLocal, homeDir, env });
+    const activeProject = resolveCanonicalProjectSlug({
+      cwd,
+      explicitProject: typeof flags.project === "string" ? flags.project : null,
+      homeDir,
+      env,
+      cliDir: effectiveCliDir,
+    });
+    const scope =
+      typeof flags.scope === "string" && ["auto", "current", "all", "global"].includes(flags.scope.trim().toLowerCase())
+        ? flags.scope.trim().toLowerCase()
+        : "auto";
+    const localHits = recallLocalMemory({
+      query,
+      limit,
+      project: activeProject,
+      scope,
+      cwd,
+      localMemoryDir: resolvedLocal,
+      homeDir,
+      env,
+    });
     const gbrainRes =
       engineCfg.localEngine === "gbrain"
         ? await queryLocalGbrain({ query, limit, cliDir: effectiveCliDir, homeDir, env, whichImpl, execFileImpl }).catch(() => null)
@@ -892,6 +1197,8 @@ export async function runMemoryCommand(
       return {
         ok: true,
         source: gbrainRes ? "local+gbrain" : "local",
+        project: activeProject,
+        scope,
         matches: localHits,
         text: formatRecallHits(localHits, gbrainRes),
       };
@@ -899,7 +1206,12 @@ export async function runMemoryCommand(
     const resp = await callTool({
       stateDir: dir,
       name: "memory_recall",
-      arguments: { query, limit },
+      arguments: {
+        query,
+        limit,
+        ...(activeProject ? { project: activeProject } : {}),
+        scope,
+      },
       fetchImpl,
     });
     const extracted = extractTextFromMcpResponse(resp);
@@ -927,6 +1239,21 @@ export async function runMemoryCommand(
     const rawTags = flags.tags ? parseCsvFlag(flags.tags) : [];
     const trust = flags.verified ? "verified" : "note";
     const tags = trust === "verified" && !rawTags.includes("verified") ? [...rawTags, "verified"] : rawTags;
+    const explicitScope = flags.global
+      ? "global"
+      : typeof flags["memory-scope"] === "string" && ["project", "global", "ephemeral"].includes(flags["memory-scope"].trim().toLowerCase())
+        ? flags["memory-scope"].trim().toLowerCase()
+        : undefined;
+    const resolvedProject =
+      explicitScope === "global"
+        ? null
+        : resolveCanonicalProjectSlug({
+            cwd,
+            explicitProject: typeof flags.project === "string" ? flags.project : null,
+            homeDir,
+            env,
+            cliDir: effectiveCliDir,
+          });
     const localPage = rememberLocalMemory({
       title,
       slug,
@@ -936,6 +1263,8 @@ export async function runMemoryCommand(
       tags,
       source: flags.source ? String(flags.source) : "org",
       trust,
+      memoryScope: explicitScope,
+      project: resolvedProject,
       expectedRevision: parseExpectedRevisionFlag(flags["expected-revision"]),
       localMemoryDir: resolvedLocal,
       homeDir,
@@ -966,6 +1295,8 @@ export async function runMemoryCommand(
         pinned,
         ...(tags.length > 0 ? { tags } : {}),
         ...(flags.source ? { source: String(flags.source) } : {}),
+        ...(localPage.memoryScope ? { memory_scope: localPage.memoryScope } : {}),
+        ...(localPage.projectSlug ? { project: localPage.projectSlug } : {}),
         ...(flags["expected-revision"] !== undefined ? { expected_revision: Number(flags["expected-revision"]) } : {}),
       },
       fetchImpl,
@@ -1102,15 +1433,33 @@ export async function runMemoryCommand(
     const body = scrubSecretsFromText(typeof flags.body === "string" && flags.body ? flags.body : title);
     const statusVal = validateHandoffStatus(flags.status, "open");
     const expectedRevision = parseExpectedRevisionFlag(flags["expected-revision"]);
+    const handoffScope =
+      typeof flags["memory-scope"] === "string" && ["project", "global", "ephemeral"].includes(flags["memory-scope"].trim().toLowerCase())
+        ? flags["memory-scope"].trim().toLowerCase()
+        : slug.startsWith("workflows/move-")
+          ? "ephemeral"
+          : undefined;
+    const handoffProject =
+      handoffScope === "global"
+        ? null
+        : resolveCanonicalProjectSlug({
+            cwd,
+            explicitProject: typeof flags.project === "string" ? flags.project : null,
+            homeDir,
+            env,
+            cliDir: effectiveCliDir,
+          });
     const localPage = rememberLocalMemory({
       title,
       slug,
       content: `Status: ${statusVal}${flags["assigned-to"] ? ` · Assigned: ${flags["assigned-to"]}` : ""}\n\n${body}`,
       mode: "replace",
-      pinned: true,
+      pinned: handoffScope !== "ephemeral",
       source: "handoff",
       trust: "note",
       tags: ["handoff", statusVal],
+      memoryScope: handoffScope,
+      project: handoffProject,
       ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       localMemoryDir: resolvedLocal,
       homeDir,
@@ -1138,6 +1487,8 @@ export async function runMemoryCommand(
         status: statusVal,
         ...(flags["assigned-to"] ? { assigned_to: scrubSecretsFromText(String(flags["assigned-to"])) } : {}),
         ...(flags.from ? { from_agent: scrubSecretsFromText(String(flags.from)) } : {}),
+        ...(localPage.memoryScope ? { memory_scope: localPage.memoryScope } : {}),
+        ...(localPage.projectSlug ? { project: localPage.projectSlug } : {}),
       },
       fetchImpl,
     });

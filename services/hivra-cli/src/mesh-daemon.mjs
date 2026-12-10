@@ -2848,7 +2848,10 @@ export async function startMeshDaemon({
         const limitVal = Math.max(1, Math.min(Number(parsedUrl.searchParams.get("limit") || "50") || 50, 200));
         const qVal = (parsedUrl.searchParams.get("q") || parsedUrl.searchParams.get("query") || "").trim().toLowerCase();
         const rtVal = (parsedUrl.searchParams.get("runtime") || "").trim().toLowerCase();
-        let cloudConvos = [];
+        const projVal = (parsedUrl.searchParams.get("project") || "").trim().toLowerCase();
+        const peerVal = (parsedUrl.searchParams.get("peer") || parsedUrl.searchParams.get("peer_id") || "").trim();
+        const beforeVal = (parsedUrl.searchParams.get("before") || "").trim();
+        let cloudParsed = null;
         try {
           const bDir = resolveBrainStateDir(getEffectiveBrainDir());
           const cfg = loadBrainConfig(bDir);
@@ -2861,14 +2864,30 @@ export async function startMeshDaemon({
             });
             if (cRes?.ok) {
               const parsed = await cRes.json().catch(() => null);
-              if (Array.isArray(parsed?.conversations)) cloudConvos = parsed.conversations;
+              if (Array.isArray(parsed?.conversations)) cloudParsed = parsed;
             }
           }
         } catch {
           // Fall back to local discovery below
         }
-        if (cloudConvos.length > 0) {
-          return sendJson(res, 200, { ok: true, source: "cloud", count: cloudConvos.length, conversations: cloudConvos });
+        const hasCloudFilters = Boolean(qVal || rtVal || projVal || peerVal || beforeVal);
+        if (
+          cloudParsed &&
+          (cloudParsed.conversations.length > 0 ||
+            Number(cloudParsed.total_count || 0) > 0 ||
+            (Array.isArray(cloudParsed.projects) && cloudParsed.projects.length > 0) ||
+            hasCloudFilters)
+        ) {
+          return sendJson(res, 200, {
+            ok: true,
+            source: "cloud",
+            count: cloudParsed.conversations.length,
+            total_count: Number(cloudParsed.total_count ?? cloudParsed.conversations.length),
+            has_more: Boolean(cloudParsed.has_more),
+            next_before: cloudParsed.next_before ?? null,
+            projects: Array.isArray(cloudParsed.projects) ? cloudParsed.projects : [],
+            conversations: cloudParsed.conversations,
+          });
         }
         const discovered = discoverAllLocalConversations({
           homeDir,
@@ -3304,9 +3323,24 @@ export async function startMeshDaemon({
   let syncTimer = null;
   let convoSyncTimer = null;
   let convoSyncStartTimer = null;
+  function scheduleNextConvoSync(delayMs) {
+    if (stopped) return;
+    if (convoSyncTimer) clearTimeout(convoSyncTimer);
+    convoSyncTimer = setTimeout(() => {
+      runBackgroundConvoSync();
+    }, delayMs);
+    convoSyncTimer.unref?.();
+  }
   function runBackgroundConvoSync() {
-    if (convoSyncInFlight || stopped) return;
-    if (!isFeatureEnabled("agent-mesh", effectiveCliDir)) return;
+    if (stopped) return;
+    if (convoSyncInFlight) {
+      scheduleNextConvoSync(30_000);
+      return;
+    }
+    if (!isFeatureEnabled("agent-mesh", effectiveCliDir)) {
+      scheduleNextConvoSync(5 * 60 * 1000);
+      return;
+    }
     convoSyncInFlight = true;
     syncLocalConversationsToCloud({
       cliDir: effectiveCliDir,
@@ -3314,9 +3348,17 @@ export async function startMeshDaemon({
       homeDir,
       env,
       fetchImpl,
-      maxConversations: 40,
+      maxConversations: 100,
     })
-      .catch(() => {})
+      .then((res) => {
+        // Adaptive cadence: while catching up on a historical backlog, tick every 30s;
+        // once caught up (pending === 0), drop back to 5 minutes.
+        const stillBackfilling = Boolean(res?.ok && Number(res?.pending || 0) >= 100);
+        scheduleNextConvoSync(stillBackfilling ? 30_000 : 5 * 60 * 1000);
+      })
+      .catch(() => {
+        scheduleNextConvoSync(5 * 60 * 1000);
+      })
       .finally(() => {
         convoSyncInFlight = false;
       });
@@ -3335,10 +3377,6 @@ export async function startMeshDaemon({
         runBackgroundConvoSync();
       }, 8_000);
       convoSyncStartTimer.unref?.();
-      convoSyncTimer = setInterval(() => {
-        runBackgroundConvoSync();
-      }, 5 * 60 * 1000);
-      convoSyncTimer.unref?.();
     }
   }
 
@@ -3366,7 +3404,7 @@ export async function startMeshDaemon({
     if (livenessTimer) clearInterval(livenessTimer);
     if (syncTimer) clearInterval(syncTimer);
     if (convoSyncStartTimer) clearTimeout(convoSyncStartTimer);
-    if (convoSyncTimer) clearInterval(convoSyncTimer);
+    if (convoSyncTimer) clearTimeout(convoSyncTimer);
     for (const client of sseClients) {
       clearInterval(client.keepalive);
       try {

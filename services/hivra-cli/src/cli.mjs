@@ -220,6 +220,7 @@ const BOOLEAN_FLAGS = new Set([
   "refresh-cache-only",
   "checkpoint",
   "no-lan",
+  "global",
 ]);
 const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
 const STRING_VALUE_FLAGS = new Set([
@@ -1400,6 +1401,7 @@ export async function runCli(
           runtime: typeof flags.runtime === "string" ? flags.runtime : undefined,
           project: typeof flags.project === "string" ? flags.project : undefined,
           peer: typeof flags.peer === "string" ? flags.peer : undefined,
+          before: typeof flags.before === "string" ? flags.before : undefined,
           limit: flags.limit ? Number(flags.limit) : 50,
         },
         { socketPath },
@@ -1407,17 +1409,22 @@ export async function runCli(
       emit(res, {
         json,
         stdout,
-        lines:
-          res.conversations?.length > 0
-            ? res.conversations.map((c) => {
-                const id = c.conversationId || c.conversation_id;
-                const rt = c.agentRuntime || c.agent_runtime || "agent";
-                const proj = c.projectLabel || c.project_label || "general";
-                const turns = c.turnCount ?? c.turn_count ?? 0;
-                const last = c.lastMessageAt || c.last_message_at || "";
-                return `[${rt}] ${id} (${turns} turns, ${proj}, ${last}) — ${c.title || "Untitled"}`;
-              })
-            : ["No conversations found."],
+        lines: (() => {
+          if (!res.conversations?.length) return ["No conversations found."];
+          const out = res.conversations.map((c) => {
+            const id = c.conversationId || c.conversation_id;
+            const rt = c.agentRuntime || c.agent_runtime || "agent";
+            const proj = c.projectLabel || c.project_label || "general";
+            const turns = c.turnCount ?? c.turn_count ?? 0;
+            const last = c.lastMessageAt || c.last_message_at || "";
+            return `[${rt}] ${id} (${turns} turns, ${proj}, ${last}) — ${c.title || "Untitled"}`;
+          });
+          const total = Number(res.total_count ?? out.length);
+          if (total > out.length || res.has_more) {
+            out.push(`Showing ${out.length} of ${total} conversations${res.next_before ? ` · next page: --before ${res.next_before}` : ""}`);
+          }
+          return out;
+        })(),
       });
       return 0;
     }

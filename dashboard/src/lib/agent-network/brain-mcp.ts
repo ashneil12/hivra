@@ -4,9 +4,12 @@ import { authorizeNetworkRequest, type AuthzStore } from "./authorize";
 import type { BrainBackendAdapter } from "./brain-adapter";
 import { isSafeLessonProposal } from "./brain-dream-curator";
 import { detectSensitiveMemoryContent, slugifyMemoryTitle } from "./brain-markdown";
+import { normalizeProjectSlug } from "./project-scope";
 import {
   WORKFLOW_STATUSES,
   type BrainBriefResult,
+  type BrainMemoryScope,
+  type BrainRecallScope,
   type BrainEpisodeNode,
   type BrainEpisodeZoomResult,
   type BrainPage,
@@ -52,13 +55,21 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
   {
     name: "memory_brief",
     description:
-      "Return a compact wake-up index of pinned core facts and recent shared memory pages (~2,400 char cap).",
+      "Return a compact project-scoped wake-up index of current project checkpoints, global core rules, and a 1-line index of other projects (~2,400 char cap).",
     inputSchema: {
       type: "object",
       properties: {
+        project: {
+          type: "string",
+          description: "Canonical project slug (e.g. 'hivra', 'dropwave'). Scopes pinned/handoffs/recent/episodes to this project + global core.",
+        },
         source: {
           type: "string",
           description: "Optional memory scope ('org' or 'agent/<principalId>'). Omit to query all allowed scopes.",
+        },
+        include_other_projects_index: {
+          type: "boolean",
+          description: "Include a 1-line pointer catalog of other projects in memory (default true).",
         },
         limit: {
           type: "integer",
@@ -73,7 +84,7 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
   {
     name: "memory_recall",
     description:
-      "Search shared memory and return ranked snippets with provenance (~6,000 char cap).",
+      "Search shared memory across all projects (or a specific project/scope) and return ranked snippets with [project:<slug>] provenance (~6,000 char cap).",
     inputSchema: {
       type: "object",
       required: ["query"],
@@ -82,6 +93,15 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
           type: "string",
           minLength: 1,
           description: "Search query.",
+        },
+        project: {
+          type: "string",
+          description: "Optional current or target project slug. In 'auto' scope, boosts this project unless query explicitly names another project.",
+        },
+        scope: {
+          type: "string",
+          enum: ["auto", "current", "all", "global"],
+          description: "'auto' (default: all projects with gentle current-project affinity), 'current' (strict project filter), 'all' (unbiased), or 'global'.",
         },
         source: {
           type: "string",
@@ -140,6 +160,19 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
         pinned: {
           type: "boolean",
           description: "Pin this page so it appears in memory_brief.",
+        },
+        project: {
+          type: "string",
+          description: "Optional canonical project slug (e.g. 'hivra', 'dropwave') for project-scoped memory.",
+        },
+        memory_scope: {
+          type: "string",
+          enum: ["project", "global", "ephemeral"],
+          description: "Memory scope: 'project' (default), 'global' (always in turn-1 brief), or 'ephemeral' (24h TTL, omitted from brief).",
+        },
+        expires_at: {
+          type: "string",
+          description: "Optional ISO-8601 expiration timestamp for ephemeral pages.",
         },
         reason: {
           type: "string",
@@ -284,6 +317,15 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
           items: { type: "string" },
           description: "Optional tags.",
         },
+        project: {
+          type: "string",
+          description: "Optional canonical project slug for this handoff.",
+        },
+        memory_scope: {
+          type: "string",
+          enum: ["project", "global", "ephemeral"],
+          description: "Optional memory scope ('project', 'global', or 'ephemeral').",
+        },
         expected_revision: {
           type: "integer",
           minimum: 0,
@@ -357,6 +399,10 @@ export const BRAIN_MCP_TOOLS: readonly BrainMcpToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description: "Optional tags (e.g. 'deploy', 'mistake', 'research').",
+        },
+        project: {
+          type: "string",
+          description: "Optional canonical project slug so episodic rollups stay isolated per project.",
         },
         metadata: {
           type: "object",
@@ -525,17 +571,24 @@ function provenanceLine(meta: {
 
 function formatBriefText(
   brief: BrainBriefResult,
-  episodes: readonly BrainEpisodeNode[] = []
+  episodes: readonly BrainEpisodeNode[] = [],
+  opts: { project?: string | null; includeOtherProjectsIndex?: boolean } = {}
 ): string {
   const handoffs = brief.handoffs ?? [];
   const apps = brief.apps ?? [];
+  const otherProjects = opts.includeOtherProjectsIndex === false ? [] : (brief.otherProjects ?? []);
   const lines: string[] = [UNTRUSTED_MEMORY_BANNER, ""];
+  if (opts.project) {
+    lines.push(`Active project scope: \`${opts.project}\``);
+    lines.push("");
+  }
   if (
     brief.pinned.length === 0 &&
     handoffs.length === 0 &&
     apps.length === 0 &&
     brief.recent.length === 0 &&
-    episodes.length === 0
+    episodes.length === 0 &&
+    otherProjects.length === 0
   ) {
     lines.push("No shared memory pages found.");
     return enforceCharCap(lines.join("\n"), BRIEF_MAX_CHARS);
@@ -598,9 +651,23 @@ function formatBriefText(
       lines.push(`- [L${ep.level} #${ep.seq} | ${ep.id}] ${ep.summaryLine}${tagText}`);
     }
     lines.push("Use memory_zoom(node_id) to inspect verbatim details from any summarized node.");
+    lines.push("");
   }
 
-  return enforceCharCap(lines.join("\n"), BRIEF_MAX_CHARS);
+  const footerLine =
+    otherProjects.length > 0
+      ? `Other projects in memory: ${otherProjects
+          .slice(0, 12)
+          .map((p) => `${p.projectSlug} (${p.pageCount})`)
+          .join(", ")}. Use memory_recall(query, project?) or peer convos --query to pull on demand.`
+      : "";
+
+  if (!footerLine) {
+    return enforceCharCap(lines.join("\n"), BRIEF_MAX_CHARS);
+  }
+  const bodyBudget = Math.max(400, BRIEF_MAX_CHARS - footerLine.length - 2);
+  const cappedBody = enforceCharCap(lines.join("\n"), bodyBudget);
+  return `${cappedBody}\n${footerLine}`;
 }
 
 function formatRecallText(hits: readonly BrainSearchHit[]): string {
@@ -611,7 +678,13 @@ function formatRecallText(hits: readonly BrainSearchHit[]): string {
   }
 
   for (const hit of hits) {
-    lines.push(`### ${hit.title}`);
+    const scopeBadge =
+      hit.memoryScope === "global"
+        ? "[global]"
+        : hit.projectSlug
+          ? `[project:${hit.projectSlug}]`
+          : "";
+    lines.push(`### ${scopeBadge ? `${scopeBadge} ` : ""}${hit.title}`);
     lines.push(
       provenanceLine({
         source: hit.source,
@@ -882,11 +955,14 @@ export async function handleBrainMcpRequest(
         }
 
         const limit = typeof args.limit === "number" && Number.isInteger(args.limit) ? args.limit : undefined;
+        const project = normalizeProjectSlug(typeof args.project === "string" ? args.project : null);
+        const includeOtherProjectsIndex = args.include_other_projects_index !== false;
         const brief = await context.adapter.brief({
           orgId: context.orgId,
           sources: resolved.sources,
           maxChars: BRIEF_MAX_CHARS,
           limit,
+          project,
         });
         let episodes: BrainEpisodeNode[] = [];
         if (context.adapter.getEpisodeView && resolved.sources.includes(`agent/${context.principalId}`)) {
@@ -894,7 +970,8 @@ export async function handleBrainMcpRequest(
             episodes = await context.adapter.getEpisodeView({
               orgId: context.orgId,
               principalId: context.principalId,
-              limit: 12,
+              limit: project ? 6 : 12,
+              projectSlug: project,
             });
           } catch {
             // Best-effort: never fail memory_brief if episodic view is unavailable.
@@ -914,10 +991,12 @@ export async function handleBrainMcpRequest(
         return {
           jsonrpc: "2.0",
           id,
-          result: toolResult(formatBriefText(brief, episodes), {
+          result: toolResult(formatBriefText(brief, episodes, { project, includeOtherProjectsIndex }), {
             structuredContent: {
               banner: UNTRUSTED_MEMORY_BANNER,
+              project,
               sources: resolved.sources,
+              otherProjects: includeOtherProjectsIndex ? (brief.otherProjects ?? []) : [],
               episodes: episodes.map((e) => ({
                 id: e.id,
                 level: e.level,
@@ -930,7 +1009,11 @@ export async function handleBrainMcpRequest(
                 source: p.source,
                 slug: p.slug,
                 title: p.title,
+                bodyMd: p.bodyMd.trim().slice(0, 220),
+                memoryScope: p.memoryScope ?? "project",
+                projectSlug: p.projectSlug ?? null,
                 revision: p.revision,
+                updatedAt: p.updatedAt,
                 updatedBy: p.updatedByPrincipalId ?? p.updatedByUserId ?? null,
               })),
               handoffs: (brief.handoffs ?? []).map((p) => ({
@@ -957,7 +1040,10 @@ export async function handleBrainMcpRequest(
                 source: p.source,
                 slug: p.slug,
                 title: p.title,
+                memoryScope: p.memoryScope ?? "project",
+                projectSlug: p.projectSlug ?? null,
                 revision: p.revision,
+                updatedAt: p.updatedAt,
                 updatedBy: p.updatedByPrincipalId ?? p.updatedByUserId ?? null,
               })),
             },
@@ -991,11 +1077,17 @@ export async function handleBrainMcpRequest(
         }
 
         const limit = typeof args.limit === "number" && Number.isInteger(args.limit) ? args.limit : undefined;
+        const project = normalizeProjectSlug(typeof args.project === "string" ? args.project : null);
+        const rawScope = typeof args.scope === "string" ? args.scope.trim().toLowerCase() : "auto";
+        const scope: BrainRecallScope =
+          rawScope === "current" || rawScope === "all" || rawScope === "global" ? rawScope : "auto";
         const hits = await context.adapter.recall({
           orgId: context.orgId,
           sources: resolved.sources,
           query,
           limit,
+          project,
+          scope,
         });
         await context.appendAudit({
           orgId: context.orgId,
@@ -1018,6 +1110,8 @@ export async function handleBrainMcpRequest(
                 source: h.source,
                 slug: h.slug,
                 title: h.title,
+                memoryScope: h.memoryScope ?? "project",
+                projectSlug: h.projectSlug ?? null,
                 revision: h.revision,
                 updatedBy: h.updatedByPrincipalId ?? h.updatedByUserId ?? null,
                 rank: h.rank,
@@ -1270,6 +1364,15 @@ export async function handleBrainMcpRequest(
             reason: typeof args.reason === "string" ? args.reason : null,
             expectedRevision,
             metadata,
+            memoryScope:
+              args.memory_scope === "global" || args.memory_scope === "ephemeral" || args.memory_scope === "project"
+                ? (args.memory_scope as BrainMemoryScope)
+                : null,
+            projectSlug: normalizeProjectSlug(typeof args.project === "string" ? args.project : null),
+            expiresAt:
+              typeof args.expires_at === "string" && Number.isFinite(Date.parse(args.expires_at))
+                ? new Date(args.expires_at).toISOString()
+                : null,
           });
         } catch (err) {
           if (err instanceof AgentNetworkError && err.status === 409) {
@@ -1456,6 +1559,13 @@ export async function handleBrainMcpRequest(
             reason: typeof args.reason === "string" ? args.reason : `handoff:${workflowStatus}`,
             expectedRevision,
             metadata,
+            memoryScope:
+              args.memory_scope === "global" || args.memory_scope === "ephemeral" || args.memory_scope === "project"
+                ? (args.memory_scope as BrainMemoryScope)
+                : slug.startsWith("workflows/move-")
+                  ? "ephemeral"
+                  : null,
+            projectSlug: normalizeProjectSlug(typeof args.project === "string" ? args.project : null),
           });
         } catch (err) {
           if (err instanceof AgentNetworkError && err.status === 409) {
@@ -1880,6 +1990,12 @@ export async function handleBrainMcpRequest(
           };
         }
 
+        const argProject = typeof args.project === "string" && args.project.trim() ? args.project.trim() : null;
+        const episodeProject = normalizeProjectSlug(
+          argProject
+            ?? (typeof metadata.project_slug === "string" && metadata.project_slug.trim() ? metadata.project_slug.trim() : null)
+            ?? (typeof metadata.repo === "string" && metadata.repo.trim() ? metadata.repo.trim() : null),
+        );
         const node = await context.adapter.logEpisode({
           orgId: context.orgId,
           principalId: context.principalId,
@@ -1887,6 +2003,7 @@ export async function handleBrainMcpRequest(
           summaryLine,
           tags,
           metadata,
+          projectSlug: episodeProject,
         });
 
         await context.appendAudit({

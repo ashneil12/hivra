@@ -17,6 +17,7 @@ import {
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
+import { detectExplicitProjectMention, normalizeProjectSlug } from "./project-scope";
 
 import {
   appendBrainEpisode,
@@ -39,6 +40,8 @@ import {
 import type {
   BrainBackend,
   BrainBriefResult,
+  BrainMemoryScope,
+  BrainRecallScope,
   BrainEpisodeNode,
   BrainEpisodeZoomResult,
   BrainMigrationState,
@@ -59,6 +62,7 @@ export interface BrainAdapterBriefInput {
   sources: string[];
   maxChars?: number;
   limit?: number;
+  project?: string | null;
 }
 
 export interface BrainAdapterRecallInput {
@@ -66,6 +70,8 @@ export interface BrainAdapterRecallInput {
   sources: string[];
   query: string;
   limit?: number;
+  project?: string | null;
+  scope?: BrainRecallScope;
 }
 
 export interface BrainAdapterRememberInput {
@@ -84,6 +90,9 @@ export interface BrainAdapterRememberInput {
   expectedRevision?: number | null;
   metadata?: Record<string, unknown> | null;
   actorLabel?: string | null;
+  memoryScope?: BrainMemoryScope | null;
+  projectSlug?: string | null;
+  expiresAt?: string | null;
 }
 
 export interface BrainAdapterClaimHandoffInput {
@@ -129,12 +138,14 @@ export interface BrainAdapterLogEpisodeInput {
   summaryLine?: string | null;
   tags?: string[];
   metadata?: Record<string, unknown> | null;
+  projectSlug?: string | null;
 }
 
 export interface BrainAdapterGetEpisodeViewInput {
   orgId: string;
   principalId: string;
   limit?: number;
+  projectSlug?: string | null;
 }
 
 export interface BrainAdapterZoomEpisodeInput { orgId: string; nodeId: string; principalId?: string; }
@@ -277,21 +288,55 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         orgId: input.orgId,
         sources: input.sources,
         recentLimit: input.limit,
+        projectSlug: normalizeProjectSlug(input.project),
       });
     },
 
     async recall(input) {
+      const scope: BrainRecallScope = input.scope ?? "auto";
+      let targetProject = normalizeProjectSlug(input.project);
+      if (scope === "auto" && input.sources.length > 0) {
+        try {
+          const { data: projRows } = await db
+            .from("hivra_brain_pages")
+            .select("project_slug")
+            .eq("org_id", input.orgId)
+            .eq("status", "active")
+            .eq("memory_scope", "project")
+            .in("source", [...input.sources])
+            .not("project_slug", "is", null)
+            .order("updated_at", { ascending: false })
+            .limit(200);
+          const known = Array.isArray(projRows)
+            ? projRows.map((r) => (r as { project_slug?: string | null }).project_slug)
+            : [];
+          const mentioned = detectExplicitProjectMention(input.query, known);
+          if (mentioned && mentioned !== targetProject) {
+            targetProject = mentioned;
+          }
+        } catch {
+          // Best-effort project mention detection
+        }
+      }
+      let queryVector: number[] | null = null;
       try {
         const embOverride = await resolveOrgEmbeddingRuntimeConfig(db, input.orgId, {
           allowLoopback: isLocalAuthMode(),
         }).catch(() => null);
         const { vector } = await generateTextEmbedding(input.query, embOverride);
+        queryVector = vector;
+      } catch {
+        queryVector = null;
+      }
+      try {
         return await searchBrainPagesHybrid(db, {
           orgId: input.orgId,
           sources: input.sources,
           query: input.query,
-          queryEmbedding: vector,
+          queryEmbedding: queryVector,
           limit: input.limit,
+          projectSlug: targetProject,
+          scope,
         });
       } catch {
         return searchBrainPages(db, {
@@ -320,6 +365,9 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         expectedRevision: input.expectedRevision ?? null,
         metadata: input.metadata ?? null,
         actorLabel: input.actorLabel ?? null,
+        memoryScope: input.memoryScope ?? null,
+        projectSlug: normalizeProjectSlug(input.projectSlug),
+        expiresAt: input.expiresAt ?? null,
       });
 
       // Best-effort embedding generation so hybrid search stays warm without breaking writes.
@@ -363,6 +411,7 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         summaryLine: input.summaryLine ?? null,
         tags: input.tags ?? [],
         metadata: input.metadata ?? {},
+        projectSlug: normalizeProjectSlug(input.projectSlug),
       });
       await upgradeUnsummarizedParentEpisodes(db, input.orgId, {
         principalId: input.principalId,
@@ -378,6 +427,7 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
         orgId: input.orgId,
         principalId: input.principalId,
         limit: input.limit,
+        projectSlug: normalizeProjectSlug(input.projectSlug),
       });
     },
 
@@ -860,6 +910,7 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
               summaryLine: input.summaryLine ?? null,
               tags: input.tags ?? [],
               metadata: input.metadata ?? {},
+              projectSlug: normalizeProjectSlug(input.projectSlug),
             });
             await upgradeUnsummarizedParentEpisodes(config.overlayDb!, input.orgId, {
               principalId: input.principalId,
@@ -874,6 +925,7 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
               orgId: input.orgId,
               principalId: input.principalId,
               limit: input.limit,
+              projectSlug: normalizeProjectSlug(input.projectSlug),
             });
           },
           async zoomEpisode(input) {

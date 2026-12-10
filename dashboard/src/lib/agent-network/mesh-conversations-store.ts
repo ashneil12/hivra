@@ -218,6 +218,54 @@ export async function listMeshConversations(
   return ((data ?? []) as MeshConversationRow[]).map(mapConversationRow);
 }
 
+export interface MeshConversationsStats {
+  totalCount: number;
+  projects: Array<{ projectLabel: string; count: number }>;
+}
+
+export async function getMeshConversationsStats(
+  db: SupabaseClient,
+  input: {
+    orgId: string;
+    principalId: string;
+    orgWide?: boolean;
+    query?: string | null;
+    runtime?: string | null;
+    project?: string | null;
+    peerId?: string | null;
+  },
+): Promise<MeshConversationsStats> {
+  const { data, error } = await db.rpc("hivra_mesh_conversations_stats", {
+    p_org_id: input.orgId,
+    p_principal_id: input.principalId,
+    p_org_wide: Boolean(input.orgWide),
+    p_query: input.query?.trim() ? input.query.trim().slice(0, 200) : null,
+    p_runtime: input.runtime?.trim() ? input.runtime.trim().slice(0, 40) : null,
+    p_project: input.project?.trim() ? input.project.trim().slice(0, 120) : null,
+    p_peer_id: input.peerId?.trim() ? input.peerId.trim().slice(0, 180) : null,
+  });
+  if (error) {
+    console.warn("[mesh-conversations] hivra_mesh_conversations_stats failed", {
+      code: (error as { code?: string }).code,
+      message: (error as { message?: string }).message,
+    });
+    return { totalCount: 0, projects: [] };
+  }
+  const obj = (data && typeof data === "object" ? data : {}) as {
+    total_count?: number | string;
+    projects?: Array<{ project_label?: string; count?: number | string }>;
+  };
+  const projects = Array.isArray(obj.projects)
+    ? obj.projects
+        .filter((p) => p && typeof p.project_label === "string")
+        .map((p) => ({ projectLabel: String(p.project_label), count: Number(p.count ?? 0) }))
+    : [];
+  return {
+    totalCount: Number(obj.total_count ?? 0),
+    projects,
+  };
+}
+
 export async function getMeshConversation(
   db: SupabaseClient,
   input: {

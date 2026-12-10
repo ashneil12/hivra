@@ -39,6 +39,14 @@ export type ExternalClientKind = (typeof EXTERNAL_CLIENT_KINDS)[number];
 
 export type BrainPutMode = "replace" | "append";
 export type BrainNoncePurpose = "join" | "token";
+export type BrainMemoryScope = "project" | "global" | "ephemeral";
+export type BrainRecallScope = "auto" | "current" | "all" | "global";
+
+export interface BrainOtherProjectSummary {
+  projectSlug: string;
+  pageCount: number;
+  lastUpdatedAt: string;
+}
 
 export type BrainSummarizerProvider =
   | "off"
@@ -123,6 +131,9 @@ export interface BrainPage {
   updatedByUserId: string | null;
   metadata?: Record<string, unknown>;
   actorLabel?: string | null;
+  memoryScope?: BrainMemoryScope;
+  projectSlug?: string | null;
+  expiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -161,6 +172,8 @@ export interface BrainSearchHit {
   updatedByPrincipalId: string | null;
   updatedByUserId: string | null;
   updatedAt: string;
+  memoryScope?: BrainMemoryScope;
+  projectSlug?: string | null;
   rank: number;
 }
 
@@ -169,6 +182,7 @@ export interface BrainBriefResult {
   handoffs?: BrainPage[];
   apps?: BrainPage[];
   recent: BrainPage[];
+  otherProjects?: BrainOtherProjectSummary[];
 }
 
 export interface BrainExternalClient {
@@ -204,6 +218,7 @@ export interface BrainEpisodeNode {
   childCount: number;
   tags: string[];
   metadata: Record<string, unknown>;
+  projectSlug?: string | null;
   createdAt: string;
 }
 
