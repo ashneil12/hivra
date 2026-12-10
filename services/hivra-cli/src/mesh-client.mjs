@@ -11,6 +11,7 @@ import { Readable } from "node:stream";
 
 import { runCaptureHook, scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
+import { uploadFileToMeshGrant } from "../../hivra-agent-link/src/large-file-transfer.mjs";
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadCliConfig, loadFeatures, stripTrailingSlashes } from "./config.mjs";
@@ -824,7 +825,7 @@ export async function waitForPeerReply(
   return res.body;
 }
 
-const MAX_MESH_BINARY_FILE_BYTES = 500 * 1024 * 1024;
+const MAX_MESH_BINARY_FILE_BYTES = 50 * 1024 * 1024 * 1024;
 const MAX_INLINE_TEXT_FILE_BYTES = 240 * 1024;
 
 export function inferArtifactMimeAndKind(filePath) {
@@ -980,21 +981,21 @@ async function uploadArtifactToCloud({
   }
 
   if (created?.upload?.url && filePath) {
-    const uploadUrl = validateTransferUrl(created.upload.url);
-    const putHeaders = {
-      ...(created.upload.headers || {}),
-      "Content-Type": mime || "application/octet-stream",
-      "Content-Length": String(sizeBytes),
+    const validatedUrl = validateTransferUrl(created.upload.url);
+    const validatedGrant = {
+      ...created.upload,
+      url: validatedUrl,
+      ...(created.upload.tus?.endpoint
+        ? { tus: { ...created.upload.tus, endpoint: validateTransferUrl(created.upload.tus.endpoint) } }
+        : {}),
     };
-    const putRes = await fetchImpl(uploadUrl, {
-      method: created.upload.method || "PUT",
-      headers: putHeaders,
-      body: Readable.toWeb(fs.createReadStream(filePath)),
-      duplex: "half",
+    await uploadFileToMeshGrant({
+      filePath,
+      sizeBytes,
+      contentType: mime || "application/octet-stream",
+      uploadGrant: validatedGrant,
+      fetchImpl,
     });
-    if (!putRes.ok) {
-      throw new Error(`Cloud artifact upload failed (HTTP ${putRes.status})`);
-    }
     const completeRes = await fetchImpl(
       `${base}/api/agent-network/mesh/artifacts/${encodeURIComponent(created.artifact.artifactId || artifactId)}/complete`,
       {
@@ -1064,7 +1065,7 @@ export async function sharePeerArtifact(
       throw new Error(`Cannot share empty file: ${filePath}`);
     }
     if (lstat.size > MAX_MESH_BINARY_FILE_BYTES) {
-      throw new Error(`File exceeds 500 MB mesh share limit: ${filePath} (${lstat.size} bytes)`);
+      throw new Error(`File exceeds 50 GB mesh share limit: ${filePath} (${lstat.size} bytes)`);
     }
 
     const inferred = inferArtifactMimeAndKind(realAbs);
@@ -1116,11 +1117,15 @@ export async function sharePeerArtifact(
   const artifactId = `art_${crypto.randomBytes(8).toString("hex")}`;
   let localBlobPath = null;
   if (binaryFileInfo) {
-    const blobDir = `${socketPath}.artifacts`;
-    fs.mkdirSync(blobDir, { recursive: true, mode: 0o700 });
-    localBlobPath = path.join(blobDir, `${artifactId}.blob`);
-    fs.copyFileSync(binaryFileInfo.realAbs, localBlobPath);
-    try { fs.chmodSync(localBlobPath, 0o600); } catch {}
+    if (binaryFileInfo.sizeBytes <= 64 * 1024 * 1024) {
+      const blobDir = `${socketPath}.artifacts`;
+      fs.mkdirSync(blobDir, { recursive: true, mode: 0o700 });
+      localBlobPath = path.join(blobDir, `${artifactId}.blob`);
+      fs.copyFileSync(binaryFileInfo.realAbs, localBlobPath);
+      try { fs.chmodSync(localBlobPath, 0o600); } catch {}
+    } else {
+      localBlobPath = binaryFileInfo.realAbs;
+    }
   }
 
   let cloudArtifact = null;
@@ -2207,4 +2212,71 @@ export async function runHookCli(
     stdout.write(`${JSON.stringify(result.hookOutput)}\n`);
   }
   return 0;
+}
+
+export async function listPeerConversations(
+  { query, runtime, project, peer, before, limit } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 15_000 } = {},
+) {
+  const qs = new URLSearchParams();
+  if (query) qs.set("q", String(query));
+  if (runtime) qs.set("runtime", String(runtime));
+  if (project) qs.set("project", String(project));
+  if (peer) qs.set("peer", String(peer));
+  if (before) qs.set("before", String(before));
+  if (limit) qs.set("limit", String(limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/conversations${suffix}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to list conversations (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function readPeerConversation(
+  conversationId,
+  { offset, limit, order } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 15_000 } = {},
+) {
+  const qs = new URLSearchParams();
+  if (offset !== undefined) qs.set("offset", String(offset));
+  if (limit !== undefined) qs.set("limit", String(limit));
+  if (order) qs.set("order", String(order));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/conversations/${encodeURIComponent(String(conversationId || ""))}${suffix}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to read conversation (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function syncPeerConversations(
+  { runtimes, limit, force } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 120_000 } = {},
+) {
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/conversations/sync",
+    body: {
+      ...(Array.isArray(runtimes) && runtimes.length > 0 ? { runtimes } : {}),
+      ...(typeof limit === "number" ? { limit } : {}),
+      ...(force ? { force: true } : {}),
+    },
+    timeoutMs,
+  });
+  if ((res.status < 200 || res.status >= 300) && res.body?.discovered === undefined) {
+    throw new Error(res.body?.error || `Failed to sync conversations (HTTP ${res.status})`);
+  }
+  return res.body;
 }

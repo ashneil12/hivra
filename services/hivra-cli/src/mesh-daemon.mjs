@@ -18,6 +18,11 @@ import {
   stripTrailingSlashes,
 } from "./config.mjs";
 import { resolveEffectiveCliDir } from "./hook-utils.mjs";
+import {
+  discoverAllLocalConversations,
+  parseLocalConversationFile,
+  syncLocalConversationsToCloud,
+} from "./conversation-sync.mjs";
 import { readAgentPolicy } from "./session-bridge.mjs";
 import {
   DEFAULT_WAKE_MAX_DURATION_MS,
@@ -35,7 +40,7 @@ export const MAX_MESSAGE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const DEFAULT_ARTIFACT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_ARTIFACT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const MAX_ARTIFACT_BYTES = 256 * 1024;
-export const MAX_BINARY_ARTIFACT_BYTES = 500 * 1024 * 1024;
+export const MAX_BINARY_ARTIFACT_BYTES = 50 * 1024 * 1024 * 1024;
 export const MAX_ARTIFACTS = 200;
 export const DEFAULT_MAX_EDGE_PER_HOUR = 60;
 export const MAX_BODY_CHARS = 8192;
@@ -1601,6 +1606,7 @@ export async function startMeshDaemon({
   const store = new LocalMeshStore();
   store.setAliases(loadPeerAliases(effectiveCliDir));
   const sseClients = new Set();
+  let convoSyncInFlight = false;
   const useCustomExec = execImpl !== execFile && typeof spawnImpl !== "function";
   const tmpRoot = path.resolve(os.tmpdir());
   const resolvedSock = typeof socketPath === "string" ? path.resolve(socketPath) : "";
@@ -2827,6 +2833,106 @@ export async function startMeshDaemon({
         });
       }
 
+      if (req.method === "GET" && pathname === "/v1/conversations") {
+        const qs = parsedUrl.searchParams.toString();
+        const limitVal = Math.max(1, Math.min(Number(parsedUrl.searchParams.get("limit") || "50") || 50, 200));
+        const qVal = (parsedUrl.searchParams.get("q") || parsedUrl.searchParams.get("query") || "").trim().toLowerCase();
+        const rtVal = (parsedUrl.searchParams.get("runtime") || "").trim().toLowerCase();
+        let cloudConvos = [];
+        try {
+          const bDir = resolveBrainStateDir(getEffectiveBrainDir());
+          const cfg = loadBrainConfig(bDir);
+          if (cfg?.gatewayUrl && cfg?.orgId && cfg?.principalId) {
+            const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
+            const base = stripTrailingSlashes(cfg.gatewayUrl);
+            const cRes = await fetchImpl(`${base}/api/agent-network/mesh/conversations${qs ? `?${qs}` : ""}`, {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (cRes?.ok) {
+              const parsed = await cRes.json().catch(() => null);
+              if (Array.isArray(parsed?.conversations)) cloudConvos = parsed.conversations;
+            }
+          }
+        } catch {
+          // Fall back to local discovery below
+        }
+        if (cloudConvos.length > 0) {
+          return sendJson(res, 200, { ok: true, source: "cloud", count: cloudConvos.length, conversations: cloudConvos });
+        }
+        const discovered = discoverAllLocalConversations({
+          homeDir,
+          runtimes: rtVal ? [rtVal] : undefined,
+        }).slice(0, limitVal);
+        const localConvos = [];
+        for (const meta of discovered) {
+          const parsed = parseLocalConversationFile(meta);
+          if (!parsed) continue;
+          if (qVal && !`${parsed.title} ${parsed.summary || ""} ${parsed.project_label || ""}`.toLowerCase().includes(qVal)) {
+            continue;
+          }
+          const { turns: _omitted, ...summary } = parsed;
+          localConvos.push(summary);
+        }
+        return sendJson(res, 200, { ok: true, source: "local", count: localConvos.length, conversations: localConvos });
+      }
+
+      if (req.method === "POST" && pathname === "/v1/conversations/sync") {
+        if (convoSyncInFlight) {
+          return sendJson(res, 202, { ok: true, in_progress: true, message: "Conversation sync already in progress" });
+        }
+        convoSyncInFlight = true;
+        try {
+          const body = await readJsonBody(req, 16 * 1024).catch(() => ({}));
+          const result = await syncLocalConversationsToCloud({
+            cliDir: effectiveCliDir,
+            brainStateDir: getEffectiveBrainDir(),
+            homeDir,
+            env,
+            fetchImpl,
+            runtimes: Array.isArray(body?.runtimes) ? body.runtimes : undefined,
+            maxConversations: typeof body?.limit === "number" ? body.limit : 0,
+            force: Boolean(body?.force),
+          });
+          return sendJson(res, result.ok ? 200 : 502, result);
+        } finally {
+          convoSyncInFlight = false;
+        }
+      }
+
+      if (req.method === "GET" && pathname.startsWith("/v1/conversations/") && pathname.split("/").length === 4) {
+        const convId = decodePathParam(pathname.split("/")[3] || "");
+        const qs = parsedUrl.searchParams.toString();
+        try {
+          const bDir = resolveBrainStateDir(getEffectiveBrainDir());
+          const cfg = loadBrainConfig(bDir);
+          if (cfg?.gatewayUrl && cfg?.orgId && cfg?.principalId) {
+            const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
+            const base = stripTrailingSlashes(cfg.gatewayUrl);
+            const cRes = await fetchImpl(`${base}/api/agent-network/mesh/conversations/${encodeURIComponent(convId)}${qs ? `?${qs}` : ""}`, {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (cRes?.ok) {
+              const parsed = await cRes.json().catch(() => null);
+              if (parsed?.ok) return sendJson(res, 200, parsed);
+            }
+          }
+        } catch {
+          // Fall back to local transcript read
+        }
+        const match = discoverAllLocalConversations({ homeDir }).find((m) => m.conversationId === convId);
+        if (!match) {
+          return sendJson(res, 404, { error: `Conversation "${convId}" not found.`, code: "conversation_not_found" });
+        }
+        const parsed = parseLocalConversationFile(match);
+        if (!parsed) {
+          return sendJson(res, 404, { error: `Conversation "${convId}" has no readable turns.`, code: "conversation_empty" });
+        }
+        const { turns, ...conversation } = parsed;
+        return sendJson(res, 200, { ok: true, source: "local", conversation, turn_count: turns.length, turns });
+      }
+
       if (req.method === "POST" && pathname === "/v1/artifacts") {
         const body = await readJsonBody(req, MAX_ARTIFACT_BYTES + 32 * 1024);
         const rec = store.saveArtifact(body);
@@ -3186,6 +3292,26 @@ export async function startMeshDaemon({
   }
 
   let syncTimer = null;
+  let convoSyncTimer = null;
+  let convoSyncStartTimer = null;
+  function runBackgroundConvoSync() {
+    if (convoSyncInFlight || stopped) return;
+    if (!isFeatureEnabled("agent-mesh", effectiveCliDir)) return;
+    convoSyncInFlight = true;
+    syncLocalConversationsToCloud({
+      cliDir: effectiveCliDir,
+      brainStateDir: getEffectiveBrainDir(),
+      homeDir,
+      env,
+      fetchImpl,
+      maxConversations: 40,
+    })
+      .catch(() => {})
+      .finally(() => {
+        convoSyncInFlight = false;
+      });
+  }
+
   if (enableCloudBridge) {
     syncWithCloudBridge().catch(() => {});
     if (cloudSyncIntervalMs > 0) {
@@ -3193,6 +3319,16 @@ export async function startMeshDaemon({
         syncWithCloudBridge().catch(() => {});
       }, cloudSyncIntervalMs);
       syncTimer.unref?.();
+    }
+    if (!env?.NODE_TEST_CONTEXT && !isTempSocket) {
+      convoSyncStartTimer = setTimeout(() => {
+        runBackgroundConvoSync();
+      }, 8_000);
+      convoSyncStartTimer.unref?.();
+      convoSyncTimer = setInterval(() => {
+        runBackgroundConvoSync();
+      }, 5 * 60 * 1000);
+      convoSyncTimer.unref?.();
     }
   }
 
@@ -3219,6 +3355,8 @@ export async function startMeshDaemon({
     stopped = true;
     if (livenessTimer) clearInterval(livenessTimer);
     if (syncTimer) clearInterval(syncTimer);
+    if (convoSyncStartTimer) clearTimeout(convoSyncStartTimer);
+    if (convoSyncTimer) clearInterval(convoSyncTimer);
     for (const client of sseClients) {
       clearInterval(client.keepalive);
       try {

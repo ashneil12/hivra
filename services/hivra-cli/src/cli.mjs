@@ -80,6 +80,9 @@ import {
   fetchPeerArtifact,
   getMeshChannel,
   getPeerHistory,
+  listPeerConversations,
+  readPeerConversation,
+  syncPeerConversations,
   getPeerMessageReceipt,
   getPeerThread,
   getPeerWake,
@@ -1387,6 +1390,77 @@ export async function runCli(
             : ["No mesh history messages found."],
       });
       return 0;
+    }
+
+    if (sub === "convos" || sub === "conversations") {
+      const res = await listPeerConversations(
+        {
+          query: typeof flags.query === "string" ? flags.query : typeof flags.q === "string" ? flags.q : undefined,
+          runtime: typeof flags.runtime === "string" ? flags.runtime : undefined,
+          project: typeof flags.project === "string" ? flags.project : undefined,
+          peer: typeof flags.peer === "string" ? flags.peer : undefined,
+          limit: flags.limit ? Number(flags.limit) : 50,
+        },
+        { socketPath },
+      );
+      emit(res, {
+        json,
+        stdout,
+        lines:
+          res.conversations?.length > 0
+            ? res.conversations.map((c) => {
+                const id = c.conversationId || c.conversation_id;
+                const rt = c.agentRuntime || c.agent_runtime || "agent";
+                const proj = c.projectLabel || c.project_label || "general";
+                const turns = c.turnCount ?? c.turn_count ?? 0;
+                const last = c.lastMessageAt || c.last_message_at || "";
+                return `[${rt}] ${id} (${turns} turns, ${proj}, ${last}) — ${c.title || "Untitled"}`;
+              })
+            : ["No conversations found."],
+      });
+      return 0;
+    }
+
+    if (sub === "convo" || sub === "conversation") {
+      const convId = positionals[2];
+      if (!convId) throw new Error("Usage: hivra peer convo <conversation-id> [--offset N] [--limit N] [--json]");
+      const res = await readPeerConversation(
+        convId,
+        {
+          offset: flags.offset !== undefined ? Number(flags.offset) : 0,
+          limit: flags.limit !== undefined ? Number(flags.limit) : 100,
+        },
+        { socketPath },
+      );
+      emit(res, {
+        json,
+        stdout,
+        lines:
+          res.turns?.length > 0
+            ? res.turns.map((t) => `[${t.turnIndex ?? t.turn_index}] ${t.role}: ${t.bodyMd || t.body_md || ""}`)
+            : [`No turns found for conversation ${convId}.`],
+      });
+      return 0;
+    }
+
+    if (sub === "sync-convos") {
+      const runtimes = typeof flags.runtime === "string" ? flags.runtime.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+      const res = await syncPeerConversations(
+        {
+          runtimes,
+          limit: flags.limit ? Number(flags.limit) : 0,
+          force: Boolean(flags.force),
+        },
+        { socketPath, timeoutMs: 600_000 },
+      );
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `SYNCED  ${res.synced ?? 0} conversation(s) (${res.discovered ?? 0} discovered, ${res.pending ?? 0} pending, ${res.errors ?? 0} errors)`,
+        ],
+      });
+      return res.ok ? 0 : 1;
     }
 
     if (sub === "thread") {

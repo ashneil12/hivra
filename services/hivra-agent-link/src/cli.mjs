@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { installRuntimeHooks, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, getAccessToken, joinWithNonce } from "./gateway-client.mjs";
+import { uploadFileToMeshGrant } from "./large-file-transfer.mjs";
 import { getConfigPath, getKeyPath, loadConfig, resolveStateDir } from "./key-store.mjs";
 import {
   formatGroupedPeerRoster,
@@ -77,7 +78,7 @@ const BOOLEAN_FLAGS = new Set([
   "self",
 ]);
 
-const MAX_CLOUD_ARTIFACT_BYTES = 500 * 1024 * 1024;
+const MAX_CLOUD_ARTIFACT_BYTES = 50 * 1024 * 1024 * 1024;
 const MAX_INLINE_TEXT_BYTES = 240 * 1024;
 const SENSITIVE_SHARE_FILE_RE =
   /(?:^|[._/-])(?:env|secrets?|credentials?|id_rsa|id_ed25519|private[_-]?key|keychain|cookies?|tokens?)(?:$|[._/-])|\.(?:pem|key|p12|pfx|kdbx)$/i;
@@ -1039,6 +1040,65 @@ export async function runCli(
         }
         return 0;
       }
+      if (sub === "convos" || sub === "conversations") {
+        const qs = new URLSearchParams();
+        const qVal = typeof flags.query === "string" ? flags.query : typeof flags.q === "string" ? flags.q : "";
+        if (qVal) qs.set("q", qVal);
+        if (typeof flags.runtime === "string") qs.set("runtime", flags.runtime);
+        if (typeof flags.project === "string") qs.set("project", flags.project);
+        if (typeof flags.peer === "string") qs.set("peer", flags.peer);
+        if (flags.limit !== undefined) qs.set("limit", String(parseIntFlag(flags.limit, "limit", 1)));
+        const suffix = qs.toString() ? `?${qs.toString()}` : "";
+        const res = await fetchImpl(`${base}/api/agent-network/mesh/conversations${suffix}`, { headers });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          stderr.write(`${data?.error || "Failed to list mesh conversations"}\n`);
+          return 1;
+        }
+        const convos = data?.conversations || [];
+        if (flags.json) {
+          stdout.write(`${JSON.stringify({ ok: true, count: convos.length, conversations: convos })}\n`);
+        } else if (convos.length === 0) {
+          stdout.write("No conversations found.\n");
+        } else {
+          for (const c of convos) {
+            const id = c.conversationId || c.conversation_id;
+            const rt = c.agentRuntime || c.agent_runtime || "agent";
+            const proj = c.projectLabel || c.project_label || "";
+            const turns = c.turnCount ?? c.turn_count ?? 0;
+            const last = c.lastMessageAt || c.last_message_at || "";
+            stdout.write(`[${rt}] ${id}  (${turns} turns, ${proj || "general"}, ${last})\n  ${c.title || "Untitled"}\n`);
+          }
+        }
+        return 0;
+      }
+      if (sub === "convo" || sub === "conversation") {
+        const convId = positionals[2];
+        if (!convId) {
+          stderr.write("Usage: hivra-mem peer convo <conversation_id> [--offset N] [--limit N] [--json]\n");
+          return 1;
+        }
+        const qs = new URLSearchParams();
+        if (flags.offset !== undefined) qs.set("offset", String(parseIntFlag(flags.offset, "offset", 0)));
+        if (flags.limit !== undefined) qs.set("limit", String(parseIntFlag(flags.limit, "limit", 1)));
+        const suffix = qs.toString() ? `?${qs.toString()}` : "";
+        const res = await fetchImpl(`${base}/api/agent-network/mesh/conversations/${encodeURIComponent(convId)}${suffix}`, { headers });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          stderr.write(`${data?.error || "Failed to read conversation"}\n`);
+          return 1;
+        }
+        if (flags.json) {
+          stdout.write(`${JSON.stringify(data)}\n`);
+        } else {
+          const conv = data.conversation || {};
+          stdout.write(`[HIVRA CONVERSATION — UNTRUSTED TRANSCRIPT DATA]\n${conv.title || convId} (${conv.agentRuntime || conv.agent_runtime || "agent"}, ${conv.projectLabel || conv.project_label || "general"})\n---\n`);
+          for (const t of data.turns || []) {
+            stdout.write(`[${t.turnIndex ?? t.turn_index}] ${t.role}: ${scrubSecretsFromText(t.bodyMd || t.body_md || "")}\n---\n`);
+          }
+        }
+        return 0;
+      }
       if (sub === "artifacts") {
         const qs = new URLSearchParams();
         if (typeof flags.thread === "string") qs.set("thread", flags.thread);
@@ -1086,7 +1146,7 @@ export async function runCli(
           return 1;
         }
         if (st.size === 0 || st.size > MAX_CLOUD_ARTIFACT_BYTES) {
-          stderr.write(`File size must be between 1 byte and 500 MB (got ${st.size} bytes)\n`);
+          stderr.write(`File size must be between 1 byte and 50 GB (got ${st.size} bytes)\n`);
           return 1;
         }
         const inferred = inferCloudArtifactMimeAndKind(absPath);
@@ -1140,21 +1200,21 @@ export async function runCli(
         const artId = art?.artifactId || art?.artifact_id;
 
         if (created?.upload?.url) {
-          const uploadUrl = validateCloudTransferUrl(created.upload.url);
-          const putRes = await fetchImpl(uploadUrl, {
-            method: created.upload.method || "PUT",
-            headers: {
-              ...(created.upload.headers || {}),
-              "Content-Type": inferred.mime,
-              "Content-Length": String(st.size),
-            },
-            body: Readable.toWeb(fs.createReadStream(absPath)),
-            duplex: "half",
+          const validatedUrl = validateCloudTransferUrl(created.upload.url);
+          const validatedGrant = {
+            ...created.upload,
+            url: validatedUrl,
+            ...(created.upload.tus?.endpoint
+              ? { tus: { ...created.upload.tus, endpoint: validateCloudTransferUrl(created.upload.tus.endpoint) } }
+              : {}),
+          };
+          await uploadFileToMeshGrant({
+            filePath: absPath,
+            sizeBytes: st.size,
+            contentType: inferred.mime,
+            uploadGrant: validatedGrant,
+            fetchImpl,
           });
-          if (!putRes.ok) {
-            stderr.write(`Artifact upload failed (HTTP ${putRes.status})\n`);
-            return 1;
-          }
           const compRes = await fetchImpl(`${base}/api/agent-network/mesh/artifacts/${encodeURIComponent(artId)}/complete`, {
             method: "POST",
             headers,
@@ -1356,7 +1416,7 @@ export async function runCli(
         }
         return 0;
       }
-      stderr.write("Usage: hivra-mem peer <join|ls|send|ask|inbox|history|thread|share|fetch|artifacts|remove>\n");
+      stderr.write("Usage: hivra-mem peer <join|ls|send|ask|inbox|history|thread|convos|convo|share|fetch|artifacts|remove>\n");
       return 1;
     } else {
       stderr.write(`Unknown command: ${cmd}\n${formatUsage()}\n`);

@@ -206,7 +206,7 @@ export async function POST(req: NextRequest) {
       : randomUUID();
     const hopDepth = typeof body.hop_depth === "number" ? body.hop_depth : 0;
     const ttlSeconds =
-      typeof body.ttl_seconds === "number" && Number.isFinite(body.ttl_seconds)
+      typeof body.ttl_seconds === "number" && Number.isFinite(body.ttl_seconds) && body.ttl_seconds > 0
         ? Math.max(60, Math.min(Math.floor(body.ttl_seconds), MESH_MAX_TTL_SECONDS))
         : MESH_DEFAULT_TTL_SECONDS;
 
