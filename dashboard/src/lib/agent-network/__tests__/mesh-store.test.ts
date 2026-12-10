@@ -13,7 +13,17 @@ jest.mock("../store", () => {
 
 import { authorizeNetworkRequest } from "../authorize";
 import { appendAudit } from "../store";
-import { authorizeMeshAction, enqueueMeshMessage, listMeshPresence } from "../mesh-store";
+import {
+  authorizeMeshAction,
+  completeMeshArtifact,
+  createMeshArtifact,
+  enqueueMeshMessage,
+  getMeshArtifact,
+  listMeshHistory,
+  listMeshPresence,
+  MESH_DEFAULT_TTL_SECONDS,
+  targetPeerSupportsCloudWake,
+} from "../mesh-store";
 
 const ORG_ID = "00000000-0000-4000-8000-000000000010";
 const P1 = "00000000-0000-4000-8000-000000000021";
@@ -190,5 +200,164 @@ describe("mesh-store", () => {
     const peers = await listMeshPresence(db, ORG_ID);
     expect(peers).toHaveLength(1);
     expect(peers[0].peerId).toBe("local:claude-code:app");
+  });
+
+  it("uses 30-day default TTL, passes inReplyTo, and lists durable history", async () => {
+    const db = makeMockDb({
+      rpcData: {
+        org_id: ORG_ID,
+        message_id: MSG_ID,
+        thread_id: "t-history",
+        in_reply_to: "00000000-0000-4000-8000-000000000088",
+        from_principal_id: P1,
+        to_principal_id: P2,
+        from_peer_id: "cloud:grok-bot:post-writer",
+        to_peer_id: "local:antigravity:workspace",
+        kind: "answer",
+        delivery_mode: "inbox",
+        hop_depth: 0,
+        trace_id: "trace-2",
+        body_md: "Video draft ready",
+        artifacts: [],
+        status: "queued",
+        created_at: "2026-12-09T23:00:00Z",
+        expires_at: "2027-01-08T23:00:00Z",
+        acked_at: null,
+      },
+    });
+    const res = await enqueueMeshMessage(db, {
+      orgId: ORG_ID,
+      messageId: MSG_ID,
+      threadId: "t-history",
+      inReplyTo: "00000000-0000-4000-8000-000000000088",
+      fromPrincipalId: P1,
+      toPrincipalId: P2,
+      fromPeerId: "cloud:grok-bot:post-writer",
+      toPeerId: "local:antigravity:workspace",
+      kind: "answer",
+      deliveryMode: "inbox",
+      hopDepth: 0,
+      traceId: "trace-2",
+      bodyMd: "Video draft ready",
+    });
+    expect(res.inReplyTo).toBe("00000000-0000-4000-8000-000000000088");
+    expect((db.rpc as jest.Mock)).toHaveBeenCalledWith(
+      "hivra_mesh_enqueue_message_v2",
+      expect.objectContaining({
+        p_ttl_seconds: MESH_DEFAULT_TTL_SECONDS,
+        p_in_reply_to: "00000000-0000-4000-8000-000000000088",
+      }),
+    );
+
+    const histDb = makeMockDb({ rpcData: [] });
+    await listMeshHistory(histDb, {
+      orgId: ORG_ID,
+      principalId: P1,
+      orgWide: true,
+      threadId: "t-history",
+      query: "video",
+      limit: 25,
+    });
+    expect((histDb.rpc as jest.Mock)).toHaveBeenCalledWith(
+      "hivra_mesh_list_history",
+      expect.objectContaining({
+        p_org_id: ORG_ID,
+        p_org_wide: true,
+        p_thread_id: "t-history",
+        p_query: "video",
+        p_limit: 25,
+      }),
+    );
+  });
+
+  it("checks cloud_wake capability on target local peer and blocks secret artifact filenames", async () => {
+    const db = makeMockDb({
+      rpcData: [
+        {
+          org_id: ORG_ID,
+          principal_id: P2,
+          peer_id: "local:antigravity:workspace",
+          runtime: "antigravity",
+          location: "local",
+          host_label: "laptop",
+          computer_id: null,
+          repo_label: "hivra",
+          git_branch: "canary",
+          state: "idle",
+          summary: "Idle — wakeable",
+          capabilities: ["memory", "mesh_inbox", "cloud_wake"],
+          updated_at: "2026-12-09T23:00:00Z",
+          expires_at: "2026-12-09T23:01:30Z",
+        },
+      ],
+    });
+    expect(
+      await targetPeerSupportsCloudWake(db, {
+        orgId: ORG_ID,
+        toPeerId: "local:antigravity:workspace",
+        toPrincipalId: P2,
+      }),
+    ).toBe(true);
+
+    await expect(
+      createMeshArtifact(db, {
+        orgId: ORG_ID,
+        artifactId: "art_secret01",
+        ownerPrincipalId: P1,
+        fromPeerId: "local:antigravity:workspace",
+        name: ".env.production",
+        kind: "file",
+        contentType: "text/plain",
+        sizeBytes: 32,
+        storageBackend: "supabase_storage",
+        storageKey: "org/art_secret01/.env.production",
+      }),
+    ).rejects.toThrow(/sensitive/i);
+
+    const artDb = makeMockDb({
+      rpcData: {
+        org_id: ORG_ID,
+        artifact_id: "art_video001",
+        owner_principal_id: P1,
+        from_peer_id: "local:antigravity:workspace",
+        thread_id: "t-video",
+        name: "launch-demo.mp4",
+        kind: "video",
+        content_type: "video/mp4",
+        size_bytes: 12_500_000,
+        sha256: "a".repeat(64),
+        storage_backend: "supabase_storage",
+        storage_key: `${ORG_ID}/art_video001/launch-demo.mp4`,
+        inline_content: null,
+        status: "pending",
+        created_at: "2026-12-09T23:00:00Z",
+        expires_at: "2027-01-08T23:00:00Z",
+      },
+    });
+    const created = await createMeshArtifact(artDb, {
+      orgId: ORG_ID,
+      artifactId: "art_video001",
+      ownerPrincipalId: P1,
+      fromPeerId: "local:antigravity:workspace",
+      threadId: "t-video",
+      name: "launch-demo.mp4",
+      kind: "video",
+      contentType: "video/mp4",
+      sizeBytes: 12_500_000,
+      sha256: "a".repeat(64),
+      storageBackend: "supabase_storage",
+      storageKey: `${ORG_ID}/art_video001/launch-demo.mp4`,
+    });
+    expect(created.kind).toBe("video");
+    expect(created.sizeBytes).toBe(12_500_000);
+
+    await completeMeshArtifact(artDb, {
+      orgId: ORG_ID,
+      artifactId: "art_video001",
+      ownerPrincipalId: P1,
+      sizeBytes: 12_500_000,
+    });
+    const fetched = await getMeshArtifact(artDb, { orgId: ORG_ID, artifactId: "art_video001" });
+    expect(fetched?.artifactId).toBe("art_video001");
   });
 });

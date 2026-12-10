@@ -187,6 +187,16 @@ export async function maybeSeedBootstrap(
           agentType: agentType ?? null,
           runtime: brainRuntime,
         });
+      } else {
+        log.warn("hivra shared memory link seed failed", {
+          source: "hivra/agent-bootstrap-upkeep",
+          failureType: "brain_link_seed_failed",
+          userId,
+          agentId: String(agent.id),
+          agentType: agentType ?? null,
+          runtime: brainRuntime,
+          errorMessage: linkRes.error,
+        });
       }
     } catch (err) {
       log.warn("shared memory helper failed during agent bootstrap", {

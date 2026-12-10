@@ -6,9 +6,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+
 import { runCaptureHook, scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
+import { uploadFileToMeshGrant } from "../../hivra-agent-link/src/large-file-transfer.mjs";
+import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
-import { loadFeatures } from "./config.mjs";
+import { loadCliConfig, loadFeatures, stripTrailingSlashes } from "./config.mjs";
+import { HubClient } from "./hub-client.mjs";
+import { autoEnrollSharedMemory } from "./memory-bridge.mjs";
 import { parseHookCliArgs, readHookStdinFast, resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { resolveEffectiveMemoryMode } from "./local-gbrain.mjs";
 import {
@@ -817,9 +825,101 @@ export async function waitForPeerReply(
   return res.body;
 }
 
+const MAX_MESH_BINARY_FILE_BYTES = 50 * 1024 * 1024 * 1024;
+const MAX_INLINE_TEXT_FILE_BYTES = 240 * 1024;
+
+export function inferArtifactMimeAndKind(filePath) {
+  const ext = path.extname(String(filePath || "")).toLowerCase();
+  const table = {
+    ".mp4": { mime: "video/mp4", kind: "video" },
+    ".mov": { mime: "video/quicktime", kind: "video" },
+    ".webm": { mime: "video/webm", kind: "video" },
+    ".mkv": { mime: "video/x-matroska", kind: "video" },
+    ".m4v": { mime: "video/x-m4v", kind: "video" },
+    ".png": { mime: "image/png", kind: "image" },
+    ".jpg": { mime: "image/jpeg", kind: "image" },
+    ".jpeg": { mime: "image/jpeg", kind: "image" },
+    ".webp": { mime: "image/webp", kind: "image" },
+    ".gif": { mime: "image/gif", kind: "image" },
+    ".mp3": { mime: "audio/mpeg", kind: "audio" },
+    ".m4a": { mime: "audio/mp4", kind: "audio" },
+    ".wav": { mime: "audio/wav", kind: "audio" },
+    ".pdf": { mime: "application/pdf", kind: "file" },
+    ".zip": { mime: "application/zip", kind: "archive" },
+    ".gz": { mime: "application/gzip", kind: "archive" },
+    ".tar": { mime: "application/x-tar", kind: "archive" },
+    ".json": { mime: "application/json", kind: "file" },
+    ".md": { mime: "text/markdown", kind: "file" },
+    ".txt": { mime: "text/plain", kind: "file" },
+    ".diff": { mime: "text/x-diff", kind: "diff" },
+    ".patch": { mime: "text/x-diff", kind: "diff" },
+  };
+  return table[ext] || { mime: "application/octet-stream", kind: "file" };
+}
+
+function validateTransferUrl(rawUrl) {
+  const parsed = new URL(String(rawUrl || ""));
+  if (parsed.protocol === "https:") return parsed.toString();
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol === "http:" && (host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]")) {
+    return parsed.toString();
+  }
+  throw new Error(`Refusing unsafe artifact transfer URL protocol: ${parsed.protocol}`);
+}
+
+async function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+function isFileBinaryHead(filePath) {
+  let fd = null;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const sample = Buffer.alloc(8192);
+    const n = fs.readSync(fd, sample, 0, sample.length, 0);
+    return sample.subarray(0, n).includes(0);
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+export async function getPeerHistory(
+  {
+    peerId,
+    threadId,
+    query,
+    limit = 50,
+    socketPath = resolveMeshSocketPath(),
+    timeoutMs = 5000,
+  } = {},
+) {
+  const params = new URLSearchParams({ limit: String(Math.max(1, Math.min(Number(limit) || 50, 200))) });
+  if (peerId) params.set("peer", String(peerId).trim());
+  if (threadId) params.set("thread", String(threadId).trim());
+  if (query) params.set("q", String(query).trim());
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/history?${params.toString()}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to fetch mesh history (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
 export async function getPeerThread(
   threadId,
-  { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000 } = {},
 ) {
   const cleanId = String(threadId || "").trim();
   if (!cleanId) throw new Error("threadId is required");
@@ -835,29 +935,112 @@ export async function getPeerThread(
   return res.body;
 }
 
+async function uploadArtifactToCloud({
+  artifactId,
+  name,
+  kind,
+  mime,
+  fromPeerId,
+  threadId,
+  filePath,
+  sizeBytes,
+  sha256,
+  inlineContent,
+  brainStateDir,
+  fetchImpl = globalThis.fetch,
+}) {
+  const bDir = resolveBrainStateDir(brainStateDir);
+  const cfg = loadBrainConfig(bDir);
+  if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return null;
+
+  const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 8000 });
+  const base = stripTrailingSlashes(cfg.gatewayUrl);
+  const authHeaders = {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  };
+
+  const createRes = await fetchImpl(`${base}/api/agent-network/mesh/artifacts`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({
+      artifact_id: artifactId,
+      name,
+      kind,
+      content_type: mime,
+      from_peer_id: fromPeerId,
+      ...(threadId ? { thread_id: threadId } : {}),
+      ...(inlineContent !== undefined
+        ? { content: inlineContent }
+        : { size_bytes: sizeBytes, ...(sha256 ? { sha256 } : {}) }),
+    }),
+  });
+  const created = await createRes.json().catch(() => ({}));
+  if (!createRes.ok) {
+    throw new Error(created?.error || `Cloud artifact create failed (HTTP ${createRes.status})`);
+  }
+
+  if (created?.upload?.url && filePath) {
+    const validatedUrl = validateTransferUrl(created.upload.url);
+    const validatedGrant = {
+      ...created.upload,
+      url: validatedUrl,
+      ...(created.upload.tus?.endpoint
+        ? { tus: { ...created.upload.tus, endpoint: validateTransferUrl(created.upload.tus.endpoint) } }
+        : {}),
+    };
+    await uploadFileToMeshGrant({
+      filePath,
+      sizeBytes,
+      contentType: mime || "application/octet-stream",
+      uploadGrant: validatedGrant,
+      fetchImpl,
+    });
+    const completeRes = await fetchImpl(
+      `${base}/api/agent-network/mesh/artifacts/${encodeURIComponent(created.artifact.artifactId || artifactId)}/complete`,
+      {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ sha256, size_bytes: sizeBytes }),
+      },
+    );
+    if (!completeRes.ok) {
+      const compErr = await completeRes.json().catch(() => ({}));
+      throw new Error(compErr?.error || `Cloud artifact finalize failed (HTTP ${completeRes.status})`);
+    }
+  }
+  return created.artifact || null;
+}
+
 export async function sharePeerArtifact(
   {
     name,
     content,
     filePath,
     includeGitDiff = false,
-    kind = "file",
-    mime = "text/plain",
+    kind,
+    mime,
     fromPeerId = deriveLocalPeerId(),
     threadId,
     cwd = process.cwd(),
+    localOnly = false,
+    requireCloud = false,
+    allowExternalPath = false,
   },
-  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000 } = {},
+  { socketPath = resolveMeshSocketPath(), brainStateDir, fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {},
 ) {
   let finalContent = typeof content === "string" ? content : "";
   let finalName = name || "";
   let finalKind = kind || "file";
+  let finalMime = mime || "text/plain";
+  let binaryFileInfo = null;
 
   if (!finalContent && filePath) {
     const resolvedBase = path.resolve(cwd || process.cwd());
     const abs = path.resolve(resolvedBase, filePath);
     const rel = path.relative(resolvedBase, abs);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    const outsideWorkspace = !rel || rel.startsWith("..") || path.isAbsolute(rel);
+    if (outsideWorkspace && !allowExternalPath) {
       throw new Error(`Refusing to share file outside workspace root: ${filePath}`);
     }
     const lstat = fs.lstatSync(abs);
@@ -865,23 +1048,48 @@ export async function sharePeerArtifact(
       throw new Error(`Refusing to share symbolic link: ${filePath}`);
     }
     if (!lstat.isFile()) throw new Error(`Not a regular file: ${filePath}`);
-    const realBase = fs.realpathSync(resolvedBase);
     const realAbs = fs.realpathSync(abs);
-    const realRel = path.relative(realBase, realAbs);
-    if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) {
-      throw new Error(`Refusing to share file escaping workspace root: ${filePath}`);
+    if (!outsideWorkspace) {
+      const realBase = fs.realpathSync(resolvedBase);
+      const realRel = path.relative(realBase, realAbs);
+      if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) {
+        throw new Error(`Refusing to share file escaping workspace root: ${filePath}`);
+      }
+      if (isSecretPath(realRel)) {
+        throw new Error(`Refusing to share secret/sensitive file: ${filePath}`);
+      }
     }
-    if (isSecretPath(realAbs) || isSecretPath(realRel) || isSecretPath(rel)) {
+    if (isSecretPath(realAbs) || isSecretPath(rel) || isSecretPath(path.basename(realAbs))) {
       throw new Error(`Refusing to share secret/sensitive file: ${filePath}`);
     }
-    if (lstat.size > 240 * 1024) {
-      throw new Error(`File exceeds 240 KB local share limit: ${filePath} (${lstat.size} bytes)`);
+    if (lstat.size === 0) {
+      throw new Error(`Cannot share empty file: ${filePath}`);
     }
-    const buf = fs.readFileSync(realAbs);
-    if (buf.includes(0)) throw new Error(`Binary files are not supported for text artifact sharing: ${filePath}`);
-    finalContent = buf.toString("utf8");
-    finalName = finalName || path.basename(abs);
-    finalKind = "file";
+    if (lstat.size > MAX_MESH_BINARY_FILE_BYTES) {
+      throw new Error(`File exceeds 50 GB mesh share limit: ${filePath} (${lstat.size} bytes)`);
+    }
+
+    const inferred = inferArtifactMimeAndKind(realAbs);
+    finalName = finalName || path.basename(realAbs);
+    finalMime = mime || inferred.mime;
+    finalKind = kind || inferred.kind;
+
+    const isBinary =
+      lstat.size > MAX_INLINE_TEXT_FILE_BYTES ||
+      finalMime.startsWith("video/") ||
+      finalMime.startsWith("image/") ||
+      finalMime.startsWith("audio/") ||
+      finalMime === "application/pdf" ||
+      finalMime === "application/zip" ||
+      isFileBinaryHead(realAbs);
+
+    if (isBinary) {
+      const sha256 = await computeFileSha256(realAbs);
+      binaryFileInfo = { realAbs, sizeBytes: lstat.size, sha256 };
+    } else {
+      finalContent = fs.readFileSync(realAbs, "utf8");
+      if (!mime && finalMime === "application/octet-stream") finalMime = "text/plain";
+    }
   } else if (!finalContent && includeGitDiff) {
     finalContent = execFileSync("git", ["diff", "--no-color"], {
       cwd: path.resolve(cwd || process.cwd()),
@@ -900,11 +1108,64 @@ export async function sharePeerArtifact(
     if (!finalContent.trim()) throw new Error("No local git diff changes to share.");
     finalName = finalName || "workspace.diff";
     finalKind = "diff";
-    mime = "text/x-diff";
+    finalMime = "text/x-diff";
   }
 
-  if (!finalContent.trim()) {
+  if (!binaryFileInfo && !finalContent.trim()) {
     throw new Error("Provide content, filePath, or includeGitDiff to share an artifact.");
+  }
+
+  if (localOnly && requireCloud) {
+    throw new Error("Cannot combine --local-only with a cloud recipient.");
+  }
+
+  const artifactId = `art_${crypto.randomBytes(8).toString("hex")}`;
+  let localBlobPath = null;
+  let copiedLocalBlob = false;
+  if (binaryFileInfo) {
+    if (binaryFileInfo.sizeBytes <= 64 * 1024 * 1024) {
+      const blobDir = `${socketPath}.artifacts`;
+      fs.mkdirSync(blobDir, { recursive: true, mode: 0o700 });
+      localBlobPath = path.join(blobDir, `${artifactId}.blob`);
+      fs.copyFileSync(binaryFileInfo.realAbs, localBlobPath);
+      copiedLocalBlob = true;
+      try { fs.chmodSync(localBlobPath, 0o600); } catch {}
+    } else {
+      localBlobPath = binaryFileInfo.realAbs;
+    }
+  }
+
+  let cloudArtifact = null;
+  let cloudUploadError = null;
+  if (!localOnly) {
+    try {
+      cloudArtifact = await uploadArtifactToCloud({
+        artifactId,
+        name: finalName || (finalKind === "diff" ? "workspace.diff" : "snippet.txt"),
+        kind: finalKind,
+        mime: finalMime,
+        fromPeerId,
+        threadId,
+        filePath: binaryFileInfo?.realAbs,
+        sizeBytes: binaryFileInfo?.sizeBytes,
+        sha256: binaryFileInfo?.sha256,
+        inlineContent: binaryFileInfo ? undefined : finalContent,
+        brainStateDir,
+        fetchImpl,
+      });
+    } catch (err) {
+      cloudUploadError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  if (requireCloud && !cloudArtifact) {
+    if (copiedLocalBlob && localBlobPath) {
+      try { fs.rmSync(localBlobPath, { force: true }); } catch {}
+    }
+    throw new Error(
+      cloudUploadError
+        ? `Cloud artifact upload failed for cloud recipient: ${cloudUploadError}`
+        : "Cloud mesh is not configured; cannot upload artifact for cloud recipient.",
+    );
   }
 
   const res = await meshHttpRequest({
@@ -912,24 +1173,37 @@ export async function sharePeerArtifact(
     method: "POST",
     reqPath: "/v1/artifacts",
     body: {
+      artifact_id: artifactId,
       name: finalName || (finalKind === "diff" ? "workspace.diff" : "snippet.txt"),
       kind: finalKind,
-      mime,
+      mime: finalMime,
       from_peer_id: fromPeerId,
       ...(threadId ? { thread_id: threadId } : {}),
-      content: finalContent,
+      ...(binaryFileInfo
+        ? {
+            is_binary: true,
+            size_bytes: binaryFileInfo.sizeBytes,
+            sha256: binaryFileInfo.sha256,
+            local_blob_path: localBlobPath,
+          }
+        : { content: finalContent }),
+      ...(cloudArtifact ? { cloud_artifact_id: cloudArtifact.artifactId || artifactId } : {}),
     },
     timeoutMs,
   });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(res.body?.error || `Failed to share artifact (HTTP ${res.status})`);
   }
-  return res.body;
+  return {
+    ...res.body,
+    cloud_synced: Boolean(cloudArtifact),
+    ...(cloudUploadError ? { cloud_sync_warning: cloudUploadError } : {}),
+  };
 }
 
 export async function fetchPeerArtifact(
   artifactId,
-  { socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {},
+  { outputPath, socketPath = resolveMeshSocketPath(), fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {},
 ) {
   const cleanId = String(artifactId || "").trim();
   if (!cleanId) throw new Error("artifactId is required");
@@ -944,6 +1218,46 @@ export async function fetchPeerArtifact(
     if (res.body?.code) err.code = res.body.code;
     throw err;
   }
+
+  const art = res.body?.artifact;
+  const download = res.body?.download;
+  const safeBaseName = path.basename(String(art?.name || `${cleanId}.bin`)).replace(/[^A-Za-z0-9._-]/g, "_") || `${cleanId}.bin`;
+
+  if (art?.local_blob_path && fs.existsSync(art.local_blob_path)) {
+    if (outputPath) {
+      const targetPath = path.resolve(outputPath);
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.copyFileSync(art.local_blob_path, targetPath);
+      return { ...res.body, saved_path: targetPath };
+    }
+    return { ...res.body, saved_path: art.local_blob_path };
+  }
+
+  if (download?.url) {
+    const downloadUrl = validateTransferUrl(download.url);
+    const dlRes = await fetchImpl(downloadUrl, { method: "GET" });
+    if (!dlRes.ok || !dlRes.body) {
+      throw new Error(`Failed to download cloud artifact (HTTP ${dlRes.status})`);
+    }
+    if (art?.is_binary || outputPath) {
+      const targetPath = outputPath
+        ? path.resolve(outputPath)
+        : path.join(os.tmpdir(), `hivra-mesh-${cleanId}-${safeBaseName}`);
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      await pipeline(Readable.fromWeb(dlRes.body), fs.createWriteStream(targetPath));
+      return { ...res.body, saved_path: targetPath };
+    }
+    const text = await dlRes.text();
+    return { ...res.body, artifact: { ...art, content: text } };
+  }
+
+  if (outputPath && typeof art?.content === "string") {
+    const targetPath = path.resolve(outputPath);
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, art.content, "utf8");
+    return { ...res.body, saved_path: targetPath };
+  }
+
   return res.body;
 }
 
@@ -1047,6 +1361,158 @@ export async function setPeerAlias(
     throw err;
   }
   return res.body;
+}
+
+export async function removePeer(
+  peerIdOrAlias,
+  {
+    localOnly = false,
+    revoke = true,
+    reason,
+    location,
+    socketPath = resolveMeshSocketPath(),
+    timeoutMs = 6000,
+  } = {},
+) {
+  const clean = String(peerIdOrAlias || "").trim();
+  if (!clean) throw new Error("peer_id or alias is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/peers/remove",
+    body: {
+      peer_id: clean,
+      local_only: Boolean(localOnly),
+      revoke: Boolean(revoke),
+      ...(location ? { location } : {}),
+      ...(reason ? { reason: String(reason).trim() } : {}),
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to remove peer (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function joinMeshLocally({
+  name,
+  runtime = "custom",
+  alias,
+  summary = "Online and ready",
+  cwd = process.cwd(),
+  sessionRef,
+  socketPath = resolveMeshSocketPath(),
+  cliDir,
+  brainStateDir,
+  homeDir = os.homedir(),
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  await ensureMeshDaemon({ socketPath, env });
+  const peerId = deriveLocalPeerId({ runtime, cwd, sessionRef, env });
+  const branch = detectGitBranchSafe(cwd);
+  const presence = await reportPresence(
+    {
+      peer_id: peerId,
+      runtime,
+      repo_root: path.resolve(cwd || process.cwd()),
+      repo_label: name || path.basename(path.resolve(cwd || process.cwd())),
+      git_branch: branch || undefined,
+      session_ref: sessionRef || undefined,
+      state: "working",
+      summary,
+      capabilities: ["memory", "mesh_inbox"],
+    },
+    { socketPath, timeoutMs: 1500 },
+  );
+
+  let aliasSet = null;
+  if (alias && String(alias).trim()) {
+    try {
+      await setPeerAlias({ alias: String(alias).trim(), peerId, location: "local" }, { socketPath });
+      aliasSet = String(alias).trim();
+    } catch {
+      // Ignore alias error.
+    }
+  }
+
+  let cloudEnrolled = false;
+  const bDir = resolveBrainStateDir(brainStateDir);
+  if (loadBrainConfig(bDir)?.gatewayUrl) {
+    cloudEnrolled = true;
+  } else {
+    const cfg = loadCliConfig(cliDir);
+    if (cfg?.token && cfg?.url) {
+      try {
+        const hub = new HubClient({ url: cfg.url, token: cfg.token, cliDir, fetchImpl });
+        const enrolled = await autoEnrollSharedMemory({
+          hubClient: hub,
+          brainStateDir: bDir,
+          clientKind: "local_cli",
+          acceptConsent: true,
+          homeDir,
+          env,
+          fetchImpl,
+        });
+        cloudEnrolled = Boolean(enrolled?.ok || enrolled?.enrolled);
+      } catch {
+        cloudEnrolled = false;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    peer_id: peerId,
+    runtime,
+    alias: aliasSet,
+    location: "local",
+    cloud_enrolled: cloudEnrolled,
+    peer: presence?.peer || null,
+  };
+}
+
+export async function approveMeshJoinCode(
+  rawCodeOrUrl,
+  {
+    deny = false,
+    cliDir,
+    fetchImpl = globalThis.fetch,
+  } = {},
+) {
+  let code = String(rawCodeOrUrl || "").trim();
+  if (code.includes("code=")) {
+    try {
+      const parsed = new URL(code);
+      code = parsed.searchParams.get("code") || code;
+    } catch {
+      const m = code.match(/code=([A-Za-z0-9-]{8,12})/);
+      if (m) code = m[1];
+    }
+  }
+  if (!code) throw new Error("8-character approval code is required (e.g. ABCD-1234)");
+  const cfg = loadCliConfig(cliDir);
+  if (!cfg?.token || !cfg?.url) {
+    throw new Error("Sign in first with 'hivra login' to approve a cloud agent join code.");
+  }
+  const base = stripTrailingSlashes(cfg.url);
+  const res = await fetchImpl(`${base}/api/agent-network/mesh/join-requests/approve`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      user_code: code,
+      decision: deny ? "deny" : "approve",
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Failed to ${deny ? "deny" : "approve"} join code (HTTP ${res.status})`);
+  }
+  return data;
 }
 
 export async function removePeerAlias(alias, { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
@@ -1763,4 +2229,71 @@ export async function runHookCli(
     stdout.write(`${JSON.stringify(result.hookOutput)}\n`);
   }
   return 0;
+}
+
+export async function listPeerConversations(
+  { query, runtime, project, peer, before, limit } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 15_000 } = {},
+) {
+  const qs = new URLSearchParams();
+  if (query) qs.set("q", String(query));
+  if (runtime) qs.set("runtime", String(runtime));
+  if (project) qs.set("project", String(project));
+  if (peer) qs.set("peer", String(peer));
+  if (before) qs.set("before", String(before));
+  if (limit) qs.set("limit", String(limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/conversations${suffix}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to list conversations (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function readPeerConversation(
+  conversationId,
+  { offset, limit, order } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 15_000 } = {},
+) {
+  const qs = new URLSearchParams();
+  if (offset !== undefined) qs.set("offset", String(offset));
+  if (limit !== undefined) qs.set("limit", String(limit));
+  if (order) qs.set("order", String(order));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/conversations/${encodeURIComponent(String(conversationId || ""))}${suffix}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to read conversation (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function syncPeerConversations(
+  { runtimes, limit, force } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 120_000 } = {},
+) {
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/conversations/sync",
+    body: {
+      ...(Array.isArray(runtimes) && runtimes.length > 0 ? { runtimes } : {}),
+      ...(typeof limit === "number" ? { limit } : {}),
+      ...(force ? { force: true } : {}),
+    },
+    timeoutMs,
+  });
+  if ((res.status < 200 || res.status >= 300) && res.body?.discovered === undefined) {
+    throw new Error(res.body?.error || `Failed to sync conversations (HTTP ${res.status})`);
+  }
+  return res.body;
 }
