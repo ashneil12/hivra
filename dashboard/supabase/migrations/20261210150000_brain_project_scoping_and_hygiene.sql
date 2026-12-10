@@ -448,11 +448,20 @@ begin
             from public.hivra_brain_pages p
            where p.org_id = p_org_id
              and p.status = 'active'
-             and p.memory_scope = 'global'
+             and p.memory_scope <> 'ephemeral'
+             and (
+               p.memory_scope = 'global'
+               or (
+                 v_project is not null
+                 and p.project_slug is null
+                 and p.slug not like 'checkpoint/%'
+                 and p.slug not like 'sessions/precompact-%'
+               )
+             )
              and (p.expires_at is null or p.expires_at > now())
              and p.pinned = true
              and p.source = any(p_sources)
-           order by p.updated_at desc
+           order by case when p.memory_scope = 'global' then 0 else 1 end asc, p.updated_at desc
            limit least(v_limit, 5)
         )
       ) p

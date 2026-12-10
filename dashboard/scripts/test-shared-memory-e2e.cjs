@@ -55,6 +55,10 @@ const EMBEDDINGS_MIGRATION = path.join(
   DASHBOARD_DIR,
   "supabase/migrations/20261202030000_shared_memory_local_cli_default_and_embeddings.sql"
 );
+const PROJECT_SCOPING_MIGRATION = path.join(
+  DASHBOARD_DIR,
+  "supabase/migrations/20261210150000_brain_project_scoping_and_hygiene.sql"
+);
 const AGENT_LINK_BIN = path.join(REPO_ROOT, "services/hivra-agent-link/bin/hivra-agent-link.mjs");
 const HIVRA_MEM_BIN = path.join(REPO_ROOT, "services/hivra-agent-link/bin/hivra-mem.mjs");
 
@@ -885,6 +889,7 @@ async function main() {
     await pglite.exec(fs.readFileSync(SUMMARIZER_CONFIG_MIGRATION, "utf8"));
     await pglite.exec(fs.readFileSync(LOCAL_CLI_SUMMARIZER_MIGRATION, "utf8"));
     await pglite.exec(fs.readFileSync(EMBEDDINGS_MIGRATION, "utf8"));
+    await pglite.exec(fs.readFileSync(PROJECT_SCOPING_MIGRATION, "utf8"));
 
     const db = createPgliteSupabaseAdapter(pglite);
 
