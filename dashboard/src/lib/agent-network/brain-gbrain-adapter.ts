@@ -372,11 +372,46 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
       throw new Error(`gbrain HTTP error ${response.status} calling ${toolName}`);
     }
 
-    const payload = (await response.json().catch(() => null)) as {
+    const rawText = await response.text().catch(() => "");
+    let payload: {
       result?: unknown;
       error?: { code?: number; message?: string };
-    } | null;
-    if (!payload || typeof payload !== "object") {
+    } | null = null;
+    const trimmed = rawText.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          payload = parsed as { result?: unknown; error?: { code?: number; message?: string } };
+        }
+      } catch {
+        payload = null;
+      }
+    } else if (trimmed.includes("data:")) {
+      let rpcObj: { result?: unknown; error?: { code?: number; message?: string } } | null = null;
+      let fallbackObj: { result?: unknown; error?: { code?: number; message?: string } } | null = null;
+      for (const frame of trimmed.split(/\r?\n\r?\n/)) {
+        const dataLines: string[] = [];
+        for (const line of frame.split(/\r?\n/)) {
+          if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length === 0) continue;
+        const dataStr = dataLines.join("\n").trim();
+        if (!dataStr || dataStr === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(dataStr) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const rec = parsed as { result?: unknown; error?: { code?: number; message?: string } };
+            if ("result" in rec || "error" in rec) rpcObj = rec;
+            else fallbackObj = rec;
+          }
+        } catch {
+          // ignore non-JSON SSE lines
+        }
+      }
+      payload = rpcObj ?? fallbackObj;
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       throw new Error(`gbrain returned invalid JSON calling ${toolName}`);
     }
     if (payload.error) {

@@ -1,8 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 export const GBRAIN_PINNED_VERSION = "v0.60.791.0";
 export const GBRAIN_CHANNEL = "stable";
@@ -93,14 +96,23 @@ export function createGbrainSupervisor(options = {}) {
   const baseEnv = options.env || process.env;
   const mcpToken = options.mcpToken ?? baseEnv.HIVRA_GBRAIN_MCP_TOKEN;
   const assignedOrg = options.orgId ?? baseEnv.HIVRA_GBRAIN_ORG_ID;
+  const multiTenant =
+    options.multiTenant !== undefined
+      ? Boolean(options.multiTenant)
+      : baseEnv.HIVRA_GBRAIN_MULTI_TENANT === "1" || baseEnv.HIVRA_GBRAIN_MULTI_TENANT === "true";
   if (assignedOrg) validateOrgId(assignedOrg);
-  const gbrainBin = options.gbrainBin || process.env.GBRAIN_BIN || "gbrain";
-  const dataRoot =
-    options.dataRoot || process.env.GBRAIN_DATA_ROOT || "/var/lib/hivra-gbrain";
   const databaseUrl =
     options.databaseUrl !== undefined
       ? options.databaseUrl
       : baseEnv.GBRAIN_DATABASE_URL || null;
+  if (multiTenant && !assignedOrg && databaseUrl) {
+    throw new Error(
+      "HIVRA_GBRAIN_MULTI_TENANT=1 uses isolated per-org PGLite storage and must not share a single GBRAIN_DATABASE_URL",
+    );
+  }
+  const gbrainBin = options.gbrainBin || process.env.GBRAIN_BIN || "gbrain";
+  const dataRoot =
+    options.dataRoot || process.env.GBRAIN_DATA_ROOT || "/var/lib/hivra-gbrain";
   const envIdleTimeout = Number(baseEnv.GBRAIN_IDLE_TIMEOUT_MS);
   const idleTimeoutMs =
     typeof options.idleTimeoutMs === "number" && Number.isFinite(options.idleTimeoutMs) && options.idleTimeoutMs > 0
@@ -172,6 +184,85 @@ export function createGbrainSupervisor(options = {}) {
     );
   }
 
+  const orgTokens = new Map();
+
+  function buildSafeChildEnv(orgHome) {
+    const SAFE_BASE_ENV_KEYS = ["PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "NODE_ENV", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
+    const childEnv = {};
+    for (const k of SAFE_BASE_ENV_KEYS) {
+      if (typeof baseEnv[k] === "string") childEnv[k] = baseEnv[k];
+    }
+    childEnv.HOME = orgHome;
+    childEnv.GBRAIN_HOME = orgHome;
+    childEnv.GBRAIN_DISABLE_UPDATE_CHECK = "1";
+    childEnv.NO_UPDATE_NOTIFIER = "1";
+    return childEnv;
+  }
+
+  async function ensureMultiTenantOrgBootstrapped(orgId, orgHome) {
+    const configPath = path.join(orgHome, ".gbrain", "config.json");
+    const tokenPath = path.join(orgHome, ".hivra-mcp-token");
+    const childEnv = buildSafeChildEnv(orgHome);
+
+    try {
+      let hasConfig = false;
+      try {
+        await fs.access(configPath);
+        hasConfig = true;
+      } catch {
+        hasConfig = false;
+      }
+
+      if (!hasConfig) {
+        await execFileAsync(gbrainBin, ["init", "--pglite"], {
+          env: childEnv,
+          timeout: Math.max(startupTimeoutMs, 45_000),
+        });
+      }
+
+      let existingToken = "";
+      try {
+        const raw = (await fs.readFile(tokenPath, "utf8")).trim();
+        if (/^gbrain_[A-Za-z0-9_-]+$/.test(raw)) {
+          existingToken = raw;
+          await fs.chmod(tokenPath, 0o600).catch(() => {});
+        }
+      } catch {
+        existingToken = "";
+      }
+
+      if (!existingToken) {
+        const { stdout, stderr } = await execFileAsync(
+          gbrainBin,
+          ["auth", "create", "hivra-runner", "--scopes", "read,write"],
+          {
+            env: childEnv,
+            timeout: Math.max(startupTimeoutMs, 30_000),
+          },
+        );
+        const combined = `${stdout || ""}\n${stderr || ""}`;
+        const match = combined.match(/gbrain_[A-Za-z0-9_-]+/);
+        if (!match) {
+          throw new RunnerHttpError(`Failed to provision MCP token for org ${orgId}`, 503);
+        }
+        existingToken = match[0];
+        const tmpPath = `${tokenPath}.tmp.${process.pid}.${Date.now()}`;
+        await fs.writeFile(tmpPath, `${existingToken}\n`, { mode: 0o600 });
+        await fs.rename(tmpPath, tokenPath);
+        await fs.chmod(tokenPath, 0o600).catch(() => {});
+      }
+
+      orgTokens.set(orgId, existingToken);
+      return existingToken;
+    } catch (err) {
+      if (err instanceof RunnerHttpError) throw err;
+      throw new RunnerHttpError(
+        `Failed to bootstrap gbrain for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
+        503,
+      );
+    }
+  }
+
   async function spawnWorker(orgId) {
     const wakeStart = Date.now();
     const port = await allocateLoopbackPort();
@@ -184,18 +275,19 @@ export function createGbrainSupervisor(options = {}) {
       throw new RunnerHttpError("Invalid orgId path resolution", 400);
     }
 
-    await fs.mkdir(orgHome, { recursive: true });
+    await fs.mkdir(orgHome, { recursive: true, mode: 0o700 });
+    await fs.chmod(orgHome, 0o700).catch(() => {});
+
+    if (multiTenant && !assignedOrg && !mcpToken) {
+      await ensureMultiTenantOrgBootstrapped(orgId, orgHome);
+    }
 
     const token = crypto.randomBytes(32).toString("hex");
-    const SAFE_BASE_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "NODE_ENV", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
-    const childEnv = {};
-    for (const k of SAFE_BASE_ENV_KEYS) {
-      if (typeof baseEnv[k] === "string") childEnv[k] = baseEnv[k];
+    const childEnv = buildSafeChildEnv(orgHome);
+    if (!multiTenant && typeof baseEnv.HOME === "string") {
+      childEnv.HOME = baseEnv.HOME;
     }
-    childEnv.GBRAIN_HOME = orgHome;
     childEnv.GBRAIN_ADMIN_BOOTSTRAP_TOKEN = token;
-    childEnv.GBRAIN_DISABLE_UPDATE_CHECK = "1";
-    childEnv.NO_UPDATE_NOTIFIER = "1";
     const resolvedDbUrl =
       typeof options.resolveDatabaseUrl === "function"
         ? options.resolveDatabaseUrl(orgId)
@@ -226,6 +318,7 @@ export function createGbrainSupervisor(options = {}) {
       "--bind",
       "127.0.0.1",
       "--suppress-bootstrap-token",
+      ...(multiTenant ? ["--surface", "full"] : []),
     ];
 
     const child = spawn(gbrainBin, args, {
@@ -284,6 +377,9 @@ export function createGbrainSupervisor(options = {}) {
 
   function requireAssignedOrg(orgId) {
     validateOrgId(orgId);
+    if (multiTenant && !assignedOrg) {
+      return;
+    }
     if (!assignedOrg) {
       throw new RunnerHttpError("Configure HIVRA_GBRAIN_ORG_ID for this database", 503);
     }
@@ -333,10 +429,11 @@ export function createGbrainSupervisor(options = {}) {
 
   async function proxyMcp(orgId, rpcBody) {
     requireAssignedOrg(orgId);
-    if (!mcpToken) {
+    const { worker, coldStart, wakeMs } = await ensureRunning(orgId);
+    const effectiveMcpToken = mcpToken || orgTokens.get(orgId) || "";
+    if (!effectiveMcpToken) {
       throw new RunnerHttpError("Configure the assigned organization’s MCP credential", 503);
     }
-    const { worker, coldStart, wakeMs } = await ensureRunning(orgId);
 
     const payload =
       typeof rpcBody === "string" ? rpcBody : JSON.stringify(rpcBody ?? {});
@@ -351,7 +448,7 @@ export function createGbrainSupervisor(options = {}) {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json, text/event-stream",
-          Authorization: `Bearer ${mcpToken}`,
+          Authorization: `Bearer ${effectiveMcpToken}`,
         },
         body: payload,
         redirect: "error",
