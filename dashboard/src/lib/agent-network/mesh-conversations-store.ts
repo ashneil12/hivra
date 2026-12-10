@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { log } from "@/lib/logger";
 import { AgentNetworkError } from "./store";
 
 export interface MeshConversationRow {
@@ -245,7 +246,7 @@ export async function getMeshConversationsStats(
     p_peer_id: input.peerId?.trim() ? input.peerId.trim().slice(0, 180) : null,
   });
   if (error) {
-    console.warn("[mesh-conversations] hivra_mesh_conversations_stats failed", {
+    log.warn("[mesh-conversations] hivra_mesh_conversations_stats failed", {
       code: (error as { code?: string }).code,
       message: (error as { message?: string }).message,
     });
