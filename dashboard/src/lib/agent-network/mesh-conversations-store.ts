@@ -247,6 +247,7 @@ export async function getMeshConversationsStats(
   });
   if (error) {
     log.warn("[mesh-conversations] hivra_mesh_conversations_stats failed", {
+      source: "mesh-conversations",
       code: (error as { code?: string }).code,
       message: (error as { message?: string }).message,
     });
