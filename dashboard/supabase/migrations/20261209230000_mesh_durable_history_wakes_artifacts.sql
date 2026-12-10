@@ -444,24 +444,19 @@ $$;
 -- 4. Function permissions: service_role only
 -- ---------------------------------------------------------------------------
 
-revoke all on function
-  public.hivra_mesh_enqueue_message(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer),
-  public.hivra_mesh_enqueue_message_v2(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer, uuid),
-  public.hivra_mesh_list_inbox(uuid, uuid, text, boolean, integer),
-  public.hivra_mesh_list_history(uuid, uuid, boolean, text, text, text, timestamptz, integer),
-  public.hivra_mesh_create_artifact(uuid, text, uuid, text, text, text, text, text, bigint, text, text, text, text, text, integer),
-  public.hivra_mesh_complete_artifact(uuid, text, uuid, text, bigint),
-  public.hivra_mesh_get_artifact(uuid, text),
-  public.hivra_mesh_list_artifacts(uuid, text, integer)
-  from public, anon, authenticated;
-
-grant execute on function
-  public.hivra_mesh_enqueue_message(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer),
-  public.hivra_mesh_enqueue_message_v2(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer, uuid),
-  public.hivra_mesh_list_inbox(uuid, uuid, text, boolean, integer),
-  public.hivra_mesh_list_history(uuid, uuid, boolean, text, text, text, timestamptz, integer),
-  public.hivra_mesh_create_artifact(uuid, text, uuid, text, text, text, text, text, bigint, text, text, text, text, text, integer),
-  public.hivra_mesh_complete_artifact(uuid, text, uuid, text, bigint),
-  public.hivra_mesh_get_artifact(uuid, text),
-  public.hivra_mesh_list_artifacts(uuid, text, integer)
-  to service_role;
+revoke all on function public.hivra_mesh_enqueue_message(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_enqueue_message(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer) to service_role;
+revoke all on function public.hivra_mesh_enqueue_message_v2(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer, uuid) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_enqueue_message_v2(uuid, uuid, text, uuid, uuid, text, text, text, text, integer, text, text, jsonb, integer, integer, uuid) to service_role;
+revoke all on function public.hivra_mesh_list_inbox(uuid, uuid, text, boolean, integer) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_list_inbox(uuid, uuid, text, boolean, integer) to service_role;
+revoke all on function public.hivra_mesh_list_history(uuid, uuid, boolean, text, text, text, timestamptz, integer) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_list_history(uuid, uuid, boolean, text, text, text, timestamptz, integer) to service_role;
+revoke all on function public.hivra_mesh_create_artifact(uuid, text, uuid, text, text, text, text, text, bigint, text, text, text, text, text, integer) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_create_artifact(uuid, text, uuid, text, text, text, text, text, bigint, text, text, text, text, text, integer) to service_role;
+revoke all on function public.hivra_mesh_complete_artifact(uuid, text, uuid, text, bigint) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_complete_artifact(uuid, text, uuid, text, bigint) to service_role;
+revoke all on function public.hivra_mesh_get_artifact(uuid, text) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_get_artifact(uuid, text) to service_role;
+revoke all on function public.hivra_mesh_list_artifacts(uuid, text, integer) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_list_artifacts(uuid, text, integer) to service_role;

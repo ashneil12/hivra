@@ -273,18 +273,13 @@ begin
 end;
 $$;
 
-revoke all on function
-  public.hivra_mesh_create_join_request(uuid, text, text, text, text, text, text, integer),
-  public.hivra_mesh_lookup_join_request_by_code(text),
-  public.hivra_mesh_resolve_join_request(text, text, text, uuid, uuid, text, text),
-  public.hivra_mesh_poll_join_request(uuid, text),
-  public.hivra_mesh_remove_presence(uuid, uuid, text)
-  from public, anon, authenticated;
-
-grant execute on function
-  public.hivra_mesh_create_join_request(uuid, text, text, text, text, text, text, integer),
-  public.hivra_mesh_lookup_join_request_by_code(text),
-  public.hivra_mesh_resolve_join_request(text, text, text, uuid, uuid, text, text),
-  public.hivra_mesh_poll_join_request(uuid, text),
-  public.hivra_mesh_remove_presence(uuid, uuid, text)
-  to service_role;
+revoke all on function public.hivra_mesh_create_join_request(uuid, text, text, text, text, text, text, integer) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_create_join_request(uuid, text, text, text, text, text, text, integer) to service_role;
+revoke all on function public.hivra_mesh_lookup_join_request_by_code(text) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_lookup_join_request_by_code(text) to service_role;
+revoke all on function public.hivra_mesh_resolve_join_request(text, text, text, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_resolve_join_request(text, text, text, uuid, uuid, text, text) to service_role;
+revoke all on function public.hivra_mesh_poll_join_request(uuid, text) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_poll_join_request(uuid, text) to service_role;
+revoke all on function public.hivra_mesh_remove_presence(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.hivra_mesh_remove_presence(uuid, uuid, text) to service_role;
