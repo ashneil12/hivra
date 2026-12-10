@@ -41,6 +41,16 @@ import {
   resolvePeerMatch,
 } from "../../hivra-agent-link/src/peer-roster.mjs";
 import {
+  QUALITY_GATE_IDS,
+  QUALITY_MODES,
+  beginScopeContract,
+  clearScopeContract,
+  getQualityStatus,
+  runRepoQualityChecks,
+  setQualityGateEnabled,
+  setQualityMode,
+} from "./code-quality.mjs";
+import {
   applyFeatureToggle,
   inspectFeaturesStatus,
 } from "./features.mjs";
@@ -185,6 +195,10 @@ const BOOLEAN_FLAGS = new Set([
   "stdin-json",
   "launch",
   "no-hooks",
+  "no-quality",
+  "staged",
+  "mark-reviewed",
+  "mark-verified",
   "screenshot",
   "base64",
   "window-relative",
@@ -221,8 +235,9 @@ const BOOLEAN_FLAGS = new Set([
   "checkpoint",
   "no-lan",
 ]);
-const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
+const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "scope", "require-check"]);
 const STRING_VALUE_FLAGS = new Set([
+  "cwd",
   "body",
   "slug",
   "tags",
@@ -235,6 +250,11 @@ const STRING_VALUE_FLAGS = new Set([
   "next",
   "title",
   "message",
+  "goal",
+  "scope",
+  "require-check",
+  "review-note",
+  "unit",
 ]);
 const DAEMON_BACKED_PEER_SUBCOMMANDS = new Set([
   "",
@@ -319,6 +339,9 @@ export function parseFlags(argv) {
       if (eqIdx !== -1) {
         const key = body.slice(0, eqIdx);
         const val = body.slice(eqIdx + 1);
+        if (["cwd", "run", "goal", "scope", "require-check", "unit"].includes(key) && !val.trim()) {
+          throw new Error(`Flag --${key} requires a value.`);
+        }
         if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
           if (Array.isArray(flags[key])) flags[key].push(val);
           else if (typeof flags[key] === "string") flags[key] = [flags[key], val];
@@ -337,6 +360,8 @@ export function parseFlags(argv) {
           } else {
             flags[key] = true;
           }
+        } else if (["cwd", "run", "goal", "scope", "require-check", "review-note", "unit"].includes(key) && (next === undefined || (next.startsWith("--") && !/\s/.test(next)) || (key !== "review-note" && !next.trim()))) {
+          throw new Error(`Flag --${key} requires a value.`);
         } else if (next === undefined || (next.startsWith("--") && !STRING_VALUE_FLAGS.has(key))) {
           flags[key] = true;
         } else if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
@@ -386,8 +411,9 @@ function helpText() {
     "",
     "Quick start:",
     "  hivra login [--url <url>] [--tier observe|workspace-coop|fleet-operator] [--no-agents] [--no-browser]",
-    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--tier ...] [--accept-memory-consent] [--dry-run] [--json]",
+    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-quality] [--no-mesh] [--no-memory] [--tier ...] [--accept-memory-consent] [--dry-run] [--json]",
     "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
+    "  hivra quality <status|mode|enable|disable|check|receipt> [args...] [--json]  Code quality gates & coexistence",
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|checkpoint|mode|gbrain|sync-cloud|handoff|claim|backfill|scan|status>",
@@ -559,10 +585,21 @@ const SCOPED_HELP = {
     "  hivra features reset [--dry-run] [--json]",
   ].join("\n"),
   setup: [
-    "hivra setup — Unified local agent setup (MCP, hooks, Shared Memory, Agent Mesh)",
+    "hivra setup — Unified local agent setup (MCP, hooks, Code Quality, Shared Memory, Agent Mesh)",
     "",
     "Usage:",
-    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--no-autostart] [--tier observe|workspace-coop|fleet-operator] [--agents <csv>] [--accept-memory-consent] [--dry-run] [--json]",
+    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-quality] [--no-mesh] [--no-memory] [--no-autostart] [--tier observe|workspace-coop|fleet-operator] [--agents <csv>] [--accept-memory-consent] [--dry-run] [--json]",
+  ].join("\n"),
+  quality: [
+    "hivra quality — Built-in autonomous code quality & coexistence control",
+    "",
+    "Usage:",
+    "  hivra quality status [--cwd <repo>] [--json]",
+    `  hivra quality mode <${QUALITY_MODES.join("|")}> [--cwd <repo>] [--json]`,
+    `  hivra quality enable|disable <${QUALITY_GATE_IDS.join("|")}|all> [--cwd <repo>] [--json]`,
+    "  hivra quality check [--cwd <repo>] [--staged] [--run <cmd>] [--mark-reviewed] [--review-note <text>] [--mark-verified] [--json]",
+    "  hivra quality receipt begin --goal <text> [--scope a,b] [--require-check <cmd>] [--expected-count N] [--unit items] [--cwd <repo>] [--json]",
+    "  hivra quality receipt status|verify|clear [--cwd <repo>] [--json]",
   ].join("\n"),
   term: [
     "hivra term — Persistent local terminals (via hivra-sessiond)",
@@ -779,7 +816,9 @@ export async function runCli(
           "cloud-move": false,
           "mcp-server": false,
           "agent-hooks": false,
+          "code-quality": false,
           "peer-wake": false,
+          "cloud-peer-wake": false,
           "host-mode": false,
         },
         stateDir,
@@ -820,6 +859,7 @@ export async function runCli(
     const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
     const includeMcp = flagBool(flags["no-mcp"]) ? false : true;
     const enableHooks = flagBool(flags["no-hooks"]) ? false : true;
+    const enableQuality = flagBool(flags["no-quality"]) ? false : true;
     const enableMesh = flagBool(flags["no-mesh"]) ? false : true;
     const enableMemory = flagBool(flags["no-memory"]) ? false : true;
     const dryRun = flagBool(flags["dry-run"]);
@@ -838,6 +878,7 @@ export async function runCli(
         {
           "mcp-server": includeMcp,
           "agent-hooks": enableHooks,
+          "code-quality": enableQuality,
           "agent-mesh": enableMesh,
           "shared-memory": enableMemory,
         },
@@ -895,22 +936,35 @@ export async function runCli(
       }
     }
 
+    const codeQuality = enableQuality
+      ? getQualityStatus({ cliDir: stateDir, homeDir })
+      : { featureEnabled: false, qualityMode: "off", effectiveMode: "off", coexistingWith: [] };
     const summary = {
       ok: Boolean(agentInstall.ok),
       dryRun,
       tier: agentInstall.tier,
       includeMcp,
       agents: agentInstall,
+      codeQuality,
       sharedMemory: memory,
       mesh,
       autostart,
     };
+    const activeQualityGates = Array.isArray(codeQuality.gates) ? codeQuality.gates.filter((g) => g.active).length : 0;
+    const qualitySummaryLine = !enableQuality
+      ? "OFF (--no-quality)"
+      : codeQuality.effectiveMode === "off"
+        ? "OFF (mode=off via hivra quality mode)"
+        : codeQuality.effectiveMode === "coexist"
+          ? `ON (mode=coexist, respecting ${codeQuality.coexistingWith.join(", ")})`
+          : `ON (mode=${codeQuality.effectiveMode}, ${activeQualityGates}/${QUALITY_GATE_IDS.length} gates active)`;
     emit(summary, {
       json,
       stdout,
       lines: [
         `READY  Hivra unified setup (${dryRun ? "dry-run" : "applied"}, tier: ${agentInstall.tier}, MCP: ${includeMcp ? "enabled" : "off / zero-MCP"})`,
         `Agents : ${agentInstall.installed.map((a) => a.name).join(", ") || "none detected"} (hooks wired: ${agentInstall.hooks?.wired?.length ?? 0})`,
+        `Quality: ${qualitySummaryLine}`,
         `Memory : Local Shared Memory ON · Cloud Sync: ${memory.ok && !memory.skipped && !memory.dryRun ? "ON (encrypted)" : memory.consentRequired ? "OFF (1-click free encrypted sync: re-run with --accept-memory-consent)" : "local only (sign in & opt in anytime)"}`,
         `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})${autostart?.ok ? ` · boot autostart (${autostart.kind})` : ""}`,
       ],
@@ -2232,11 +2286,174 @@ export async function runCli(
     return 0;
   }
 
+  if (cmd === "quality") {
+    const qCwd = typeof flags.cwd === "string" && flags.cwd.trim() ? flags.cwd.trim() : process.cwd();
+    const action = String(sub || "status").trim().toLowerCase();
+
+    if (action === "help") {
+      stdout.write(`${SCOPED_HELP.quality}\n`);
+      return 0;
+    }
+
+    if (action === "status") {
+      const status = getQualityStatus({ cliDir: stateDir, homeDir, cwd: qCwd });
+      emit(status, {
+        json,
+        stdout,
+        lines: [
+          `Hivra Code Quality (mode: ${status.qualityMode}, effective: ${status.effectiveMode}, feature: ${status.featureEnabled ? "ON" : "OFF"})`,
+          `Coexistence : ${status.coexistingWith.length > 0 ? status.coexistingWith.join(", ") : "none detected (primary)"}`,
+          `Repo state  : ${status.repoState.repoRoot} (lastEdit=${status.repoState.lastEditAt || 0}, lastVerify=${status.repoState.lastVerifyAt || 0}, lastReview=${status.repoState.lastReviewAt || 0})`,
+          ...(status.repoState.scopeContract
+            ? [`Scope       : ${status.repoState.scopeContract.goal} (${(status.repoState.scopeContract.scopePaths || []).join(", ") || "all repo paths"})`]
+            : []),
+          ...(status.repoState.lastReceipt
+            ? [`Receipt     : ${status.repoState.lastReceipt.passed ? "PASS" : "FAIL"} ${status.repoState.lastReceipt.receiptHash.slice(0, 12)}`]
+            : []),
+          "Gates:",
+          ...status.gates.map((g) => `  [${g.active ? "ON " : "OFF"}] ${g.id.padEnd(18)} ${g.yieldedTo ? `(yielded to ${g.yieldedTo})` : g.enabled ? "active" : "disabled"} — ${g.name}`),
+        ],
+      });
+      return 0;
+    }
+
+    if (action === "mode") {
+      const nextMode = positionals[2];
+      const res = setQualityMode({ mode: nextMode, cliDir: stateDir, homeDir, cwd: qCwd });
+      if (!res.ok) throw new Error(res.error);
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `QUALITY MODE: configured=${res.configuredMode}, effective=${res.effectiveMode}${res.externalSystems.length > 0 ? ` (coexisting with: ${res.externalSystems.map((s) => s.label).join(", ")})` : ""}`,
+        ],
+      });
+      return 0;
+    }
+
+    if (action === "enable" || action === "disable") {
+      const gateTarget = positionals[2];
+      if (!gateTarget) {
+        throw new Error(`Usage: hivra quality ${action} <${QUALITY_GATE_IDS.join("|")}|all> [--json]`);
+      }
+      const nextEnabled = action === "enable";
+      const targets = gateTarget.toLowerCase() === "all" ? QUALITY_GATE_IDS : [gateTarget];
+      const results = targets.map((item) =>
+        setQualityGateEnabled({ gate: item, enabled: nextEnabled, cliDir: stateDir, homeDir, cwd: qCwd }),
+      );
+      const payload = results.length === 1 ? results[0] : { ok: true, results };
+      emit(payload, {
+        json,
+        stdout,
+        lines: results.map((r) => `${r.enabled ? "ENABLED " : "DISABLED"} quality gate '${r.gate}' (effectiveMode=${r.effectiveMode})`),
+      });
+      return 0;
+    }
+
+    if (action === "check") {
+      const res = runRepoQualityChecks({
+        cwd: qCwd,
+        cliDir: stateDir,
+        homeDir,
+        stagedOnly: flagBool(flags.staged),
+        markReviewed: flagBool(flags["mark-reviewed"]),
+        reviewNote: typeof flags["review-note"] === "string" ? flags["review-note"] : "",
+        markVerified: flagBool(flags["mark-verified"]),
+        verifyCommand: Array.isArray(flags.run) ? flags.run : typeof flags.run === "string" ? flags.run : "",
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `${res.ok ? "PASS" : "BLOCKED"}  Hivra quality check (${res.repoRoot}, receipt: ${res.receipt.receiptHash.slice(0, 12)})`,
+          `Changed : ${res.changedFiles.length} file(s)${res.highRiskFiles?.length ? ` | High-risk: ${res.highRiskFiles.join(", ")}` : ""}`,
+          ...res.findings.map((f) => `  - ${f}`),
+        ],
+      });
+      return res.ok ? 0 : 1;
+    }
+
+    if (action === "receipt") {
+      const rSub = String(positionals[2] || "status").trim().toLowerCase();
+      if (rSub === "begin" || rSub === "init" || rSub === "start") {
+        const rawScope = flags.scope;
+        const scopeList = Array.isArray(rawScope)
+          ? rawScope.flatMap((x) => String(x).split(","))
+          : typeof rawScope === "string"
+            ? rawScope.split(",")
+            : [];
+        const rawReq = flags["require-check"];
+        const reqList = Array.isArray(rawReq)
+          ? rawReq.map(String)
+          : typeof rawReq === "string"
+            ? [rawReq]
+            : [];
+        const expectedCount = flags["expected-count"] !== undefined
+          ? parsePositiveIntFlag(flags["expected-count"], null, "expected-count", { min: 2, max: 1_000_000 })
+          : null;
+        const contractRes = beginScopeContract({
+          goal: typeof flags.goal === "string" ? flags.goal : positionals.slice(3).join(" ") || "Scoped task",
+          scopePaths: scopeList,
+          requiredChecks: reqList,
+          expectedCount,
+          unit: typeof flags.unit === "string" ? flags.unit : "items",
+          cwd: qCwd,
+          cliDir: stateDir,
+          homeDir,
+        });
+        emit(contractRes, {
+          json,
+          stdout,
+          lines: [
+            `SCOPE CONTRACT [${contractRes.contract.id}]: ${contractRes.contract.goal}`,
+            `Allowed paths  : ${contractRes.contract.scopePaths.join(", ") || "(unrestricted)"}`,
+            `Required checks: ${contractRes.contract.requiredChecks.join(", ") || "(none)"}`,
+          ],
+        });
+        return 0;
+      }
+      if (rSub === "clear" || rSub === "end") {
+        const clearRes = clearScopeContract({ cwd: qCwd, cliDir: stateDir, homeDir });
+        emit(clearRes, {
+          json,
+          stdout,
+          lines: [clearRes.cleared ? `CLEARED scope contract ${clearRes.previousId}` : "No active scope contract to clear."],
+        });
+        return 0;
+      }
+      if (rSub === "verify") {
+        const res = runRepoQualityChecks({ cwd: qCwd, cliDir: stateDir, homeDir });
+        emit(res, {
+          json,
+          stdout,
+          lines: [
+            `${res.ok ? "VERIFIED" : "INCOMPLETE"} Outcome receipt ${res.receipt.receiptHash}`,
+            ...res.findings.map((f) => `  - ${f}`),
+          ],
+        });
+        return res.ok ? 0 : 1;
+      }
+      const status = getQualityStatus({ cliDir: stateDir, homeDir, cwd: qCwd });
+      emit({ ok: true, scopeContract: status.repoState.scopeContract, lastReceipt: status.repoState.lastReceipt }, {
+        json,
+        stdout,
+        lines: [
+          `Contract : ${status.repoState.scopeContract ? `${status.repoState.scopeContract.id} (${status.repoState.scopeContract.goal})` : "none"}`,
+          `Receipt  : ${status.repoState.lastReceipt ? `${status.repoState.lastReceipt.passed ? "PASS" : "FAIL"} ${status.repoState.lastReceipt.receiptHash}` : "none"}`,
+        ],
+      });
+      return 0;
+    }
+
+    throw new Error(SCOPED_HELP.quality);
+  }
+
   if (cmd === "guide") {
     const cfg = loadCliConfig(stateDir);
     const policy = readAgentPolicy({ homeDir });
     const agents = detectCodingAgents({ homeDir });
     const memStatus = getSharedMemoryLocalStatus({ cliDir: stateDir, homeDir, env: process.env });
+    const qualityStatus = getQualityStatus({ cliDir: stateDir, homeDir, cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd() });
     const activeCheckpoint = inspectActiveRepoCheckpoint({
       cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
       homeDir,
@@ -2291,9 +2508,20 @@ export async function runCli(
         cookieProfileCount: listQaCookieProfiles({ homeDir }).length,
       },
       browser: getBrowserSuperpowerStatus({ env: process.env }),
+      codeQuality: {
+        featureEnabled: qualityStatus.featureEnabled,
+        mode: qualityStatus.qualityMode,
+        effectiveMode: qualityStatus.effectiveMode,
+        coexistingWith: qualityStatus.coexistingWith,
+        externalSystems: qualityStatus.externalSystems,
+        activeGates: qualityStatus.gates.filter((g) => g.active).map((g) => g.id),
+        scopeContract: qualityStatus.repoState.scopeContract,
+        lastReceipt: qualityStatus.repoState.lastReceipt,
+      },
       routing: {
         preferHivraFor: [
           ...(memStatus.effectiveMemoryMode === "primary" ? ["shared-memory"] : []),
+          ...(qualityStatus.effectiveMode === "primary" ? ["code-quality"] : []),
           "anti-delusion-checkpoints",
           "agent-mesh",
           "tamper-evident-qa",
@@ -2302,10 +2530,10 @@ export async function runCli(
           "cloud-sandboxes",
           "background-cua",
         ],
-        coexistWithUserTools:
-          memStatus.effectiveMemoryMode === "coexist"
-            ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id)
-            : [],
+        coexistWithUserTools: Array.from(new Set([
+          ...(memStatus.effectiveMemoryMode === "coexist" ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id) : []),
+          ...(qualityStatus.effectiveMode === "coexist" ? qualityStatus.coexistingWith : []),
+        ])),
         deferToUserPreferenceFor: ["personal-signed-in-browser (e.g. Aside)"],
       },
       persistentTerminals: {
@@ -2342,6 +2570,7 @@ export async function runCli(
         `  Account    : ${cfg.url && cfg.token ? `signed in (${cfg.url})` : "not signed in yet (run: hivra login)"}`,
         `  Agents     : ${connectedNames.length > 0 ? connectedNames.join(", ") : "none connected yet (run: hivra setup)"}`,
         `  Permission : ${policy.tier} (change anytime with: hivra setup --tier observe|workspace-coop|fleet-operator)`,
+        `  Quality    : ${!qualityStatus.featureEnabled ? "OFF" : `ON (mode=${qualityStatus.effectiveMode}${qualityStatus.coexistingWith.length > 0 ? `, respecting ${qualityStatus.coexistingWith.join(", ")}` : ""})`}`,
         `  Memory     : Local ${memStatus.localEnabled ? "ON" : "OFF"} (mode=${memStatus.effectiveMemoryMode || "primary"}${(memStatus.externalMemorySystems || []).length > 0 ? `, respecting ${memStatus.externalMemorySystems.map((s) => s.label).join(", ")}` : ""}, ${memStatus.local?.pageCount ?? 0} page(s), ${memStatus.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${memStatus.localEngine}) · Cloud Sync: ${memStatus.cloudEnrolled ? "ON (encrypted)" : "OFF (1-click free sync available)"}`,
         `  Checkpoint : ${activeCheckpoint.exists ? `${activeCheckpoint.repoName} -> ${activeCheckpoint.statusLabel}` : `none for ${activeCheckpoint.repoName} yet (save before switching chats: hivra checkpoint "<goal>" --run "<test-cmd>")`}`,
         `  Anti-Rot   : Run 'hivra checkpoint "<goal>" --run "<test-cmd>"' or '--verified "<check>"' before starting a fresh chat`,
@@ -2503,6 +2732,7 @@ export async function runCli(
         capabilities: collectLocalCapabilities(),
       },
       features,
+      codeQuality: getQualityStatus({ cliDir: stateDir, homeDir }),
       sharedMemory: {
         enabled: Boolean(features["shared-memory"]),
         localEnabled: Boolean(sharedMemory.localEnabled),
@@ -4227,7 +4457,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua", "qa", "browser",
+    "login", "setup", "features", "quality", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua", "qa", "browser",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",

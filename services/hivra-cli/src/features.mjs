@@ -21,6 +21,7 @@ import {
 } from "./config.mjs";
 import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { HubClient } from "./hub-client.mjs";
+import { getQualityStatus, loadQualityEngineConfig, setQualityMode } from "./code-quality.mjs";
 import { loadMemoryEngineConfig, setLocalMemoryMode } from "./local-gbrain.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
 import {
@@ -52,9 +53,10 @@ export async function inspectFeaturesStatus({
 } = {}) {
   const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const flags = loadFeatures(effectiveCliDir);
-  const [meshRunning, memStatus, agents, hooks, policy] = await Promise.all([
+  const [meshRunning, memStatus, qualityStatus, agents, hooks, policy] = await Promise.all([
     isMeshDaemonHealthy({ socketPath, timeoutMs: 250 }),
     Promise.resolve(getSharedMemoryLocalStatus({ brainStateDir, cliDir: effectiveCliDir, homeDir, env })),
+    Promise.resolve(getQualityStatus({ cliDir: effectiveCliDir, homeDir, env })),
     Promise.resolve(detectCodingAgents({ homeDir, platform, env })),
     Promise.resolve(inspectAgentHooks({ homeDir })),
     Promise.resolve(readAgentPolicy({ homeDir, env })),
@@ -83,6 +85,13 @@ export async function inspectFeaturesStatus({
     "agent-hooks": !flags["agent-hooks"]
       ? "disabled"
       : `${hooks.wired.length}/${hooks.detected.length} hook configs wired`,
+    "code-quality": !flags["code-quality"]
+      ? "disabled"
+      : qualityStatus.effectiveMode === "off"
+        ? "mode off"
+        : qualityStatus.effectiveMode === "coexist"
+          ? `coexist (${qualityStatus.coexistingWith.join(", ")})`
+          : "active (primary)",
     "peer-wake": flags["peer-wake"] ? `allowed (tier: ${policy.tier})` : "disabled",
     "host-mode": flags["host-mode"] ? "enabled" : "off",
   };
@@ -144,6 +153,20 @@ export async function applyFeatureToggle(
       effect = nextEnabled
         ? await ensureMeshDaemon({ socketPath, env })
         : await stopMeshDaemon({ socketPath });
+    }
+  } else if (featureId === "code-quality") {
+    if (!nextEnabled) {
+      effect = { disabled: true, hooksSkippedForQuality: true };
+    } else if (dryRun) {
+      effect = { dryRun: true, ...getQualityStatus({ cliDir: effectiveCliDir, homeDir, env }) };
+    } else {
+      if (loadQualityEngineConfig(effectiveCliDir).qualityMode === "off") {
+        setQualityMode({ mode: "auto", cliDir: effectiveCliDir, homeDir, env });
+      }
+      const hookEffect = isFeatureEnabled("agent-hooks", effectiveCliDir)
+        ? installAgentHooks({ homeDir, dryRun: false, env })
+        : { skipped: true };
+      effect = { ...getQualityStatus({ cliDir: effectiveCliDir, homeDir, env }), hooks: hookEffect };
     }
   } else if (featureId === "shared-memory") {
     if (!nextEnabled) {

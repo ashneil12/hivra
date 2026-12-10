@@ -2533,8 +2533,12 @@ pub struct FeatureFlags {
     pub mcp_server: bool,
     #[serde(rename = "agent-hooks", default = "default_true")]
     pub agent_hooks: bool,
+    #[serde(rename = "code-quality", default = "default_true")]
+    pub code_quality: bool,
     #[serde(rename = "peer-wake", default = "default_true")]
     pub peer_wake: bool,
+    #[serde(rename = "cloud-peer-wake", default = "default_true")]
+    pub cloud_peer_wake: bool,
     #[serde(rename = "host-mode", default)]
     pub host_mode: bool,
 }
@@ -2547,7 +2551,9 @@ impl Default for FeatureFlags {
             cloud_move: true,
             mcp_server: true,
             agent_hooks: true,
+            code_quality: true,
             peer_wake: true,
+            cloud_peer_wake: true,
             host_mode: false,
         }
     }
@@ -2560,7 +2566,9 @@ pub fn validate_feature_id(feature: &str) -> Result<&'static str, String> {
         "cloud-move" | "move" | "cloud_move" => Ok("cloud-move"),
         "mcp-server" | "mcp" | "mcp_server" => Ok("mcp-server"),
         "agent-hooks" | "hooks" | "agent_hooks" => Ok("agent-hooks"),
+        "code-quality" | "quality" | "code_quality" => Ok("code-quality"),
         "peer-wake" | "wake" | "peer_wake" => Ok("peer-wake"),
+        "cloud-peer-wake" | "cloud-wake" | "cloud_wake" | "cloud_peer_wake" => Ok("cloud-peer-wake"),
         "host-mode" | "host" | "host_mode" => Ok("host-mode"),
         other => Err(format!("Unknown feature '{other}'")),
     }
@@ -2641,7 +2649,9 @@ pub fn set_feature_flag_in_struct(flags: &mut FeatureFlags, feature: &str, enabl
         "cloud-move" => flags.cloud_move = enabled,
         "mcp-server" => flags.mcp_server = enabled,
         "agent-hooks" => flags.agent_hooks = enabled,
+        "code-quality" => flags.code_quality = enabled,
         "peer-wake" => flags.peer_wake = enabled,
+        "cloud-peer-wake" => flags.cloud_peer_wake = enabled,
         "host-mode" => flags.host_mode = enabled,
         _ => {}
     }
@@ -3665,16 +3675,22 @@ mod tests {
         let defaults = read_feature_flags_at(&dir);
         assert!(defaults.shared_memory);
         assert!(defaults.agent_mesh);
+        assert!(defaults.code_quality);
+        assert!(defaults.cloud_peer_wake);
         assert!(!defaults.host_mode);
 
         let mut updated = defaults.clone();
         assert_eq!(set_feature_flag_in_struct(&mut updated, "mcp", false).unwrap(), "mcp-server");
+        assert_eq!(set_feature_flag_in_struct(&mut updated, "quality", false).unwrap(), "code-quality");
+        assert_eq!(set_feature_flag_in_struct(&mut updated, "cloud-wake", false).unwrap(), "cloud-peer-wake");
         assert_eq!(set_feature_flag_in_struct(&mut updated, "host-mode", true).unwrap(), "host-mode");
         assert!(set_feature_flag_in_struct(&mut updated, "not-a-feature", true).is_err());
 
         write_feature_flags_at(&dir, &updated).unwrap();
         let reloaded = read_feature_flags_at(&dir);
         assert!(!reloaded.mcp_server);
+        assert!(!reloaded.code_quality);
+        assert!(!reloaded.cloud_peer_wake);
         assert!(reloaded.host_mode);
         assert!(reloaded.shared_memory);
 

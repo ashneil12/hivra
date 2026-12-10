@@ -10,6 +10,7 @@ import { detectCliInstallation } from "./cli-installer.mjs";
 import { loadCliConfig, loadFeatures } from "./config.mjs";
 import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
+import { getQualityStatus } from "./code-quality.mjs";
 import { isMeshDaemonHealthy, resolveMeshSocketPath } from "./mesh-client.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
@@ -130,6 +131,7 @@ export async function runDoctor({
   const features = loadFeatures(dir);
   const cliInstall = detectCliInstallation({ homeDir, env, platform, execImpl });
   const sharedMem = getSharedMemoryLocalStatus({ cliDir: dir, homeDir, env });
+  const qualityStatus = getQualityStatus({ cliDir: dir, homeDir, env });
   const agentHooks = inspectAgentHooks({ homeDir });
 
   const [hubAuthRes, fleetRes, runtimes, sessionHealth, subnetStatus, tailnet, mutagen, meshHealthy] = await Promise.all([
@@ -378,6 +380,21 @@ export async function runDoctor({
       hooksEnabled: features["agent-hooks"],
       hooks: { ...agentHooks, unwired: unwiredHooks },
     },
+  });
+
+  const activeGateCount = qualityStatus.gates.filter((g) => g.active).length;
+  checks.push({
+    id: "code-quality",
+    name: "Autonomous Code Quality & Coexistence",
+    status: "pass",
+    detail: !features["code-quality"]
+      ? "Disabled by user feature toggle."
+      : `Mode: ${qualityStatus.effectiveMode} (configured=${qualityStatus.qualityMode}${qualityStatus.coexistingWith.length > 0 ? `, respecting ${qualityStatus.coexistingWith.join(", ")}` : ""}) · ${activeGateCount}/${qualityStatus.gates.length} gate(s) active`,
+    fix:
+      features["code-quality"] && qualityStatus.effectiveMode === "off"
+        ? "Re-enable anytime: hivra quality mode auto"
+        : null,
+    meta: { enabled: features["code-quality"], ...qualityStatus },
   });
 
   const failed = checks.filter((c) => c.status === "fail").length;

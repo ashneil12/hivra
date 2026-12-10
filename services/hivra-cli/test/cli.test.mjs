@@ -1162,7 +1162,11 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 77);
+    assert.equal(listRes.result.tools.length, 81);
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_quality_status"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_quality_mode"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_quality_gate"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_quality_check"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_history"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_join"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_approve"));
@@ -1964,7 +1968,7 @@ test("Rich 1-call hivra_guide, single-RPC hivra_session_run(wait:true), and para
     assert.ok(maxInFlight >= 2, `expected parallel probes, saw maxInFlight=${maxInFlight}`);
     assert.deepEqual(
       report.checks.map((c) => c.id),
-      ["hub-auth", "fleet", "coding-agents", "agent-subnet", "local-ai", "mesh-sync", "session-daemon", "cli-install", "shared-memory", "agent-mesh-and-hooks"],
+      ["hub-auth", "fleet", "coding-agents", "agent-subnet", "local-ai", "mesh-sync", "session-daemon", "cli-install", "shared-memory", "agent-mesh-and-hooks", "code-quality"],
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

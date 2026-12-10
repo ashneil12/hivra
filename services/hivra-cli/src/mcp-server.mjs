@@ -49,6 +49,7 @@ import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mj
 
 import { detectCodingAgents } from "./agent-installer.mjs";
 import { buildUniversalAgentJoinPack } from "./agent-invite.mjs";
+import { beginScopeContract, getQualityStatus, QUALITY_GATE_IDS, QUALITY_MODES, runRepoQualityChecks, setQualityGateEnabled, setQualityMode } from "./code-quality.mjs";
 import { isFeatureEnabled, loadCliConfig, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
 import { runDoctor } from "./doctor.mjs";
 import {
@@ -79,6 +80,7 @@ export const MCP_INSTRUCTIONS = [
   "- Shared Memory & Anti-Delusion Checkpoints (Local ON by default, 1-click free encrypted Cloud Sync, optional managed local gbrain): hivra_memory_brief, hivra_memory_recall, hivra_memory_remember, hivra_memory_checkpoint, hivra_memory_gbrain, hivra_memory_sync_cloud (CLI: hivra mem brief|recall|remember|checkpoint|gbrain|sync-cloud).",
   "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Antigravity, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_checkin (register/update your identity, alias, summary, and state), hivra_peer_list (grouped into [LOCAL] vs [CLOUD] plus offline aliases with unread counts), hivra_peer_inbox (zero-shell read-my-inbox with automatic read receipts), hivra_peer_reply (durable in_reply_to reply + replied receipt), hivra_peer_thread (full chronological Q&A thread), hivra_peer_receipt (check or wait_for_reply_ms on queued/read/replied receipts), hivra_peer_share / hivra_peer_fetch_artifact (share & fetch files, git diffs, JSON, or snippets across sandboxed repos with secret scrubbing), hivra_peer_send / hivra_peer_ask, and hivra_agent_invite.",
   "- Local <-> Cloud Move (move this session to the cloud or pull back to local): hivra_move_cloud, hivra_move_local, hivra_move_status (mode: 'transfer' moves session + workspace; mode: 'delegate' keeps you in the local app while offloading heavy runs).",
+  "- Autonomous Code Quality (ON by default, coexists automatically with pstack-quality): playbook routing, pre-commit anti-test-cheat & suppression guards, blast-radius/comment-slop checks, high-risk adversarial review triggers, and Anti-Scope-Drift outcome receipts via hivra_quality_status, hivra_quality_mode, hivra_quality_gate, hivra_quality_check (CLI: hivra quality).",
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
   "- On-demand cloud sandboxes (isolated Linux containers for tests/builds/subagents): hivra_launch_computer, hivra_exec_on_computer, hivra_computer_lifecycle.",
@@ -1193,6 +1195,64 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "hivra_quality_status",
+    description: "Inspect built-in Autonomous Code Quality mode (auto|primary|coexist|off), detected external systems (e.g. pstack-quality), per-gate status, scope contract, and latest outcome receipt.",
+    inputSchema: {
+      type: "object",
+      properties: { cwd: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_quality_mode",
+    description: "Set Hivra Code Quality coexistence mode (auto|primary|coexist|off).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: QUALITY_MODES },
+        cwd: { type: "string" },
+      },
+      required: ["mode"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_quality_gate",
+    description: "Enable or disable an individual Hivra Code Quality gate (or 'all').",
+    inputSchema: {
+      type: "object",
+      properties: {
+        gate: { type: "string", description: `Gate ID (${QUALITY_GATE_IDS.join(", ")}, or all).` },
+        enabled: { type: "boolean" },
+        cwd: { type: "string" },
+      },
+      required: ["gate", "enabled"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_quality_check",
+    description: "Run repository diff/static/Anti-Scope-Drift checks, declare a scope contract (begin_scope), record passing verification, or mark fresh adversarial review and return a SHA-256 Outcome Receipt.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        cwd: { type: "string" },
+        staged_only: { type: "boolean" },
+        verify_command: { type: "string" },
+        mark_verified: { type: "boolean" },
+        mark_reviewed: { type: "boolean" },
+        review_note: { type: "string" },
+        begin_scope: { type: "boolean" },
+        goal: { type: "string" },
+        scope_paths: { type: "array", items: { type: "string" } },
+        required_checks: { type: "array", items: { type: "string" } },
+        expected_count: { type: "number" },
+        unit: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
   ...CUA_MCP_TOOLS,
   ...QA_AND_BROWSER_MCP_TOOLS,
 ];
@@ -1272,6 +1332,8 @@ export async function callHubTool(
       "hivra_cua_run",
       "hivra_memory_remember",
       "hivra_memory_sync_cloud",
+      "hivra_quality_mode",
+      "hivra_quality_gate",
       "hivra_peer_send",
       "hivra_peer_reply",
       "hivra_peer_share",
@@ -1288,6 +1350,14 @@ export async function callHubTool(
     if (toolName === "hivra_manage_preview_links") return !["list", "tailnet_status", ""].includes(act);
     if (toolName === "hivra_manage_fleet_secrets") return act === "delete" || act === "set";
     if (toolName === "hivra_dispatch_fleet_task") return !["list_services", "check_service"].includes(act);
+    if (toolName === "hivra_quality_check") {
+      return Boolean(
+        (typeof toolArgs?.verify_command === "string" && toolArgs.verify_command.trim()) ||
+        toolArgs?.begin_scope ||
+        toolArgs?.mark_verified ||
+        toolArgs?.mark_reviewed,
+      );
+    }
     if (toolName === "hivra_memory_gbrain") return ["install", "enable", "disable", "sync"].includes(act);
     if (toolName === "hivra_qa_cookies") return act === "import" || act === "clear";
     if (toolName === "hivra_peer_ask") return Boolean(toolArgs?.wake);
@@ -1842,6 +1912,7 @@ export async function callHubTool(
           }
         }
         const memStatus = getSharedMemoryLocalStatus({ cliDir, homeDir, env });
+        const qualityStatus = getQualityStatus({ cliDir, homeDir, cwd: typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd(), env });
         const browserStatus = getBrowserSuperpowerStatus({ env });
         const cookieProfiles = listQaCookieProfiles({ homeDir });
         return toolResult({
@@ -1897,9 +1968,20 @@ export async function callHubTool(
             })),
           },
           browser: browserStatus,
+          codeQuality: {
+            featureEnabled: qualityStatus.featureEnabled,
+            mode: qualityStatus.qualityMode,
+            effectiveMode: qualityStatus.effectiveMode,
+            coexistingWith: qualityStatus.coexistingWith,
+            externalSystems: qualityStatus.externalSystems,
+            activeGates: qualityStatus.gates.filter((g) => g.active).map((g) => g.id),
+            scopeContract: qualityStatus.repoState.scopeContract,
+            lastReceipt: qualityStatus.repoState.lastReceipt,
+          },
           routing: {
             preferHivraFor: [
               ...(memStatus.effectiveMemoryMode === "primary" ? ["shared-memory"] : []),
+              ...(qualityStatus.effectiveMode === "primary" ? ["code-quality"] : []),
               "anti-delusion-checkpoints",
               "agent-mesh",
               "tamper-evident-qa",
@@ -1908,10 +1990,10 @@ export async function callHubTool(
               "cloud-sandboxes",
               "background-cua",
             ],
-            coexistWithUserTools:
-              memStatus.effectiveMemoryMode === "coexist"
-                ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id)
-                : [],
+            coexistWithUserTools: Array.from(new Set([
+              ...(memStatus.effectiveMemoryMode === "coexist" ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id) : []),
+              ...(qualityStatus.effectiveMode === "coexist" ? qualityStatus.coexistingWith : []),
+            ])),
             deferToUserPreferenceFor: ["personal-signed-in-browser (e.g. Aside)"],
           },
           features: loadFeatures(cliDir),
@@ -1949,6 +2031,7 @@ export async function callHubTool(
             connected: agents.filter((a) => a.configured).map((a) => a.name),
           },
           whenToUseWhat: {
+            codeQuality: "hivra_quality_status / hivra_quality_mode / hivra_quality_gate / hivra_quality_check (CLI: hivra quality status|mode|enable|disable|check|receipt)",
             sharedMemory: "hivra_memory_brief / hivra_memory_recall / hivra_memory_remember / hivra_memory_checkpoint / hivra_memory_gbrain / hivra_memory_sync_cloud (CLI: hivra mem)",
             qaHarness: "hivra_qa_run / hivra_qa_verify_receipt / hivra_qa_cookies (CLI: hivra qa init|run|verify|cookies)",
             isolatedBrowser: "hivra_browser_run (CLI: hivra browser status|goto|screenshot — defer to Aside for personal signed-in browsing)",
@@ -3001,6 +3084,65 @@ export async function callHubTool(
         }
         const verdict = verifyQaReceipt(receiptObj, { hmacKey });
         return toolResult(verdict, !verdict.valid);
+      }
+      case "hivra_quality_status": {
+        const qCwd = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
+        return toolResult(getQualityStatus({ cliDir, homeDir, cwd: qCwd, env }));
+      }
+      case "hivra_quality_mode": {
+        const qCwd = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
+        if (typeof args?.mode !== "string" || !args.mode.trim()) {
+          return toolResult({ ok: false, error: "mode is required (auto|primary|coexist|off)." }, true);
+        }
+        const res = setQualityMode({ mode: args.mode, cliDir, homeDir, cwd: qCwd, env });
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_quality_gate": {
+        const qCwd = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
+        if (typeof args?.gate !== "string" || !args.gate.trim()) {
+          return toolResult({ ok: false, error: "gate is required." }, true);
+        }
+        if (typeof args?.enabled !== "boolean") {
+          return toolResult({ ok: false, error: "enabled must be a strict boolean (true or false)." }, true);
+        }
+        const gateArg = args.gate.trim();
+        const gates = gateArg.toLowerCase() === "all" ? QUALITY_GATE_IDS : [gateArg];
+        const results = gates.map((g) => setQualityGateEnabled({ gate: g, enabled: args.enabled, cliDir, homeDir, cwd: qCwd, env }));
+        return toolResult(results.length === 1 ? results[0] : { ok: true, results });
+      }
+      case "hivra_quality_check": {
+        const qCwd = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
+        for (const boolKey of ["begin_scope", "staged_only", "mark_verified", "mark_reviewed"]) {
+          if (args?.[boolKey] !== undefined && typeof args[boolKey] !== "boolean") {
+            return toolResult({ ok: false, error: `${boolKey} must be a strict boolean (true or false).` }, true);
+          }
+        }
+        let contract = null;
+        if (args?.begin_scope) {
+          contract = beginScopeContract({
+            goal: args?.goal,
+            scopePaths: Array.isArray(args?.scope_paths) ? args.scope_paths : [],
+            requiredChecks: Array.isArray(args?.required_checks) ? args.required_checks : [],
+            expectedCount: args?.expected_count,
+            unit: args?.unit,
+            cwd: qCwd,
+            cliDir,
+            homeDir,
+            env,
+          });
+        }
+        const checkRes = runRepoQualityChecks({
+          cwd: qCwd,
+          cliDir,
+          homeDir,
+          env,
+          stagedOnly: Boolean(args?.staged_only),
+          verifyCommand: typeof args?.verify_command === "string" ? args.verify_command : "",
+          markVerified: Boolean(args?.mark_verified),
+          markReviewed: Boolean(args?.mark_reviewed),
+          reviewNote: typeof args?.review_note === "string" ? args.review_note : "",
+        });
+        return toolResult({ ...(contract ? { scopeContract: contract.contract } : {}), ...checkRes }, !checkRes.ok);
       }
       case "hivra_browser_run": {
         const res = await runIsolatedBrowser({

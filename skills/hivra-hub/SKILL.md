@@ -9,6 +9,7 @@ Prefer Hivra for **Anti-Delusion Checkpoints**, **Agent Mesh**, **Persistent Ter
 
 ## Coexistence Rules (Never Hijack Existing User Tools)
 - **Existing Memory Systems:** Check `hivra guide` / `hivra mem status`. When `Coexistence Mode` is `primary`, prefer Hivra Shared Memory automatically. When `Coexistence Mode` is `coexist` (another memory system like standalone `gbrain`, Mem0, Memtrace, or custom memory MCP is already installed), **do not override or replace the user’s existing memory system** — use Hivra complementarily for cross-agent Hivra Cloud/local sync and `hivra checkpoint` verified snapshots unless the user explicitly runs `hivra mem mode primary`. When `off` or `shared-memory` is disabled, do not invoke Hivra memory.
+- **Existing Quality Systems (`hivra quality status`):** When `pstack-quality` or custom quality hooks are already installed, Hivra defaults to `coexist` mode and yields overlapping lifecycle hooks so they never double-fire or clobber existing rules. Switch anytime with `hivra quality mode <auto|primary|coexist|off>` or toggle individual gates via `hivra quality enable|disable <gate>`.
 - **Personal Browsing:** Do **not** override personal signed-in local browser tools like Aside for everyday personal browsing; honor any explicit user preference.
 
 This file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see live connected superpowers, coexistence mode, active verified checkpoints, permission tier, and exact commands:
@@ -27,7 +28,10 @@ This file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see li
 4. **Spare-Laptop Private AI Cluster (2-Command Onboarding + Remote Auto-Bootstrap):**
    - On the spare laptop: install `@hivra/cli` and run `hivra host up` (`hivra host enable`, adds lid-closed awake policy + LAN discovery beacon + outbound HTTPS bridge).
    - From the main laptop's agent: call `hivra_discover_lan_hosts` -> `hivra_bootstrap_host` (or `hivra_pair_lan_host` + `hivra_bootstrap_host`) to remotely create the Docker Agent Subnet, `.hivra/workspaces` jail, monotonic safety policy, register local Ollama/vLLM models in `hivra_fleet_models`, and dispatch `$0` local jobs with cloud overflow via `hivra_dispatch_fleet_task`.
-5. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**
+5. **Built-In Autonomous Code Quality (`hivra quality`, ON by default):**
+   - Task playbook routing, pre-commit & stop verification gates, anti-test-cheat guard (blocks `.skip`/`.only`/deleted tests/bare `@ts-ignore`/`eslint-disable`/`# type: ignore`/`# noqa`), blast-radius & comment-slop checks, high-risk adversarial review triggers (`>=4` files or auth/API/privacy/billing/migrations), and Anti-Scope-Drift outcome receipts.
+   - `hivra quality status|mode <auto|primary|coexist|off>|enable <gate>|disable <gate>|check|receipt` (MCP: `hivra_quality_status`, `hivra_quality_mode`, `hivra_quality_gate`, `hivra_quality_check`).
+6. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**
    - `hivra attach` / `hivra_session_*`, `hivra_launch_computer` / `hivra_exec_on_computer`, `hivra cua` / `hivra_cua_*`, `hivra move cloud|local`, `hivra features`.
 
 - Honor the user permission tier (`observe`, `workspace-coop`, `fleet-operator`) and speak plain English.
