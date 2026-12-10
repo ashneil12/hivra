@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { callTool } from "./gateway-client.mjs";
+import { resolveCanonicalProjectSlug } from "./project-scope.mjs";
 import { loadConfig, resolveStateDir } from "./key-store.mjs";
 import { RECURSION_GUARD_ENV, spawnDetachedSummarizeWorker } from "./local-cli-summarizer.mjs";
 
@@ -391,17 +392,20 @@ export async function runCaptureHook({
     if (repoName) tags.push(repoName);
     if (MISTAKE_SIGNAL_RE.test(scrubbed)) tags.push("mistake");
 
+    const canonicalProject = resolveCanonicalProjectSlug({ cwd });
     const resp = await callTool({
       stateDir: dir,
       name: "memory_log_episode",
       arguments: {
         content: scrubbed,
         summary,
+        ...(canonicalProject ? { project: canonicalProject } : {}),
         tags: [...new Set(tags.filter(Boolean))].slice(0, 8),
         metadata: {
           sessionId,
           ...(cwd ? { cwd } : {}),
           ...(repoName ? { repo: repoName } : {}),
+          ...(canonicalProject ? { project_slug: canonicalProject } : {}),
           trigger: event,
           capturedBy: "harness_hook",
         },

@@ -5,6 +5,9 @@ import { log } from "@/lib/logger";
 import type {
   BrainBackend,
   BrainBriefResult,
+  BrainMemoryScope,
+  BrainOtherProjectSummary,
+  BrainRecallScope,
   BrainEmbeddingConfig,
   BrainEmbeddingProvider,
   BrainEmbeddingSecretRecord,
@@ -18,7 +21,6 @@ import type {
   BrainNoncePurpose,
   BrainPage,
   BrainPageRevision,
-  BrainPageStatus,
   BrainProposalKind,
   BrainProposalStatus,
   BrainPutMode,
@@ -83,165 +85,17 @@ async function rpc<T>(db: SupabaseClient, name: string, args: Record<string, unk
   return data as T;
 }
 
-interface OrgBrainConfigRow {
-  org_id: string;
-  backend: BrainBackend;
-  migration_state: BrainMigrationState;
-  shared_memory_opted_in_at: string | null;
-  shared_memory_consent_version: string | null;
-  shared_memory_opted_out_at: string | null;
-  auto_join_personal_default: boolean;
-  gbrain_endpoint: string | null;
-  gbrain_instance_id: string | null;
-  gbrain_pool_profile: Record<string, unknown> | null;
-  max_pages: number | string;
-  summarizer_provider?: BrainSummarizerProvider | null;
-  summarizer_model?: string | null;
-  summarizer_base_url?: string | null;
-  summarizer_api_key_encrypted?: string | null;
-  summarizer_updated_at?: string | null;
-  embedding_provider?: BrainEmbeddingProvider | null;
-  embedding_model?: string | null;
-  embedding_base_url?: string | null;
-  embedding_api_key_encrypted?: string | null;
-  embedding_updated_at?: string | null;
-  updated_at: string;
-}
-
-interface BrainPageRow {
-  id: string;
-  org_id: string;
-  source: string;
-  slug: string;
-  title: string;
-  page_type: string;
-  tags: string[] | null;
-  body_md: string;
-  pinned: boolean;
-  status: BrainPageStatus;
-  revision: number | string;
-  created_by_principal_id: string | null;
-  created_by_user_id: string | null;
-  updated_by_principal_id: string | null;
-  updated_by_user_id: string | null;
-  metadata?: Record<string, unknown> | null;
-  actor_label?: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-interface BrainPageRevisionRow {
-  id: string;
-  org_id: string;
-  page_id: string;
-  revision: number | string;
-  source: string;
-  slug: string;
-  title: string;
-  page_type: string;
-  tags: string[] | null;
-  body_md: string;
-  pinned: boolean;
-  status: BrainPageStatus;
-  change_reason: string | null;
-  actor_principal_id: string | null;
-  actor_user_id: string | null;
-  metadata?: Record<string, unknown> | null;
-  actor_label?: string | null;
-  created_at: string;
-}
-
-interface BrainSearchHitRow {
-  id: string;
-  source: string;
-  slug: string;
-  title: string;
-  page_type: string;
-  tags: string[] | null;
-  body_md: string;
-  pinned: boolean;
-  revision: number | string;
-  updated_by_principal_id: string | null;
-  updated_by_user_id: string | null;
-  updated_at: string;
-  rank: number | string;
-}
-
-interface BrainEnrollmentRow {
-  agent_identity_id: string;
-  org_id: string;
-  user_id: string;
-  principal_id: string | null;
-  opted_out: boolean;
-  status: BrainEnrollmentStatus;
-  link_seeded_at: string | null;
-  updated_at: string;
-}
-
-interface BrainExternalClientRow {
-  id: string;
-  org_id: string;
-  principal_id: string;
-  user_id: string;
-  label: string;
-  client_kind: ExternalClientKind;
-  created_at: string;
-}
-
-export function mapOrgBrainConfigRow(row: OrgBrainConfigRow): OrgBrainConfig {
-  return {
-    orgId: row.org_id,
-    backend: row.backend,
-    migrationState: row.migration_state,
-    sharedMemoryOptedInAt: row.shared_memory_opted_in_at ?? null,
-    sharedMemoryConsentVersion: row.shared_memory_consent_version ?? null,
-    sharedMemoryOptedOutAt: row.shared_memory_opted_out_at ?? null,
-    autoJoinPersonalDefault: Boolean(row.auto_join_personal_default),
-    gbrainEndpoint: row.gbrain_endpoint ?? null,
-    gbrainInstanceId: row.gbrain_instance_id ?? null,
-    gbrainPoolProfile: row.gbrain_pool_profile ?? {},
-    maxPages: Number(row.max_pages),
-    summarizer: {
-      provider: row.summarizer_provider ?? "local_cli",
-      model: row.summarizer_model ?? (row.summarizer_provider ? null : "auto"),
-      baseUrl: row.summarizer_base_url ?? null,
-      hasApiKey: Boolean(row.summarizer_api_key_encrypted),
-      updatedAt: row.summarizer_updated_at ?? null,
-    },
-    embedding: {
-      provider: row.embedding_provider ?? "local",
-      model: row.embedding_model ?? null,
-      baseUrl: row.embedding_base_url ?? null,
-      hasApiKey: Boolean(row.embedding_api_key_encrypted),
-      updatedAt: row.embedding_updated_at ?? null,
-    },
-    updatedAt: row.updated_at,
-  };
-}
-
-export function mapBrainPageRow(row: BrainPageRow): BrainPage {
-  return {
-    id: row.id,
-    orgId: row.org_id,
-    source: row.source,
-    slug: row.slug,
-    title: row.title,
-    pageType: row.page_type,
-    tags: Array.isArray(row.tags) ? row.tags : [],
-    bodyMd: row.body_md,
-    pinned: Boolean(row.pinned),
-    status: row.status,
-    revision: Number(row.revision),
-    createdByPrincipalId: row.created_by_principal_id ?? null,
-    createdByUserId: row.created_by_user_id ?? null,
-    updatedByPrincipalId: row.updated_by_principal_id ?? null,
-    updatedByUserId: row.updated_by_user_id ?? null,
-    metadata: row.metadata && typeof row.metadata === "object" ? row.metadata : {},
-    actorLabel: row.actor_label ?? null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
+import {
+  type BrainEnrollmentRow,
+  type BrainExternalClientRow,
+  type BrainPageRevisionRow,
+  type BrainPageRow,
+  type BrainSearchHitRow,
+  type OrgBrainConfigRow,
+  mapBrainPageRow,
+  mapOrgBrainConfigRow,
+} from "./brain-store-mappers";
+export { mapBrainPageRow, mapOrgBrainConfigRow };
 
 export function mapBrainPageRevisionRow(row: BrainPageRevisionRow): BrainPageRevision {
   return {
@@ -280,6 +134,8 @@ export function mapBrainSearchHitRow(row: BrainSearchHitRow): BrainSearchHit {
     updatedByPrincipalId: row.updated_by_principal_id ?? null,
     updatedByUserId: row.updated_by_user_id ?? null,
     updatedAt: row.updated_at,
+    memoryScope: row.memory_scope ?? "project",
+    projectSlug: row.project_slug ?? null,
     rank: Number(row.rank),
   };
 }
@@ -341,6 +197,9 @@ export async function putBrainPage(
     expectedRevision?: number | null;
     metadata?: Record<string, unknown> | null;
     actorLabel?: string | null;
+    memoryScope?: BrainMemoryScope | null;
+    projectSlug?: string | null;
+    expiresAt?: string | null;
   }
 ): Promise<BrainPage> {
   const row = await rpc<BrainPageRow>(
@@ -362,6 +221,9 @@ export async function putBrainPage(
       p_expected_revision: input.expectedRevision ?? null,
       p_metadata: input.metadata ?? null,
       p_actor_label: input.actorLabel ?? null,
+      ...(input.memoryScope !== undefined ? { p_memory_scope: input.memoryScope } : {}),
+      ...(input.projectSlug !== undefined ? { p_project_slug: input.projectSlug } : {}),
+      ...(input.expiresAt !== undefined ? { p_expires_at: input.expiresAt } : {}),
     },
     "put brain page"
   );
@@ -426,7 +288,7 @@ export async function getBrainPageById(
   const { data, error } = await db
     .from("hivra_brain_pages")
     .select(
-      "id, org_id, source, slug, title, page_type, tags, body_md, pinned, status, revision, created_by_principal_id, created_by_user_id, updated_by_principal_id, updated_by_user_id, metadata, actor_label, created_at, updated_at"
+      "id, org_id, source, slug, title, page_type, tags, body_md, pinned, status, revision, created_by_principal_id, created_by_user_id, updated_by_principal_id, updated_by_user_id, metadata, actor_label, memory_scope, project_slug, expires_at, created_at, updated_at"
     )
     .eq("org_id", input.orgId)
     .eq("id", input.pageId)
@@ -476,13 +338,14 @@ export async function searchBrainPages(
 
 export async function getBrainBrief(
   db: SupabaseClient,
-  input: { orgId: string; sources: string[]; recentLimit?: number }
+  input: { orgId: string; sources: string[]; recentLimit?: number; projectSlug?: string | null }
 ): Promise<BrainBriefResult> {
   const data = await rpc<{
     pinned?: BrainPageRow[];
     handoffs?: BrainPageRow[];
     apps?: BrainPageRow[];
     recent?: BrainPageRow[];
+    other_projects?: Array<{ project_slug: string; page_count: number | string; last_updated_at: string }>;
   } | null>(
     db,
     "hivra_brain_brief",
@@ -490,14 +353,25 @@ export async function getBrainBrief(
       p_org_id: input.orgId,
       p_sources: input.sources,
       p_recent_limit: input.recentLimit ?? 15,
+      ...(input.projectSlug ? { p_project_slug: input.projectSlug } : {}),
     },
     "get brain brief"
   );
+  const otherProjects: BrainOtherProjectSummary[] = Array.isArray(data?.other_projects)
+    ? data.other_projects
+        .filter((p) => p && typeof p.project_slug === "string" && p.project_slug.trim().length > 0)
+        .map((p) => ({
+          projectSlug: p.project_slug,
+          pageCount: Number(p.page_count ?? 0),
+          lastUpdatedAt: String(p.last_updated_at ?? ""),
+        }))
+    : [];
   return {
     pinned: Array.isArray(data?.pinned) ? data.pinned.map(mapBrainPageRow) : [],
     handoffs: Array.isArray(data?.handoffs) ? data.handoffs.map(mapBrainPageRow) : [],
     apps: Array.isArray(data?.apps) ? data.apps.map(mapBrainPageRow) : [],
     recent: Array.isArray(data?.recent) ? data.recent.map(mapBrainPageRow) : [],
+    otherProjects,
   };
 }
 
@@ -766,6 +640,7 @@ interface BrainEpisodeRow {
   child_count: number | string;
   tags: string[] | null;
   metadata: Record<string, unknown> | null;
+  project_slug?: string | null;
   created_at: string;
 }
 
@@ -800,6 +675,7 @@ export function mapBrainEpisodeRow(row: BrainEpisodeRow): BrainEpisodeNode {
     childCount: Number(row.child_count),
     tags: Array.isArray(row.tags) ? row.tags : [],
     metadata: row.metadata && typeof row.metadata === "object" ? row.metadata : {},
+    projectSlug: row.project_slug ?? null,
     createdAt: row.created_at,
   };
 }
@@ -835,6 +711,7 @@ export async function appendBrainEpisode(
     summaryLine?: string | null;
     tags?: string[];
     metadata?: Record<string, unknown> | null;
+    projectSlug?: string | null;
   }
 ): Promise<BrainEpisodeNode> {
   const row = await rpc<BrainEpisodeRow>(
@@ -847,6 +724,7 @@ export async function appendBrainEpisode(
       p_summary_line: input.summaryLine ?? null,
       p_tags: input.tags ?? [],
       p_metadata: input.metadata ?? {},
+      ...(input.projectSlug ? { p_project_slug: input.projectSlug } : {}),
     },
     "append brain episode"
   );
@@ -855,7 +733,7 @@ export async function appendBrainEpisode(
 
 export async function getBrainEpisodeView(
   db: SupabaseClient,
-  input: { orgId: string; principalId: string; limit?: number }
+  input: { orgId: string; principalId: string; limit?: number; projectSlug?: string | null }
 ): Promise<BrainEpisodeNode[]> {
   const rows = await rpc<BrainEpisodeRow[] | null>(
     db,
@@ -864,6 +742,7 @@ export async function getBrainEpisodeView(
       p_org_id: input.orgId,
       p_principal_id: input.principalId,
       p_limit: input.limit ?? 24,
+      ...(input.projectSlug ? { p_project_slug: input.projectSlug } : {}),
     },
     "get brain episode view"
   );
@@ -1090,6 +969,8 @@ export async function searchBrainPagesHybrid(
     query: string;
     queryEmbedding?: number[] | null;
     limit?: number;
+    projectSlug?: string | null;
+    scope?: BrainRecallScope;
   }
 ): Promise<BrainSearchHit[]> {
   const rows = await rpc<BrainSearchHitRow[] | null>(
@@ -1101,6 +982,8 @@ export async function searchBrainPagesHybrid(
       p_query: input.query,
       p_query_embedding: input.queryEmbedding ?? null,
       p_limit: input.limit ?? 10,
+      ...(input.projectSlug ? { p_project_slug: input.projectSlug } : {}),
+      ...(input.scope ? { p_scope: input.scope } : {}),
     },
     "search brain pages hybrid"
   );

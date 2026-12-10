@@ -4911,3 +4911,181 @@ test("LocalMeshStore permanent expires_at=null survives prune while invalid date
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+
+test("Shared Memory v2: resolveCanonicalProjectSlug handles git remotes, worktrees, and project-aliases.json", async () => {
+  const { resolveCanonicalProjectSlug, detectExplicitProjectMention } = await import(
+    "../../hivra-agent-link/src/project-scope.mjs"
+  );
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-proj-scope-"));
+  try {
+    const fakeHome = path.join(tmpRoot, "home");
+    const hivraDir = path.join(fakeHome, ".hivra");
+    fs.mkdirSync(hivraDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(hivraDir, "project-aliases.json"),
+      JSON.stringify({ "hivra-cloud": "hivra", "hivra-public-canary": "hivra" }),
+    );
+
+    // 1. Standard git repo with origin remote mapped by alias
+    const repoDir = path.join(tmpRoot, "hivra-cloud");
+    fs.mkdirSync(path.join(repoDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, ".git", "config"),
+      '[remote "origin"]\n\turl = git@github.com:org/hivra-cloud.git\n',
+    );
+    assert.equal(resolveCanonicalProjectSlug({ cwd: repoDir, homeDir: fakeHome }), "hivra");
+
+    // 2. Git worktree pointing to commondir
+    const commonGit = path.join(tmpRoot, "common-git");
+    const wtGitDir = path.join(commonGit, "worktrees", "bug-fix");
+    fs.mkdirSync(wtGitDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(commonGit, "config"),
+      '[remote "origin"]\n\turl = https://github.com/org/hivra-public-canary.git\n',
+    );
+    fs.writeFileSync(path.join(wtGitDir, "commondir"), "../..\n");
+    const wtDir = path.join(tmpRoot, "wt-bug-fix");
+    fs.mkdirSync(wtDir, { recursive: true });
+    fs.writeFileSync(path.join(wtDir, ".git"), `gitdir: ${wtGitDir}\n`);
+    assert.equal(resolveCanonicalProjectSlug({ cwd: wtDir, homeDir: fakeHome }), "hivra");
+
+    // 3. Explicit project mention detection
+    assert.equal(
+      detectExplicitProjectMention("what did we decide for Dropwave auth?", ["hivra", "dropwave", "mmu"]),
+      "dropwave",
+    );
+    assert.equal(
+      detectExplicitProjectMention("what did we decide for Dropwave.", ["hivra", "dropwave"]),
+      "dropwave",
+    );
+    assert.equal(
+      detectExplicitProjectMention("dummy-apple build failed", ["my-app", "hivra"]),
+      null,
+    );
+    assert.equal(
+      detectExplicitProjectMention("my-app build failed", ["my-app", "hivra"]),
+      "my-app",
+    );
+    assert.equal(
+      detectExplicitProjectMention("generic auth bug", ["hivra", "dropwave"]),
+      null,
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Shared Memory v2: project-scoped brief eliminates cross-project bleed, duplicates, and ephemeral moves while preserving per-project cache and cross-project recall", async () => {
+  const { rememberLocalMemory, recallLocalMemory, buildLocalMemoryBriefData } = await import("../src/local-memory.mjs");
+  const { mergeAndRenderMemoryBrief, readBriefCache, writeBriefCache } = await import("../src/memory-bridge.mjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mem-v2-"));
+  try {
+    const localDir = path.join(tmpRoot, "local-memory");
+    const brainDir = path.join(tmpRoot, "brain-state");
+    fs.mkdirSync(localDir, { recursive: true });
+    fs.mkdirSync(brainDir, { recursive: true });
+
+    // Seed pages across projects + global + ephemeral move handoff
+    rememberLocalMemory({
+      title: "Verified Checkpoint: hivra",
+      slug: "checkpoint/hivra",
+      content: "Hivra auth pipeline verified on canary.",
+      pinned: true,
+      tags: ["checkpoint", "verified", "project:hivra"],
+      trust: "verified",
+      memoryScope: "project",
+      projectSlug: "hivra",
+      localMemoryDir: localDir,
+    });
+    rememberLocalMemory({
+      title: "Verified Checkpoint: dropwave",
+      slug: "checkpoint/dropwave",
+      content: "Dropwave billing worker uses Stripe webhooks.",
+      pinned: true,
+      tags: ["checkpoint", "verified", "project:dropwave"],
+      trust: "verified",
+      memoryScope: "project",
+      projectSlug: "dropwave",
+      localMemoryDir: localDir,
+    });
+    rememberLocalMemory({
+      title: "Owner Preferences",
+      slug: "preferences/owner",
+      content: "Always run real live QA before shipping.",
+      pinned: true,
+      tags: ["preference", "global"],
+      memoryScope: "global",
+      projectSlug: null,
+      localMemoryDir: localDir,
+    });
+    rememberLocalMemory({
+      title: "Move Handoff",
+      slug: "workflows/move-12345",
+      content: "Transient move handoff payload.",
+      pinned: true,
+      tags: ["move-handoff"],
+      memoryScope: "ephemeral",
+      projectSlug: "hivra",
+      localMemoryDir: localDir,
+    });
+
+    // 1. Brief for hivra: includes hivra + global, excludes dropwave & ephemeral move, lists dropwave in otherProjects
+    const localHivra = buildLocalMemoryBriefData({ cwd: null, project: "hivra", localMemoryDir: localDir });
+    const cloudStructuredDuplicate = {
+      pinned: [
+        { slug: "checkpoint/hivra", title: "Verified Checkpoint: hivra", memoryScope: "project", projectSlug: "hivra", bodyMd: "Hivra auth pipeline verified on canary." },
+        { slug: "preferences/owner", title: "Owner Preferences", memoryScope: "global", projectSlug: null, bodyMd: "Always run real live QA before shipping." },
+      ],
+      recent: [],
+      otherProjects: [{ projectSlug: "dropwave", pageCount: 1 }],
+    };
+    const mergedHivra = mergeAndRenderMemoryBrief({
+      project: "hivra",
+      localData: localHivra,
+      cloudStructured: cloudStructuredDuplicate,
+    });
+    assert.match(mergedHivra, /Active project:\s+`?hivra`?/i);
+    assert.match(mergedHivra, /checkpoint\/hivra/);
+    assert.match(mergedHivra, /preferences\/owner/);
+    assert.doesNotMatch(mergedHivra, /checkpoint\/dropwave/);
+    assert.doesNotMatch(mergedHivra, /workflows\/move-12345/);
+    assert.match(mergedHivra, /Other projects in memory:.*dropwave/i);
+    // Slug deduplication: checkpoint/hivra appears exactly once
+    assert.equal(mergedHivra.split("checkpoint/hivra").length - 1, 1);
+    assert.ok(mergedHivra.length <= 2200, `Expected brief <= 2200 chars, got ${mergedHivra.length}`);
+
+    // 2. Per-project brief-cache isolation
+    writeBriefCache(brainDir, "HIVRA_BRIEF", { project: "hivra" });
+    writeBriefCache(brainDir, "DROPWAVE_BRIEF", { project: "dropwave" });
+    assert.equal(readBriefCache(brainDir, "hivra")?.text, "HIVRA_BRIEF");
+    assert.equal(readBriefCache(brainDir, "dropwave")?.text, "DROPWAVE_BRIEF");
+
+    // 3. Cross-project recall: generic query favors current project; naming another project shifts boost to it
+    rememberLocalMemory({
+      title: "Hivra Billing Notes",
+      slug: "notes/hivra-billing",
+      content: "Billing pipeline for hivra uses seats.",
+      memoryScope: "project",
+      projectSlug: "hivra",
+      localMemoryDir: localDir,
+    });
+    const genericHits = recallLocalMemory({
+      query: "billing",
+      project: "hivra",
+      scope: "auto",
+      localMemoryDir: localDir,
+    });
+    assert.equal(genericHits[0]?.projectSlug, "hivra");
+
+    const explicitOtherHits = recallLocalMemory({
+      query: "Dropwave billing",
+      project: "hivra",
+      scope: "auto",
+      localMemoryDir: localDir,
+    });
+    assert.equal(explicitOtherHits[0]?.projectSlug, "dropwave");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

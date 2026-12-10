@@ -4,6 +4,7 @@ import { isCaptureDisabledByCliConfig, scrubSecretsFromText } from "./capture-ho
 import { callTool, getAccessToken } from "./gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "./key-store.mjs";
 import { formatOnlineAgentsContext, normalizeLocation } from "./peer-roster.mjs";
+import { resolveCanonicalProjectSlug } from "./project-scope.mjs";
 
 export const DEFAULT_SESSION_HOOK_TIMEOUT_MS = 3000;
 
@@ -39,10 +40,11 @@ export async function runSessionStartHook({
     const remainingMs = () => Math.max(0, deadlineMs - Date.now());
     const parts = [];
 
+    const activeProject = resolveCanonicalProjectSlug({ cwd: process.cwd() });
     const resp = await callTool({
       stateDir: dir,
       name: "memory_brief",
-      arguments: {},
+      arguments: activeProject ? { project: activeProject } : {},
       fetchImpl,
       timeoutMs: Math.max(150, remainingMs()),
     });

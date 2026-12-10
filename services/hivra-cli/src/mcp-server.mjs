@@ -699,7 +699,10 @@ export const MCP_TOOLS = [
     description: "Read the compact Shared Memory wake-up index (pinned core facts, active handoffs, connected apps, recent pages).",
     inputSchema: {
       type: "object",
-      properties: { cwd: { type: "string", description: "Optional repo directory for active checkpoint status." } },
+      properties: {
+        cwd: { type: "string", description: "Optional repo directory for active checkpoint status." },
+        project: { type: "string", description: "Optional canonical project slug to scope the brief." },
+      },
       additionalProperties: false,
     },
   },
@@ -712,6 +715,9 @@ export const MCP_TOOLS = [
       properties: {
         query: { type: "string", description: "Search query." },
         limit: { type: "number", description: "Maximum results (default 8)." },
+        project: { type: "string", description: "Optional canonical project slug for soft affinity or filtering." },
+        scope: { type: "string", enum: ["auto", "current", "all", "global"], description: "Recall scope (default: auto)." },
+        cwd: { type: "string", description: "Optional workspace directory for automatic project detection." },
       },
       additionalProperties: false,
     },
@@ -731,6 +737,9 @@ export const MCP_TOOLS = [
         verified: { type: "boolean", description: "Mark page as [VERIFIED] ground truth (default: [NOTE])." },
         tags: { type: "array", items: { type: "string" } },
         source: { type: "string" },
+        project: { type: "string", description: "Optional canonical project slug." },
+        memory_scope: { type: "string", enum: ["project", "global", "ephemeral"], description: "Memory scope (default: project)." },
+        cwd: { type: "string", description: "Optional workspace directory for automatic project detection." },
       },
       additionalProperties: false,
     },
@@ -2251,18 +2260,28 @@ export async function callHubTool(
           return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled. Ask user to run: hivra features enable shared-memory' }, true);
         }
         const cwdArg = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
-        const res = await runMemoryCommand("brief", [], {}, { cliDir, cwd: cwdArg, homeDir, env, fetchImpl });
+        const res = await runMemoryCommand(
+          "brief",
+          [],
+          { ...(typeof args?.project === "string" && args.project.trim() ? { project: args.project.trim() } : {}) },
+          { cliDir, cwd: cwdArg, homeDir, env, fetchImpl },
+        );
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_recall": {
         if (!isFeatureEnabled("shared-memory", cliDir)) {
           return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
         }
+        const cwdArg = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
         const res = await runMemoryCommand(
           "recall",
           [String(args?.query || "")],
-          { ...(args?.limit !== undefined ? { limit: args.limit } : {}) },
-          { cliDir, homeDir, env, fetchImpl },
+          {
+            ...(args?.limit !== undefined ? { limit: args.limit } : {}),
+            ...(typeof args?.project === "string" && args.project.trim() ? { project: args.project.trim() } : {}),
+            ...(typeof args?.scope === "string" && args.scope.trim() ? { scope: args.scope.trim() } : {}),
+          },
+          { cliDir, cwd: cwdArg, homeDir, env, fetchImpl },
         );
         return toolResult(res, !res.ok);
       }
@@ -2281,8 +2300,10 @@ export async function callHubTool(
             ...(args?.verified ? { verified: true } : {}),
             ...(Array.isArray(args?.tags) && args.tags.length > 0 ? { tags: args.tags.join(",") } : {}),
             ...(typeof args?.source === "string" && args.source.trim() ? { source: args.source.trim() } : {}),
+            ...(typeof args?.project === "string" && args.project.trim() ? { project: args.project.trim() } : {}),
+            ...(typeof args?.memory_scope === "string" && args.memory_scope.trim() ? { "memory-scope": args.memory_scope.trim() } : {}),
           },
-          { cliDir, homeDir, env, fetchImpl },
+          { cliDir, cwd: typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd(), homeDir, env, fetchImpl },
         );
         return toolResult(res, !res.ok);
       }
