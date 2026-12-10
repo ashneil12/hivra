@@ -56,7 +56,41 @@ export const CLAIM_EVIDENCE_MATRIX = {
 };
 
 const NOOP_CMD_RX = /^(?:true|:|exit\s+0\b|echo\b|printf\b|which\b|command\s+-v\b|type\b|ls\b|pwd\b|date\b|cat\b|head\b|tail\b|sleep\b|<)/i;
-const BARE_INTERPRETER_RX = /^(?:node|nodejs|python|python3|ruby|perl|php|sh|bash|zsh|dash|ksh|awk|sed|wc|tee|grep|xargs|cut|tr|sort|uniq)(?:\s*(?:[0-9]*>[>&]?\S+|2>&1|\s))*$/i;
+const BARE_INTERPRETERS = new Set([
+  "node", "nodejs", "python", "python3", "ruby", "perl", "php",
+  "sh", "bash", "zsh", "dash", "ksh", "awk", "sed", "wc", "tee",
+  "grep", "xargs", "cut", "tr", "sort", "uniq",
+]);
+const STANDALONE_REDIR_RX = /^[0-9]{0,2}(?:>>?|>&)$/;
+const INLINE_REDIR_RX = /^[0-9]{0,2}(?:>>?|>&)[^\s]+$/;
+
+function isBareInterpreterCommand(cmd) {
+  const tokens = String(cmd || "").trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  let first = tokens[0];
+  let startIdx = 1;
+  const gtIdx = first.indexOf(">");
+  if (gtIdx > 0) {
+    const redirPart = first.slice(gtIdx);
+    first = first.slice(0, gtIdx);
+    if (STANDALONE_REDIR_RX.test(redirPart)) {
+      startIdx = 2; // next token is redirect target
+    } else if (!INLINE_REDIR_RX.test(redirPart)) {
+      return false;
+    }
+  }
+  if (!BARE_INTERPRETERS.has(first.toLowerCase())) return false;
+  for (let i = startIdx; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (STANDALONE_REDIR_RX.test(tok)) {
+      i += 1;
+      continue;
+    }
+    if (INLINE_REDIR_RX.test(tok)) continue;
+    return false;
+  }
+  return true;
+}
 
 export function resolveStrictShell(env = process.env) {
   if (process.platform === "win32") {
@@ -89,15 +123,21 @@ function stripShellWrappers(rawSeg) {
     s = s.replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)\s+/, "").trim();
     s = s.replace(/^(?:env|command|exec|nohup|time)\s+(?:--\s+)?/, "").trim();
     s = s.replace(/^\/(?:usr\/)?(?:local\/)?(?:s?bin)\/([a-z0-9._-]+)(?=\s|$)/i, "$1").trim();
-    const shC = s.match(/^(?:sh|bash|zsh|dash|ksh)\s+-[a-zA-Z]*c\s+([\s\S]+)$/);
+    const shC = /^(?:sh|bash|zsh|dash|ksh)[ \t]+-[a-zA-Z]*c[ \t]+/.exec(s);
     if (shC) {
-      s = unquoteOuter(shC[1]);
-      continue;
+      const rest = s.slice(shC[0].length).trim();
+      if (rest) {
+        s = unquoteOuter(rest);
+        continue;
+      }
     }
-    const evalM = s.match(/^eval\s+([\s\S]+)$/);
+    const evalM = /^eval[ \t]+/.exec(s);
     if (evalM) {
-      s = unquoteOuter(evalM[1]);
-      continue;
+      const rest = s.slice(evalM[0].length).trim();
+      if (rest) {
+        s = unquoteOuter(rest);
+        continue;
+      }
     }
   }
   return s;
@@ -132,7 +172,18 @@ function splitNoopSegments(cmd) {
       i += 1;
       continue;
     }
-    if (ch === "|" || ch === ";" || ch === "&" || ch === "\n") {
+    if (ch === "&") {
+      const prevCh = i > 0 ? str[i - 1] : "";
+      const nextCh = i + 1 < str.length ? str[i + 1] : "";
+      if (prevCh === ">" || prevCh === "<" || nextCh === ">") {
+        cur += ch;
+        continue;
+      }
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "\n") {
       if (cur.trim()) out.push(cur.trim());
       cur = "";
       continue;
@@ -150,7 +201,7 @@ export function isNoopVerificationCommand(cmd, _depth = 0) {
   return segments.every((seg) => {
     const stripped = stripShellWrappers(seg);
     if (!stripped) return true;
-    if (NOOP_CMD_RX.test(stripped) || BARE_INTERPRETER_RX.test(stripped)) return true;
+    if (NOOP_CMD_RX.test(stripped) || isBareInterpreterCommand(stripped)) return true;
     if (stripped !== seg.trim() && /[;&|\n]/.test(stripped)) {
       return isNoopVerificationCommand(stripped, _depth + 1);
     }

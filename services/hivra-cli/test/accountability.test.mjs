@@ -27,6 +27,7 @@ import { runCli } from "../src/cli.mjs";
 import { saveFeatures } from "../src/config.mjs";
 import { inspectActiveRepoCheckpoint } from "../src/local-memory.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
+import { isNoopVerificationCommand } from "../src/accountability/evidence.mjs";
 import { runMemoryCommand } from "../src/memory-bridge.mjs";
 import { runAgentHook } from "../src/mesh-client.mjs";
 import { runQaPlan } from "../src/qa/harness.mjs";
@@ -583,6 +584,18 @@ test("Adversarial hardening regressions: kind spoofing, failed/stale QA import, 
     assert.notEqual(selfReportCp.stamp, "GREEN / VERIFIED");
     assert.equal(selfReportCp.page.content.includes("# Verified Checkpoint"), false);
     assert.equal(selfReportCp.page.content.includes("[VERIFIED]"), false);
+
+    // 1b4b. Linear O(n) ReDoS bounds for CodeQL-flagged noop/wrapper inputs
+    const redosStart = Date.now();
+    assert.equal(isNoopVerificationCommand("wc" + "\t".repeat(20_000)), true);
+    assert.equal(isNoopVerificationCommand("wc>" + "!>".repeat(5_000)), true);
+    assert.equal(isNoopVerificationCommand("sh\t-c\t" + "\t".repeat(20_000) + "true"), true);
+    assert.equal(isNoopVerificationCommand("eval\t" + "\t".repeat(20_000) + "true"), true);
+    assert.equal(isNoopVerificationCommand("wc" + "0".repeat(20_000)), false);
+    assert.equal(isNoopVerificationCommand("python3 2>&1"), true);
+    assert.equal(isNoopVerificationCommand("node >/dev/null 2>&1"), true);
+    assert.equal(isNoopVerificationCommand("node --test calc.test.mjs"), false);
+    assert.ok(Date.now() - redosStart < 2000, "isNoopVerificationCommand must run in linear O(n) time");
 
     // 1b5. Pipeline / wrapper / bare-interpreter bypasses MUST be rejected in verify run & checkpoint --run
     for (const bypassCmd of ["sh -c true", "bash -c 'echo ok'", "eval true", "node", "python3", "node --test calc.test.mjs | wc -l", "node -e 'process.exit(1)' || /bin/true", "node -e 'process.exit(1)'; echo ok", "node -e 'process.exit(1)'\ntrue", "node -e 'process.exit(1)' & true", "node -e 'process.exit(1)' &"]) {
