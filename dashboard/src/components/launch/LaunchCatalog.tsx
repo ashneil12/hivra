@@ -47,7 +47,7 @@ export function LaunchTierBadge({ tier }: { tier: CatalogTier }) {
     <span
       className={styles.tierBadge}
       data-tier={tier}
-      title={tier === "verified" ? "Verified: live-tested on Canary" : COMMUNITY_CATALOG_DISCLOSURE}
+      title={tier === "verified" ? "Verified: live-tested on Hivra" : COMMUNITY_CATALOG_DISCLOSURE}
     >
       {tier === "verified" ? <><ShieldCheck size={11} aria-hidden /> Verified</> : "Community Catalog"}
     </span>
@@ -331,8 +331,8 @@ export function LaunchCatalogPage({ profileId, name, description, icon: Icon, fi
         {tier ? (
           <CatalogRow
             label="Catalog tier"
-            value={tier === "verified" ? "Verified (live-tested on Canary)" : "Community Catalog (click to try)"}
-            note={tier === "verified" ? "Passed an end-to-end launch and gateway check on Canary." : COMMUNITY_CATALOG_DISCLOSURE}
+            value={tier === "verified" ? "Verified (live-tested on Hivra)" : "Community Catalog (click to try)"}
+            note={tier === "verified" ? "Passed an end-to-end launch and gateway check." : COMMUNITY_CATALOG_DISCLOSURE}
           />
         ) : null}
         <CatalogRow label="Where it runs" value={whereItRuns(profileId, selfHosted)} />

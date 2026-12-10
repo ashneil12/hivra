@@ -1,7 +1,7 @@
 export type CatalogTier = "verified" | "community";
 
 export const COMMUNITY_CATALOG_DISCLOSURE =
-  "Community Catalog: locally verified open-source license, container boot and gateway proxy without per-app live Canary certification; click to try unmodified on your computer.";
+  "Community Catalog: locally verified open-source license, container boot and gateway proxy without per-app live certification; click to try unmodified on your computer.";
 
 export function formatCatalogHostingDisclaimer(params: {
   name: string;

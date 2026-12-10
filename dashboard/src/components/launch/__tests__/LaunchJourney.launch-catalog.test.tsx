@@ -255,7 +255,7 @@ describe("the catalog view of Launch", () => {
     expect(allCount).toBeGreaterThan(VERIFIED_COUNT + COMMUNITY_COUNT);
     expect(within(tierGroup).getByRole("button", { name: new RegExp(`^Verified ${VERIFIED_COUNT}$`) })).toBeInTheDocument();
     expect(within(tierGroup).getByRole("button", { name: new RegExp(`^Community Catalog ${COMMUNITY_COUNT}$`) })).toBeInTheDocument();
-    expect(screen.getByTestId("community-catalog-disclosure")).toHaveTextContent("locally verified open-source license, container boot and gateway proxy without per-app live Canary certification");
+    expect(screen.getByTestId("community-catalog-disclosure")).toHaveTextContent("locally verified open-source license, container boot and gateway proxy without per-app live certification");
 
     expect(tile("ZeroClaw")).toHaveTextContent("Verified");
     expect(screen.getByRole("button", { name: "Show 48 more" })).toBeInTheDocument();
@@ -277,7 +277,7 @@ describe("the catalog view of Launch", () => {
 
     fireEvent.click(nanobotTile);
     expect(screen.getByRole("heading", { name: /^Review and launch Nanobot/ })).toBeInTheDocument();
-    expect(screen.getByTestId("launch-community-disclosure")).toHaveTextContent("without per-app live Canary certification");
+    expect(screen.getByTestId("launch-community-disclosure")).toHaveTextContent("without per-app live certification");
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
@@ -324,7 +324,7 @@ describe("the catalog view of Launch", () => {
     fireEvent.click(within(tierGroup).getByRole("button", { name: new RegExp(`^Verified ${VERIFIED_COUNT}$`) }));
     fireEvent.click(tile("ZeroClaw")!);
     const verifiedPage = within(screen.getByTestId("launch-catalog-page"));
-    expect(verifiedPage.getByText("Verified (live-tested on Canary)")).toBeInTheDocument();
+    expect(verifiedPage.getByText("Verified (live-tested on Hivra)")).toBeInTheDocument();
     fireEvent.click(verifiedPage.getByRole("button", { name: /Everything you can launch/ }));
     await popLands();
     await screen.findByRole("heading", { name: "What do you want to launch?" });
