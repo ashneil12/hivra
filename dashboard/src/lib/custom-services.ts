@@ -1,8 +1,11 @@
-import { randomBytes, randomUUID } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import path from "path";
 
 import { decryptApiKey, encryptApiKey } from "@/lib/crypto";
 import { trimTrailingSlashes } from "@/lib/string-utils";
+
+export type CustomServiceWorkspaceRoot = "/workspace" | "/home/bux";
+export const HIVRA_AGENT_CUSTOM_SERVICE_ROOT: CustomServiceWorkspaceRoot = "/home/bux";
 
 export function stripTrailingSlashes(value: string): string {
   let end = value.length;
@@ -40,12 +43,18 @@ export const CUSTOM_SERVICE_RESERVED_SLUGS = new Set([
 
 const STATIC_RESERVED_PORTS = new Set([
   6080,
+  7681,
+  7682,
+  8080,
+  8081,
   8642,
   8787,
   8788,
   8789,
   9090,
   9119,
+  9120,
+  9222,
   9223,
   9224,
 ]);
@@ -66,7 +75,7 @@ export interface CustomServicePreset {
   description: string;
   starter?: CustomServiceStarter;
   commandFor: (port: number) => string;
-  workingDirFor: (slug: string) => string;
+  workingDirFor: (slug: string, workspaceRoot?: CustomServiceWorkspaceRoot) => string;
 }
 
 export const CUSTOM_SERVICE_PRESETS: readonly CustomServicePreset[] = [
@@ -76,14 +85,16 @@ export const CUSTOM_SERVICE_PRESETS: readonly CustomServicePreset[] = [
     description: "Zero-dependency Python 3 + SQLite API with /health and /items ready out of the box.",
     starter: "python-sqlite",
     commandFor: () => "python3 server.py",
-    workingDirFor: (slug) => `/workspace/services/${slug || "my-service"}`,
+    workingDirFor: (slug, root = CUSTOM_SERVICE_DEFAULT_WORKING_DIR) =>
+      `${root}/services/${slug || "my-service"}`,
   },
   {
     id: "fastapi-uv",
     label: "FastAPI + uv",
     description: "Run a FastAPI / Uvicorn app managed by uv.",
     commandFor: (port) => `uv run uvicorn app:app --host 0.0.0.0 --port ${port}`,
-    workingDirFor: (slug) => `/workspace/services/${slug || "my-service"}`,
+    workingDirFor: (slug, root = CUSTOM_SERVICE_DEFAULT_WORKING_DIR) =>
+      `${root}/services/${slug || "my-service"}`,
   },
   {
     id: "node-http",
@@ -91,14 +102,15 @@ export const CUSTOM_SERVICE_PRESETS: readonly CustomServicePreset[] = [
     description: "Zero-dependency Node.js HTTP API with /health and persistent JSON storage.",
     starter: "node-http",
     commandFor: () => "node server.js",
-    workingDirFor: (slug) => `/workspace/services/${slug || "my-service"}`,
+    workingDirFor: (slug, root = CUSTOM_SERVICE_DEFAULT_WORKING_DIR) =>
+      `${root}/services/${slug || "my-service"}`,
   },
   {
     id: "custom",
     label: "Custom command",
-    description: "Bring your own runtime, command, and folder under /workspace.",
+    description: "Bring your own runtime, command, and folder under persistent storage.",
     commandFor: () => "",
-    workingDirFor: () => CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+    workingDirFor: (_slug, root = CUSTOM_SERVICE_DEFAULT_WORKING_DIR) => root,
   },
 ];
 
@@ -111,9 +123,11 @@ export function buildHermesSetupPrompt(params: {
   workingDir?: string;
   startCommand?: string;
   endpointUrl?: string | null;
+  workspaceRoot?: CustomServiceWorkspaceRoot;
 }): string {
-  const dir = params.workingDir || `/workspace/services/${params.slug}`;
-  const dataDir = `/workspace/services/${params.slug}/data`;
+  const root = params.workspaceRoot ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR;
+  const dir = params.workingDir || `${root}/services/${params.slug}`;
+  const dataDir = `${trimTrailingSlashes(dir)}/data`;
   const cmdLine = params.startCommand
     ? `It is supervised automatically with start command: \`${params.startCommand}\`.`
     : `Use a simple start command I can run from ${dir}.`;
@@ -188,9 +202,10 @@ export type CustomServiceValidationResult =
 
 export function normalizeCustomServiceWorkingDir(
   raw: string | null | undefined,
+  workspaceRoot: CustomServiceWorkspaceRoot = CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
 ): { ok: true; value: string } | { ok: false; error: string } {
   if (raw == null || raw.trim() === "") {
-    return { ok: true, value: CUSTOM_SERVICE_DEFAULT_WORKING_DIR };
+    return { ok: true, value: workspaceRoot };
   }
   const trimmed = raw.trim();
   if (trimmed.length > 256) {
@@ -202,10 +217,29 @@ export function normalizeCustomServiceWorkingDir(
   if (!trimmed.startsWith("/")) {
     return {
       ok: false,
-      error: "Working directory must be an absolute path under /workspace or /home/hermes/.hermes.",
+      error:
+        workspaceRoot === HIVRA_AGENT_CUSTOM_SERVICE_ROOT
+          ? "Working directory must be an absolute path under /home/bux."
+          : "Working directory must be an absolute path under /workspace or /home/hermes/.hermes.",
     };
   }
   const normalized = trimTrailingSlashes(path.posix.normalize(trimmed)) || "/";
+  if (workspaceRoot === HIVRA_AGENT_CUSTOM_SERVICE_ROOT) {
+    if (/[\s"'`%$\\]/.test(trimmed)) {
+      return {
+        ok: false,
+        error: "Working directory cannot contain spaces, quotes, %, $, or backslashes.",
+      };
+    }
+    const inBuxHome = normalized === "/home/bux" || normalized.startsWith("/home/bux/");
+    if (!inBuxHome) {
+      return {
+        ok: false,
+        error: "Working directory must stay inside persistent storage (/home/bux).",
+      };
+    }
+    return { ok: true, value: normalized };
+  }
   const inWorkspace =
     normalized === "/workspace" || normalized.startsWith("/workspace/");
   const inHermesHome =
@@ -224,7 +258,7 @@ export function normalizeCustomServiceWorkingDir(
 export function validateCustomServiceInput(
   input: CustomServiceInput,
   existing: readonly Pick<StoredCustomService, "id" | "slug" | "port">[],
-  options: { excludeId?: string } = {},
+  options: { excludeId?: string; workspaceRoot?: CustomServiceWorkspaceRoot } = {},
 ): CustomServiceValidationResult {
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!name || name.length > CUSTOM_SERVICE_MAX_NAME_LENGTH) {
@@ -287,7 +321,10 @@ export function validateCustomServiceInput(
     }
   }
 
-  const workingDirResult = normalizeCustomServiceWorkingDir(input.workingDir);
+  const workingDirResult = normalizeCustomServiceWorkingDir(
+    input.workingDir,
+    options.workspaceRoot ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+  );
   if (!workingDirResult.ok) {
     return workingDirResult;
   }
@@ -359,11 +396,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function getStoredCustomServices(
-  config: Record<string, unknown> | undefined | null,
+export function getStoredCustomServicesFromList(
+  rawList: unknown,
+  options: { workspaceRoot?: CustomServiceWorkspaceRoot } = {},
 ): StoredCustomService[] {
-  const rawList = config?.customServices;
   if (!Array.isArray(rawList)) return [];
+  const workspaceRoot = options.workspaceRoot ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR;
   const results: StoredCustomService[] = [];
   for (const item of rawList) {
     if (!isRecord(item)) continue;
@@ -390,6 +428,7 @@ export function getStoredCustomServices(
     }
     const workingDirCheck = normalizeCustomServiceWorkingDir(
       typeof item.workingDir === "string" ? item.workingDir : undefined,
+      workspaceRoot,
     );
     const startCommand =
       typeof item.startCommand === "string" &&
@@ -403,10 +442,11 @@ export function getStoredCustomServices(
       name: name.slice(0, CUSTOM_SERVICE_MAX_NAME_LENGTH),
       port,
       ...(startCommand ? { startCommand } : {}),
-      workingDir: workingDirCheck.ok ? workingDirCheck.value : CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+      workingDir: workingDirCheck.ok ? workingDirCheck.value : workspaceRoot,
       enabled: item.enabled !== false,
-      ...(typeof item.restartNonce === "string" && item.restartNonce.trim()
-        ? { restartNonce: item.restartNonce.trim().slice(0, 64) }
+      ...(typeof item.restartNonce === "string" &&
+      /^[A-Za-z0-9._-]{1,64}$/.test(item.restartNonce.trim())
+        ? { restartNonce: item.restartNonce.trim() }
         : {}),
       authTokenEncrypted,
       tokenPrefix,
@@ -417,14 +457,24 @@ export function getStoredCustomServices(
   return results;
 }
 
-export function toPublicCustomService(service: StoredCustomService): PublicCustomService {
+export function getStoredCustomServices(
+  config: Record<string, unknown> | undefined | null,
+  options: { workspaceRoot?: CustomServiceWorkspaceRoot } = {},
+): StoredCustomService[] {
+  return getStoredCustomServicesFromList(config?.customServices, options);
+}
+
+export function toPublicCustomService(
+  service: StoredCustomService,
+  defaultWorkingDir: CustomServiceWorkspaceRoot = CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+): PublicCustomService {
   return {
     id: service.id,
     slug: service.slug,
     name: service.name,
     port: service.port,
     ...(service.startCommand ? { startCommand: service.startCommand } : {}),
-    workingDir: service.workingDir ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+    workingDir: service.workingDir ?? defaultWorkingDir,
     enabled: service.enabled,
     ...(service.restartNonce ? { restartNonce: service.restartNonce } : {}),
     tokenPrefix: service.tokenPrefix,
@@ -435,23 +485,36 @@ export function toPublicCustomService(service: StoredCustomService): PublicCusto
 
 export function getPublicCustomServices(
   config: Record<string, unknown> | undefined | null,
+  options: { workspaceRoot?: CustomServiceWorkspaceRoot } = {},
 ): PublicCustomService[] {
-  return getStoredCustomServices(config).map(toPublicCustomService);
+  const defaultWorkingDir = options.workspaceRoot ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR;
+  return getStoredCustomServices(config, options).map((svc) =>
+    toPublicCustomService(svc, defaultWorkingDir),
+  );
 }
 
-export function getRuntimeCustomServices(
-  config: Record<string, unknown> | undefined | null,
+export function getRuntimeCustomServicesFromStored(
+  stored: readonly StoredCustomService[],
+  defaultWorkingDir: CustomServiceWorkspaceRoot = CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+  options: { strictDecrypt?: boolean } = {},
 ): RuntimeCustomService[] {
-  const stored = getStoredCustomServices(config);
   const runtime: RuntimeCustomService[] = [];
   for (const svc of stored) {
     let authToken = "";
     try {
       authToken = decryptApiKey(svc.authTokenEncrypted).trim();
-    } catch {
+    } catch (err) {
+      if (options.strictDecrypt) {
+        throw new Error(
+          `Failed to decrypt custom service token for "${svc.slug}": ${err instanceof Error ? err.message : "unknown error"}`,
+        );
+      }
       continue;
     }
     if (!CUSTOM_SERVICE_TOKEN_REGEX.test(authToken)) {
+      if (options.strictDecrypt) {
+        throw new Error(`Invalid decrypted custom service token for "${svc.slug}".`);
+      }
       continue;
     }
     runtime.push({
@@ -460,13 +523,24 @@ export function getRuntimeCustomServices(
       name: svc.name,
       port: svc.port,
       ...(svc.startCommand ? { startCommand: svc.startCommand } : {}),
-      workingDir: svc.workingDir ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+      workingDir: svc.workingDir ?? defaultWorkingDir,
       enabled: svc.enabled,
       ...(svc.restartNonce ? { restartNonce: svc.restartNonce } : {}),
       authToken,
     });
   }
   return runtime;
+}
+
+export function getRuntimeCustomServices(
+  config: Record<string, unknown> | undefined | null,
+  options: { workspaceRoot?: CustomServiceWorkspaceRoot } = {},
+): RuntimeCustomService[] {
+  const defaultWorkingDir = options.workspaceRoot ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR;
+  return getRuntimeCustomServicesFromStored(
+    getStoredCustomServices(config, options),
+    defaultWorkingDir,
+  );
 }
 
 export function buildCustomServiceEndpointUrl(
@@ -504,6 +578,31 @@ export function buildCustomServicesManifestJson(
       ...(svc.startCommand ? { startCommand: svc.startCommand } : {}),
       workingDir: svc.workingDir ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
       ...(svc.restartNonce ? { restartNonce: svc.restartNonce } : {}),
+    }));
+
+  return JSON.stringify({ version: 1, services: entries }, null, 2) + "\n";
+}
+
+export function buildGuestCustomServicesManifestJson(
+  services: readonly RuntimeCustomService[],
+): string {
+  const entries = services
+    .filter(
+      (svc) =>
+        CUSTOM_SERVICE_SLUG_REGEX.test(svc.slug) &&
+        !CUSTOM_SERVICE_RESERVED_SLUGS.has(svc.slug) &&
+        Number.isInteger(svc.port) &&
+        svc.port >= CUSTOM_SERVICE_MIN_PORT &&
+        svc.port <= CUSTOM_SERVICE_MAX_PORT &&
+        !isReservedCustomServicePort(svc.port) &&
+        CUSTOM_SERVICE_TOKEN_REGEX.test(svc.authToken),
+    )
+    .map((svc) => ({
+      id: svc.id,
+      slug: svc.slug,
+      port: svc.port,
+      enabled: svc.enabled,
+      tokenSha256: createHash("sha256").update(svc.authToken, "utf8").digest("hex"),
     }));
 
   return JSON.stringify({ version: 1, services: entries }, null, 2) + "\n";
