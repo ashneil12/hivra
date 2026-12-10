@@ -4864,3 +4864,50 @@ test("conversation-sync discovers and parses Antigravity, Claude Code, and Codex
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+test("LocalMeshStore permanent expires_at=null survives prune while invalid dates prune, and requireCloud fails loudly", async () => {
+  const { LocalMeshStore } = await import("../src/mesh-daemon.mjs");
+  const { sharePeerArtifact } = await import("../src/mesh-client.mjs");
+  const store = new LocalMeshStore();
+  const msg = store.enqueueMessage({
+    from_peer_id: "local:claude:app",
+    to_peer_id: "local:codex:app",
+    body: "permanent message",
+  });
+  assert.equal(msg.expires_at, null);
+  const art = store.saveArtifact({
+    name: "notes.txt",
+    content: "permanent artifact",
+    from_peer_id: "local:claude:app",
+  });
+  assert.equal(art.expires_at, null);
+
+  // Inject an invalid non-null expires_at and verify prune removes it while keeping null ones
+  const badMsg = store.enqueueMessage({
+    from_peer_id: "local:claude:app",
+    to_peer_id: "local:codex:app",
+    body: "corrupt expiry",
+  });
+  store.messagesById.get(badMsg.message_id).expires_at = "not-a-valid-date";
+  store.pruneExpired({ force: true });
+  assert.equal(store.messagesById.has(msg.message_id), true);
+  assert.equal(store.messagesById.has(badMsg.message_id), false);
+  assert.equal(store.getArtifact(art.artifact_id)?.artifact_id, art.artifact_id);
+
+  // sharePeerArtifact with requireCloud=true must throw when cloud is not configured
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-reqcloud-"));
+  try {
+    const f = path.join(tmpDir, "clip.txt");
+    fs.writeFileSync(f, "hello cloud peer");
+    await assert.rejects(
+      () =>
+        sharePeerArtifact(
+          { filePath: "clip.txt", cwd: tmpDir, requireCloud: true },
+          { brainStateDir: path.join(tmpDir, "missing-brain"), socketPath: path.join(tmpDir, "mesh.sock") },
+        ),
+      /Cloud mesh is not configured|Cloud artifact upload failed/i,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

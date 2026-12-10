@@ -35,10 +35,16 @@ export { DEFAULT_WAKE_MAX_DURATION_MS, DEFAULT_WAKE_SILENCE_MS };
 export const MAX_HOP_DEPTH = 8;
 export const DEFAULT_PRESENCE_TTL_MS = 5 * 60 * 1000;
 export const KNOWN_LOCAL_PEER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const DEFAULT_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-export const MAX_MESSAGE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-export const DEFAULT_ARTIFACT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-export const MAX_ARTIFACT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export const DEFAULT_MESSAGE_TTL_MS = null;
+export const MAX_MESSAGE_TTL_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+export const DEFAULT_ARTIFACT_TTL_MS = null;
+export const MAX_ARTIFACT_TTL_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+
+function isExpiredIso(expiresAt, nowMs) {
+  if (expiresAt === null || expiresAt === undefined || expiresAt === "") return false;
+  const exp = Date.parse(expiresAt);
+  return !Number.isFinite(exp) || exp <= nowMs;
+}
 export const MAX_ARTIFACT_BYTES = 256 * 1024;
 export const MAX_BINARY_ARTIFACT_BYTES = 50 * 1024 * 1024 * 1024;
 export const MAX_ARTIFACTS = 200;
@@ -482,7 +488,7 @@ export class LocalMeshStore {
       if ((rec._knownExpiresAtMs || 0) <= t) this.knownLocalPeers.delete(peerId);
     }
     for (const [peerId, list] of this.inboxes.entries()) {
-      const kept = list.filter((msg) => Date.parse(msg.expires_at) > t);
+      const kept = list.filter((msg) => !isExpiredIso(msg.expires_at, t));
       if (kept.length > 0) {
         this.inboxes.set(peerId, kept);
       } else {
@@ -490,13 +496,11 @@ export class LocalMeshStore {
       }
     }
     for (const [msgId, msg] of this.messagesById.entries()) {
-      const exp = Date.parse(msg.expires_at);
-      if (!Number.isFinite(exp) || exp <= t) this.messagesById.delete(msgId);
+      if (isExpiredIso(msg.expires_at, t)) this.messagesById.delete(msgId);
     }
     const expiredArtifactIds = [];
     for (const [artId, rec] of this.artifacts.entries()) {
-      const exp = Date.parse(rec.expires_at);
-      if (!Number.isFinite(exp) || exp <= t) {
+      if (isExpiredIso(rec.expires_at, t)) {
         this.artifacts.delete(artId);
         expiredArtifactIds.push(artId);
       }
@@ -679,7 +683,7 @@ export class LocalMeshStore {
     const nowMs = this.now();
     const evictedIds = [];
     for (const [id, rec] of this.artifacts.entries()) {
-      if (Date.parse(rec.expires_at) <= nowMs) {
+      if (isExpiredIso(rec.expires_at, nowMs)) {
         this.artifacts.delete(id);
         evictedIds.push(id);
       }
@@ -699,7 +703,11 @@ export class LocalMeshStore {
       typeof input?.artifact_id === "string" && /^[a-z0-9_-]{6,64}$/.test(input.artifact_id)
         ? input.artifact_id
         : `art_${crypto.randomBytes(8).toString("hex")}`;
-    const ttlMs = Math.max(60_000, Math.min(Number(input?.ttl_ms) || DEFAULT_ARTIFACT_TTL_MS, MAX_ARTIFACT_TTL_MS));
+    const rawArtTtl = input?.ttl_ms !== undefined && input?.ttl_ms !== null ? Number(input.ttl_ms) : DEFAULT_ARTIFACT_TTL_MS;
+    const ttlMs =
+      rawArtTtl !== null && Number.isFinite(rawArtTtl) && rawArtTtl > 0
+        ? Math.max(60_000, Math.min(rawArtTtl, MAX_ARTIFACT_TTL_MS))
+        : null;
     const fromPeerId = stripControlChars(input?.from_peer_id || "local", 160);
     const threadId = input?.thread_id ? stripControlChars(input.thread_id, 120) : undefined;
     const sha256 =
@@ -708,7 +716,7 @@ export class LocalMeshStore {
         : crypto.createHash("sha256").update(cleaned, "utf8").digest("hex");
 
     const existing = this.artifacts.get(artifactId);
-    if (existing && Date.parse(existing.expires_at) > nowMs) {
+    if (existing && !isExpiredIso(existing.expires_at, nowMs)) {
       if (
         existing.sha256 === sha256 &&
         existing.from_peer_id === fromPeerId &&
@@ -732,7 +740,7 @@ export class LocalMeshStore {
       size_bytes: byteLen,
       sha256,
       created_at: new Date(nowMs).toISOString(),
-      expires_at: new Date(nowMs + ttlMs).toISOString(),
+      expires_at: ttlMs !== null ? new Date(nowMs + ttlMs).toISOString() : null,
       ...(isBinary
         ? {
             is_binary: true,
@@ -769,7 +777,7 @@ export class LocalMeshStore {
     if (!/^[a-z0-9_-]{6,64}$/.test(id)) return null;
     const rec = this.artifacts.get(id);
     if (!rec) return null;
-    if (Date.parse(rec.expires_at) <= this.now()) {
+    if (isExpiredIso(rec.expires_at, this.now())) {
       this.artifacts.delete(id);
       return null;
     }
@@ -869,7 +877,11 @@ export class LocalMeshStore {
     this.edgeTimestamps.set(edgeKey, recent);
 
     const deliveryMode = VALID_DELIVERY_MODES.has(input?.delivery_mode) ? input.delivery_mode : "inbox";
-    const ttlMs = Math.max(60_000, Math.min(Number(input?.ttl_ms) || DEFAULT_MESSAGE_TTL_MS, MAX_MESSAGE_TTL_MS));
+    const rawMsgTtl = input?.ttl_ms !== undefined && input?.ttl_ms !== null ? Number(input.ttl_ms) : DEFAULT_MESSAGE_TTL_MS;
+    const ttlMs =
+      rawMsgTtl !== null && Number.isFinite(rawMsgTtl) && rawMsgTtl > 0
+        ? Math.max(60_000, Math.min(rawMsgTtl, MAX_MESSAGE_TTL_MS))
+        : null;
 
     const rawCtx = input?.context && typeof input.context === "object" ? input.context : null;
     const sanitizedContext = rawCtx
@@ -914,7 +926,7 @@ export class LocalMeshStore {
       replied_at: null,
       replied_by_message_id: null,
       reply_message_ids: [],
-      expires_at: new Date(nowMs + ttlMs).toISOString(),
+      expires_at: ttlMs !== null ? new Date(nowMs + ttlMs).toISOString() : null,
       body: cleanedBody,
       ...(sanitizedContext && Object.keys(sanitizedContext).length > 0 ? { context: sanitizedContext } : {}),
       artifacts: sanitizedArtifacts,
@@ -962,7 +974,7 @@ export class LocalMeshStore {
 
   buildReceipt(msg) {
     const nowMs = this.now();
-    const expired = Date.parse(msg.expires_at) <= nowMs;
+    const expired = isExpiredIso(msg.expires_at, nowMs);
     const replyIds = Array.isArray(msg.reply_message_ids) ? msg.reply_message_ids : [];
     let state = "queued";
     if (msg.status === "rejected") {
@@ -1122,8 +1134,7 @@ export class LocalMeshStore {
     for (const msg of envelopes) {
       if (!msg || typeof msg !== "object" || !validStates.has(msg.status)) continue;
       if (!msg.message_id || !msg.to_peer_id || !msg.from_peer_id) continue;
-      const expMs = Date.parse(msg.expires_at);
-      if (!Number.isFinite(expMs) || expMs <= nowMs) continue;
+      if (isExpiredIso(msg.expires_at, nowMs)) continue;
       if (this.messagesById.has(msg.message_id)) continue;
       msg.queued_at = msg.queued_at || msg.created_at;
       msg.read_at = msg.read_at || (msg.status !== "queued" ? msg.acked_at || msg.created_at : null);
@@ -1685,8 +1696,7 @@ export async function startMeshDaemon({
       const target = path.join(artifactDirPath, `${artifactId}.json`);
       if (!fs.existsSync(target)) return null;
       const parsed = JSON.parse(fs.readFileSync(target, "utf8"));
-      const artExp = parsed ? Date.parse(parsed.expires_at) : NaN;
-      if (!parsed || !Number.isFinite(artExp) || artExp <= Date.now()) {
+      if (!parsed || isExpiredIso(parsed.expires_at, Date.now())) {
         fs.rmSync(target, { force: true });
         return null;
       }
@@ -2774,7 +2784,7 @@ export async function startMeshDaemon({
             artifacts: Array.isArray(m.artifacts) ? m.artifacts : [],
             status: m.status || "delivered",
             created_at: m.createdAt || m.created_at,
-            expires_at: m.expiresAt || m.expires_at,
+            expires_at: m.expiresAt || m.expires_at || null,
             untrusted_framing: true,
           }));
         } catch {
@@ -2976,7 +2986,7 @@ export async function startMeshDaemon({
                     is_binary: art.storageBackend !== "inline",
                     ...(art.inlineContent !== undefined ? { content: art.inlineContent } : {}),
                     created_at: art.createdAt || art.created_at,
-                    expires_at: art.expiresAt || art.expires_at,
+                    expires_at: art.expiresAt || art.expires_at || null,
                   },
                   download: parsed?.download || null,
                 });
