@@ -355,6 +355,15 @@ export function parseFlags(argv) {
   return { positionals, flags };
 }
 
+export function flagBool(value, defaultValue = false) {
+  if (value === undefined || value === null) return defaultValue;
+  if (typeof value === "boolean") return value;
+  const s = String(value).trim().toLowerCase();
+  if (s === "false" || s === "0" || s === "no" || s === "off" || s === "") return false;
+  if (s === "true" || s === "1" || s === "yes" || s === "on") return true;
+  return Boolean(value);
+}
+
 function emit(payload, { json = false, lines = null, stdout = process.stdout } = {}) {
   if (json) {
     stdout.write(`${JSON.stringify(payload)}\n`);
@@ -587,7 +596,7 @@ export async function runCli(
   { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch, cuaBackend } = {},
 ) {
   const { positionals, flags } = parseFlags(argv);
-  const json = Boolean(flags.json);
+  const json = flagBool(flags.json);
   const stateDir = resolveCliDir(typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir);
   const cmd = positionals[0];
   const sub = positionals[1];
@@ -625,7 +634,7 @@ export async function runCli(
     const action = (sub || "list").toLowerCase();
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
     const brainStateDir = typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined;
-    const dryRun = Boolean(flags["dry-run"]);
+    const dryRun = flagBool(flags["dry-run"]);
 
     if (action === "list" || action === "status") {
       const report = await inspectFeaturesStatus({ cliDir: stateDir, homeDir, socketPath, brainStateDir });
@@ -657,7 +666,7 @@ export async function runCli(
           socketPath,
           brainStateDir,
           tier: typeof flags.tier === "string" ? flags.tier : "workspace-coop",
-          acceptMemoryConsent: Boolean(flags["accept-memory-consent"]),
+          acceptMemoryConsent: flagBool(flags["accept-memory-consent"]),
           dryRun,
           fetchImpl,
         });
@@ -700,7 +709,7 @@ export async function runCli(
 
   if (cmd === "cli") {
     const action = (sub || "status").toLowerCase();
-    const dryRun = Boolean(flags["dry-run"]);
+    const dryRun = flagBool(flags["dry-run"]);
     const targetDir = typeof flags.dir === "string" && flags.dir.trim() ? flags.dir.trim() : undefined;
 
     if (action === "status") {
@@ -751,8 +760,8 @@ export async function runCli(
   }
 
   if (cmd === "uninstall") {
-    const dryRun = Boolean(flags["dry-run"]);
-    const keepAuth = Boolean(flags["keep-auth"]);
+    const dryRun = flagBool(flags["dry-run"]);
+    const keepAuth = flagBool(flags["keep-auth"]);
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
 
     const mesh = dryRun ? { dryRun: true, socketPath } : await stopMeshDaemon({ socketPath });
@@ -805,15 +814,20 @@ export async function runCli(
 
   if (cmd === "setup") {
     const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
-    const includeMcp = flags["no-mcp"] ? false : true;
-    const enableHooks = flags["no-hooks"] ? false : true;
-    const enableMesh = flags["no-mesh"] ? false : true;
-    const enableMemory = flags["no-memory"] ? false : true;
-    const dryRun = Boolean(flags["dry-run"]);
-    const requestedAgents =
-      typeof flags.agents === "string" && flags.agents.trim()
-        ? flags.agents.split(",").map((a) => a.trim()).filter(Boolean)
-        : null;
+    const includeMcp = flagBool(flags["no-mcp"]) ? false : true;
+    const enableHooks = flagBool(flags["no-hooks"]) ? false : true;
+    const enableMesh = flagBool(flags["no-mesh"]) ? false : true;
+    const enableMemory = flagBool(flags["no-memory"]) ? false : true;
+    const dryRun = flagBool(flags["dry-run"]);
+    const rawAgentFlag =
+      typeof flags.agent === "string" && flags.agent.trim()
+        ? flags.agent
+        : typeof flags.agents === "string" && flags.agents.trim()
+          ? flags.agents
+          : "";
+    const requestedAgents = rawAgentFlag
+      ? rawAgentFlag.split(",").map((a) => a.trim()).filter(Boolean)
+      : null;
 
     if (!dryRun) {
       saveFeatures(
@@ -849,7 +863,7 @@ export async function runCli(
           brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
           label: typeof flags.label === "string" ? flags.label : undefined,
           clientKind: "local_cli",
-          acceptConsent: Boolean(flags["accept-memory-consent"]),
+          acceptConsent: flagBool(flags["accept-memory-consent"]),
           homeDir,
           fetchImpl,
         });
@@ -1059,7 +1073,7 @@ export async function runCli(
 
     if (action === "autostart") {
       const subAction = (positionals[2] || "status").toLowerCase();
-      const dryRun = Boolean(flags["dry-run"]);
+      const dryRun = flagBool(flags["dry-run"]);
       if (subAction === "status") {
         const res = getMeshAutostartStatus({ homeDir });
         emit(res, {
@@ -1270,7 +1284,7 @@ export async function runCli(
             location,
             fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd() }),
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
-            wake: Boolean(flags.wake),
+            wake: flagBool(flags.wake),
             timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 300_000,
             silenceTimeoutMs: flags["silence-timeout"] !== undefined ? Number(flags["silence-timeout"]) : undefined,
             maxDurationMs: flags["max-duration"] !== undefined ? Number(flags["max-duration"]) : undefined,
@@ -1483,7 +1497,7 @@ export async function runCli(
         });
         return 0;
       }
-      const cwdResolved = path.resolve(process.cwd());
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" && flags.cwd.trim() ? flags.cwd : process.cwd());
       const defaultPeerId = deriveLocalPeerId({ cwd: cwdResolved });
       const onlineLocal = await listPeers({ socketPath, location: "local" }).catch(() => []);
       const targetPeerIds = new Set([defaultPeerId]);
@@ -1717,7 +1731,7 @@ export async function runCli(
           enrollment = await hub.autoEnrollSharedMemory({
             label: label || `${agentArg} (via Hivra invite)`,
             clientKind: "custom_app",
-            acceptConsent: Boolean(flags["accept-memory-consent"]),
+            acceptConsent: flagBool(flags["accept-memory-consent"]),
           });
         } catch {
           enrollment = null;
@@ -1735,7 +1749,7 @@ export async function runCli(
         stdout,
         lines: [
           `INVITE  ${pack.displayName} (${pack.surface}) -> peer_id: ${pack.peerId}`,
-          pack.hasNonce
+          pack.hasSingleUseNonce
             ? "NONCE   Single-use join nonce embedded (ready to paste)."
             : "NONCE   Not signed in or memory consent not yet granted — sign in with 'hivra login' to auto-embed a join nonce.",
           "",
@@ -1962,7 +1976,7 @@ export async function runCli(
         homeDir,
         sessionId: typeof flags["session-id"] === "string" ? flags["session-id"] : undefined,
         summary: typeof flags.summary === "string" ? flags.summary : "",
-        dryRun: Boolean(flags["dry-run"]),
+        dryRun: flagBool(flags["dry-run"]),
         autoLaunch: Boolean(flags.launch),
         cpu: flags.cpu !== undefined ? Number(flags.cpu) : 1,
         ram: flags.ram !== undefined ? Number(flags.ram) : 2,
@@ -2275,7 +2289,7 @@ export async function runCli(
       homeDir,
       stateDir,
       tier,
-      dryRun: Boolean(flags["dry-run"]),
+      dryRun: flagBool(flags["dry-run"]),
     });
     const payload = { ...result, ...(authResult ? { auth: authResult } : {}) };
     emit(payload, {
@@ -2284,7 +2298,7 @@ export async function runCli(
       lines: [
         ...(authResult ? [`READY  Authenticated with ${authResult.url}`] : []),
         ...(result.installed.length > 0
-          ? result.installed.map((item) => `READY  Connected ${item.name} to Hivra -> ${item.configPath}`)
+          ? result.installed.map((item) => `READY  Connected ${item.name} to Hivra -> ${item.configPath || item.skillPath || "(skills/hooks only)"}`)
           : ["No installed coding agents detected. Pass --agent claude-code,codex,cursor or --config <path>."]),
         `Permission  ${result.tier}`,
         `Skill       ${result.universalSkillPath}`,
@@ -2320,7 +2334,7 @@ export async function runCli(
           enrollment = await hub.autoEnrollSharedMemory({
             label: label || `${agentArg} (via Hivra invite)`,
             clientKind: "custom_app",
-            acceptConsent: Boolean(flags["accept-memory-consent"]),
+            acceptConsent: flagBool(flags["accept-memory-consent"]),
           });
         } catch {
           enrollment = null;
@@ -2346,7 +2360,7 @@ export async function runCli(
     }
 
     if (action === "uninstall") {
-      const dryRun = Boolean(flags["dry-run"]);
+      const dryRun = flagBool(flags["dry-run"]);
       const result = uninstallHivraForAgents({
         agents: parseAgentList(flags.agent),
         customConfigPath: typeof flags.config === "string" ? flags.config : null,
@@ -2484,8 +2498,8 @@ export async function runCli(
   };
 
   if (cmd === "join" || (cmd === "host" && (sub === "enable" || sub === "up"))) {
-    const lidClosed = flags["no-lid-closed"] !== true && flags["lid-closed"] !== "false";
-    const dryRun = Boolean(flags["dry-run"]);
+    const lidClosed = flags["no-lid-closed"] !== true && flags["lid-closed"] !== false && flags["lid-closed"] !== "false";
+    const dryRun = flagBool(flags["dry-run"]);
     const powerPlan = planPowerPolicy({ lidClosed, keepAwake: true });
     if (dryRun) {
       const identity = loadOrCreateHostIdentity({ cliDir: stateDir, name: typeof flags.name === "string" ? flags.name : undefined });
@@ -2501,7 +2515,7 @@ export async function runCli(
       return 0;
     }
 
-    if (flags.bg && process.env.HIVRA_HOST_BG_CHILD !== "1") {
+    if (flagBool(flags.bg) && process.env.HIVRA_HOST_BG_CHILD !== "1") {
       const identity = loadOrCreateHostIdentity({
         cliDir: stateDir,
         name: typeof flags.name === "string" ? flags.name : undefined,
@@ -2523,7 +2537,7 @@ export async function runCli(
       if (flags["no-commands"]) childArgs.push("--no-commands");
       if (flags["no-screen"]) childArgs.push("--no-screen");
       if (flags["no-auto-claim"]) childArgs.push("--no-auto-claim");
-      if (flags.lan === "false") childArgs.push("--lan=false");
+      if (flags["no-lan"] === true || flags.lan === false || flags.lan === "false") childArgs.push("--no-lan");
       for (const key of ["name", "discovery-port", "daemon-port", "hub", "isolation", "subnet", "egress", "workspace"]) {
         if (typeof flags[key] === "string" && flags[key]) {
           childArgs.push(`--${key}`, flags[key]);
@@ -2657,7 +2671,7 @@ export async function runCli(
       applyPower: flags["no-power"] !== true,
       allowRemoteCommands: flags["no-commands"] !== true,
       allowScreenStream: flags["no-screen"] !== true,
-      lanDiscoverable: flags["no-lan"] !== true && flags["lan"] !== "false",
+      lanDiscoverable: flags["no-lan"] !== true && flags["lan"] !== false && flags["lan"] !== "false",
       agentIsolationMode: flags.isolation === "docker-subnet" ? "docker-subnet" : "host",
       ...(typeof flags.subnet === "string" ? { agentSubnetCidr: flags.subnet } : {}),
       ...(typeof flags.egress === "string" ? { agentEgressPolicy: flags.egress } : {}),
@@ -2730,7 +2744,7 @@ export async function runCli(
   }
 
   if (cmd === "host" && (sub === "disable" || sub === "down")) {
-    const dryRun = Boolean(flags["dry-run"]);
+    const dryRun = flagBool(flags["dry-run"]);
     const identity = loadOrCreateHostIdentity({ cliDir: stateDir });
     let daemonStopped = false;
     let stoppedPid = null;
@@ -2819,7 +2833,7 @@ export async function runCli(
       ...(typeof flags.ram === "string" ? { maxAgentMemoryGb: Number(flags.ram) } : {}),
       registerLocalModels: flags["no-models"] !== true,
       verify: flags["no-verify"] !== true,
-      dryRun: Boolean(flags["dry-run"]),
+      dryRun: flagBool(flags["dry-run"]),
     });
     const hostName = report.host?.name || hostTarget;
     const isolationSummary = report.dryRun ? report.plan : report.isolation;
@@ -3645,7 +3659,7 @@ export async function runCli(
           relPlan = path.relative(process.cwd(), targetPath) || targetPath;
         }
         emit(
-          { ok: true, dryRun: Boolean(flags["dry-run"]), path: targetPath, plan: starter },
+          { ok: true, dryRun: flagBool(flags["dry-run"]), path: targetPath, plan: starter },
           {
             json,
             stdout,

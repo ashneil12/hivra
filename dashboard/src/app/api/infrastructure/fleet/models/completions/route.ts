@@ -18,7 +18,16 @@ import {
   readBoundedJson,
 } from "../../../connections/request-security";
 
+function noStore(res: Response): Response {
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
 export async function POST(request: NextRequest) {
+  return noStore(await handlePost(request));
+}
+
+async function handlePost(request: NextRequest) {
   try {
     const resolved = await resolveHubUserId(request);
     if (!resolved) return apiError("Unauthorized", 401);
@@ -52,6 +61,7 @@ export async function POST(request: NextRequest) {
       return apiError(error.message, error.statusCode);
     }
     const msg = error instanceof Error ? error.message : "Fleet model gateway error.";
-    return apiError(msg, msg.includes("No healthy") ? 503 : 502);
+    const isNoHealthy = msg.includes("No healthy");
+    return apiError(isNoHealthy ? msg : "Fleet model gateway error.", isNoHealthy ? 503 : 502);
   }
 }

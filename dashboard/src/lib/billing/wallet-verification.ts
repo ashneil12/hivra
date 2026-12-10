@@ -278,6 +278,18 @@ export const revokeDisplacedTokenEntitlements: RevokeDisplacedTokenEntitlements 
   if (boost.error) {
     throw new Error("Failed to suspend displaced Venice boost qualification");
   }
+
+  // Cloud-holder tier qualifications (Starter/Builder) also ride on the verified wallet.
+  const cloudTbl = table(params.db, "cloud_holder_qualifications");
+  if (cloudTbl && typeof cloudTbl.update === "function") {
+    const cloudUpd = cloudTbl
+      .update({ status: "breach_grace", breach_started_at: params.now.toISOString(), updated_at: params.now.toISOString() })
+      .eq("user_id", params.userId);
+    const cloudRes = await (typeof cloudUpd.eq === "function" ? cloudUpd.eq("status", "active") : cloudUpd);
+    if (cloudRes?.error) {
+      throw new Error("Failed to suspend displaced cloud holder qualification");
+    }
+  }
 };
 
 export function buildWalletVerificationMessage(params: {

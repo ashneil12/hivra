@@ -28,6 +28,8 @@ import {
   X,
 } from "lucide-react";
 import { pollWhenVisible } from "@/lib/poll-when-visible";
+import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
+import { useDebouncedTimer } from "@/hooks/primitives";
 
 interface LaneInstance {
   id: string;
@@ -50,12 +52,7 @@ interface LaneStatus {
   offer: { key: string; name: string; priceLabel: string };
 }
 
-/* ─────────────────────────────────────────────────────────────────────────
-   Hermes Workspace Cloud — single-agent control panel.
-   One cloud agent per tier: launch it, connect to it from the Hermes Workspace
-   app, manage it here. Self-contained (own billing, no Hivra cross-links).
-   Styled to the Hivra "Vellum & Ink" system.
-   ──────────────────────────────────────────────────────────────────────── */
+/* Hermes Workspace Cloud — single-agent control panel. */
 
 const RUNNING_STATES = new Set(["running", "active"]);
 const PENDING_STATES = new Set(["provisioning", "pending", "restoring", "archiving"]);
@@ -360,7 +357,7 @@ function AgentPanel({
   const checkHealth = useCallback(async () => {
     setHealth({ loading: true });
     try {
-      const res = await fetch(`/api/workspace-cloud/instances/${inst.id}/health`, { credentials: "include" });
+      const res = await fetch(`/api/workspace-cloud/instances/${encodeURIComponent(inst.id)}/health`, { credentials: "include", cache: "no-store" });
       const d = (await res.json().catch(() => ({})))?.data ?? {};
       setHealth({ loading: false, healthy: !!d.healthy, latencyMs: d.latencyMs });
     } catch {
@@ -372,8 +369,12 @@ function AgentPanel({
   const [codeBusy, setCodeBusy] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
   const [codeErr, setCodeErr] = useState<string | null>(null);
+  const codeBusyRef = useRef(false);
+  const codeCopyTimer = useDebouncedTimer();
 
   const mintCode = useCallback(async () => {
+    if (codeBusyRef.current) return;
+    codeBusyRef.current = true;
     setCodeBusy(true);
     setCodeErr(null);
     try {
@@ -390,15 +391,15 @@ function AgentPanel({
     } catch (e) {
       setCodeErr(e instanceof Error ? e.message : String(e));
     } finally {
+      codeBusyRef.current = false;
       setCodeBusy(false);
     }
   }, [inst.id]);
 
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyCode = useCallback(() => {
     if (!code) return;
-    void navigator.clipboard?.writeText(code).then(() => { setCodeCopied(true); if (copyTimerRef.current) clearTimeout(copyTimerRef.current); copyTimerRef.current = setTimeout(() => setCodeCopied(false), 1800); }).catch(() => {});
-  }, [code]);
+    void navigator.clipboard?.writeText(code).then(() => { setCodeCopied(true); codeCopyTimer.schedule(() => setCodeCopied(false), 1800); }).catch(() => {});
+  }, [code, codeCopyTimer]);
 
   return (
     <div className="wc-card wc-in" style={{ padding: "clamp(1.25rem, 4vw, 2rem)" }}>
@@ -543,11 +544,19 @@ export function DashboardClient() {
   const [launchOpen, setLaunchOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
+  const toastTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const subscribingRef = useRef(false);
 
   const toast = useCallback((kind: Toast["kind"], text: string) => {
     const id = ++toastSeq.current;
     setToasts((t) => [...t, { id, kind, text }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3800);
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(timer);
+      if (mountedRef.current) setToasts((t) => t.filter((x) => x.id !== id));
+    }, 3800);
+    toastTimersRef.current.add(timer);
   }, []);
 
   const copy = useCallback(
@@ -562,33 +571,38 @@ export function DashboardClient() {
 
   const loadStatus = useCallback(async () => {
     try {
-      const res = await fetch("/api/workspace-cloud/status", { credentials: "include" });
+      const res = await fetch("/api/workspace-cloud/status", { credentials: "include", cache: "no-store" });
       const body = await res.json().catch(() => ({}));
-      if (res.ok) setStatus(body?.data as LaneStatus);
-    } catch {
-      /* non-fatal */
-    }
+      if (mountedRef.current && res.ok) setStatus(body?.data as LaneStatus);
+    } catch { /* non-fatal */ }
   }, []);
 
   const load = useCallback(async (soft = false) => {
     if (soft) setRefreshing(true);
     try {
-      const res = await fetch("/api/workspace-cloud/instances", { credentials: "include" });
+      const res = await fetch("/api/workspace-cloud/instances", { credentials: "include", cache: "no-store" });
       const body = await res.json().catch(() => ({}));
+      if (!mountedRef.current) return;
       if (!res.ok) throw new Error(body?.error || "Failed to load");
       setInstances((body?.data ?? []) as LaneInstance[]);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (mountedRef.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mountedRef.current) { setLoading(false); setRefreshing(false); }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const timers = toastTimersRef.current;
     void load();
     void loadStatus();
+    return () => {
+      mountedRef.current = false;
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
   }, [load, loadStatus]);
 
   const agent = instances[0] ?? null;
@@ -607,139 +621,76 @@ export function DashboardClient() {
     return () => clearInterval(t);
   }, [anyPending, load, loadStatus]);
 
-  const power = useCallback(
-    async (id: string, action: "start" | "stop" | "reboot") => {
-      setBusy(`${id}:${action}`);
-      setError(null);
-      try {
-        const res = await fetch(`/api/workspace-cloud/instances/${id}/power`, {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action }),
-        });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || "Action failed");
-        toast("success", action === "stop" ? "Agent paused" : action === "start" ? "Agent starting" : "Agent restarting");
-        await load(true);
-      } catch (e) {
-        const m = e instanceof Error ? e.message : String(e);
-        setError(m);
-        toast("error", m);
-      } finally {
-        setBusy(null);
-      }
-    },
-    [load, toast]
-  );
+  const runBusy = useCallback(async <T,>(key: string, work: () => Promise<T>, setErr = true): Promise<T | undefined> => {
+    if (busyRef.current) return undefined;
+    busyRef.current = true; setBusy(key);
+    if (setErr) setError(null);
+    try { return await work(); } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      if (setErr) setError(m);
+      toast("error", m);
+      return undefined;
+    } finally { busyRef.current = false; setBusy(null); }
+  }, [toast]);
 
-  const launch = useCallback(
-    async (name: string) => {
-      setBusy("launch");
-      setError(null);
-      try {
-        const res = await fetch("/api/workspace-cloud/instances", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name }),
-        });
-        const body = await res.json().catch(() => ({}));
-        if (res.status === 402 || res.status === 403) {
-          setLaunchOpen(false);
-          await loadStatus();
-          const m = body?.error || "A Workspace Cloud subscription is required.";
-          setError(m);
-          toast("error", m);
-          return;
-        }
-        if (!res.ok) throw new Error(body?.error || "Launch failed");
-        setLaunchOpen(false);
-        toast("success", "Agent launching — provisioning now");
-        await load(true);
-        await loadStatus();
-      } catch (e) {
-        const m = e instanceof Error ? e.message : String(e);
-        setError(m);
-        toast("error", m);
-      } finally {
-        setBusy(null);
+  const power = useCallback(async (id: string, action: "start" | "stop" | "reboot") => {
+    await runBusy(`${id}:${action}`, async () => {
+      const res = await fetch(`/api/workspace-cloud/instances/${encodeURIComponent(id)}/power`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || "Action failed");
+      toast("success", action === "stop" ? "Agent paused" : action === "start" ? "Agent starting" : "Agent restarting");
+      await load(true);
+    });
+  }, [load, runBusy, toast]);
+
+  const launch = useCallback(async (name: string) => {
+    await runBusy("launch", async () => {
+      const res = await fetch("/api/workspace-cloud/instances", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 402 || res.status === 403) {
+        setLaunchOpen(false); await loadStatus();
+        const m = body?.error || "A Workspace Cloud subscription is required.";
+        setError(m); toast("error", m); return;
       }
-    },
-    [load, loadStatus, toast]
-  );
+      if (!res.ok) throw new Error(body?.error || "Launch failed");
+      setLaunchOpen(false); toast("success", "Agent launching — provisioning now");
+      await load(true); await loadStatus();
+    });
+  }, [load, loadStatus, runBusy, toast]);
 
   const subscribe = useCallback(async () => {
-    setSubscribing(true);
-    setError(null);
+    if (subscribingRef.current) return;
+    subscribingRef.current = true; setSubscribing(true); setError(null);
     try {
-      const res = await fetch("/api/workspace-cloud/billing/subscribe", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: status?.offer.key ?? "ws_cloud_pro", cadence: "monthly" }),
-      });
+      const res = await fetch("/api/workspace-cloud/billing/subscribe", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan: status?.offer.key ?? "ws_cloud_pro", cadence: "monthly" }) });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body?.data?.url) throw new Error(body?.error || "Couldn't start checkout");
-      window.location.href = body.data.url as string;
+      if (!res.ok || typeof body?.data?.url !== "string" || !isSafeHttpNavigationUrl(body.data.url)) throw new Error(body?.error || "Couldn't start checkout");
+      window.location.href = body.data.url;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      setError(m);
-      toast("error", m);
-      setSubscribing(false);
+      setError(m); toast("error", m); subscribingRef.current = false; setSubscribing(false);
     }
   }, [status, toast]);
 
-  const rename = useCallback(
-    async (id: string, name: string): Promise<boolean> => {
-      setBusy(`${id}:rename`);
-      try {
-        const res = await fetch(`/api/workspace-cloud/instances/${id}`, {
-          method: "PATCH",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name }),
-        });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || "Rename failed");
-        toast("success", "Agent renamed");
-        await load(true);
-        return true;
-      } catch (e) {
-        toast("error", e instanceof Error ? e.message : String(e));
-        return false;
-      } finally {
-        setBusy(null);
-      }
-    },
-    [load, toast]
-  );
+  const rename = useCallback(async (id: string, name: string): Promise<boolean> => {
+    const ok = await runBusy(`${id}:rename`, async () => {
+      const res = await fetch(`/api/workspace-cloud/instances/${encodeURIComponent(id)}`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || "Rename failed");
+      toast("success", "Agent renamed"); await load(true); return true;
+    }, false);
+    return ok === true;
+  }, [load, runBusy, toast]);
 
-  const destroy = useCallback(
-    async (id: string) => {
-      setBusy(`${id}:delete`);
-      setError(null);
-      try {
-        const res = await fetch(`/api/workspace-cloud/instances/${id}`, {
-          method: "DELETE",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-        });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || "Delete failed");
-        toast("success", "Agent deleted");
-        await load(true);
-        await loadStatus();
-      } catch (e) {
-        const m = e instanceof Error ? e.message : String(e);
-        setError(m);
-        toast("error", m);
-      } finally {
-        setBusy(null);
-      }
-    },
-    [load, loadStatus, toast]
-  );
+  const destroy = useCallback(async (id: string) => {
+    await runBusy(`${id}:delete`, async () => {
+      const res = await fetch(`/api/workspace-cloud/instances/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "include", headers: { "Content-Type": "application/json" } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || "Delete failed");
+      toast("success", "Agent deleted"); await load(true); await loadStatus();
+    });
+  }, [load, loadStatus, runBusy, toast]);
 
   const notSubscribed = status != null && !status.subscribed;
-  const renewLabel = status?.currentPeriodEnd ? new Date(status.currentPeriodEnd).toLocaleDateString() : null;
+  const renewDate = status?.currentPeriodEnd ? new Date(status.currentPeriodEnd) : null;
+  const renewLabel = renewDate && !Number.isNaN(renewDate.getTime()) ? renewDate.toLocaleDateString() : null;
 
   return (
     <div className="wc-shell">

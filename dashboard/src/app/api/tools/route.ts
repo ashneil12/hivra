@@ -30,7 +30,7 @@ import {
 } from "@/lib/hivra/tool-install";
 import { listToolTargets, type ToolTarget } from "@/lib/hivra/tool-targets";
 import { applyToolsToHermesInstance } from "@/lib/hivra/hermes-tool-apply";
-import { readInstalledHermesToolEntries, type HermesToolServerEntry } from "@/lib/hivra/hermes-tool-config";
+import { buildHermesConfigWithTools, readInstalledHermesToolEntries, type HermesToolServerEntry } from "@/lib/hivra/hermes-tool-config";
 import { getToolById } from "@/data/curated-tools";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { RATE_LIMIT_PRESETS, enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
@@ -169,6 +169,19 @@ async function reconcileHermesTarget(params: {
       entries,
     });
     if (!res.applied) return { ok: false, error: res.reason || "not applied" };
+    const nextConfig = buildHermesConfigWithTools({
+      config: ((instance.config as Record<string, unknown>) || {}),
+      entries,
+    });
+    const tbl = supabaseAdmin.from("hermes_instances") as unknown as {
+      update?: (patch: Record<string, unknown>) => { eq: (k: string, v: string) => { eq: (k: string, v: string) => Promise<{ error?: unknown }> } };
+    };
+    if (typeof tbl.update === "function") {
+      await tbl
+        .update({ config: nextConfig, updated_at: new Date().toISOString() })
+        .eq("id", params.target.id)
+        .eq("user_id", params.userId);
+    }
     return { ok: true };
   } catch (e) {
     return {

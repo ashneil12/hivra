@@ -1,6 +1,8 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { apiSuccess, apiError } from '@/lib/api-response';
+import { apiSuccess as _apiSuccess, apiError } from '@/lib/api-response';
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import { buildGoogleWorkspaceSetupCommand } from '@/lib/google-workspace-oauth';
 import { sshExec } from '@/lib/hetzner/ssh';
@@ -61,7 +63,12 @@ export async function POST(
     // The setup script prints the URL on its own line or within text.
     const urlMatch = output.match(/https?:\/\/[^\s\n"']+/);
     // The owner is sent to this address, so only an https one is returned.
-    const authUrl = urlMatch ? readHttpsAuthorizationUrl(urlMatch[0].replace(/[.,)]+$/, '')) : '';
+    const trimUrlPunct = (raw: string): string => {
+      let end = raw.length;
+      while (end > 0 && (raw[end - 1] === '.' || raw[end - 1] === ',' || raw[end - 1] === ')')) end -= 1;
+      return raw.slice(0, end);
+    };
+    const authUrl = urlMatch ? readHttpsAuthorizationUrl(trimUrlPunct(urlMatch[0])) : '';
 
     if (!authUrl) {
       log.error("authorization URL missing from command output", new Error("gws_setup_url_missing"), {

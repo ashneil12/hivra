@@ -32,9 +32,16 @@ export async function POST(
     return jsonNoStore({ error: "Invalid messageId" }, 400);
   }
 
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 8_192) {
+    return jsonNoStore({ error: "Request body too large" }, 413);
+  }
   let status: "delivered" | "answered" | "rejected" = "delivered";
   try {
     const raw = await req.text();
+    if (Buffer.byteLength(raw, "utf8") > 8_192) {
+      return jsonNoStore({ error: "Request body too large" }, 413);
+    }
     if (raw.trim()) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (parsed.status === "answered" || parsed.status === "rejected" || parsed.status === "delivered") {

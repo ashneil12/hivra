@@ -51,6 +51,7 @@ async function requestAllModels(key: string | null, signal: AbortSignal): Promis
   return fetch(VENICE_ALL_MODELS_URL, {
     headers: key ? { Authorization: `Bearer ${key}` } : {},
     cache: "no-store",
+    redirect: "error",
     signal,
   });
 }
@@ -60,13 +61,18 @@ async function fetchStatedPrivacy(): Promise<Map<string, VenicePrivacy>> {
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let response = await requestAllModels(resolvedKey?.key ?? null, signal);
   if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
+    await response.body?.cancel().catch(() => {});
     response = await requestAllModels(null, signal);
   }
-  if (!response.ok) throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
-  const json = (await response.json()) as { data?: unknown };
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
+  }
+  let json: { data?: unknown } | null = null;
+  try { json = (await response.json()) as { data?: unknown } | null; } catch { throw new Error("Venice /v1/models returned invalid JSON"); }
 
   const stated = new Map<string, VenicePrivacy>();
-  for (const item of Array.isArray(json.data) ? json.data : []) {
+  for (const item of Array.isArray(json?.data) ? json.data : []) {
     if (!item || typeof item !== "object") continue;
     const record = item as { id?: unknown; model_spec?: unknown };
     const id = typeof record.id === "string" ? record.id.trim() : "";

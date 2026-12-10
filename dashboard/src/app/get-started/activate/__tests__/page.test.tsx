@@ -82,11 +82,11 @@ describe("ActivatePage", () => {
     render(<ActivatePage />);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: "fleet", cadence: "monthly" }),
-      });
+      }));
     });
 
     expect(captureClient).toHaveBeenCalledWith("activation_started", {
@@ -134,11 +134,11 @@ describe("ActivatePage", () => {
     render(<ActivatePage />);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: "operator", cadence: "yearly" }),
-      });
+      }));
     });
   });
 
@@ -158,11 +158,11 @@ describe("ActivatePage", () => {
     render(<ActivatePage />);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: "free", cadence: "monthly" }),
-      });
+      }));
     });
   });
 
@@ -190,11 +190,11 @@ describe("ActivatePage", () => {
     rerender(<ActivatePage />);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith("/api/billing/subscribe", {
+      expect(fetchMock).toHaveBeenLastCalledWith("/api/billing/subscribe", expect.objectContaining({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: "operator", cadence: "monthly" }),
-      });
+      }));
     });
     await waitFor(() => {
       expect(assignMock).toHaveBeenCalledWith("https://checkout.stripe.com/c/pay/cs_test_trial");
@@ -216,11 +216,11 @@ describe("ActivatePage", () => {
     render(<ActivatePage />);
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", {
+      expect(fetchMock).toHaveBeenCalledWith("/api/billing/subscribe", expect.objectContaining({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: "free", cadence: "monthly" }),
-      });
+      }));
     });
     await waitFor(() => {
       expect(mockReplace).toHaveBeenCalledWith("/dashboard/launch?kind=agent&start=1");

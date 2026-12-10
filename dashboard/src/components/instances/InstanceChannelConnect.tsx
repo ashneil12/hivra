@@ -158,7 +158,7 @@ export function InstanceChannelConnect({
 
   const refresh = useCallback(async () => {
     try {
-      const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: "no-store" });
+      const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, { cache: "no-store" });
       const j = await readJson(r);
       const data = (j?.data ?? null) as
         | {
@@ -207,7 +207,7 @@ export function InstanceChannelConnect({
     setBusy(true);
     captureChannelEvent("channel_connect_started", channelProps());
     try {
-      const r = await fetch(`/api/instances/${instanceId}/integrations`, {
+      const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ platform, credentials }),
@@ -243,7 +243,7 @@ export function InstanceChannelConnect({
     setNotice(null);
     let disconnectFailed = false;
     try {
-      const r = await fetch(`/api/instances/${instanceId}/integrations`, {
+      const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ platform, disconnect: true }),

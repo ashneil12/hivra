@@ -3,6 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 
 import { apiError, apiSuccess, handleApiError, type ApiErrorOptions } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 import { resolveInstanceIpv4 } from "@/lib/services/instance-orchestrator";
 import { sshExec, type SshResult } from "@/lib/hetzner/ssh";
@@ -210,6 +211,13 @@ export async function POST(
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
+    const limitedPost = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "instance_tailscale_write",
+      userId,
+      limit: 15,
+      windowMs: 5 * 60_000,
+    });
+    if (limitedPost) return limitedPost;
 
     let rawSetupBody: unknown;
     try {
@@ -344,10 +352,14 @@ export async function POST(
       lastError: null,
     });
 
+    const freshPost = await getInstance(id, userId);
+    const mergedPostConfig = freshPost
+      ? buildTailscaleConfigPatch(freshPost.config, (nextConfig.privateAccess as { tailscale: Parameters<typeof buildTailscaleConfigPatch>[1] }).tailscale)
+      : nextConfig;
     const { error: persistError } = await supabaseAdmin!
       .from("hermes_instances")
       .update({
-        config: nextConfig,
+        config: mergedPostConfig,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
@@ -376,6 +388,13 @@ export async function DELETE(
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
+    const limitedDel = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "instance_tailscale_write",
+      userId,
+      limit: 15,
+      windowMs: 5 * 60_000,
+    });
+    if (limitedDel) return limitedDel;
 
     const { id } = await params;
     const instance = await getInstance(id, userId);
@@ -422,12 +441,14 @@ export async function DELETE(
       hostTeardownConfirmed = false;
     }
 
+    const freshDel = await getInstance(id, userId);
+    const baseDelConfig = freshDel?.config ?? instance.config ?? {};
     const currentPrivateAccess =
-      typeof instance.config?.privateAccess === "object" && instance.config.privateAccess
-        ? (instance.config.privateAccess as Record<string, unknown>)
+      typeof baseDelConfig.privateAccess === "object" && baseDelConfig.privateAccess
+        ? (baseDelConfig.privateAccess as Record<string, unknown>)
         : {};
     const nextConfig = {
-      ...(instance.config || {}),
+      ...baseDelConfig,
       privateAccess: {
         ...currentPrivateAccess,
         tailscale: undefined,
@@ -463,6 +484,13 @@ export async function PATCH(
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
+    const limitedPatch = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "instance_tailscale_write",
+      userId,
+      limit: 15,
+      windowMs: 5 * 60_000,
+    });
+    if (limitedPatch) return limitedPatch;
 
     let rawUpdateBody: unknown;
     try {
@@ -582,10 +610,14 @@ export async function PATCH(
       lastError: null,
     });
 
+    const freshPatch = await getInstance(id, userId);
+    const mergedPatchConfig = freshPatch
+      ? buildTailscaleConfigPatch(freshPatch.config, (nextConfig.privateAccess as { tailscale: Parameters<typeof buildTailscaleConfigPatch>[1] }).tailscale)
+      : nextConfig;
     const { error: persistError } = await supabaseAdmin!
       .from("hermes_instances")
       .update({
-        config: nextConfig,
+        config: mergedPatchConfig,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)

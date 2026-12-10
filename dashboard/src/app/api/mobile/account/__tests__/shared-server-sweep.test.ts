@@ -259,6 +259,7 @@ function installDb() {
       return { update: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ is: jest.fn().mockResolvedValue({ error: null }) }) }) };
     }
     return {
+      delete: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }),
       update: jest.fn().mockReturnValue({
         eq: jest.fn().mockReturnValue({
           neq: jest.fn().mockResolvedValue({ error: null }),

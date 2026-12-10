@@ -654,7 +654,8 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
   if (!bearerToken) {
     throw new Error("gbrain bearerToken is required");
   }
-  const fetchFn = config.fetchImpl ?? (isLocalAuthMode() ? fetch : (ssrfSafeFetch as unknown as typeof fetch));
+  const allowPrivateNetwork = isLocalAuthMode();
+  const fetchFn: typeof fetch = config.fetchImpl ?? ((input, init) => ssrfSafeFetch(String(input), init, { allowPrivateNetwork }));
   let requestCounter = 0;
 
   async function callGbrainTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
@@ -682,14 +683,15 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`gbrain HTTP error ${response.status} calling ${toolName}`);
     }
 
-    const payload = (await response.json()) as {
+    const payload = (await response.json().catch(() => null)) as {
       result?: unknown;
       error?: { code?: number; message?: string };
-    };
-
+    } | null;
+    if (!payload || typeof payload !== "object") throw new Error(`gbrain returned invalid JSON calling ${toolName}`);
     if (payload.error) {
       throw new Error(`gbrain RPC error (${payload.error.code ?? "unknown"}): ${payload.error.message ?? "failed"}`);
     }

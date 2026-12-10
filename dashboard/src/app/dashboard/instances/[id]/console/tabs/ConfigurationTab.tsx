@@ -145,7 +145,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
 
     (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}`, {
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
           cache: 'no-store',
           signal: controller.signal,
         });
@@ -184,9 +184,10 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
     return () => { active = false; controller.abort(); };
   }, [instanceId, settingsLoadAttempt]);
   const activeIdRef = useRef(instanceId); activeIdRef.current = instanceId;
+  const tabLocksRef = useRef<Set<string>>(new Set());
 
   const handleDeleteInstance = async () => {
-    if (!settingsReady || actionLoading) return;
+    if (!settingsReady || tabLocksRef.current.has('delete')) return;
     if (!isDeleteConfirmationMatch(deleteInputText, instanceId)) {
       setDeleteConfirm(true);
       return;
@@ -206,9 +207,10 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       // Instrumentation must never block a delete.
     }
 
+    tabLocksRef.current.add('delete');
     setActionLoading(true);
     try {
-      const res = await fetch(`/api/instances/${instanceId}`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -222,16 +224,18 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       });
       const data = await res.json().catch(() => null);
       if (activeIdRef.current !== instanceId) return;
-      if (res.ok && data?.success) { window.location.href = '/dashboard'; }
-      else { alert("Failed to delete this agent: " + (data?.error || `HTTP ${res.status}`)); setActionLoading(false); }
+      if (res.ok && data?.success) { window.location.href = '/dashboard'; return; }
+      alert("Failed to delete this agent: " + (data?.error || `HTTP ${res.status}`));
+      tabLocksRef.current.delete('delete'); setActionLoading(false);
     } catch {
+      tabLocksRef.current.delete('delete');
       if (activeIdRef.current !== instanceId) return;
       alert("Error deleting this agent."); setActionLoading(false);
     }
 };
 
   const handleToggleCloudAccess = async (next: boolean) => {
-    if (!settingsReady || cloudAccessLoading) return;
+    if (!settingsReady || tabLocksRef.current.has('cloud')) return;
     if (next && typeof window !== 'undefined' && !window.confirm(
       'Enable Advanced cloud access?\n\n' +
       'This gives the agent root privileges on its own computer and access to the isolated VM\'s Docker daemon. ' +
@@ -240,7 +244,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
     )) {
       return;
     }
-    setCloudAccessLoading(true);
+    tabLocksRef.current.add('cloud'); setCloudAccessLoading(true);
     setCloudAccessError('');
     setCloudAccessMessage('');
     // Docker is the useful default for this opt-in: it is the mode that uses
@@ -254,15 +258,10 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
           : terminalBackend;
     let accessSaved = false;
     try {
-      const patchRes = await fetch(`/api/instances/${instanceId}`, {
+      const patchRes = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentSettings: {
-            enableRootAccess: next,
-            terminalBackend: nextTerminalBackend,
-          },
-        }),
+        body: JSON.stringify({ agentSettings: { enableRootAccess: next, terminalBackend: nextTerminalBackend } }),
       });
       const patchJson = await patchRes.json().catch(() => null);
       if (activeIdRef.current !== instanceId) return;
@@ -275,7 +274,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       setTerminalBackend(nextTerminalBackend);
       setCloudAccessMessage('Access setting saved. Requesting a restart…');
 
-      const applyRes = await fetch(`/api/instances/${instanceId}`, {
+      const applyRes = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'redeploy', applyTerminalBackend: true }),
@@ -300,9 +299,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       setCloudAccessError(accessSaved
         ? 'The restart request failed. Use Save & apply under Terminal Execution to retry.'
         : 'Could not update Advanced cloud access.');
-    } finally {
-      setCloudAccessLoading(false);
-    }
+    } finally { tabLocksRef.current.delete('cloud'); setCloudAccessLoading(false); }
   };
 
   // Save the terminal backend (+ optional Daytona key) and apply it to the box.
@@ -311,7 +308,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
   // at its next redeploy. So we redeploy right after, otherwise the user would
   // save a key and nothing would change.
   const handleSaveTerminal = async () => {
-    if (!settingsReady || terminalSaving) return;
+    if (!settingsReady || tabLocksRef.current.has('terminal')) return;
     if (terminalBackend === 'docker' && !cloudAccessEnabled) {
       setTerminalError('Enable Advanced Cloud Access before saving Docker execution.');
       return;
@@ -321,20 +318,15 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       setTerminalError('Daytona needs an API key — paste one from daytona.io first.');
       return;
     }
-    setTerminalSaving(true);
+    tabLocksRef.current.add('terminal'); setTerminalSaving(true);
     setTerminalMessage('');
     setTerminalError('');
     let settingsSaved = false;
     try {
-      const patchRes = await fetch(`/api/instances/${instanceId}`, {
+      const patchRes = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentSettings: {
-            terminalBackend,
-            ...(trimmedKey ? { daytonaApiKey: trimmedKey } : {}),
-          },
-        }),
+        body: JSON.stringify({ agentSettings: { terminalBackend, ...(trimmedKey ? { daytonaApiKey: trimmedKey } : {}) } }),
       });
       const patchJson = await patchRes.json().catch(() => null);
       if (activeIdRef.current !== instanceId) return;
@@ -346,7 +338,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
 
       settingsSaved = true;
       setTerminalMessage('Settings saved. Requesting a restart…');
-      const applyRes = await fetch(`/api/instances/${instanceId}`, {
+      const applyRes = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'redeploy', applyTerminalBackend: true }),
@@ -364,9 +356,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       setTerminalError(settingsSaved
         ? 'The restart request failed. Use Save & apply here to retry.'
         : 'Could not save terminal settings.');
-    } finally {
-      setTerminalSaving(false);
-    }
+    } finally { tabLocksRef.current.delete('terminal'); setTerminalSaving(false); }
   };
 
   // Save the auxiliary compression model + context engine, then redeploy to land
@@ -375,29 +365,21 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
   // and restarts the agent. Empty provider/model clears back to inherit-main;
   // empty engine leaves the box on the agent default.
   const handleSaveContext = async () => {
-    if (!settingsReady || contextSaving) return;
-    setContextSaving(true);
+    if (!settingsReady || tabLocksRef.current.has('context')) return;
+    tabLocksRef.current.add('context'); setContextSaving(true);
     setContextMessage('');
     setContextError(''); let settingsSaved = false;
     try {
-      const patchRes = await fetch(`/api/instances/${instanceId}`, {
+      const patchRes = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentSettings: {
-            // Send empty strings explicitly so clearing a field reverts the box
-            // to inherit-main (the merge treats "" as the clear signal).
-            compressionProvider: compressionModel ? compressionProvider : '',
-            compressionModel,
-            ...(contextEngine ? { contextEngine } : {}),
-          },
-        }),
+        body: JSON.stringify({ agentSettings: { compressionProvider: compressionModel ? compressionProvider : '', compressionModel, ...(contextEngine ? { contextEngine } : {}) } }),
       });
       const patchJson = await patchRes.json().catch(() => null);
       if (activeIdRef.current !== instanceId) return;
       if (!patchRes.ok || !patchJson?.success) { setContextError(patchJson?.error || 'Could not save context settings.'); return; }
       settingsSaved = true; setContextMessage('Settings saved. Requesting a restart…');
-      const applyRes = await fetch(`/api/instances/${instanceId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'redeploy' }) });
+      const applyRes = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'redeploy' }) });
       const applyJson = await applyRes.json().catch(() => null);
       if (activeIdRef.current !== instanceId) return;
       if (!applyRes.ok || !applyJson?.success) { setContextMessage('Settings saved. Restart was not confirmed.'); setContextError('Saved, but applying it failed — hit Redeploy on this agent to apply.'); return; }
@@ -406,7 +388,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       if (activeIdRef.current !== instanceId) return;
       setContextMessage(settingsSaved ? 'Settings saved. Restart was not confirmed.' : '');
       setContextError(settingsSaved ? 'Saved, but the restart request failed — hit Redeploy on this agent to apply.' : 'Could not save context settings.');
-    } finally { if (activeIdRef.current === instanceId) setContextSaving(false); }
+    } finally { tabLocksRef.current.delete('context'); if (activeIdRef.current === instanceId) setContextSaving(false); }
   };
 
   const handleOpenWebui = async () => {

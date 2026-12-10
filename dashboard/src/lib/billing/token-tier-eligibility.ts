@@ -672,7 +672,7 @@ async function evaluateTier(ctx: EvaluateTierContext): Promise<TierEvaluationRes
   ) {
     const hivraThreshold = await ctx.thresholdFor("hivra");
     if (hivraThreshold) {
-      row = await moveRowToHivra(ctx, row, hivraThreshold);
+      row = await moveRowToHivra({ ...ctx, access }, row, hivraThreshold);
       tokenKey = rowTokenKey(row);
       movedToHivra = tokenKey === "hivra";
     } else {

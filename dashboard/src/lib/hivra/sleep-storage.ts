@@ -112,6 +112,13 @@ interface JobRow {
 }
 
 const unstoreRetryAt = new Map<string, number>();
+function setUnstoreRetryAt(agentId: string, untilMs: number, nowMs: number): void {
+  if (unstoreRetryAt.size >= 512) {
+    for (const [k, exp] of unstoreRetryAt) { if (exp <= nowMs) unstoreRetryAt.delete(k); }
+    while (unstoreRetryAt.size >= 512) { const o = unstoreRetryAt.keys().next().value; if (o === undefined) break; unstoreRetryAt.delete(o); }
+  }
+  unstoreRetryAt.set(agentId, untilMs);
+}
 export function resetSleepStorageState(): void {
   unstoreRetryAt.clear();
 }
@@ -224,9 +231,10 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
               else Object.assign(job, { status: seen.status, reason: seen.reason, disks: seen.disks });
             } else if ((seen?.state === "missing" && age > JOB_LOST_AFTER_MS) || age > maxMs) {
               const reason = seen?.state === "missing" ? "job_lost" : "timed_out";
-              await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: iso() })
+              const { error: lostErr } = await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: iso() })
                 .eq("id", jobId).eq("status", "running");
-              Object.assign(job, { status: "failed", reason });
+              if (lostErr) problem("failed to mark lost storage job as failed", lostErr, "sleep_storage_job_lost_record_failed", agentId);
+              else Object.assign(job, { status: "failed", reason });
             }
           } catch (error) {
             problem("failed to ask a host about a storage job", error, "sleep_storage_poll_failed", agentId);
@@ -289,7 +297,7 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
           }
         } else {
           counts.unstoreFailed += 1;
-          unstoreRetryAt.set(agentId, now() + UNSTORE_RETRY_MS);
+          setUnstoreRetryAt(agentId, now() + UNSTORE_RETRY_MS, now());
           // Someone is waiting for this agent: always an error.
           problem("bringing an agent back from storage failed", new Error(job?.reason ?? "job_missing"),
             `sleep_storage_unstore_${job?.reason ?? "job_missing"}`, agentId);
@@ -345,7 +353,8 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
         .is(column, null)
         .select("id");
     if (claimError || (canaryQa ? claimed !== true : !Array.isArray(claimed) || claimed.length !== 1)) {
-      await db.from("hivra_computer_backups").update({ status: "skipped", reason: "agent_changed", finished_at: iso() }).eq("id", jobId);
+      const { error: skipErr } = await db.from("hivra_computer_backups").update({ status: "skipped", reason: "agent_changed", finished_at: iso() }).eq("id", jobId);
+      if (skipErr) problem("failed to mark unclaimed storage job skipped", skipErr, "sleep_storage_skip_record_failed", agentId);
       return "refused";
     }
     let receipt: ReturnType<typeof parseBackupStartReceipt> = null;
@@ -384,8 +393,9 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
     const host = hostOf(row);
     if (!isAgentStored(row)) {
       // Not stored any more (or never was): the request has nothing to do.
-      await db.from("hivra_agents").update({ sleep_unstore_requested_at: null }).eq("id", agentId);
-      row.sleep_unstore_requested_at = null;
+      const { error: clearErr } = await db.from("hivra_agents").update({ sleep_unstore_requested_at: null }).eq("id", agentId);
+      if (clearErr) problem("failed to clear stale unstore request", clearErr, "sleep_storage_unstore_clear_failed", agentId);
+      else row.sleep_unstore_requested_at = null;
       continue;
     }
     reservedHosts.add(host);
@@ -403,7 +413,7 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
       .maybeSingle();
     const disks = (source?.disks ?? []) as BackupDisk[];
     if (error || !source || disks.length === 0) {
-      unstoreRetryAt.set(agentId, now() + UNSTORE_RETRY_MS);
+      setUnstoreRetryAt(agentId, now() + UNSTORE_RETRY_MS, now());
       problem("a stored agent has no copy on record to bring back", error ?? new Error("store_job_missing"),
         "sleep_storage_unstore_source_missing", agentId);
       counts.unstoreFailed += 1;
@@ -415,7 +425,7 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
       busyHosts.add(host);
     } else {
       counts.refused += 1;
-      unstoreRetryAt.set(agentId, now() + 60_000);
+      setUnstoreRetryAt(agentId, now() + 60_000, now());
     }
   }
 

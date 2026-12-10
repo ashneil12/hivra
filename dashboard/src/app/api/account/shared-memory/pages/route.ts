@@ -34,10 +34,13 @@ async function resolvePersonalOrgSources(orgId: string, explicitSource?: string 
   }
   const sources = ["org"];
   if (!supabaseAdmin) return sources;
-  const { data: principals } = await supabaseAdmin
+  const { data: principals, error: principalsError } = await supabaseAdmin
     .from("hivra_principals")
     .select("id")
     .eq("org_id", orgId);
+  if (principalsError) {
+    throw new Error("Failed to resolve organization memory sources.");
+  }
   if (Array.isArray(principals)) {
     for (const p of principals) {
       if (typeof p?.id === "string" && p.id) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { agentSleepUiEnabled, isCanaryClientBuild } from "@/lib/hivra/agent-sleep-ui";
 import { manageMuted, manageSpin } from "./manage-styles";
@@ -48,17 +48,26 @@ export function ManageChannelWake({ agentId, disabled, onChanged }: { agentId: s
   const [optimistic, setOptimistic] = useState<{ agentId: string; enabled: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const agentIdRef = useRef(agentId);
+  if (agentIdRef.current !== agentId) {
+    agentIdRef.current = agentId;
+    busyRef.current = false;
+  }
 
   useEffect(() => {
+    setError(null);
     if (!channelWakeUiEnabled()) return;
-    let live = true;
-    fetch(urlOf(agentId), { cache: "no-store" })
+    const controller = new AbortController();
+    fetch(urlOf(agentId), { cache: "no-store", signal: controller.signal })
       .then(async (r) => {
         const j = await readJson(r);
-        if (live && r.ok && j?.success === true) setState({ agentId, setting: settingOf(j.data) });
+        if (!controller.signal.aborted && agentIdRef.current === agentId && r.ok && j?.success === true) {
+          setState({ agentId, setting: settingOf(j.data) });
+        }
       })
       .catch(() => undefined);
-    return () => { live = false; };
+    return () => { controller.abort(); };
   }, [agentId]);
 
   const setting = state?.agentId === agentId ? state.setting : null;
@@ -67,29 +76,36 @@ export function ManageChannelWake({ agentId, disabled, onChanged }: { agentId: s
   const checked = optimistic?.agentId === agentId ? optimistic.enabled : setting.enabled;
 
   const toggle = async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const targetAgentId = agentId;
     const nextEnabled = !checked;
     setBusy(true);
-    setOptimistic({ agentId, enabled: nextEnabled });
+    setOptimistic({ agentId: targetAgentId, enabled: nextEnabled });
     setError(null);
     try {
-      const r = await fetch(urlOf(agentId), {
+      const r = await fetch(urlOf(targetAgentId), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: nextEnabled }),
       });
       const j = await readJson(r);
+      if (agentIdRef.current !== targetAgentId) return;
       if (!r.ok || j?.success !== true) {
         throw new Error(typeof j?.error === "string" && j.error ? j.error : "Could not save this setting.");
       }
-      setState({ agentId, setting: settingOf(j.data) });
+      setState({ agentId: targetAgentId, setting: settingOf(j.data) });
       setOptimistic(null);
       onChanged?.();
     } catch (cause) {
+      if (agentIdRef.current !== targetAgentId) return;
       setOptimistic(null);
       setError(cause instanceof Error ? cause.message : "Could not save this setting.");
     } finally {
-      setBusy(false);
+      if (agentIdRef.current === targetAgentId) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   return (

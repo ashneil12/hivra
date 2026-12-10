@@ -26,3 +26,10 @@ describe("console-lock", () => {
     expect(isConsoleUnlockedFromRequest(req, "op-1", { secret, nowSeconds: now + 10 }).unlocked).toBe(true);
   });
 });
+
+describe("Wave 12: console lock rejects public default JWT secret", () => {
+  it("throws when asked to sign with PUBLIC_SUPABASE_DEFAULT_JWT_SECRET", () => {
+    const { PUBLIC_SUPABASE_DEFAULT_JWT_SECRET } = require("@/lib/self-host/config");
+    expect(() => createConsoleUnlockToken({ userId: "op-1", secret: PUBLIC_SUPABASE_DEFAULT_JWT_SECRET })).toThrow();
+  });
+});

@@ -64,6 +64,7 @@ export async function verifyRequest(
   try {
     response = await fetch(url, {
       method: "GET",
+      redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         "Auth-API-Key": apiKey,
@@ -80,6 +81,7 @@ export async function verifyRequest(
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     log.warn("fingerprint returned non-2xx", {
       source: LOG_SOURCE,
       failureType: "fingerprint_http_error",
@@ -101,13 +103,24 @@ export async function verifyRequest(
   }
 
   // FPJS event response shape: { products: { identification: { data: {...} }, ... } }
-  const identification = body?.products?.identification?.data;
+  const identification = body?.products?.identification?.data as (NonNullable<NonNullable<FingerprintEventResponse["products"]>["identification"]>["data"] & { timestamp?: number; ip?: string }) | undefined;
   if (!identification || !identification.visitorId) {
     log.warn("fingerprint event missing identification data", {
       source: LOG_SOURCE,
       failureType: "fingerprint_no_identification",
     });
     return null;
+  }
+  const MAX_EVENT_AGE_MS = 10 * 60 * 1000;
+  if (typeof identification.timestamp === "number" && Number.isFinite(identification.timestamp)) {
+    const ageMs = Date.now() - identification.timestamp;
+    if (ageMs > MAX_EVENT_AGE_MS || ageMs < -60_000) {
+      log.warn("fingerprint event timestamp out of freshness window", {
+        source: LOG_SOURCE,
+        failureType: "fingerprint_stale_event",
+      });
+      return null;
+    }
   }
 
   const incognitoData = body?.products?.incognito?.data;

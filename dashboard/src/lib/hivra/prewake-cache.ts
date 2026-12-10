@@ -62,6 +62,16 @@ export function prewakeAgent(
     return null;
   }
 
+  if (lastStartedAt.size >= 256) {
+    for (const [k, started] of lastStartedAt) {
+      if (ts - started >= PREWAKE_COOLDOWN_MS) lastStartedAt.delete(k);
+    }
+    while (lastStartedAt.size >= 256) {
+      const oldest = lastStartedAt.keys().next().value;
+      if (oldest === undefined) break;
+      lastStartedAt.delete(oldest);
+    }
+  }
   lastStartedAt.set(agentId, ts);
   recentStarts.push(ts);
 

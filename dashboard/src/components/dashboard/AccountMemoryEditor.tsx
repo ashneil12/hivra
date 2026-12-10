@@ -19,18 +19,22 @@ export function AccountMemoryEditor() {
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
   const latestContentRef = useRef("");
+  const savingRef = useRef(false);
+  const saveSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
+    const controller = new AbortController();
     (async () => {
       await Promise.resolve();
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       setStatus("loading");
       setError(null);
       try {
-        const res = await fetch("/api/account/memory", { cache: "no-store" });
+        const res = await fetch("/api/account/memory", { cache: "no-store", signal: controller.signal });
         const data = await res.json().catch(() => null);
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (!res.ok || !data?.success) {
           setError(data?.error || "Couldn't load your memory. Try refreshing.");
           setStatus("error");
@@ -43,18 +47,21 @@ export function AccountMemoryEditor() {
         setLoaded(true);
         setStatus("idle");
       } catch {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setError("Couldn't load your memory. Try refreshing.");
         setStatus("error");
       }
     })();
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
+      controller.abort();
     };
   }, [loadNonce]);
 
   const save = useCallback(async () => {
-    if (!loaded) return;
+    if (!loaded || savingRef.current) return;
+    savingRef.current = true;
+    const seq = ++saveSeqRef.current;
     const submitted = latestContentRef.current;
     setStatus("saving");
     setError(null);
@@ -65,6 +72,7 @@ export function AccountMemoryEditor() {
         body: JSON.stringify({ content: submitted }),
       });
       const data = await res.json().catch(() => null);
+      if (!mountedRef.current || seq !== saveSeqRef.current) return;
       if (!res.ok || !data?.success) {
         setError(data?.error || "Save failed. Try again.");
         setStatus("error");
@@ -80,8 +88,11 @@ export function AccountMemoryEditor() {
         setStatus("idle");
       }
     } catch {
+      if (!mountedRef.current || seq !== saveSeqRef.current) return;
       setError("Save failed. Try again.");
       setStatus("error");
+    } finally {
+      savingRef.current = false;
     }
   }, [loaded]);
 

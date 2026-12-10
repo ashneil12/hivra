@@ -53,7 +53,7 @@ const DisableSchema = z
     message: "Provide either expoPushToken or apnsDeviceToken",
   });
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -156,7 +156,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function DELETE(request: NextRequest) {
+async function handleDELETE(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -192,4 +192,16 @@ export async function DELETE(request: NextRequest) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function POST(request: NextRequest) {
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function DELETE(request: NextRequest) {
+  const res = await handleDELETE(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

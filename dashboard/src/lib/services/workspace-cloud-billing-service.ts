@@ -91,7 +91,9 @@ function periodEndIso(subscription: Stripe.Subscription): string | null {
   const end =
     firstItem?.current_period_end ??
     (subscription as unknown as { current_period_end?: number }).current_period_end;
-  return typeof end === "number" ? new Date(end * 1000).toISOString() : null;
+  if (typeof end !== "number" || !Number.isFinite(end)) return null;
+  const parsed = new Date(end * 1000);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
 }
 
 export async function handleWorkspaceCloudSubscriptionChange(

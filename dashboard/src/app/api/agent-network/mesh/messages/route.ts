@@ -20,9 +20,13 @@ import {
   type MeshMessageKind,
 } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const MAX_MESH_MESSAGE_BYTES = 64 * 1024;
+const MESH_MESSAGE_RATE_LIMIT = { limit: 120, windowMs: 60_000 };
 
 function jsonNoStore(body: unknown, status: number): NextResponse {
   const res = NextResponse.json(body, { status });
@@ -93,9 +97,16 @@ export async function POST(req: NextRequest) {
   const verified = verifyBrainAccessToken(token);
   if (!verified.ok) return jsonNoStore({ error: "Invalid bearer token", reason: verified.reason }, 401);
 
+  const { orgId, principalId } = verified.claims;
+  const rl = enforceRateLimit(`mesh_msg_post:${orgId}:${principalId}`, MESH_MESSAGE_RATE_LIMIT);
+  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
+
+  const bounded = await readBoundedText(req, MAX_MESH_MESSAGE_BYTES);
+  if (!bounded.ok) return jsonNoStore({ error: bounded.error }, bounded.status);
+
   let body: Record<string, unknown>;
   try {
-    const parsed = await req.json();
+    const parsed = JSON.parse(bounded.text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return jsonNoStore({ error: "Request body must be a JSON object" }, 400);
     }
@@ -103,8 +114,6 @@ export async function POST(req: NextRequest) {
   } catch {
     return jsonNoStore({ error: "Invalid JSON body" }, 400);
   }
-
-  const { orgId, principalId } = verified.claims;
   const toPrincipalId = typeof body.to_principal_id === "string" ? body.to_principal_id.trim() : "";
   const fromPeerId = typeof body.from_peer_id === "string" ? body.from_peer_id.trim() : "";
   const toPeerId = typeof body.to_peer_id === "string" ? body.to_peer_id.trim() : "";
@@ -136,13 +145,41 @@ export async function POST(req: NextRequest) {
     let deliveryMode: MeshDeliveryMode = (MESH_VALID_DELIVERY_MODES as readonly string[]).includes(rawDelivery)
       ? (rawDelivery as MeshDeliveryMode)
       : "inbox";
-
-    // SM-M6: cloud -> local wake requires personal org AND explicit target cloud_wake opt-in capability.
+    // SM-M6 defense in depth: cloud -> local wake requires personal org AND explicit target cloud_wake opt-in capability.
+    // Derive sender locality from server-side presence/principal records rather than trusting from_peer_id alone.
+    let senderIsCloud = fromPeerId.toLowerCase().startsWith("cloud:");
     if (
       deliveryMode !== "inbox" &&
-      fromPeerId.toLowerCase().startsWith("cloud:") &&
-      toPeerId.toLowerCase().startsWith("local:")
+      !senderIsCloud &&
+      toPeerId.toLowerCase().startsWith("local:") &&
+      typeof supabaseAdmin.from === "function"
     ) {
+      try {
+        const { data: presenceRow, error: presenceError } = await supabaseAdmin
+          .from("hivra_mesh_presence")
+          .select("location")
+          .eq("org_id", orgId)
+          .eq("principal_id", principalId)
+          .maybeSingle();
+        if (presenceError || presenceRow?.location === "cloud") {
+          senderIsCloud = true;
+        } else if (!presenceRow) {
+          const { data: principalRow, error: principalError } = await supabaseAdmin
+            .from("hivra_principals")
+            .select("kind")
+            .eq("org_id", orgId)
+            .eq("id", principalId)
+            .maybeSingle();
+          if (principalError || principalRow?.kind === "agent" || principalRow?.kind === "cloud") {
+            senderIsCloud = true;
+          }
+        }
+      } catch {
+        // Fail closed on wake downgrade if locality lookup fails.
+        senderIsCloud = true;
+      }
+    }
+    if (deliveryMode !== "inbox" && senderIsCloud && toPeerId.toLowerCase().startsWith("local:")) {
       const canWake =
         decision.orgKind === "personal" &&
         (await targetPeerSupportsCloudWake(supabaseAdmin, {

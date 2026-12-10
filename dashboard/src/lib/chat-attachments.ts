@@ -22,6 +22,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function isSafeAttachmentUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeAttachmentsForPersistence(value: unknown): PersistedAttachment[] {
   if (!Array.isArray(value)) {
     return [];
@@ -43,7 +55,7 @@ export function sanitizeAttachmentsForPersistence(value: unknown): PersistedAtta
       if (id) persisted.id = id;
       if (name) persisted.name = name;
       if (type) persisted.type = type;
-      if (url && !url.startsWith("data:")) persisted.url = url;
+      if (url && isSafeAttachmentUrl(url)) persisted.url = url.trim();
       if (size !== undefined) persisted.size = size;
       if (contentType) persisted.contentType = contentType;
       if (storagePath) persisted.storagePath = storagePath;

@@ -109,32 +109,16 @@ async function probeInstanceEgress(input: {
   }
 
   if (response.status === 404) {
-    // Agent image predates the egress endpoint. Skip silently — alerting
-    // would just generate noise on every old VM until it's upgraded.
-    return {
-      instanceId: input.instanceId,
-      gatewayUrl: input.gatewayUrl,
-      endpointStatus: "missing",
-      targets: [],
-    };
+    await response.body?.cancel().catch(() => {});
+    return { instanceId: input.instanceId, gatewayUrl: input.gatewayUrl, endpointStatus: "missing", targets: [] };
   }
   if (response.status === 401 || response.status === 403) {
-    return {
-      instanceId: input.instanceId,
-      gatewayUrl: input.gatewayUrl,
-      endpointStatus: "unauth",
-      endpointError: `HTTP ${response.status}`,
-      targets: [],
-    };
+    await response.body?.cancel().catch(() => {});
+    return { instanceId: input.instanceId, gatewayUrl: input.gatewayUrl, endpointStatus: "unauth", endpointError: `HTTP ${response.status}`, targets: [] };
   }
   if (response.status >= 500) {
-    return {
-      instanceId: input.instanceId,
-      gatewayUrl: input.gatewayUrl,
-      endpointStatus: "error",
-      endpointError: `HTTP ${response.status}`,
-      targets: [],
-    };
+    await response.body?.cancel().catch(() => {});
+    return { instanceId: input.instanceId, gatewayUrl: input.gatewayUrl, endpointStatus: "error", endpointError: `HTTP ${response.status}`, targets: [] };
   }
 
   let body: { targets?: EgressTargetResult[] } | null = null;
@@ -240,18 +224,26 @@ export async function runInstanceEgressSweep(): Promise<InstanceEgressSweepResul
     throw new Error("Supabase admin client not configured");
   }
 
-  const { data, error } = await db
-    .from("hermes_instances")
-    .select("id, user_id, gateway_url, status, backend, api_server_key_encrypted, host_id, hetzner_server_id, ipv4_address, lifecycle_state")
-    .eq("status", "running")
-    .not("gateway_url", "is", null)
-    .not("api_server_key_encrypted", "is", null);
-
-  if (error) {
-    throw new Error(error.message || "Failed to fetch instances");
+  const pageSize = 1000;
+  const rows: InstanceEgressProbeRow[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const baseQuery = db
+      .from("hermes_instances")
+      .select("id, user_id, gateway_url, status, backend, api_server_key_encrypted, host_id, hetzner_server_id, ipv4_address, lifecycle_state")
+      .eq("status", "running")
+      .not("gateway_url", "is", null)
+      .not("api_server_key_encrypted", "is", null);
+    const paged = typeof (baseQuery as { order?: unknown }).order === "function"
+      ? (baseQuery as unknown as { order: (c: string) => { range: (a: number, b: number) => Promise<{ data: unknown; error: { message?: string } | null }> } }).order("id").range(from, from + pageSize - 1)
+      : baseQuery;
+    const { data, error } = await paged;
+    if (error) {
+      throw new Error(error.message || "Failed to fetch instances");
+    }
+    const batch = (data ?? []) as InstanceEgressProbeRow[];
+    rows.push(...batch);
+    if (batch.length < pageSize || typeof (baseQuery as { order?: unknown }).order !== "function") break;
   }
-
-  const rows = (data ?? []) as InstanceEgressProbeRow[];
 
   // Drop intentionally-paused boxes before probing. status='running' alone is
   // not enough — a paused row's status can drift back to 'running' while

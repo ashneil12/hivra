@@ -27,6 +27,9 @@ const OPERATOR_SIGN_IN_BUDGET_CONFIG = {
   maxLockoutMs: 60 * 60 * 1000,
 };
 
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+const MAX_OPERATOR_PASSWORD_CHARS = 1024;
+
 export async function POST(request: Request) {
   try {
     requireLocalAuthMode();
@@ -38,13 +41,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Too many attempts. Try again later." }, { status: 429 });
     }
 
-    const contentLength = Number(request.headers.get("content-length") || 0);
-    if (contentLength > 8_192) {
-      return NextResponse.json({ error: "Invalid sign-in request." }, { status: 413 });
+    const raw = await readBoundedText(request, 8_192);
+    if (!raw.ok) {
+      return NextResponse.json({ error: "Invalid sign-in request." }, { status: raw.status });
     }
-    const body = await request.json().catch(() => null) as { email?: unknown; password?: unknown } | null;
+    let body: { email?: unknown; password?: unknown } | null = null;
+    try {
+      const parsed: unknown = JSON.parse(raw.text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as { email?: unknown; password?: unknown };
+      }
+    } catch { body = null; }
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body?.password === "string" ? body.password : "";
+    if (password.length > MAX_OPERATOR_PASSWORD_CHARS) {
+      return NextResponse.json({ error: "Invalid operator credentials." }, { status: 401 });
+    }
 
     const record = await loadLocalOperatorAuthRecord();
     if (record.source === "unconfigured") {
@@ -70,7 +82,7 @@ export async function POST(request: Request) {
       name: record.name,
       secret: requireLocalJwtSecret(),
     });
-    const response = NextResponse.json({ authenticated: true });
+    const response = NextResponse.json({ authenticated: true }, { headers: { "Cache-Control": "no-store" } });
     response.cookies.set(SELF_HOST_SESSION_COOKIE, token, {
       httpOnly: true,
       maxAge: SELF_HOST_SESSION_TTL_SECONDS,
@@ -79,10 +91,10 @@ export async function POST(request: Request) {
       secure: isSecureCookieRequest(request),
     });
     return response;
-  } catch (error) {
+  } catch {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Local authentication is unavailable." },
-      { status: 503 },
+      { error: "Local authentication is unavailable." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

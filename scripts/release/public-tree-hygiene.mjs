@@ -231,7 +231,10 @@ const sensitivePaths = [
 
 const privateKeyMarker = new RegExp([
   '-----BEGIN ', '(?:[A-Z0-9 ]+ )?', 'PRIVATE KEY-----', '\\r?\\n',
-  '(?:[A-Za-z0-9+/=]{20,}\\r?\\n)+', '-----END ', '(?:[A-Z0-9 ]+ )?', 'PRIVATE KEY-----',
+  '(?:[A-Za-z0-9-]+:[^\\r\\n]*\\r?\\n)*(?:\\r?\\n)?',
+  '(?:[A-Za-z0-9+/=]{20,}\\r?\\n)+',
+  '(?:[A-Za-z0-9+/=]{1,76}\\r?\\n)?',
+  '-----END ', '(?:[A-Z0-9 ]+ )?', 'PRIVATE KEY-----',
 ].join(''));
 const puttyPrivateKeyMarker = new RegExp([
   'PuTTY-User-Key-File-', '\\d+:', '[\\s\\S]{0,500}', 'Private-Lines:', '\\s*[1-9]',

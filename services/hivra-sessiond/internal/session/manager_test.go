@@ -386,6 +386,58 @@ func TestSpawnBlockShellAllowlistEnvGuardAndActionSafety(t *testing.T) {
 	}
 }
 
+func TestWave10RunActionSanitizesEnvAndOptionalArgsAndLiveSessionCount(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "test"})
+	t.Setenv("HIVRA_SESSIOND_TOKEN", "super-secret-sessiond-token")
+	err := mgr.RegisterAction(CustomAction{
+		Name:    "echo_test",
+		Title:   "Echo Test",
+		Args:    map[string]string{"opt": "string?"},
+		Command: []string{"/usr/bin/env"},
+	})
+	if err != nil {
+		t.Fatalf("RegisterAction: %v", err)
+	}
+	out, err := mgr.RunAction("echo_test", map[string]string{})
+	if err != nil {
+		t.Fatalf("RunAction env: %v", err)
+	}
+	if strings.Contains(out, "super-secret-sessiond-token") {
+		t.Fatal("RunAction leaked HIVRA_SESSIOND_TOKEN into child env")
+	}
+
+	err = mgr.RegisterAction(CustomAction{
+		Name:    "opt_arg",
+		Title:   "Opt Arg",
+		Args:    map[string]string{"opt": "string?"},
+		Command: []string{"/bin/echo", "prefix:{{opt}}:suffix"},
+	})
+	if err != nil {
+		t.Fatalf("RegisterAction opt_arg: %v", err)
+	}
+	out2, err := mgr.RunAction("opt_arg", map[string]string{})
+	if err != nil {
+		t.Fatalf("RunAction opt_arg: %v", err)
+	}
+	if strings.TrimSpace(out2) != "prefix::suffix" {
+		t.Fatalf("expected omitted optional arg to expand to empty string, got %q", out2)
+	}
+
+	// LiveSessionCount drops to 0 after process exits
+	_, blk, err := mgr.CreateSession(SpawnOptions{
+		Label:   "short",
+		Command: []string{"/bin/sh", "-c", "true"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	_, _ = blk.Wait()
+	if got := mgr.LiveSessionCount(); got != 0 {
+		t.Fatalf("expected LiveSessionCount=0 after child exit, got %d", got)
+	}
+}
+
 func TestManagerCloseCancelsPersistTimerAndPreventsLateFlush(t *testing.T) {
 	dir := t.TempDir()
 	stateFile := filepath.Join(dir, "nested", "state.json")
@@ -414,5 +466,35 @@ func TestManagerCloseCancelsPersistTimerAndPreventsLateFlush(t *testing.T) {
 	}
 	if _, err := blk.Wait(); err != nil {
 		t.Fatalf("expected closed block Wait to complete, got %v", err)
+	}
+}
+
+func TestCloseForwardRequiresIDForSharedPortNumber(t *testing.T) {
+	mgr := NewManager(ManagerConfig{})
+	defer mgr.Close()
+	first, err := mgr.OpenForward("first", "", 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := mgr.OpenForward("second", "", 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ambiguous *AmbiguousError
+	if err := mgr.CloseForward("3000"); !errors.As(err, &ambiguous) {
+		t.Fatalf("closing an ambiguous port returned %v", err)
+	}
+	if len(ambiguous.Matches) != 2 || len(mgr.ListForwards()) != 2 {
+		t.Fatal("ambiguous close must identify and preserve both forwards")
+	}
+	if err := mgr.CloseForward(first.ForwardID); err != nil {
+		t.Fatal(err)
+	}
+	remaining := mgr.ListForwards()
+	if len(remaining) != 1 || remaining[0].ForwardID != second.ForwardID {
+		t.Fatalf("unexpected forwards after closing by id: %v", remaining)
+	}
+	if err := mgr.CloseForward("3000"); err != nil {
+		t.Fatal(err)
 	}
 }

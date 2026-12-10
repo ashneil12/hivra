@@ -176,4 +176,26 @@ describe("MovedFromNotice", () => {
     await screen.findByText(/Moved from Ada/);
     expect(screen.queryByRole("button", { name: "Undo move" })).toBeNull();
   });
+
+  it("ignores rapid double-click on Go back so undo POST fires once", async () => {
+    let postCount = 0;
+    let resolveUndo!: (v: Response) => void;
+    mockFetch((_url, init) => {
+      if (init?.method === "POST") {
+        postCount += 1;
+        return new Promise<Response>((resolve) => { resolveUndo = resolve; });
+      }
+      return data();
+    });
+    render(<MovedFromNotice agentId="a_3" enabled />);
+    await screen.findByText(/Moved from Ada on/);
+    fireEvent.click(screen.getByRole("button", { name: "Undo move" }));
+    const goBack = screen.getByRole("button", { name: "Go back" });
+    fireEvent.click(goBack);
+    fireEvent.click(goBack);
+    expect(postCount).toBe(1);
+    await act(async () => {
+      resolveUndo({ ok: true, json: async () => ({ success: true, data: { instanceId: "inst_1" } }) } as Response);
+    });
+  });
 });

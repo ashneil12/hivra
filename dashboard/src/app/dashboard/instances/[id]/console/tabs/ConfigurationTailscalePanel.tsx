@@ -164,6 +164,8 @@ export function ConfigurationTailscalePanel({
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const disconnectTriggerRef = useRef<HTMLButtonElement>(null);
   const disconnectCancelRef = useRef<HTMLButtonElement>(null);
+  const actionBusyRef = useRef(false);
+  const loadSeqRef = useRef(0);
   const disconnectQuestionId = useId();
   useEffect(() => {
     if (confirmDisconnect) disconnectCancelRef.current?.focus();
@@ -184,30 +186,22 @@ export function ConfigurationTailscalePanel({
   }
 
   async function refreshTailscaleStatus(showSpinner = false) {
+    const seq = ++loadSeqRef.current;
     if (showSpinner) setActiveAction('refresh');
     if (!tailscale) setLoading(true);
-
     try {
-      const response = await fetch(`/api/instances/${instanceId}/private-access/tailscale`, {
-        cache: 'no-store',
-      });
-      const json = await response.json();
-
-      if (!response.ok || !json.success) {
-        throw new Error(json.error || 'Unable to load Tailscale status.');
-      }
-
+      const response = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/private-access/tailscale`, { cache: 'no-store' });
+      const json = await response.json().catch(() => null);
+      if (loadSeqRef.current !== seq) return;
+      if (!response.ok || !json?.success) throw new Error(json?.error || 'Unable to load Tailscale status.');
       const nextConfig = json.data?.tailscale as TailscaleConfig | undefined;
       setTailscale(nextConfig);
       syncFormFromConfig(nextConfig);
     } catch (error) {
-      setFeedback({
-        tone: 'error',
-        message: error instanceof Error ? error.message : 'Unable to load Tailscale status.',
-      });
+      if (loadSeqRef.current !== seq) return;
+      setFeedback({ tone: 'error', message: error instanceof Error ? error.message : 'Unable to load Tailscale status.' });
     } finally {
-      setLoading(false);
-      if (showSpinner) setActiveAction(null);
+      if (loadSeqRef.current === seq) { setLoading(false); if (showSpinner) setActiveAction(null); }
     }
   }
 
@@ -236,25 +230,17 @@ export function ConfigurationTailscalePanel({
   }
 
   async function handleSubmit() {
+    if (actionBusyRef.current) return;
     if (isEditingConnectedHost) {
-      setActiveAction('save');
-      setFeedback(null);
-
+      actionBusyRef.current = true; setActiveAction('save'); setFeedback(null);
       try {
-        const response = await fetch(`/api/instances/${instanceId}/private-access/tailscale`, {
+        const response = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/private-access/tailscale`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            machineName: machineName.trim() || undefined,
-            // Tailscale SSH is never turned on from Hivra.
-            enableSsh: false,
-          }),
+          body: JSON.stringify({ machineName: machineName.trim() || undefined, enableSsh: false }),
         });
-        const json = await response.json();
-
-        if (!response.ok || !json.success) {
-          throw new Error(json.error || 'Unable to update Tailscale settings on this host.');
-        }
+        const json = await response.json().catch(() => null);
+        if (!response.ok || !json?.success) throw new Error(json?.error || 'Unable to update Tailscale settings on this host.');
 
         const nextConfig = json.data?.tailscale as TailscaleConfig | undefined;
         setTailscale(nextConfig);
@@ -272,10 +258,7 @@ export function ConfigurationTailscalePanel({
               ? error.message
               : 'Unable to update Tailscale settings on this host.',
         });
-      } finally {
-        setActiveAction(null);
-      }
-
+      } finally { actionBusyRef.current = false; setActiveAction(null); }
       return;
     }
 
@@ -288,26 +271,15 @@ export function ConfigurationTailscalePanel({
       return;
     }
 
-    setActiveAction('connect');
-    setFeedback(null);
-
+    actionBusyRef.current = true; setActiveAction('connect'); setFeedback(null);
     try {
-      const response = await fetch(`/api/instances/${instanceId}/private-access/tailscale`, {
+      const response = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/private-access/tailscale`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          authKey: trimmedAuthKey,
-          machineName: machineName.trim() || undefined,
-          // No tags: forcing one makes `tailscale up` fail for anyone whose policy has no
-          // tagOwners for it. Never Tailscale SSH.
-          enableSsh: false,
-        }),
+        body: JSON.stringify({ authKey: trimmedAuthKey, machineName: machineName.trim() || undefined, enableSsh: false }),
       });
-      const json = await response.json();
-
-      if (!response.ok || !json.success) {
-        throw new Error(json.error || 'Unable to enable Tailscale on this host.');
-      }
+      const json = await response.json().catch(() => null);
+      if (!response.ok || !json?.success) throw new Error(json?.error || 'Unable to enable Tailscale on this host.');
 
       const nextConfig = json.data?.tailscale as TailscaleConfig | undefined;
       setTailscale(nextConfig);
@@ -324,40 +296,22 @@ export function ConfigurationTailscalePanel({
         tone: 'error',
         message: error instanceof Error ? error.message : 'Unable to enable Tailscale on this host.',
       });
-    } finally {
-      setActiveAction(null);
-    }
+    } finally { actionBusyRef.current = false; setActiveAction(null); }
   }
 
   async function handleDisconnect(force = false) {
-    setConfirmDisconnect(false);
-    setActiveAction('disconnect');
-    setFeedback(null);
-
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true; setConfirmDisconnect(false); setActiveAction('disconnect'); setFeedback(null);
     try {
-      const response = await fetch(
-        `/api/instances/${instanceId}/private-access/tailscale${force ? '?force=1' : ''}`,
-        {
-          method: 'DELETE',
-        },
-      );
-      const json = await response.json();
-
-      if (!response.ok || !json.success) {
-        // When the host-side teardown fails, the route returns canForce so the
-        // user can clear a stuck/manually-removed enrollment from the DB and
-        // re-enroll. Surface that as a recovery action rather than a dead end.
+      const response = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/private-access/tailscale${force ? '?force=1' : ''}`, { method: 'DELETE' });
+      const json = await response.json().catch(() => null);
+      if (!response.ok || !json?.success) {
         if (json?.canForce && !force) {
           setForceClearAvailable(true);
-          setFeedback({
-            tone: 'error',
-            message:
-              (json.error || 'Unable to disconnect Tailscale.') +
-              ' If Tailscale was already removed from the host, you can force-clear this enrollment to re-enroll.',
-          });
+          setFeedback({ tone: 'error', message: (json.error || 'Unable to disconnect Tailscale.') + ' If Tailscale was already removed from the host, you can force-clear this enrollment to re-enroll.' });
           return;
         }
-        throw new Error(json.error || 'Unable to disconnect Tailscale.');
+        throw new Error(json?.error || 'Unable to disconnect Tailscale.');
       }
 
       setForceClearAvailable(false);
@@ -376,9 +330,7 @@ export function ConfigurationTailscalePanel({
         tone: 'error',
         message: error instanceof Error ? error.message : 'Unable to disconnect Tailscale.',
       });
-    } finally {
-      setActiveAction(null);
-    }
+    } finally { actionBusyRef.current = false; setActiveAction(null); }
   }
 
   return (

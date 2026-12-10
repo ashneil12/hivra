@@ -15,11 +15,32 @@ public struct ChatCredentials: Codable, Sendable, Hashable {
     }
 
     public var webSocketURL: URL? {
-        var components = URLComponents()
+        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedPath = wsPath.hasPrefix("/") ? wsPath : "/\(wsPath)"
+        guard !trimmedHost.isEmpty,
+              !trimmedToken.isEmpty,
+              !trimmedHost.contains("/"),
+              !trimmedHost.contains("?"),
+              !trimmedHost.contains("#"),
+              !trimmedHost.contains("@"),
+              !trimmedHost.contains("\\"),
+              trimmedHost.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !normalizedPath.contains(".."),
+              !normalizedPath.contains("?"),
+              !normalizedPath.contains("#"),
+              !normalizedPath.contains("\\"),
+              var components = URLComponents(string: "wss://\(trimmedHost)"),
+              components.user == nil,
+              components.password == nil,
+              let parsedHost = components.host,
+              !parsedHost.isEmpty
+        else {
+            return nil
+        }
         components.scheme = "wss"
-        components.host = host
-        components.path = wsPath.hasPrefix("/") ? wsPath : "/\(wsPath)"
-        components.queryItems = [URLQueryItem(name: "token", value: token)]
+        components.path = normalizedPath
+        components.queryItems = [URLQueryItem(name: "token", value: trimmedToken)]
         return components.url
     }
 }

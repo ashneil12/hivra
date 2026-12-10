@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 export const runtime = "nodejs";
 
 import { NextRequest } from "next/server";
@@ -23,7 +25,7 @@ const MintSchema = z.object({
  * The returned code is single-use and short-lived; it is exchanged for the
  * connection bundle at /api/workspace-cloud/handoff/exchange.
  */
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   try {
     const ip = getIP(request);
     const { success } = enforceRateLimit(`workspace_cloud_handoff_${ip}`, {
@@ -59,4 +61,15 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

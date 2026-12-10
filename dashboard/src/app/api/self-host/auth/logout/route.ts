@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     if (!isSameOriginRequest(request)) {
       return NextResponse.json({ error: "Cross-origin sign-out is not allowed." }, { status: 403 });
     }
-    const response = NextResponse.json({ authenticated: false });
+    const response = NextResponse.json({ authenticated: false }, { headers: { "Cache-Control": "no-store" } });
     response.cookies.set(SELF_HOST_SESSION_COOKIE, "", {
       expires: new Date(0),
       httpOnly: true,
@@ -20,10 +20,10 @@ export async function POST(request: Request) {
       secure: isSecureCookieRequest(request),
     });
     return response;
-  } catch (error) {
+  } catch {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Local authentication is unavailable." },
-      { status: 503 },
+      { error: "Local authentication is unavailable." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

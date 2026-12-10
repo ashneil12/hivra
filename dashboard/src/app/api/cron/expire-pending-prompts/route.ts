@@ -43,13 +43,14 @@ export async function GET(req: NextRequest) {
   }
 
   const url = new URL(req.url);
-  const limitParam = Number(url.searchParams.get("limit"));
+  const rawLimit = url.searchParams.get("limit");
+  const limitParam = rawLimit ? Number(rawLimit) : Number.NaN;
   const dryRunRaw = url.searchParams.get("dryRun")?.trim().toLowerCase();
   const dryRun = dryRunRaw === "1" || dryRunRaw === "true" || dryRunRaw === "yes";
 
   try {
     const summary = await runPendingPromptSweep({
-      limit: Number.isFinite(limitParam) && limitParam > 0 ? limitParam : undefined,
+      limit: Number.isFinite(limitParam) && limitParam > 0 ? Math.trunc(limitParam) : undefined,
       dryRun,
     });
     if (!dryRun) {
@@ -67,7 +68,6 @@ export async function GET(req: NextRequest) {
       route: ROUTE,
       failureType: "pending_prompt_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Pending-prompt sweep failed";
-    return apiError(message, 500);
+    return apiError("Pending-prompt sweep failed", 500);
   }
 }

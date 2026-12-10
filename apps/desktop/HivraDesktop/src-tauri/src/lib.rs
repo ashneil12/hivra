@@ -9,6 +9,7 @@
 //! The app's own pages (`ui/`) are the only ones that can call into the app.
 //! Hivra's web pages get no access to it (see capabilities/default.json).
 
+mod bundled_cli;
 mod host_mode;
 mod sign_in;
 
@@ -163,7 +164,7 @@ fn flush_window_bounds(app: &AppHandle) {
     if !shell.window_bounds_dirty.swap(false, Ordering::AcqRel) {
         return;
     }
-    let snapshot = *shell.window_bounds.lock().unwrap();
+    let snapshot = *shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner());
     save_window_bounds(app, snapshot);
 }
 
@@ -289,6 +290,8 @@ fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
     }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(4)
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_nodelay(true)
@@ -302,7 +305,13 @@ fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
 }
 
 fn build_http_client() -> reqwest::Client {
-    try_build_http_client().unwrap_or_else(|_| reqwest::Client::new())
+    try_build_http_client().unwrap_or_else(|_| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
 }
 
 fn connection() -> Url {
@@ -432,6 +441,7 @@ fn is_linux_handler_registered(app: &AppHandle) -> bool {
         return false;
     }
     let mimeapps_path = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
         .map(|dir| dir.join("mimeapps.list"));
@@ -576,18 +586,23 @@ async fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
         let url = request
             .browser_url(&shell.connection, intent)
             .ok_or("This connection can't open browser sign-in.")?;
-        *shell.pending.lock().unwrap() = Some((request, intent));
+        *shell.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((request, intent));
         url
     };
     let open_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         open_app
             .opener()
             .open_url(url.as_str(), None::<&str>)
             .map_err(|_| "Couldn't open your browser.".to_string())
     })
     .await
-    .map_err(|_| "Couldn't open your browser.".to_string())?
+    .map_err(|_| "Couldn't open your browser.".to_string())
+    .and_then(|inner| inner);
+    if res.is_err() {
+        *app.state::<Shell>().pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    res
 }
 
 fn reopen_url(
@@ -601,7 +616,7 @@ fn reopen_url(
 async fn reopen_browser(app: AppHandle) -> Result<(), String> {
     let url = {
         let shell = app.state::<Shell>();
-        let pending = shell.pending.lock().unwrap();
+        let pending = shell.pending.lock().unwrap_or_else(|e| e.into_inner());
         reopen_url(&pending, &shell.connection)
     };
     if let Some(url) = url {
@@ -620,12 +635,13 @@ async fn reopen_browser(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn cancel_sign_in(app: AppHandle) {
-    *app.state::<Shell>().pending.lock().unwrap() = None;
+    *app.state::<Shell>().pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[tauri::command]
 fn use_embedded_sign_in(app: AppHandle) {
     let shell = app.state::<Shell>();
+    *shell.pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shell.embedded.store(true, Ordering::Release);
     if let Ok(url) = shell.connection.join("/sign-in") {
         navigate(&app, url);
@@ -726,7 +742,7 @@ fn handle_link(app: &AppHandle, url: &Url) {
     let Some(callback) = sign_in::callback(url) else { return };
     show(app);
     let shell = app.state::<Shell>();
-    let pending = take_matching_pending(&mut shell.pending.lock().unwrap(), &callback.state);
+    let pending = take_matching_pending(&mut shell.pending.lock().unwrap_or_else(|e| e.into_inner()), &callback.state);
     let Some((request, _)) = pending else {
         // Never log the callback itself: its code is a sign-in credential.
         eprintln!("hivra: ignored an out-of-date browser sign-in callback");
@@ -915,6 +931,7 @@ fn detect_system_dark_mode() -> bool {
     {
         let gtk_theme = std::env::var("GTK_THEME").ok();
         let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
         let gtk3_ini = config_dir
@@ -956,7 +973,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let bounds = load_window_bounds(app);
     let connection_origin = {
         let shell = app.state::<Shell>();
-        *shell.window_bounds.lock().unwrap() = bounds;
+        *shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner()) = bounds;
         shell.connection.origin().ascii_serialization()
     };
     let handle = app.clone();
@@ -1088,7 +1105,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         WindowEvent::Resized(size) => {
             let maximized = event_window.is_maximized().unwrap_or(false);
             let shell = event_handle.state::<Shell>();
-            let mut stored = shell.window_bounds.lock().unwrap();
+            let mut stored = shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner());
             let mut next = *stored;
             next.maximized = maximized;
             if !maximized && size.width > 0 && size.height > 0 {
@@ -1306,33 +1323,43 @@ async fn set_feature_flag(
     let cli_res = tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
         .await
         .ok()
-        .and_then(|r| r.ok());
+        .and_then(|r| r.ok())
+        .filter(|val| val.get("ok") != Some(&serde_json::Value::Bool(false)));
 
     if let Some(res) = cli_res {
+        let status = tauri::async_runtime::spawn_blocking(host_mode::detect_cli_install_status)
+            .await
+            .map_err(|e| format!("CLI status probe failed: {e}"))?;
         return Ok(serde_json::json!({
             "ok": true,
             "feature": canonical,
             "enabled": enabled,
             "appliedVia": "cli",
             "result": res,
-            "status": host_mode::detect_cli_install_status(),
+            "status": status,
         }));
     }
 
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| "Could not determine user home directory".to_string())?;
-    let mut flags = host_mode::read_feature_flags_at(&home);
-    host_mode::set_feature_flag_in_struct(&mut flags, canonical, enabled)?;
-    host_mode::write_feature_flags_at(&home, &flags)?;
+    let canonical_owned = canonical.to_string();
+    let status = tauri::async_runtime::spawn_blocking(move || -> Result<host_mode::CliInstallStatus, String> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "Could not determine user home directory".to_string())?;
+        let mut flags = host_mode::read_feature_flags_at(&home);
+        host_mode::set_feature_flag_in_struct(&mut flags, &canonical_owned, enabled)?;
+        host_mode::write_feature_flags_at(&home, &flags)?;
+        Ok(host_mode::detect_cli_install_status())
+    })
+    .await
+    .map_err(|e| format!("Feature flag update task failed: {e}"))??;
 
     Ok(serde_json::json!({
         "ok": true,
         "feature": canonical,
         "enabled": enabled,
         "appliedVia": "local-config",
-        "status": host_mode::detect_cli_install_status(),
+        "status": status,
     }))
 }
 
@@ -1550,13 +1577,14 @@ pub fn run() {
                 {
                     probe_handle.state::<Shell>().set_cached_supported(cached);
                 }
+                let probe_state = run_probe(probe_handle.clone()).await;
                 let on_host_mode = probe_handle
                     .get_webview_window("main")
                     .and_then(|w| w.url().ok())
                     .map(|u| u.path().ends_with("host-mode.html"))
                     .unwrap_or(false);
-                if !on_host_mode
-                    && run_probe(probe_handle.clone()).await == ProbeState::Unreachable
+                if probe_state == ProbeState::Unreachable
+                    && !on_host_mode
                     && !probe_handle.state::<Shell>().has_loaded_remote.load(Ordering::Acquire)
                 {
                     navigate(&probe_handle, local_page("index.html?offline=1"));

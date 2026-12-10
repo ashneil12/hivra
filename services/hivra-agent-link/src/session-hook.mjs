@@ -1,6 +1,6 @@
 import os from "node:os";
 
-import { scrubSecretsFromText } from "./capture-hook.mjs";
+import { isCaptureDisabledByCliConfig, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, getAccessToken } from "./gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "./key-store.mjs";
 import { formatOnlineAgentsContext, normalizeLocation } from "./peer-roster.mjs";
@@ -20,12 +20,13 @@ function trimSlashes(url) {
  */
 export async function runSessionStartHook({
   stateDir,
+  cliDir,
   timeoutMs = DEFAULT_SESSION_HOOK_TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
   stdout = process.stdout,
 } = {}) {
   try {
-    if (process.env.HIVRA_CAPTURE_HOOK_SKIP === "1") {
+    if (process.env.HIVRA_CAPTURE_HOOK_SKIP === "1" || isCaptureDisabledByCliConfig(cliDir)) {
       return { ok: true, emitted: false };
     }
     const dir = resolveStateDir(stateDir);
@@ -34,6 +35,8 @@ export async function runSessionStartHook({
       return { ok: false, emitted: false };
     }
 
+    const deadlineMs = Date.now() + Math.max(200, Number(timeoutMs) || DEFAULT_SESSION_HOOK_TIMEOUT_MS);
+    const remainingMs = () => Math.max(0, deadlineMs - Date.now());
     const parts = [];
 
     const resp = await callTool({
@@ -41,7 +44,7 @@ export async function runSessionStartHook({
       name: "memory_brief",
       arguments: {},
       fetchImpl,
-      timeoutMs,
+      timeoutMs: Math.max(150, remainingMs()),
     });
 
     if (resp && !resp.error && resp.result && !resp.result.isError) {
@@ -54,18 +57,19 @@ export async function runSessionStartHook({
       if (text) parts.push(text);
     }
 
-    // Best-effort cloud mesh presence + online siblings + unread peer inbox
+    // Best-effort cloud mesh presence + online siblings + unread peer inbox (strictly within shared deadline)
     try {
       const base = trimSlashes(cfg.gatewayUrl);
-      if (base) {
-        const token = await getAccessToken({ stateDir: dir, fetchImpl, timeoutMs: Math.min(timeoutMs, 1500) });
+      if (base && remainingMs() >= 100) {
+        const token = await getAccessToken({ stateDir: dir, fetchImpl, timeoutMs: Math.min(remainingMs(), 1500) });
         const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
         const runtime = process.env.HIVRA_RUNTIME || "claude-code";
         const selfPeerId = process.env.HIVRA_PEER_ID || `cloud:${runtime}:${os.hostname()}`;
+        const selfLocation = normalizeLocation(process.env.HIVRA_LOCATION, selfPeerId);
         const selfPeer = {
           peer_id: selfPeerId,
           runtime,
-          location: "cloud",
+          location: selfLocation,
           host_label: os.hostname(),
           computer_id: process.env.HIVRA_COMPUTER_ID || undefined,
           repo_label: process.env.HIVRA_REPO_LABEL || undefined,
@@ -74,17 +78,22 @@ export async function runSessionStartHook({
           capabilities: ["memory", "mesh_inbox"],
         };
 
-        await fetchImpl(`${base}/api/agent-network/mesh/presence`, {
-          method: "POST",
-          headers,
-          signal: AbortSignal.timeout(4000),
-          body: JSON.stringify(selfPeer),
-        }).catch(() => {});
+        if (remainingMs() >= 80) {
+          await fetchImpl(`${base}/api/agent-network/mesh/presence`, {
+            method: "POST",
+            headers,
+            signal: AbortSignal.timeout(Math.max(50, remainingMs())),
+            body: JSON.stringify(selfPeer),
+          }).catch(() => {});
+        }
 
-        const [peersRes, inboxRes] = await Promise.all([
-          fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers, signal: AbortSignal.timeout(4000) }).catch(() => null),
-          fetchImpl(`${base}/api/agent-network/mesh/messages?peer=${encodeURIComponent(selfPeerId)}`, { headers, signal: AbortSignal.timeout(4000) }).catch(() => null),
-        ]);
+        const remFetch = remainingMs();
+        const [peersRes, inboxRes] = remFetch >= 80
+          ? await Promise.all([
+              fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers, signal: AbortSignal.timeout(remFetch) }).catch(() => null),
+              fetchImpl(`${base}/api/agent-network/mesh/messages?peer=${encodeURIComponent(selfPeerId)}`, { headers, signal: AbortSignal.timeout(remFetch) }).catch(() => null),
+            ])
+          : [null, null];
 
         let allPeers = [];
         if (peersRes?.ok) {

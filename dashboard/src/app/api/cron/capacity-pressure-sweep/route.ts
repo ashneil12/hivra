@@ -86,8 +86,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "capacity_pressure_sweep_failed",
     });
-    const message =
-      err instanceof Error ? err.message : "Capacity pressure sweep failed";
-    return apiError(message, 500);
+    return apiError("Capacity pressure sweep failed", 500);
   }
 }

@@ -53,6 +53,18 @@ export async function POST(request: NextRequest) {
       return apiError("Invalid Web Push encryption keys", 400);
     }
 
+    const countChain = supabaseAdmin
+      .from("web_push_subscriptions")
+      .select("endpoint", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .eq("enabled", true);
+    if (typeof (countChain as { neq?: unknown }).neq === "function") {
+      const { count: existingCount, error: countErr } = await (countChain as unknown as { neq: (c: string, v: string) => Promise<{ count?: number | null; error?: unknown }> }).neq("endpoint", endpoint.trim());
+      if (!countErr && typeof existingCount === "number" && existingCount >= 25) {
+        return apiError("Maximum active web push subscriptions reached.", 429);
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const { error } = await supabaseAdmin
       .from("web_push_subscriptions")

@@ -27,10 +27,11 @@ describe("instance tailscale private access route", () => {
   let instanceRow: Record<string, unknown>;
   const authMock = auth as unknown as jest.Mock;
   const supabaseAdminMock = supabaseAdmin as NonNullable<typeof supabaseAdmin>;
+  let testUserSeq = 0;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    authMock.mockResolvedValue({ userId: "user_123" });
+    authMock.mockResolvedValue({ userId: `user_123_${++testUserSeq}` });
     (resolveInstanceIpv4 as jest.Mock).mockResolvedValue("203.0.113.10");
     updateInstanceResult = {
       data: {

@@ -10,23 +10,24 @@ export function isSameOriginRequest(request: Request): boolean {
   const originHeader = request.headers.get("origin");
   if (!originHeader) {
     const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
-    return secFetchSite !== "cross-site";
+    return !secFetchSite || secFetchSite === "same-origin" || secFetchSite === "none";
   }
   const origin = normalizedOrigin(originHeader);
   if (!origin) return false;
 
   const requestUrl = new URL(request.url);
   const allowed = new Set([requestUrl.origin]);
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedHosts = (request.headers.get("x-forwarded-host") || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const forwardedHost = forwardedHosts[forwardedHosts.length - 1];
   const hostHeader = request.headers.get("host")?.trim();
-  // x-forwarded-host is only meaningful when the last proxy rewrote it. On a
-  // direct request — or behind a pass-through proxy — the client picks the
-  // value, so it is honoured only where the platform overwrites it (Vercel) or
-  // the operator opted in via HIVRA_TRUST_FORWARDED_HEADERS.
+  // x-forwarded-host is only meaningful when the last proxy rewrote it. Use
+  // the rightmost proxy-appended hop, and only when the platform overwrites it
+  // (Vercel) or the operator opted in via HIVRA_TRUST_FORWARDED_HEADERS.
   const trustForwarded =
     process.env.HIVRA_TRUST_FORWARDED_HEADERS === "true" || process.env.VERCEL === "1";
   const host = trustForwarded ? forwardedHost || hostHeader : hostHeader;
-  const rawForwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const forwardedProtos = (request.headers.get("x-forwarded-proto") || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const rawForwardedProto = forwardedProtos[forwardedProtos.length - 1];
   const reqProto = requestUrl.protocol.replace(/:$/, "");
   const protocol = trustForwarded
     ? (rawForwardedProto || reqProto)

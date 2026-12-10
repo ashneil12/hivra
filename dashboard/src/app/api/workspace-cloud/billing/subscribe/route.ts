@@ -49,9 +49,16 @@ export async function POST(request: NextRequest) {
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
     if (!supabaseAdmin) return apiError("Database not configured", 500, undefined, undefined, { route: ROUTE });
 
+    const contentLength = Number(request.headers?.get?.("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > 8_192) {
+      return apiError("Request body too large", 413, undefined, undefined, { route: ROUTE });
+    }
     let bodyObj: unknown = {};
     if (typeof (request as { text?: unknown }).text === "function") {
       const rawBody = await request.text();
+      if (Buffer.byteLength(rawBody, "utf8") > 8_192) {
+        return apiError("Request body too large", 413, undefined, undefined, { route: ROUTE });
+      }
       if (rawBody.trim().length > 0) {
         try {
           bodyObj = JSON.parse(rawBody);

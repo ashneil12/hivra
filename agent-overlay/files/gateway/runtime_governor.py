@@ -17,11 +17,13 @@ import hmac
 import hashlib
 import inspect
 import json
+import math
 import logging
 import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
@@ -36,6 +38,45 @@ DEFAULT_UNAVAILABLE_MESSAGE = (
 DEFAULT_LIMIT_MESSAGE = (
     "HermesOS runtime limit reached. Upgrade or wait for your allowance to reset."
 )
+MAX_GOVERNOR_RESPONSE_BYTES = 1_048_576
+MAX_GOVERNOR_ERROR_BYTES = 65_536
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"Unexpected redirect ({code}) rejected",
+            headers,
+            fp,
+        )
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
+def _open_no_redirect(req: urllib.request.Request, timeout: float):
+    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+
+
+def _read_bounded_bytes(stream: Any, max_bytes: int, *, raise_on_overflow: bool) -> bytes:
+    try:
+        raw = stream.read(max_bytes + 1)
+    except TypeError:
+        raw = stream.read()
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8", errors="replace")
+    if not isinstance(raw, (bytes, bytearray)):
+        return b""
+    if len(raw) > max_bytes:
+        if raise_on_overflow:
+            raise RuntimeGovernorError()
+        return bytes(raw[:max_bytes])
+    return bytes(raw)
 
 
 @dataclass(frozen=True)
@@ -82,7 +123,13 @@ class RuntimeGovernorClient:
         self.instance_id = (instance_id or "").strip()
         self.api_key = api_key or ""
         self.required = bool(required)
-        self.timeout_seconds = max(float(timeout_seconds or 5.0), 0.5)
+        try:
+            parsed_timeout = float(timeout_seconds) if timeout_seconds is not None else 5.0
+        except (TypeError, ValueError):
+            parsed_timeout = 5.0
+        if not math.isfinite(parsed_timeout) or parsed_timeout <= 0:
+            parsed_timeout = 5.0
+        self.timeout_seconds = max(parsed_timeout, 0.5)
         self.default_user_id = (default_user_id or "").strip()
         self.default_tier = (default_tier or "free").strip() or "free"
 
@@ -223,6 +270,9 @@ class RuntimeGovernorClient:
         ).hexdigest()
 
         url = self.base_url + (path if path.startswith("/") else "/" + path)
+        parsed_url = urllib.parse.urlparse(url)
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            raise RuntimeGovernorError()
         request = urllib.request.Request(
             url,
             data=body,
@@ -235,16 +285,24 @@ class RuntimeGovernorClient:
         )
 
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                response_body = response.read().decode("utf-8")
+            with _open_no_redirect(request, timeout=self.timeout_seconds) as response:
+                raw_body = _read_bounded_bytes(
+                    response, MAX_GOVERNOR_RESPONSE_BYTES, raise_on_overflow=True
+                )
+                response_body = raw_body.decode("utf-8")
                 status = getattr(response, "status", response.getcode())
         except urllib.error.HTTPError as exc:
             status = exc.code
             try:
-                response_body = exc.read().decode("utf-8")
+                raw_err = _read_bounded_bytes(
+                    exc, MAX_GOVERNOR_ERROR_BYTES, raise_on_overflow=False
+                )
+                response_body = raw_err.decode("utf-8", errors="replace")
             except Exception:
                 response_body = ""
             raise RuntimeGovernorError(_safe_error_message(status, response_body)) from exc
+        except RuntimeGovernorError:
+            raise
         except Exception as exc:
             raise RuntimeGovernorError() from exc
 
@@ -297,6 +355,8 @@ def get_runtime_governor() -> RuntimeGovernorClient:
     try:
         timeout_seconds = float(timeout_raw)
     except (TypeError, ValueError):
+        timeout_seconds = 5.0
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         timeout_seconds = 5.0
 
     return RuntimeGovernorClient(
@@ -373,9 +433,12 @@ _CURRENT_TURN: "contextvars.ContextVar[Optional[GovernedTurn]]" = contextvars.Co
 
 def _heartbeat_interval() -> float:
     try:
-        return max(float(os.getenv(HEARTBEAT_SECONDS_ENV, "") or DEFAULT_HEARTBEAT_SECONDS), 0.05)
+        val = float(os.getenv(HEARTBEAT_SECONDS_ENV, "") or DEFAULT_HEARTBEAT_SECONDS)
     except (TypeError, ValueError):
         return DEFAULT_HEARTBEAT_SECONDS
+    if not math.isfinite(val) or val <= 0:
+        return DEFAULT_HEARTBEAT_SECONDS
+    return max(val, 0.05)
 
 
 def _interrupt_agent(agent: Any) -> bool:
@@ -509,18 +572,14 @@ class GovernedTurn:
 
     # -- result handling ------------------------------------------------------
     def observe(self, result: Any, *, mode: str = "flag") -> Any:
-        """Record the outcome of a finished run and surface a cutoff on ``result``.
-
-        ``mode``: ``flag`` only sets ``runtime_cutoff``; ``fill`` also supplies the cutoff message
-        when the response is empty; ``replace`` makes the cutoff message the response and marks the
-        turn failed (the gateway's historical synthesized response).
-        """
-        if self.closed:
-            return result
-        cutoff = self.cutoff or (isinstance(result, dict) and bool(result.get("runtime_cutoff")))
-        self.outcome = "runtime_cutoff" if cutoff else "agent_end"
-        if cutoff and isinstance(result, dict):
+        with self._state_lock():
+            if self.closed:
+                return result
+            self._stop.set()
+            cutoff = self.cutoff or (isinstance(result, dict) and bool(result.get("runtime_cutoff")))
+            self.outcome = "runtime_cutoff" if cutoff else "agent_end"
             message = self.cutoff_message or DEFAULT_LIMIT_MESSAGE
+        if cutoff and isinstance(result, dict):
             result["runtime_cutoff"] = True
             if mode == "replace":
                 result["final_response"] = message
@@ -530,8 +589,9 @@ class GovernedTurn:
         return result
 
     def mark_error(self) -> None:
-        """The run raised: close the lease as ``agent_error`` (a cutoff keeps its own outcome)."""
-        self.outcome = "runtime_cutoff" if self.cutoff else "agent_error"
+        with self._state_lock():
+            self._stop.set()
+            self.outcome = "runtime_cutoff" if self.cutoff else "agent_error"
 
     def denial_result(self) -> dict:
         return {"final_response": self.user_message, "error": self.user_message,
@@ -716,8 +776,9 @@ def governed_cron_run(fn: Callable) -> Callable:
             turn.close()
             raise
         turn.observe(result, mode="flag")
-        cutoff = turn.cutoff
-        message = turn.cutoff_message
+        with turn._state_lock():
+            cutoff = turn.outcome == "runtime_cutoff"
+            message = turn.cutoff_message
         turn.close()
         # A cutoff is a clean metered end: deliver the cutoff message as the job's response.
         return {"final_response": message or DEFAULT_LIMIT_MESSAGE} if cutoff else result

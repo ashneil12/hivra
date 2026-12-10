@@ -1,0 +1,45 @@
+name: Payment router tests
+
+on:
+  pull_request:
+    paths:
+      - 'contracts/**'
+      - '.github/workflows/payment-router-tests.yml'
+  push:
+    branches: [canary, main]
+    paths:
+      - 'contracts/**'
+      - '.github/workflows/payment-router-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: foundry-rs/forge-std
+          ref: 77041d2ce690e692d6e03cc812b57d1ddaa4d505 # v1.9.7
+          path: contracts/lib/forge-std
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: OpenZeppelin/openzeppelin-contracts
+          ref: 69c8def5f222ff96f2b5beff05dfba996368aa79 # v5.1.0
+          path: contracts/lib/openzeppelin-contracts
+          persist-credentials: false
+      - name: Test the payment router
+        working-directory: contracts
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 --output forge.tar.gz \
+            https://github.com/foundry-rs/foundry/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.tar.gz
+          echo '73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88  forge.tar.gz' | sha256sum --check
+          tar -xzf forge.tar.gz forge
+          "$RUNNER_TEMP/forge" test --root "$GITHUB_WORKSPACE/contracts" -vv

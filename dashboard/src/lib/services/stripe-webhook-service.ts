@@ -42,6 +42,7 @@ import {
 } from "@/lib/services/workspace-cloud-billing-service";
 
 const LOG_SOURCE = "stripe-webhook-service";
+const unixSecondsToIso = (ts: number | null | undefined): string | null => { if (typeof ts !== "number" || !Number.isFinite(ts)) return null; const d = new Date(ts * 1000); return Number.isFinite(d.getTime()) ? d.toISOString() : null; };
 
 type InvoiceBoundSubscriptionRow = {
   plan: string | null;
@@ -773,7 +774,8 @@ export class StripeWebhookService {
     }
 
     if (subscription.status === "canceled" && subscription.metadata[CARD_TRIAL_METADATA_KEY]) {
-      const { data: existingTrial } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("stripe_subscription_id", subscription.id).maybeSingle();
+      const { data: existingTrial, error: existingTrialError } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("stripe_subscription_id", subscription.id).maybeSingle();
+      if (existingTrialError) throw existingTrialError;
       if (!existingTrial) return "trial_rejected" as const;
     }
 
@@ -1206,19 +1208,12 @@ export class StripeWebhookService {
           // Clear the trial marker on payment, including a new paid subscription.
           ...(releasedTrialSleep || subscription.metadata?.[CARD_TRIAL_METADATA_KEY]
             ? {
-                trial_ends_at:
-                  cardTrial && subscription.trial_end
-                    ? new Date(subscription.trial_end * 1000).toISOString()
-                    : null,
+                trial_ends_at: cardTrial ? unixSecondsToIso(subscription.trial_end) : null,
               }
             : {}),
           excess_resources: false,
-          current_period_start: periodStart
-            ? new Date(periodStart * 1000).toISOString()
-            : null,
-          current_period_end: periodEnd
-            ? new Date(periodEnd * 1000).toISOString()
-            : null,
+          current_period_start: unixSecondsToIso(periodStart),
+          current_period_end: unixSecondsToIso(periodEnd),
           updated_at: new Date().toISOString(),
         },
         { onConflict: "user_id" }
@@ -1866,12 +1861,8 @@ export class StripeWebhookService {
         .update({
           status: "active",
           grace_period_ends_at: null,
-          ...(periodStart
-            ? { current_period_start: new Date(periodStart * 1000).toISOString() }
-            : {}),
-          ...(periodEnd
-            ? { current_period_end: new Date(periodEnd * 1000).toISOString() }
-            : {}),
+          ...(unixSecondsToIso(periodStart) ? { current_period_start: unixSecondsToIso(periodStart) } : {}),
+          ...(unixSecondsToIso(periodEnd) ? { current_period_end: unixSecondsToIso(periodEnd) } : {}),
           updated_at: new Date().toISOString(),
         })
         .eq("user_id", userId)

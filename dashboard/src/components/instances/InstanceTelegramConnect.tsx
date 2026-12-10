@@ -49,7 +49,8 @@ export function InstanceTelegramConnect({
       target: { kind: "hermes", id: instanceId },
       getStatus: async () => {
         try {
-          const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: "no-store" });
+          const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, { cache: "no-store" });
+          if (!r.ok) return { connected: false };
           const j = await readJson(r);
           const data = (j?.data ?? null) as
             | {
@@ -82,7 +83,7 @@ export function InstanceTelegramConnect({
       },
       beginConnect: async (botToken) => {
         try {
-          const r = await fetch(`/api/instances/${instanceId}/integrations`, {
+          const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             // Token-only payload → route writes TELEGRAM_BOT_TOKEN, clears any
@@ -103,7 +104,7 @@ export function InstanceTelegramConnect({
       },
       approveCode: async (code) => {
         try {
-          const r = await fetch(`/api/instances/${instanceId}/integrations`, {
+          const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -125,7 +126,7 @@ export function InstanceTelegramConnect({
       },
       connectManual: async (botToken, ownerId) => {
         try {
-          const r = await fetch(`/api/instances/${instanceId}/integrations`, {
+          const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ platform: "Telegram", credentials: { token: botToken, ownerId } }),
@@ -143,10 +144,11 @@ export function InstanceTelegramConnect({
       },
       disconnect: async () => {
         try {
-          await fetch(`/api/instances/${instanceId}/integrations`, {
+          await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ platform: "Telegram", disconnect: true }),
+            signal: AbortSignal.timeout(SAVE_FETCH_TIMEOUT_MS),
           });
         } catch {
           // Best-effort.

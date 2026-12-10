@@ -61,18 +61,27 @@ def venice_characters_tool(
             f"{base_url.rstrip('/')}/characters",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=30,
+            allow_redirects=False,
         )
+        resp_status = getattr(resp, "status_code", None)
+        if isinstance(resp_status, int) and 300 <= resp_status < 400:
+            raise RuntimeError(f"Venice characters endpoint returned unexpected redirect ({resp_status})")
         resp.raise_for_status()
-        data = resp.json().get("data", []) or []
+        payload = resp.json()
+        raw_data = payload.get("data", []) if isinstance(payload, dict) else []
+        data = raw_data if isinstance(raw_data, list) else []
     except Exception as exc:  # noqa: BLE001
         logger.warning("venice_characters lookup failed: %s", exc)
         return json.dumps({"success": False, "error": str(exc)})
 
-    q = (query or "").lower().strip()
-    try:
-        cap = max(1, min(int(limit), 50))
-    except (TypeError, ValueError):
+    q = query.lower().strip() if isinstance(query, str) else ""
+    if isinstance(limit, bool):
         cap = 20
+    else:
+        try:
+            cap = max(1, min(int(limit), 50))
+        except (TypeError, ValueError):
+            cap = 20
 
     out: List[Dict[str, Any]] = []
     for c in data:
@@ -84,7 +93,7 @@ def venice_characters_tool(
             haystack = " ".join([
                 str(c.get("name", "")),
                 str(c.get("description", "")),
-                " ".join(c.get("tags", []) or []),
+                " ".join(str(t) for t in (c.get("tags") if isinstance(c.get("tags"), list) else []) if t is not None),
             ]).lower()
             if q not in haystack:
                 continue

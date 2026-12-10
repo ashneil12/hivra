@@ -401,7 +401,10 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
     connection.compressionLevel = encoding.compressionLevel;
   };
 
+  const actionLocksRef = useRef({ nativeLaunch: false, windowsOpen: false });
   const launchNativeDesktop = async (mode: StreamMode, switching = false) => {
+    if (actionLocksRef.current.nativeLaunch) return false;
+    actionLocksRef.current.nativeLaunch = true;
     const epoch = nativeEpochRef.current;
     setNativeState("opening");
     setNativeMessage(`${switching ? "Opening" : "Preparing"} ${STREAM_MODE_DETAILS[mode].label} native streaming…`);
@@ -440,7 +443,7 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
     } catch {
       if (nativeEpochRef.current !== epoch) return false;
       setNativeState("failed"); setNativeMessage("Native streaming could not be started. Try opening it again."); return false;
-    }
+    } finally { actionLocksRef.current.nativeLaunch = false; }
   };
 
   const switchNativeStreamMode = async (mode: StreamMode) => {
@@ -709,7 +712,8 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
   };
 
   const openWindowsDesktop = async () => {
-    if (profile !== "windows" || windowsLaunchState === "opening") return;
+    if (actionLocksRef.current.windowsOpen || profile !== "windows" || windowsLaunchState === "opening") return;
+    actionLocksRef.current.windowsOpen = true;
     const attempt = ++windowsAttemptRef.current;
     setWindowsReasonAction(null);
     setWindowsLaunchState("opening");
@@ -731,7 +735,7 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
       if (attempt !== windowsAttemptRef.current) return;
       setWindowsLaunchState("failed");
       setWindowsPreparationMessage("The fast Windows desktop could not be opened.");
-    }
+    } finally { actionLocksRef.current.windowsOpen = false; }
   };
 
   useEffect(() => {

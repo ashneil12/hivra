@@ -20,7 +20,7 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
     abortRef.current = controller;
     setIsRefreshing(true);
     try {
-      const res = await fetch(`/api/instances/${instanceId}/console/logs`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/console/logs`, {
         signal: controller.signal,
       });
       const data = await res.json().catch(() => null);

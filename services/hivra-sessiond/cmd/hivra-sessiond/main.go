@@ -53,6 +53,24 @@ func main() {
 		return
 	}
 
+	// Consume systemd socket activation (LISTEN_FDS/LISTEN_PID) before restoring
+	// sessions so restored child processes never inherit the listening socket FD 3.
+	listenPID, _ := strconv.Atoi(os.Getenv("LISTEN_PID"))
+	fdsCount, _ := strconv.Atoi(os.Getenv("LISTEN_FDS"))
+	_ = os.Unsetenv("LISTEN_FDS")
+	_ = os.Unsetenv("LISTEN_PID")
+	var activatedLn net.Listener
+	if fdsCount >= 1 && (listenPID == 0 || listenPID == os.Getpid()) {
+		f := os.NewFile(3, "systemd-socket")
+		ln, err := net.FileListener(f)
+		_ = f.Close()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hivra-sessiond: socket activation failed: %v\n", err)
+			os.Exit(1)
+		}
+		activatedLn = ln
+	}
+
 	mgr := session.NewManager(session.ManagerConfig{
 		ComputerID:      *computerID,
 		SocketPath:      *sockPath,
@@ -97,8 +115,8 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					sc, cc, idle := mgr.ActiveCounts()
-					if sc == 0 && cc == 0 && idle >= 10*time.Second {
+					_, cc, idle := mgr.ActiveCounts()
+					if mgr.LiveSessionCount() == 0 && cc == 0 && idle >= 10*time.Second {
 						cancel()
 						return
 					}
@@ -107,21 +125,10 @@ func main() {
 		}()
 	}
 
-	// Support systemd socket activation (LISTEN_FDS >= 1 and LISTEN_PID matches our PID)
 	var serveErrCh = make(chan error, 1)
-	listenPID, _ := strconv.Atoi(os.Getenv("LISTEN_PID"))
-	fdsCount, _ := strconv.Atoi(os.Getenv("LISTEN_FDS"))
-	_ = os.Unsetenv("LISTEN_FDS")
-	_ = os.Unsetenv("LISTEN_PID")
-	if fdsCount >= 1 && (listenPID == 0 || listenPID == os.Getpid()) {
-		f := os.NewFile(3, "systemd-socket")
-		if ln, err := net.FileListener(f); err == nil {
-			_ = f.Close()
-			go func() { serveErrCh <- srv.ServeListener(ln) }()
-		} else {
-			fmt.Fprintf(os.Stderr, "hivra-sessiond: socket activation failed: %v\n", err)
-			os.Exit(1)
-		}
+	if activatedLn != nil {
+		ln := activatedLn
+		go func() { serveErrCh <- srv.ServeListener(ln) }()
 	} else {
 		go func() { serveErrCh <- srv.ServeUnix() }()
 	}

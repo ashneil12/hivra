@@ -1061,6 +1061,9 @@ export async function callAnthropicMessagesStream(input: {
 
     reader = response.body.getReader();
     const streamDecoder = new TextDecoder();
+    const MAX_SSE_STREAM_BYTES = 4 * 1024 * 1024;
+    const MAX_SSE_BUFFER_CHARS = 512 * 1024;
+    let totalStreamBytes = 0;
     let buffer = "";
     let fullContent = "";
     let sawTerminal = false;
@@ -1156,7 +1159,16 @@ export async function callAnthropicMessagesStream(input: {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += streamDecoder.decode(value, { stream: true });
+      if (value) {
+        totalStreamBytes += value.byteLength;
+        if (totalStreamBytes > MAX_SSE_STREAM_BYTES) {
+          throw new Error(`model ${input.id} stream exceeded byte limit`);
+        }
+        buffer += streamDecoder.decode(value, { stream: true });
+        if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+          throw new Error(`model ${input.id} stream line exceeded limit`);
+        }
+      }
       let nl = buffer.indexOf("\n");
       while (nl !== -1) {
         handleLine(buffer.slice(0, nl));

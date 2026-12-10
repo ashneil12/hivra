@@ -70,6 +70,13 @@ func TestRunTermEventsSendsAuthAndReturnsDeniedOn401(t *testing.T) {
 	}
 }
 
+func TestRunUIPickRejectsMalformedItemsJSON(t *testing.T) {
+	cli := &cliClient{}
+	if code := runUI(cli, []string{"pick", "--title", "Choose", "--items", "{not-json"}); code != exitBadArgs {
+		t.Fatalf("expected exitBadArgs (%d) for malformed --items JSON, got %d", exitBadArgs, code)
+	}
+}
+
 func captureStdoutRunTerm(t *testing.T, cli *cliClient, args []string) (int, string) {
 	t.Helper()
 	orig := os.Stdout

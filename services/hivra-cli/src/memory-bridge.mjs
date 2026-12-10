@@ -235,7 +235,7 @@ export async function getMemoryBriefSafe({
   return localBrief || cloudBrief || null;
 }
 
-function computeCloudSyncFingerprint(meta) {
+export function computeCloudSyncFingerprint(meta) {
   return crypto
     .createHash("sha256")
     .update(
@@ -456,7 +456,7 @@ function writeJsonAtomic(filePath, value) {
   }
 }
 
-function updateCloudSyncHash(localDir, slug, contentSha256) {
+export function updateCloudSyncHash(localDir, slug, contentSha256) {
   if (!localDir || !slug) return;
   const syncStatePath = path.join(localDir, "cloud-sync-state.json");
   let hashes = {};
@@ -773,7 +773,7 @@ export async function runMemoryCommand(
         });
         cloudMirrored = !extractTextFromMcpResponse(resp).isError;
         if (cloudMirrored) {
-          updateCloudSyncHash(resolvedLocal, page.slug, page.contentSha256);
+          updateCloudSyncHash(resolvedLocal, page.slug, computeCloudSyncFingerprint(page));
           invalidateBriefCache(dir);
         }
       } catch {
@@ -1116,7 +1116,8 @@ export async function runMemoryCommand(
       homeDir,
       env,
     });
-    if (engineCfg.localEngine === "gbrain") {
+    const engineCfgHandoff = loadMemoryEngineConfig(effectiveCliDir);
+    if (engineCfgHandoff.localEngine === "gbrain") {
       await syncLocalMemoryToGbrain({ cliDir: effectiveCliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl }).catch(() => {});
     }
     if (!cfg) {
@@ -1156,6 +1157,9 @@ export async function runMemoryCommand(
       throw new Error("Usage: hivra mem claim <slug> [--expected-revision <n>] [--status in_progress|done|blocked] [--note <text>]");
     }
     if (!cfg) {
+      if (flags["expected-revision"] !== undefined && (!Number.isFinite(expected) || expected < 0)) {
+        throw new Error(`Invalid --expected-revision "${String(flags["expected-revision"])}": expected a non-negative number.`);
+      }
       const existing = readLocalMemoryPage({ slug, localMemoryDir: resolvedLocal, homeDir, env });
       if (!existing) return { ok: false, error: `Local handoff "${slug}" not found.` };
       const note = flags.note ? scrubSecretsFromText(String(flags.note)) : "Claimed locally";

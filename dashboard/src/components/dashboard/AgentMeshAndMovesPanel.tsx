@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { usePolling } from "@/hooks/primitives";
 
 const ZERO_MCP_SETUP_CMD = "hivra setup --no-mcp --accept-memory-consent";
@@ -76,19 +76,31 @@ export function AgentMeshAndMovesPanel() {
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [broadcastDraft, setBroadcastDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const onExtAbort = () => controller.abort();
+    signal?.addEventListener("abort", onExtAbort, { once: true });
+    if (signal?.aborted) controller.abort();
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch("/api/account/shared-memory/mesh", {
         cache: "no-store",
-        ...(signal ? { signal } : {}),
+        signal: controller.signal,
       });
+      if (controller.signal.aborted || seq !== loadSeqRef.current) return;
       if (!res.ok) {
         throw new Error(`Failed to load agent mesh (${res.status})`);
       }
       const json = (await res.json()) as { data?: AccountMeshResponse } & Partial<AccountMeshResponse>;
+      if (controller.signal.aborted || seq !== loadSeqRef.current) return;
       const payload = json.data ?? json;
       setData({
         peers: Array.isArray(payload.peers) ? payload.peers : [],
@@ -96,10 +108,13 @@ export function AgentMeshAndMovesPanel() {
         moves: Array.isArray(payload.moves) ? payload.moves : [],
       });
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
+      if (controller.signal.aborted || seq !== loadSeqRef.current || (err instanceof Error && err.name === "AbortError")) return;
       setError(err instanceof Error ? err.message : "Could not load agent mesh.");
     } finally {
-      setLoading(false);
+      signal?.removeEventListener("abort", onExtAbort);
+      if (!controller.signal.aborted && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -109,11 +124,17 @@ export function AgentMeshAndMovesPanel() {
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(ZERO_MCP_SETUP_CMD).then(() => {
         setCopied(true);
+      }).catch(() => {
+        setError("Could not copy command to clipboard.");
       });
+    } else {
+      setError("Clipboard access is unavailable in this browser context.");
     }
   };
 
   const postMeshAction = async (payload: Record<string, unknown>, successText: string) => {
+    if (submittingRef.current) return false;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     setActionStatus(null);
@@ -134,6 +155,7 @@ export function AgentMeshAndMovesPanel() {
       setError(err instanceof Error ? err.message : "Mesh action failed.");
       return false;
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

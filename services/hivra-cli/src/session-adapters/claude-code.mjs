@@ -20,20 +20,28 @@ function encodeLegacyCollapsedClaudeProjectDir(cwd) {
 }
 
 export function clipJsonlTailByBytes(text, maxBytes) {
-  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
-  const lines = String(text || "").split("\n");
+  const raw = String(text || "");
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return "";
+  if (Buffer.byteLength(raw, "utf8") <= maxBytes) return raw;
+  const hasTrailingNewline = raw.endsWith("\n");
+  const budget = hasTrailingNewline ? Math.max(0, maxBytes - 1) : maxBytes;
+  const lines = raw.split("\n");
   const kept = [];
   let bytes = 0;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i];
     if (!line && i === lines.length - 1) continue;
     const cost = Buffer.byteLength(line, "utf8") + (kept.length > 0 ? 1 : 0);
-    if (bytes + cost > maxBytes && kept.length > 0) break;
+    if (bytes + cost > budget) {
+      if (kept.length > 0) break;
+      continue;
+    }
     kept.unshift(line);
     bytes += cost;
-    if (bytes >= maxBytes) break;
+    if (bytes >= budget) break;
   }
-  return kept.join("\n") + (String(text).endsWith("\n") ? "\n" : "");
+  if (kept.length === 0) return "";
+  return kept.join("\n") + (hasTrailingNewline ? "\n" : "");
 }
 
 function latestMtimeInDir(dir, sessionId) {

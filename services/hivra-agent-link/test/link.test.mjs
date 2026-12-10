@@ -1461,3 +1461,35 @@ it("agent-link CLI supports 1-command self-join (device approval) and peer remov
   assert.equal(removedBody?.principal_id, "00000000-0000-4000-8000-000000000099");
   assert.match(rmOut, /REMOVED\s+cloud:custom:old-bot/);
 });
+
+it("Wave 20b: loadConfig returns null on corrupt JSON and joinWithNonce sets redirect: error", async () => {
+  const { loadConfig } = await import("../src/key-store.mjs");
+  const { joinWithNonce } = await import("../src/gateway-client.mjs");
+  const osMod = await import("node:os");
+  const fsMod = await import("node:fs");
+  const pathMod = await import("node:path");
+  const tmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-w20b-"));
+  try {
+    fsMod.writeFileSync(pathMod.join(tmpDir, "config.json"), "{corrupt-json", "utf8");
+    assert.equal(loadConfig(tmpDir), null);
+    let seenRedirect;
+    await assert.rejects(
+      () =>
+        joinWithNonce({
+          stateDir: tmpDir,
+          gatewayUrl: "https://gateway.example.test",
+          orgId: "org_1",
+          principalId: "pr_1",
+          nonce: "n1",
+          fetchImpl: async (_url, init) => {
+            seenRedirect = init?.redirect;
+            return { ok: false, status: 500, headers: new Headers(), text: async () => "{}" };
+          },
+        }),
+      /Join failed/,
+    );
+    assert.equal(seenRedirect, "error");
+  } finally {
+    fsMod.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

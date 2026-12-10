@@ -311,32 +311,35 @@ export function TaskModal({
   }, [isOpen, editingJobKey, editingAgentId, editingProfileName, agentsRef, editingJobRef]);
 
   useEffect(() => {
+    setProfiles([]);
     if (!formAgentId) {
-      setProfiles([]);
       setProfilesLoading(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setProfilesLoading(true);
     void (async () => {
       try {
-        const res = await fetch(`/api/instances/${encodeURIComponent(formAgentId)}/profiles`);
+        const res = await fetch(`/api/instances/${encodeURIComponent(formAgentId)}/profiles`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
         const data = await res.json().catch(() => null);
-        if (!cancelled && data?.success && Array.isArray(data.data)) {
+        if (!controller.signal.aborted && res.ok && data?.success && Array.isArray(data.data)) {
           setProfiles(data.data);
         }
       } catch (err) {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         clientLog.error("Failed to fetch scheduled task profiles", err, {
           source: "task-modal",
           instanceId: formAgentId,
           failureType: "task_modal_profiles_fetch_failed",
         });
       } finally {
-        if (!cancelled) setProfilesLoading(false);
+        if (!controller.signal.aborted) setProfilesLoading(false);
       }
     })();
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, [formAgentId]);
 
   const statusOptions = [

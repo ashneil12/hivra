@@ -16,7 +16,9 @@ upstream's TTS plugin registry now carries it, so the tool file stays vanilla.
 from __future__ import annotations
 
 import logging
+import math
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from agent.tts_provider import TTSProvider
@@ -100,16 +102,24 @@ class VeniceTTSProvider(TTSProvider):
         voice_id = _clean(cfg.get("voice")) or _clean(voice) or DEFAULT_VOICE
         speed_raw = cfg.get("speed") if cfg.get("speed") is not None else speed
         try:
-            rate = float(speed_raw) if speed_raw is not None else 1.0
+            rate = float(speed_raw) if speed_raw is not None and not isinstance(speed_raw, bool) else 1.0
         except (TypeError, ValueError):
             rate = 1.0
+        if not math.isfinite(rate):
+            rate = 1.0
         rate = max(0.25, min(4.0, rate))
-        base_url = (_clean(cfg.get("base_url")) or os.environ.get("VENICE_BASE_URL", "").strip()
+        base_url = (os.environ.get("VENICE_BASE_URL", "").strip() or _clean(cfg.get("base_url"))
                     or DEFAULT_BASE_URL).rstrip("/")
 
-        # The output extension picks the wire format; anything Venice can't emit (.ogg) is mp3.
-        ext = output_path.rsplit(".", 1)[-1].lower() if "." in output_path else "mp3"
-        response_format = ext if ext in _RESPONSE_FORMATS else "mp3"
+        # Prefer a supported output extension; otherwise honor the requested format (e.g. opus for .ogg).
+        ext = Path(output_path).suffix.lstrip(".").lower()
+        requested_format = format.strip().lower() if isinstance(format, str) else ""
+        if ext in _RESPONSE_FORMATS:
+            response_format = ext
+        elif requested_format in _RESPONSE_FORMATS:
+            response_format = requested_format
+        else:
+            response_format = "mp3"
 
         payload: Dict[str, Any] = {
             "model": model_id, "input": text, "voice": voice_id,
@@ -128,8 +138,14 @@ class VeniceTTSProvider(TTSProvider):
             },
             json=payload,
             timeout=DEFAULT_TIMEOUT_SECONDS,
+            allow_redirects=False,
         )
+        resp_status = getattr(response, "status_code", None)
+        if isinstance(resp_status, int) and 300 <= resp_status < 400:
+            raise RuntimeError(f"Venice TTS returned unexpected redirect ({resp_status})")
         response.raise_for_status()
+        if not response.content:
+            raise RuntimeError("Venice TTS returned an empty audio response")
         with open(output_path, "wb") as f:
             f.write(response.content)
         return output_path

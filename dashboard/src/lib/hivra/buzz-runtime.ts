@@ -387,5 +387,11 @@ printf '%s' '${payload}' | "\${GUEST_SSH[@]}" "base64 -d | sudo -n bash" 8>&-
 export function parseBuzzRuntimeReceipt(output: string): BuzzRuntimeReceipt {
   const lines = output.split(/\r?\n/).filter((line) => line.startsWith("HIVRA_BUZZ_RUNTIME_V1 "));
   if (lines.length !== 1) throw new Error("Buzz runtime receipt missing or ambiguous");
-  return BuzzRuntimeReceiptSchema.parse(JSON.parse(lines[0].slice("HIVRA_BUZZ_RUNTIME_V1 ".length)));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(lines[0].slice("HIVRA_BUZZ_RUNTIME_V1 ".length));
+  } catch {
+    throw new Error("Buzz runtime receipt contains invalid JSON");
+  }
+  return BuzzRuntimeReceiptSchema.parse(parsed);
 }

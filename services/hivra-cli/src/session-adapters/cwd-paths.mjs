@@ -25,13 +25,32 @@ export function expandCwdVariants(cwd) {
   return [...variants].filter(Boolean).sort((a, b) => b.length - a.length);
 }
 
+function escapeRegexLiteral(str) {
+  return str.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+}
+
 export function remapCwdText(text, sourcePaths, targetCwd) {
-  let out = String(text || "");
+  const out = String(text || "");
   const dest = String(targetCwd || "");
-  for (const src of sourcePaths) {
-    if (src && src !== dest) {
-      out = out.split(src).join(dest);
+  if (!out || !dest || !Array.isArray(sourcePaths) || sourcePaths.length === 0) return out;
+  const trimmedStart = out.trimStart();
+  const isJsonLike = trimmedStart.startsWith("{") || trimmedStart.startsWith("[");
+  const jsonDest = JSON.stringify(dest).slice(1, -1);
+  const effectiveDest = isJsonLike ? jsonDest : dest;
+
+  const replacements = new Map();
+  for (const rawSrc of sourcePaths) {
+    const src = String(rawSrc || "");
+    if (!src || src === dest) continue;
+    const jsonSrc = JSON.stringify(src).slice(1, -1);
+    if (jsonSrc !== src) {
+      replacements.set(jsonSrc, jsonDest);
     }
+    replacements.set(src, effectiveDest);
   }
-  return out;
+  if (replacements.size === 0) return out;
+
+  const keys = [...replacements.keys()].sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(keys.map(escapeRegexLiteral).join("|"), "g");
+  return out.replace(pattern, (match) => replacements.get(match) ?? match);
 }

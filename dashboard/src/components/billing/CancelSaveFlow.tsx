@@ -16,7 +16,7 @@
 // churn_survey_submitted {reason, plan} PostHog event is captured. Failures
 // in either are swallowed — observability must never block cancelling.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 
 import { BillingDialog, billingDialogStyles as styles } from "@/components/billing/BillingDialog";
@@ -132,9 +132,12 @@ export function CancelSaveFlow({
   const [reason, setReason] = useState<ChurnSurveyReason | null>(null);
   const [detail, setDetail] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const submittedRef = useRef(false);
+  const cancelFiredRef = useRef(false);
 
   const submitSurvey = () => {
-    if (!reason || submitted) return;
+    if (!reason || submitted || submittedRef.current) return;
+    submittedRef.current = true;
     setSubmitted(true);
     capture("churn_survey_submitted", { reason, plan: plan ?? null });
     try {
@@ -152,6 +155,8 @@ export function CancelSaveFlow({
   };
 
   const handleCancelAnyway = () => {
+    if (cancelFiredRef.current) return;
+    cancelFiredRef.current = true;
     submitSurvey();
     onCancelAnyway();
   };

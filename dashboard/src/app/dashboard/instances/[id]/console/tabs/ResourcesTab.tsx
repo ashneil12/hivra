@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import Link from 'next/link';
 import { ArrowUpRight, Cpu, Loader2, MemoryStick, RefreshCw } from 'lucide-react';
@@ -69,13 +69,21 @@ export default function ResourcesTab({ instanceId }: { instanceId: string }) {
   const [confirming, setConfirming] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
+  const resizingRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const loadUsage = useCallback(async (): Promise<boolean> => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setLoadingUsage(true);
     setLoadError(null);
     try {
-      const response = await fetch('/api/billing/usage', { cache: 'no-store' });
+      const response = await fetch('/api/billing/usage', { cache: 'no-store', signal: controller.signal });
       const payload = await response.json().catch(() => null);
+      if (controller.signal.aborted || loadSeqRef.current !== seq) return false;
       const nextSnapshot = readSnapshot(payload);
       if (!response.ok || !nextSnapshot) {
         throw new Error(responseMessage(payload, 'Could not load your compute pool.'));
@@ -91,15 +99,21 @@ export default function ResourcesTab({ instanceId }: { instanceId: string }) {
       setSelectedRamMb(current.ram);
       return true;
     } catch (error) {
+      if (controller.signal.aborted || loadSeqRef.current !== seq) return false;
       setLoadError(error instanceof Error ? error.message : 'Could not load your compute pool.');
       return false;
     } finally {
-      setLoadingUsage(false);
+      if (loadSeqRef.current === seq) {
+        setLoadingUsage(false);
+      }
     }
   }, [instanceId]);
 
   useEffect(() => {
     void loadUsage();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadUsage]);
 
   const current = useMemo(
@@ -138,13 +152,14 @@ export default function ResourcesTab({ instanceId }: { instanceId: string }) {
   }, [current]);
 
   const resizeCurrent = async () => {
-    if (!current || selectedCpu === null || selectedRamMb === null || !dirty) return;
+    if (resizingRef.current || !current || selectedCpu === null || selectedRamMb === null || !dirty) return;
+    resizingRef.current = true;
     const oldCpu = current.cpu;
     const oldRamMb = current.ram;
     setResizing(true);
     setFeedback(null);
     try {
-      const response = await fetch(`/api/instances/${instanceId}/resource-reallocation`, {
+      const response = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/resource-reallocation`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cpuLimit: selectedCpu, ramLimit: selectedRamMb }),
@@ -172,6 +187,7 @@ export default function ResourcesTab({ instanceId }: { instanceId: string }) {
         message: error instanceof Error ? error.message : 'The resize could not be completed.',
       });
     } finally {
+      resizingRef.current = false;
       setResizing(false);
     }
   };

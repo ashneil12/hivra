@@ -279,7 +279,7 @@ export const VENICE_MULTIMODAL_PRICES: readonly VeniceMultimodalPrice[] = [
 type CatalogKey = string;
 
 function exactKey(endpoint: string, model: string): CatalogKey {
-  return `${endpoint} ${model}`;
+  return `${endpoint}\0${model}`;
 }
 
 const EXACT_PRICES = new Map<CatalogKey, VeniceMultimodalPrice>();
@@ -447,8 +447,7 @@ export function computeVeniceMultimodalCost(row: {
       // passthrough route doesn't. Venice's default is 1 variant, so 1 is a
       // floor for unrecorded counts — never an overcharge.
       const variants = readPositiveNumber(metadata.variants);
-      const quantity =
-        variants && Number.isInteger(variants) ? variants : 1;
+      const quantity = variants ? Math.max(1, Math.ceil(variants)) : 1;
       return {
         priced: true,
         displayName: price.displayName,

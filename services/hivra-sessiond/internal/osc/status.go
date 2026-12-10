@@ -187,17 +187,17 @@ func NewStatusStore() *StatusStore {
 	return &StatusStore{records: make(map[string]StatusRecord)}
 }
 
-func (s *StatusStore) Apply(rec StatusRecord) (changed bool, removedIDs []string) {
+func (s *StatusStore) Apply(rec StatusRecord) (applied StatusRecord, changed bool, removedIDs []string) {
 	if rec.State == StateClear {
 		if rec.ID == "" {
 			if len(s.records) == 0 {
-				return false, nil
+				return rec, false, nil
 			}
 			for id := range s.records {
 				removedIDs = append(removedIDs, id)
 			}
 			s.records = make(map[string]StatusRecord)
-			return true, removedIDs
+			return rec, true, removedIDs
 		}
 		prefix := rec.ID + "/"
 		for id := range s.records {
@@ -206,7 +206,7 @@ func (s *StatusStore) Apply(rec StatusRecord) (changed bool, removedIDs []string
 				removedIDs = append(removedIDs, id)
 			}
 		}
-		return len(removedIDs) > 0, removedIDs
+		return rec, len(removedIDs) > 0, removedIDs
 	}
 
 	// Inherit app from nearest ancestor when absent.
@@ -244,7 +244,7 @@ func (s *StatusStore) Apply(rec StatusRecord) (changed bool, removedIDs []string
 		}
 	}
 	s.records[rec.ID] = rec
-	return true, nil
+	return rec, true, nil
 }
 
 // ClearTransient drops working and blocked records on child exit or OSC 133 A shell prompt.

@@ -54,12 +54,7 @@ export async function DELETE(
 
     return noStore(apiSuccess({ deleted: true, id }));
   } catch (error) {
-    return noStore(
-      apiError(
-        error instanceof Error ? error.message : "Failed to remove home host.",
-        500,
-      ),
-    );
+    return noStore(apiError("Failed to remove home host.", 500));
   }
 }
 
@@ -122,7 +117,6 @@ export async function PATCH(
     if (error instanceof LanHostConcurrencyError) {
       return noStore(apiError(error.message, 409));
     }
-    const message = error instanceof Error ? error.message : "Failed to update host settings.";
-    return noStore(apiError(message, 500));
+    return noStore(apiError("Failed to update host settings.", 500));
   }
 }

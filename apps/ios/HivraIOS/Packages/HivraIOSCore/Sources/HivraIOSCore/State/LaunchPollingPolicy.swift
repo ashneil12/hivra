@@ -44,6 +44,8 @@ public enum LaunchPollingPolicy {
             return .provisioning
         case "error", "failed":
             return .failed(instance.failureAlert?.message ?? "Setup could not finish. Please try again.")
+        case "stopped", "paused", "deleted", "scheduled_for_deletion":
+            return .failed(instance.failureAlert?.message ?? "Setup stopped before your specialist became ready (status: \(instance.status)).")
         default:
             return .provisioning
         }

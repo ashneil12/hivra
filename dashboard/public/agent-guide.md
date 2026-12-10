@@ -319,7 +319,7 @@ Note: Installing the dashboard gives you the control plane; launching agents als
 
 ## 13. Local MCP Server Tool Map (71 Tools via `hivra mcp`)
 
-Any MCP-capable client can connect locally with `npx -y @hivra/cli mcp` (zero secrets in config):
+Any MCP-capable client can connect locally with `hivra mcp` after [installing the CLI](https://github.com/ashneil12/hivra/tree/main/services/hivra-cli#install-from-source) (zero secrets in config):
 
 - **Guide & Diagnostics (4):** `hivra_guide`, `hivra_status`, `hivra_doctor`, `hivra_list_cli_keys`
 - **Shared Memory & Checkpoints (7):** `hivra_memory_brief`, `hivra_memory_recall`, `hivra_memory_remember`, `hivra_memory_checkpoint`, `hivra_memory_gbrain`, `hivra_memory_sync_cloud`, `hivra_memory_backfill`

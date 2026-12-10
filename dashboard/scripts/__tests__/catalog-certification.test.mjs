@@ -628,3 +628,23 @@ test("chooseRemediation collapses remediation attempts by runId so stale started
   });
   assert.equal(picked?.profileId, "app-one");
 });
+
+test("Wave 11: open fixer PR for prefix-colliding slug does not block shorter profileId", () => {
+  const now = new Date("2026-12-08T12:00:00Z");
+  const pick = chooseRemediation({
+    certificationRows: [
+      {
+        schema: CERTIFICATION_LEDGER_SCHEMA,
+        profileId: "opencode",
+        passed: false,
+        finishedAt: "2026-12-08T11:00:00Z",
+        failure: { stage: "boot", category: "product", reason: "health failed" },
+      },
+    ],
+    remediationRows: [],
+    openPrs: [{ headRefName: "catalog-fix/opencode-manager-20261208113000" }],
+    now,
+  });
+  assert.equal(pick?.profileId, "opencode");
+});
+

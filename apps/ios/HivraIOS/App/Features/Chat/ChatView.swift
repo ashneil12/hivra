@@ -35,6 +35,8 @@ final class ChatViewModel {
     private var retryTask: Task<Void, Never>?
     private var didSendInitialPrompt = false
     private var isBackgrounded = false
+    private var isStopped = false
+    private var consecutiveReconnectAttempts = 0
 
     init(instance: AgentInstanceSummary, apiClient: HivraAPIClient, initialPrompt: String? = nil) {
         self.instance = instance
@@ -43,11 +45,14 @@ final class ChatViewModel {
     }
 
     func start() async {
+        isStopped = false
         isBackgrounded = false
+        consecutiveReconnectAttempts = 0
         await connectToSpecialist()
     }
 
     func stop() async {
+        isStopped = true
         retryTask?.cancel()
         retryTask = nil
         streamTask?.cancel()
@@ -96,12 +101,17 @@ final class ChatViewModel {
 
     func connectToSpecialist() async {
         retryTask?.cancel()
+        retryTask = nil
         streamTask?.cancel()
+        streamTask = nil
+        await socket.disconnect()
+        guard !isStopped && !isBackgrounded && !Task.isCancelled else { return }
         errorMessage = nil
         connectionState = .loadingCredentials
 
         do {
             let result = try await apiClient.fetchMobileChatCredentials(instanceID: instance.id)
+            guard !isStopped && !isBackgrounded && !Task.isCancelled else { return }
             switch result {
             case .ready(let creds):
                 connectionState = .connecting
@@ -120,28 +130,36 @@ final class ChatViewModel {
                 connectionState = .asleep(message: message)
             }
         } catch {
+            guard !isStopped && !isBackgrounded && !Task.isCancelled else { return }
             connectionState = .disconnected(error.localizedDescription)
         }
     }
 
-    func sendMessage(_ rawText: String) async {
+    @discardableResult
+    func sendMessage(_ rawText: String) async -> Bool {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         errorMessage = nil
         HivraHaptics.light()
 
-        messages.append(ChatMessage(role: .user, text: trimmed))
+        let userMsg = ChatMessage(role: .user, text: trimmed)
+        messages.append(userMsg)
         isStreaming = true
         messages.append(ChatMessage(role: .assistant, text: "", isStreaming: true))
 
         do {
             try await socket.sendPrompt(trimmed)
+            return true
         } catch {
             isStreaming = false
             if let last = messages.last, last.role == .assistant, last.text.isEmpty {
                 messages.removeLast()
             }
+            if let last = messages.last, last.id == userMsg.id {
+                messages.removeLast()
+            }
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -206,22 +224,28 @@ final class ChatViewModel {
             connectionState = .connecting
 
         case .gatewayReady:
+            consecutiveReconnectAttempts = 0
             connectionState = .connected
-            await socket.registerCapabilities()
             do {
                 try await socket.openOrResumeMostRecentSession()
             } catch {
                 errorMessage = error.localizedDescription
             }
+            await socket.registerCapabilities()
 
-        case .sessionReady(_, let restored, let isBusy):
+        case .sessionReady(let sessionID, let restored, let isBusy):
             self.messages = restored
             self.isStreaming = isBusy
-            self.activeApproval = nil
-            self.activeClarify = nil
+            self.statusLine = nil
+            if let approval = self.activeApproval, !approval.sessionID.isEmpty, approval.sessionID != sessionID {
+                self.activeApproval = nil
+            }
+            if let clarify = self.activeClarify, !clarify.sessionID.isEmpty, clarify.sessionID != sessionID {
+                self.activeClarify = nil
+            }
             if !didSendInitialPrompt, let initialPrompt, !initialPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, restored.isEmpty {
                 didSendInitialPrompt = true
-                await sendMessage(initialPrompt)
+                _ = await sendMessage(initialPrompt)
             }
 
         case .sessionsListed(let list):
@@ -244,12 +268,12 @@ final class ChatViewModel {
                 messages[messages.count - 1].reasoning = (messages[messages.count - 1].reasoning ?? "") + delta
             }
 
-        case .messageComplete(let text, let reasoning, let warning, let reused):
+        case .messageComplete(let text, let reasoning, let warning, _):
             isStreaming = false
             statusLine = nil
             ensureStreamingAssistantBubble()
             if !messages.isEmpty {
-                if !reused, let text, !text.isEmpty, messages[messages.count - 1].text.isEmpty {
+                if let text, !text.isEmpty, messages[messages.count - 1].text.isEmpty {
                     messages[messages.count - 1].text = text
                 }
                 if let reasoning, !reasoning.isEmpty, messages[messages.count - 1].reasoning == nil {
@@ -300,9 +324,13 @@ final class ChatViewModel {
         case .disconnected(let reason):
             isStreaming = false
             finalizeStreamingBubble()
-            guard !isBackgrounded else { return }
+            guard !isBackgrounded && !isStopped else { return }
             connectionState = .disconnected(reason ?? "Connection lost.")
-            scheduleRetry(afterMs: 3000)
+            consecutiveReconnectAttempts += 1
+            if consecutiveReconnectAttempts <= 5 {
+                let backoffMs = min(30_000, 3000 * (1 << min(consecutiveReconnectAttempts - 1, 3)))
+                scheduleRetry(afterMs: backoffMs)
+            }
         }
     }
 
@@ -388,7 +416,7 @@ struct ChatView: View {
                                     Task { await viewModel.respondToClarify(answers: [:], cancelled: true) }
                                 }
                             )
-                            .id("active-clarify")
+                            .id("active-clarify-\(clarify.id)")
                         }
 
                         Color.clear.frame(height: 8).id("bottom-anchor")
@@ -585,7 +613,12 @@ struct ChatView: View {
                     Button {
                         let text = draft
                         draft = ""
-                        Task { await viewModel.sendMessage(text) }
+                        Task {
+                            let sent = await viewModel.sendMessage(text)
+                            if !sent && draft.isEmpty {
+                                draft = text
+                            }
+                        }
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))

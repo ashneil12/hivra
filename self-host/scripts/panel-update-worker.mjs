@@ -44,14 +44,17 @@ function claim() {
     where u.id = next_req.id
     returning u.id::text || ' ' || u.target_version;
   `);
+  if (!row) return;
   const firstLine = row
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(Boolean);
   if (!firstLine) return;
-  const [id, version] = firstLine.split(" ");
+  const [id, version] = firstLine.split(/\s+/);
   if (VALID_UUID.test(id || "") && VALID_VERSION.test(version || "")) {
     process.stdout.write(`${id} ${version}\n`);
+  } else if (VALID_UUID.test(id || "")) {
+    finish(id, "failed", "Invalid target version.");
   }
 }
 

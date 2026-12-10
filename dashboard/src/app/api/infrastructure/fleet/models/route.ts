@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     const accounts = await listFleetModelAccounts(resolved.userId);
     return noStore(apiSuccess({ accounts }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to list model gateway accounts.", 500));
+    return noStore(apiError("Failed to list model gateway accounts.", 500));
   }
 }
 
@@ -54,6 +54,6 @@ export async function POST(request: NextRequest) {
     return noStore(apiSuccess({ account }, 201));
   } catch (error) {
     if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to add model gateway account.", 500));
+    return noStore(apiError("Failed to add model gateway account.", 500));
   }
 }

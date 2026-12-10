@@ -56,7 +56,6 @@ export async function POST(request: NextRequest) {
 
     return noStore(apiSuccess(polled));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to poll host commands.";
-    return noStore(apiError(message, 500));
+    return noStore(apiError("Failed to poll host commands.", 500));
   }
 }

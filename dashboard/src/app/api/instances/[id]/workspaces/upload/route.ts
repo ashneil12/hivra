@@ -4,6 +4,8 @@ import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/authenticated-rate-limit";
+import { readBoundedFormData } from "@/lib/mcp/bounded-body";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { buildResolveAgentContainerScript } from "@/lib/services/agent-container";
 import { InstanceAccessError, ProfileService, sanitizeDockerName } from "@/lib/services/profile-service";
@@ -13,6 +15,8 @@ export const dynamic = "force-dynamic";
 type RouteParams = { params: Promise<{ id: string }> };
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_UPLOAD_MULTIPART_BYTES = MAX_UPLOAD_BYTES + 256 * 1024;
+const MAX_UPLOAD_FILES = 50;
 const WORKSPACE_ROOT = "/workspace";
 
 function normalizeWorkspacePath(input: string): string | null {
@@ -37,15 +41,23 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
 
+    const rateLimitError = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "workspace_upload_post",
+      userId,
+      ...RATE_LIMIT_PRESETS.uploadWrite,
+    });
+    if (rateLimitError) return rateLimitError;
+
     const { id: instanceId } = await params;
-    let formData: FormData;
-    try {
-      formData = await request.formData();
-    } catch {
-      return apiError("Expected multipart/form-data upload payload.", 400, {
-        failureType: "workspace_upload_invalid_form_data",
-      });
+    const bounded = await readBoundedFormData(request, MAX_UPLOAD_MULTIPART_BYTES);
+    if (!bounded.ok) {
+      return apiError(
+        bounded.status === 413 ? "Upload is too large for this workspace action" : "Expected multipart/form-data upload payload.",
+        bounded.status,
+        { failureType: bounded.status === 413 ? "workspace_upload_too_large" : "workspace_upload_invalid_form_data" },
+      );
     }
+    const formData = bounded.formData;
     const targetPath = normalizeWorkspacePath(String(formData.get("path") || ""));
     if (!targetPath) {
       return apiError("Upload folder must be inside /workspace", 400, {
@@ -57,6 +69,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     if (files.length === 0) {
       return apiError("No files selected", 400, {
         failureType: "workspace_upload_empty",
+      });
+    }
+    if (files.length > MAX_UPLOAD_FILES) {
+      return apiError(`Too many files in a single upload (max ${MAX_UPLOAD_FILES}).`, 400, {
+        failureType: "workspace_upload_too_many_files",
       });
     }
 

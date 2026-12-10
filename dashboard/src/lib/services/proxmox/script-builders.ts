@@ -906,14 +906,14 @@ fi
 # IP). Skipping only free VMIDs is how 1217 cloned onto osideus .67.
 used_octets="$(grep -h '^ipconfig0:' /etc/pve/qemu-server/*.conf 2>/dev/null | sed -n 's/.*ip=[0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\\.\\([0-9][0-9]*\\).*/\\1/p' | sort -n | uniq || true)"
 for candidate in $(seq "$VMID_START" "$VMID_END"); do
-  if printf '%s\n' "$claimed_vmids" | grep -qx "$candidate"; then
+  if grep -Fxq -- "$candidate" <<< "$claimed_vmids"; then
     continue
   fi
   cand_last=$((IP_LAST_OCTET_START + candidate - VMID_START))
   if [ "$cand_last" -gt 254 ]; then
     continue
   fi
-  if printf '%s\n' "$used_octets" | grep -qx "$cand_last"; then
+  if grep -Fxq -- "$cand_last" <<< "$used_octets"; then
     echo "Skipping VMID $candidate — last-octet $cand_last already assigned" >&2
     continue
   fi
@@ -1278,7 +1278,7 @@ orphan_lv_vmids="$(${PROXMOX_ORPHAN_LV_VMID_SCAN} || true)"
 ${buildVmidReferenceLedgerScript(params.vmidLedger)}hivra_vmid_reference_sync
 occupied_vmids="$(printf '%s\\n%s\\n%s\\n' "$existing_vmids" "$orphan_lv_vmids" "$HIVRA_FOREIGN_VMIDS")"
 for candidate in $(seq "$VMID_START" "$VMID_END"); do
-  if printf '%s\\n' "$occupied_vmids" | grep -qx "$candidate"; then
+  if grep -Fxq -- "$candidate" <<< "$occupied_vmids"; then
     echo "HERMES_PROXMOX_VMID_OCCUPIED $candidate"
   else
     echo "HERMES_PROXMOX_VMID_FREE $candidate"

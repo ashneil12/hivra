@@ -25,7 +25,7 @@ function priceLabel(cents: number): string {
  * instead of only after a failed launch), current agent usage vs the plan
  * limit, and the default offer plan to advertise when not subscribed.
  */
-export async function GET() {
+async function handleGET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
@@ -70,4 +70,10 @@ export async function GET() {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function GET() {
+  const res = await handleGET();
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

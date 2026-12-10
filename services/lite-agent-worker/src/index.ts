@@ -1305,6 +1305,7 @@ async function callModelStream(
   const onAbort = () => controller.abort();
   if (signal) signal.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   try {
     const response = await fetch(chatEndpoint, {
       method: "POST",
@@ -1339,8 +1340,11 @@ async function callModelStream(
       return { content: message.content ?? null, toolCalls, model: provider.id };
     }
 
-    const reader = response.body.getReader();
+    reader = response.body.getReader();
     const decoder = new TextDecoder();
+    const MAX_SSE_STREAM_BYTES = 4 * 1024 * 1024;
+    const MAX_SSE_BUFFER_CHARS = 512 * 1024;
+    let totalStreamBytes = 0;
     let buffer = "";
     let fullContent = "";
     let sawTerminal = false;
@@ -1402,7 +1406,16 @@ async function callModelStream(
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      if (value) {
+        totalStreamBytes += value.byteLength;
+        if (totalStreamBytes > MAX_SSE_STREAM_BYTES) {
+          throw new Error(`model ${provider.id} stream exceeded byte limit`);
+        }
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+          throw new Error(`model ${provider.id} stream line exceeded limit`);
+        }
+      }
       let nl = buffer.indexOf("\n");
       while (nl !== -1) {
         handleLine(buffer.slice(0, nl));
@@ -1410,7 +1423,10 @@ async function callModelStream(
         nl = buffer.indexOf("\n");
       }
     }
-    if (buffer.trim()) handleLine(buffer);
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const tailLine of buffer.split("\n")) handleLine(tailLine);
+    }
     if (!sawTerminal) {
       throw new Error(`model ${provider.id} stream truncated before completion`);
     }
@@ -1422,6 +1438,9 @@ async function callModelStream(
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener("abort", onAbort);
+    if (reader) {
+      await reader.cancel().catch(() => {});
+    }
   }
 }
 
@@ -1860,6 +1879,7 @@ export interface MessageView {
 
 export class LiteAgent extends DurableObject<Env> {
   private sql: SqlStorage;
+  private schemaReady = false;
   private memoryStamp = 0;
   private runningWatches = new Set<string>();
   private runningSchedules = new Set<string>();
@@ -1880,6 +1900,21 @@ export class LiteAgent extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    if (this.hasInitializedSchema()) {
+      this.ensureSchema();
+    }
+  }
+
+  private hasInitializedSchema(): boolean {
+    if (this.schemaReady) return true;
+    const rows = this.sql
+      .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta' LIMIT 1`)
+      .toArray();
+    return rows.length > 0;
+  }
+
+  private ensureSchema(): void {
+    if (this.schemaReady) return;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, created_at TEXT NOT NULL)`);
     this.sql.exec(
@@ -1928,6 +1963,7 @@ export class LiteAgent extends DurableObject<Env> {
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS cron_runs (day TEXT PRIMARY KEY, count INTEGER NOT NULL)`,
     );
+    this.schemaReady = true;
   }
 
   private invalidateBrainReadCache(): void {
@@ -1982,16 +2018,21 @@ export class LiteAgent extends DurableObject<Env> {
   }
 
   private get(key: string): string | null {
+    if (!this.hasInitializedSchema()) return null;
+    this.ensureSchema();
     return this.sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = ?`, key).toArray()[0]?.value ?? null;
   }
 
   private set(key: string, value: string | null): void {
+    this.ensureSchema();
     if (value === null) this.sql.exec(`DELETE FROM meta WHERE key = ?`, key);
     else this.sql.exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value);
   }
 
   /** The owner check every call makes: an agent that is not yours does not exist. */
   private assertOwner(owner: string): void {
+    if (!this.hasInitializedSchema()) throw new HttpError(404, "agent_not_found");
+    this.ensureSchema();
     if (this.get("owner") !== owner) throw new HttpError(404, "agent_not_found");
   }
 
@@ -2009,6 +2050,7 @@ export class LiteAgent extends DurableObject<Env> {
       seedWelcome?: boolean;
     },
   ): void {
+    this.ensureSchema();
     if (this.get("owner")) throw new HttpError(409, "agent_exists");
     const vibe = normalizeAgentVibe(options?.vibe);
     const modelProvider = normalizeModelProvider(options?.modelProvider);
@@ -2464,7 +2506,7 @@ export class LiteAgent extends DurableObject<Env> {
       .map((r) => ({
         targetId: r.target_id.toLowerCase(),
         sessionId: r.session_id,
-        expiresAt: new Date(r.expires_at).toISOString(),
+        expiresAt: Number.isFinite(r.expires_at) && !Number.isNaN(new Date(r.expires_at).getTime()) ? new Date(r.expires_at).toISOString() : new Date(nowMs).toISOString(),
         remainingMs: Math.max(0, r.expires_at - nowMs),
       }));
   }
@@ -3030,7 +3072,16 @@ export class LiteAgent extends DurableObject<Env> {
         if (!computeConfig || !owner || !agentId) {
           throw new Error("compute_bridge_unconfigured");
         }
-        const spec = JSON.parse(existing.instructions.slice(HOME_EXEC_PREFIX.length)) as
+        let parsedSpec: unknown;
+        try {
+          parsedSpec = JSON.parse(existing.instructions.slice(HOME_EXEC_PREFIX.length));
+        } catch {
+          throw new Error("invalid_home_exec_spec");
+        }
+        if (!parsedSpec || typeof parsedSpec !== "object" || Array.isArray(parsedSpec)) {
+          throw new Error("invalid_home_exec_spec");
+        }
+        const spec = parsedSpec as
           | {
               kind?: "command";
               targetId: string;
@@ -3633,17 +3684,22 @@ export class LiteAgent extends DurableObject<Env> {
       this.appendAssistantMessage(task.sessionId, `Cancelled **${task.title}**.`);
       return this.getTaskOrThrow(taskId);
     }
-    const provider = this.resolveProviders(owner, await this.ownKey())[0];
+    const provider = this.resolveProviders(owner, await this.ownKeyStrict())[0];
     if (!provider) throw new HttpError(503, "no_model_configured");
+    const claimed = this.sql
+      .exec<{ id: string }>(
+        `UPDATE tasks SET status = 'queued', approval_summary = NULL, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_approval' RETURNING id`,
+        Date.now() + TASK_LEASE_MS,
+        now,
+        taskId,
+      )
+      .toArray();
+    if (claimed.length === 0) {
+      throw new HttpError(409, "task_not_awaiting_approval");
+    }
     if (grantMode === "session_10m" && task.approvalKind === "home_cua" && task.approvalTargetId) {
       this.upsertCuaGrant(task.approvalTargetId, task.sessionId);
     }
-    this.sql.exec(
-      `UPDATE tasks SET status = 'queued', approval_summary = NULL, resume_at = ?, updated_at = ? WHERE id = ?`,
-      Date.now() + TASK_LEASE_MS,
-      now,
-      taskId,
-    );
     await this.rearmNextAlarm();
     this.scheduleBackgroundTask(taskId, provider);
     return this.getTaskOrThrow(taskId);
@@ -4168,6 +4224,7 @@ export class LiteAgent extends DurableObject<Env> {
       }
 
       if (targetKind === "cloud_computer") {
+        ctx.onSideEffect?.();
         try {
           const res = await callComputeBridge(computeConfig, {
             account: owner,
@@ -4181,6 +4238,7 @@ export class LiteAgent extends DurableObject<Env> {
       }
 
       if (targetKind === "gvisor_sandbox") {
+        ctx.onSideEffect?.();
         try {
           const res = await callComputeBridge(computeConfig, {
             account: owner,
@@ -5092,7 +5150,7 @@ export class LiteAgent extends DurableObject<Env> {
     );
 
     let lastError: unknown = null;
-    const turnState = { sideEffectsCommitted: false };
+    const turnState = { sideEffectsCommitted: false, streamedToClient: false };
     let aborted = false;
     for (const provider of managedRequestId ? [null] : providers) {
       if (settings.signal?.aborted) {
@@ -5129,7 +5187,14 @@ export class LiteAgent extends DurableObject<Env> {
             onSideEffect: () => {
               turnState.sideEffectsCommitted = true;
             },
-            ...(settings.onDelta ? { onDelta: settings.onDelta } : {}),
+            ...(settings.onDelta
+              ? {
+                  onDelta: (delta: string) => {
+                    if (delta.length > 0) turnState.streamedToClient = true;
+                    settings.onDelta?.(delta);
+                  },
+                }
+              : {}),
             ...(settings.onBubble ? { onBubble: settings.onBubble } : {}),
             ...(settings.onStreamReset ? { onStreamReset: settings.onStreamReset } : {}),
             ...(settings.signal ? { signal: settings.signal } : {}),
@@ -5217,6 +5282,9 @@ export class LiteAgent extends DurableObject<Env> {
           }
           throw httpErr;
         }
+        if (turnState.sideEffectsCommitted) {
+          break;
+        }
         settings.onStreamReset?.();
         if (provider && !settings.requireOwnKey) console.warn(JSON.stringify({ event: "lite_model_failed", provider: provider.id, error: String(error) }));
       }
@@ -5225,7 +5293,9 @@ export class LiteAgent extends DurableObject<Env> {
     if (!turnState.sideEffectsCommitted) {
       this.sql.exec(`DELETE FROM messages WHERE id = ?`, userRow.id);
     }
-    if (enforceDailyLimit && !turnState.sideEffectsCommitted) await account.refund(day);
+    if (enforceDailyLimit && !turnState.sideEffectsCommitted && !turnState.streamedToClient) {
+      await account.refund(day);
+    }
     if (aborted) throw new Error("stream_aborted");
     if (managedRequestId) {
       throw asHttpError(lastError) ?? new HttpError(502, "managed_reply_failed");
@@ -5389,7 +5459,19 @@ export class LiteAgent extends DurableObject<Env> {
       const isLastToolRound = round === nextMaxRounds - 1;
       const roundFrames: CapturedScreenFrame[] = [];
       let roundUnchangedNote: string | undefined;
-      const runOneTool = (call: ToolCall) => this.runTool(owner, call, {
+      const allowedToolNames = new Set(
+        toolDefs
+          .map((t) => (t as { function?: { name?: string } })?.function?.name)
+          .filter((name): name is string => typeof name === "string" && name.length > 0),
+      );
+      const runOneTool = (call: ToolCall) => {
+        if (!allowedToolNames.has(call.function.name)) {
+          if (call.function.name === "web_search") {
+            return Promise.resolve("error: web search is not enabled");
+          }
+          return Promise.resolve(`error: tool ${call.function.name} is not enabled in this context`);
+        }
+        return this.runTool(owner, call, {
         sessionId: ctx.sessionId,
         provider,
         maxConcurrentTasks: ctx.maxConcurrentTasks,
@@ -5413,6 +5495,7 @@ export class LiteAgent extends DurableObject<Env> {
         onBubble: ctx.onBubble,
         onSideEffect: ctx.onSideEffect,
       });
+      };
       if (ctx.signal?.aborted) throw new Error("stream_aborted");
       const READ_ONLY_TOOLS = new Set(["web_search", "recall", "memory_read", "memory_list", "zoom", "list_computers"]);
       const canParallelize = choice.toolCalls.length > 1 && choice.toolCalls.every((c) => READ_ONLY_TOOLS.has(c.function.name));
@@ -5556,15 +5639,18 @@ export class LiteAgent extends DurableObject<Env> {
         .exec<{ used: number }>(`SELECT used FROM fleet_usage WHERE member_id = ? AND day = ?`, memberKey, day)
         .toArray()[0]?.used ?? 0;
       if (used >= fleet.memberDailyLimit) {
-        await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+        const limitRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             chat_id: chatId,
             text: `Daily group message limit (${fleet.memberDailyLimit}) reached. Try again tomorrow UTC.`,
           }),
-        });
-        return { ok: true, bubblesSent: 1 };
+          redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null);
+        await limitRes?.body?.cancel().catch(() => {});
+        return { ok: true, bubblesSent: limitRes?.ok ? 1 : 0 };
       }
       this.sql.exec(
         `INSERT INTO fleet_usage (member_id, day, used) VALUES (?, ?, 1) ON CONFLICT(member_id, day) DO UPDATE SET used = used + 1`,
@@ -5607,26 +5693,31 @@ export class LiteAgent extends DurableObject<Env> {
       ...(isGroup && fleet?.enabled ? { disableManagedSearch: true } : {}),
     });
     for (const bubble of sent.reply.bubbles) {
-      await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendChatAction`, {
+      const typingRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendChatAction`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+        redirect: "manual",
         signal: AbortSignal.timeout(5_000),
-      }).catch(() => {});
+      }).catch(() => null);
+      await typingRes?.body?.cancel().catch(() => {});
       const htmlRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
+        redirect: "manual",
         signal: AbortSignal.timeout(10_000),
-      });
-      if (!htmlRes.ok) {
-        await htmlRes.body?.cancel().catch(() => {});
-        await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+      }).catch(() => null);
+      await htmlRes?.body?.cancel().catch(() => {});
+      if (!htmlRes?.ok) {
+        const plainRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ chat_id: chatId, text: bubble }),
+          redirect: "manual",
           signal: AbortSignal.timeout(10_000),
-        }).catch(() => {});
+        }).catch(() => null);
+        await plainRes?.body?.cancel().catch(() => {});
       }
     }
     return { ok: true, bubblesSent: sent.reply.bubbles.length };
@@ -5688,7 +5779,7 @@ export class LiteAgent extends DurableObject<Env> {
       throw new HttpError(400, "whatsapp_phone_id_invalid");
     }
     for (const bubble of sent.reply.bubbles) {
-      await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+      const waRes = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -5700,7 +5791,10 @@ export class LiteAgent extends DurableObject<Env> {
           type: "text",
           text: { body: bubble },
         }),
-      });
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null);
+      await waRes?.body?.cancel().catch(() => {});
     }
     return { ok: true, bubblesSent: sent.reply.bubbles.length };
   }
@@ -5972,11 +6066,28 @@ export class LiteAgent extends DurableObject<Env> {
       const chatId = tg?.allowedChatIds?.[0] || this.get("telegram_last_chat_id");
       if (tg && chatId) {
         for (const bubble of bubbles) {
-          await fetch(`https://api.telegram.org/bot${tg.botToken}/sendMessage`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
-          }).catch(() => {});
+          try {
+            const res = await fetch(`https://api.telegram.org/bot${tg.botToken}/sendMessage`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
+              redirect: "manual",
+              signal: AbortSignal.timeout(10_000),
+            });
+            await res.body?.cancel().catch(() => {});
+            if (res.status === 400) {
+              const fallbackRes = await fetch(`https://api.telegram.org/bot${tg.botToken}/sendMessage`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ chat_id: chatId, text: bubble }),
+                redirect: "manual",
+                signal: AbortSignal.timeout(10_000),
+              });
+              await fallbackRes.body?.cancel().catch(() => {});
+            }
+          } catch {
+            // best-effort scheduled delivery
+          }
         }
       }
       return;
@@ -5986,7 +6097,7 @@ export class LiteAgent extends DurableObject<Env> {
       const recipient = wa?.ownerPhone || this.get("whatsapp_last_from");
       if (wa && recipient && WHATSAPP_PHONE_ID_RE.test(wa.phoneNumberId)) {
         for (const bubble of bubbles) {
-          await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(wa.phoneNumberId)}/messages`, {
+          const waSchedRes = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(wa.phoneNumberId)}/messages`, {
             method: "POST",
             headers: {
               "content-type": "application/json",
@@ -5998,10 +6109,13 @@ export class LiteAgent extends DurableObject<Env> {
               type: "text",
               text: { body: bubble },
             }),
+            redirect: "manual",
             signal: AbortSignal.timeout(10_000),
           }).catch((error) => {
             console.warn(JSON.stringify({ event: "lite_schedule_whatsapp_failed", error: String(error) }));
+            return null;
           });
+          await waSchedRes?.body?.cancel().catch(() => {});
         }
       }
       return;
@@ -6094,7 +6208,7 @@ export class LiteAgent extends DurableObject<Env> {
     if (this.runningSchedules.has(row.id)) {
       throw new HttpError(409, "check_in_progress");
     }
-    const ownKey = await this.ownKey();
+    const ownKey = await this.ownKeyStrict();
     const providers = this.resolveProviders(owner, ownKey);
     const provider = providers[0];
     if (!provider) {
@@ -6819,7 +6933,7 @@ export class LiteAgent extends DurableObject<Env> {
         return { outcome: "silent", changed: true, pinged: false, reason: limitReason, reply: null, links: probe.links };
       }
 
-      const ownKey = await this.ownKey();
+      const ownKey = await this.ownKeyStrict();
       const provider = this.resolveProviders(owner, ownKey)[0];
       if (!provider) {
         const noModelReason = "No model configured to evaluate watch change.";
@@ -7098,7 +7212,7 @@ export class LiteAgent extends DurableObject<Env> {
       recordProactiveAudit("silent", "Daily check-in quota reached.");
       return { outcome: "silent", pinged: false, reason: "Daily check-in quota reached.", reply: null };
     }
-    const ownKey = await this.ownKey();
+    const ownKey = await this.ownKeyStrict();
     const providers = this.resolveProviders(owner, ownKey);
     const provider = providers[0];
     if (!provider) {
@@ -7205,24 +7319,34 @@ export class LiteAgent extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    if (!this.hasInitializedSchema()) return;
+    this.ensureSchema();
     const owner = this.get("owner");
     if (!owner) return;
     const now = Date.now();
     const dueTasks = this.sql
-      .exec<{ id: string; session_id: string; title: string; status: TaskStatus; state_json: string | null }>(
-        `SELECT id, session_id, title, status, state_json FROM tasks WHERE status IN ('running', 'queued') AND resume_at IS NOT NULL AND resume_at <= ? ORDER BY resume_at ASC LIMIT 2`,
+      .exec<{ id: string; session_id: string; title: string; kind: string | null; status: TaskStatus; state_json: string | null }>(
+        `SELECT id, session_id, title, kind, status, state_json FROM tasks WHERE status IN ('running', 'queued') AND resume_at IS NOT NULL AND resume_at <= ? ORDER BY resume_at ASC LIMIT 2`,
         now,
       )
       .toArray();
     if (dueTasks.length > 0) {
-      const provider = this.resolveProviders(owner, await this.ownKey())[0];
+      let ownKeyForAlarm: OwnKey | null = null;
+      let ownKeyCorrupt = false;
+      try {
+        ownKeyForAlarm = await this.ownKeyStrict();
+      } catch {
+        ownKeyCorrupt = true;
+      }
+      const provider = ownKeyCorrupt ? undefined : this.resolveProviders(owner, ownKeyForAlarm)[0];
       for (const task of dueTasks) {
         if (this.runningTasks.has(task.id) || this.activeTasks.has(task.id)) {
-          this.sql.exec(`UPDATE tasks SET resume_at = ? WHERE id = ? AND status = 'running'`, now + 15_000, task.id);
+          this.sql.exec(`UPDATE tasks SET resume_at = ? WHERE id = ? AND status IN ('running', 'queued')`, now + 15_000, task.id);
           continue;
         }
         const ckpt = parseTaskCheckpoint(task.state_json);
-        if (!provider || (task.status === "running" && !ckpt)) {
+        const hasCorruptCheckpoint = task.status === "running" && task.state_json !== null && !ckpt;
+        if (!provider || hasCorruptCheckpoint) {
           this.sql.exec(
             `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status IN ('running', 'queued')`,
             provider ? "checkpoint_corrupted" : "no_model_configured",
@@ -7347,12 +7471,14 @@ export class LiteAgent extends DurableObject<Env> {
       allowPrivilegedTools: false,
     });
     if (cfg.botToken && validPayloadChannel) {
-      await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(validPayloadChannel)}/messages`, {
+      const discordRes = await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(validPayloadChannel)}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bot ${cfg.botToken}` },
         body: JSON.stringify({ content: sent.reply.bubbles.join("\n\n").slice(0, 1900) }),
+        redirect: "manual",
         signal: AbortSignal.timeout(10_000),
-      }).catch(() => {});
+      }).catch(() => null);
+      await discordRes?.body?.cancel().catch(() => {});
     }
     return {
       ok: true,
@@ -7523,7 +7649,7 @@ async function registerTelegramWebhook(
     const parsedOrigin = new URL(workerOrigin);
     if (parsedOrigin.protocol !== "https:") return { webhookRegistered: false };
     const [meRes, hookRes] = await Promise.all([
-      fetch(`https://api.telegram.org/bot${cfg.botToken}/getMe`, { signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`https://api.telegram.org/bot${cfg.botToken}/getMe`, { redirect: "manual", signal: AbortSignal.timeout(6000) }).catch(() => null),
       fetch(`https://api.telegram.org/bot${cfg.botToken}/setWebhook`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -7532,6 +7658,7 @@ async function registerTelegramWebhook(
           secret_token: cfg.webhookSecret,
           allowed_updates: ["message"],
         }),
+        redirect: "manual",
         signal: AbortSignal.timeout(6000),
       }).catch(() => null),
     ]);
@@ -7539,11 +7666,15 @@ async function registerTelegramWebhook(
     if (meRes?.ok) {
       const me = (await meRes.json().catch(() => null)) as { ok?: boolean; result?: { username?: string } } | null;
       if (me?.ok && typeof me.result?.username === "string") botUsername = me.result.username;
+    } else {
+      await meRes?.body?.cancel().catch(() => {});
     }
     let webhookRegistered = false;
     if (hookRes?.ok) {
       const hook = (await hookRes.json().catch(() => null)) as { ok?: boolean } | null;
       webhookRegistered = hook?.ok === true;
+    } else {
+      await hookRes?.body?.cancel().catch(() => {});
     }
     return { ...(botUsername ? { botUsername } : {}), webhookRegistered };
   } catch {
@@ -7857,7 +7988,12 @@ async function route(request: Request, env: Env): Promise<Response> {
       });
     }
     if (method === "DELETE") {
-      await agent.destroy(owner);
+      try {
+        await agent.destroy(owner);
+      } catch (err) {
+        const httpErr = asHttpError(err);
+        if (!httpErr || httpErr.status !== 404) throw err;
+      }
       await account.removeAgent(agentId);
       return json(200, { deleted: true });
     }
@@ -7941,7 +8077,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         ? Math.min(100, Math.max(1, input.dailyCronLimit))
         : undefined;
     if (parts.length === 4 && method === "GET") {
-      return json(200, await agent.listWatches(owner, { maxActiveWatches, minWatchIntervalMinutes }));
+      return json(200, await agent.listWatches(owner));
     }
     if (parts.length === 4 && method === "POST") {
       const title = cleanText(input.title, 80, "title");

@@ -5,6 +5,7 @@ import { POST } from "../route";
 const mockAuth = jest.fn();
 const mockSingle = jest.fn();
 const mockUpsert = jest.fn();
+const mockMaybeSingle = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: (...args: unknown[]) => mockAuth(...args),
@@ -22,16 +23,23 @@ jest.mock("@/lib/logger", () => ({
 
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {
-    from: jest.fn(() => ({
-      upsert: (...args: unknown[]) => {
-        mockUpsert(...args);
-        return {
-          select: () => ({
-            single: (...sArgs: unknown[]) => mockSingle(...sArgs),
-          }),
-        };
-      },
-    })),
+    from: jest.fn(() => {
+      const chain = {
+        eq: () => chain,
+        maybeSingle: (...mArgs: unknown[]) => mockMaybeSingle(...mArgs),
+      };
+      return {
+        select: () => chain,
+        upsert: (...args: unknown[]) => {
+          mockUpsert(...args);
+          return {
+            select: () => ({
+              single: (...sArgs: unknown[]) => mockSingle(...sArgs),
+            }),
+          };
+        },
+      };
+    }),
   },
 }));
 
@@ -39,6 +47,7 @@ describe("POST /api/infrastructure/spend-budgets", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null });
     mockSingle.mockResolvedValue({
       data: {
         id: "budget_1",
@@ -99,6 +108,25 @@ describe("POST /api/infrastructure/spend-budgets", () => {
     expect(res.status).toBe(200);
     expect(mockUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ max_usd: 25 }),
+      expect.anything(),
+    );
+  });
+
+  it("preserves existing monotonic used_usd when caller passes a lower value", async () => {
+    mockMaybeSingle.mockResolvedValue({
+      data: { used_usd: 12.5, used_tokens: 4000, used_wall_seconds: 120, halted_at: null },
+      error: null,
+    });
+    const req = new NextRequest("https://hivra.test/api/infrastructure/spend-budgets", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scopeType: "agent", scopeId: "agent_1", maxUsd: 25, usedUsd: 1 }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({ max_usd: 25, used_usd: 12.5, used_tokens: 4000, used_wall_seconds: 120 }),
       expect.anything(),
     );
   });

@@ -154,7 +154,7 @@ export function createGbrainRunnerServer({ supervisor, secret } = {}) {
           };
           if (typeof result.body === "string") {
             res.writeHead(result.status, {
-              "Content-Type": "text/plain; charset=utf-8",
+              "Content-Type": result.contentType,
               ...headers,
             });
             res.end(result.body);
@@ -197,8 +197,11 @@ if (isEntrypoint) {
     );
   });
 
+  let shuttingDown = false;
   const shutdown = async () => {
-    server.close();
+    if (shuttingDown) return;
+    shuttingDown = true;
+    await new Promise((resolve) => server.close(() => resolve()));
     await supervisor.shutdownAll();
     process.exit(0);
   };

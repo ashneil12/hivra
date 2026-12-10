@@ -63,6 +63,8 @@ export function ManagedVeniceDepositModal({
   const [quote, setQuote] = useState<ManagedVeniceTokenQuotePayload | null>(null);
   const [refreshingWallet, setRefreshingWallet] = useState(false);
   const [walletRefreshStatus, setWalletRefreshStatus] = useState<"idle" | "refreshed" | "failed">("idle");
+  const topUpInFlightRef = useRef(false);
+  const topUpSeqRef = useRef(0);
   // The quote panel's background check depends on its onQuoteSettled prop. A new
   // arrow on every render would restart the panel's check timers each time this
   // modal re-rendered, so the handler is stable and reads the latest summary refresh.
@@ -75,6 +77,7 @@ export function ManagedVeniceDepositModal({
   }, []);
 
   useEffect(() => {
+    topUpSeqRef.current += 1;
     if (!isOpen) return;
     setWalletType(initialWalletType);
     setAmountUsd(initialAmountUsd ?? MANAGED_VENICE_DEFAULT_TOP_UP_USD);
@@ -95,12 +98,16 @@ export function ManagedVeniceDepositModal({
   const quoteSettled = Boolean(quote && walletType === "hermesos" && quote.status === "settled");
 
   async function startHermesTopUp() {
+    if (topUpInFlightRef.current) return;
+    topUpInFlightRef.current = true;
+    const seq = ++topUpSeqRef.current;
     setLoading(true);
     setError(null);
     setNotice(null);
     setQuote(null);
     try {
       const result = await requestManagedVeniceHermesQuote(amountUsd);
+      if (seq !== topUpSeqRef.current) return;
       if (!result.ok) {
         if (result.reason === "bankr_wallet_provisioning_pending") {
           setNotice(
@@ -113,6 +120,7 @@ export function ManagedVeniceDepositModal({
       setQuote(result.quote);
       await onRefreshSummary?.();
     } catch (topUpError) {
+      if (seq !== topUpSeqRef.current) return;
       const message = topUpError instanceof Error
         ? topUpError.message
         : "We couldn't start the $HermesOS top-up yet. Please try again in a moment, or use card credits for now.";
@@ -123,11 +131,15 @@ export function ManagedVeniceDepositModal({
         errorName: topUpError instanceof Error ? topUpError.name : typeof topUpError,
       });
     } finally {
+      topUpInFlightRef.current = false;
       setLoading(false);
     }
   }
 
   async function startCardTopUp() {
+    if (topUpInFlightRef.current) return;
+    topUpInFlightRef.current = true;
+    const seq = ++topUpSeqRef.current;
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -138,6 +150,7 @@ export function ManagedVeniceDepositModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ amountMicroUsd: managedVeniceUsdToMicroUsd(amountUsd) }),
       });
+      if (seq !== topUpSeqRef.current) return;
       const payload = await readApiPayload(response);
       if (!response.ok) {
         throw new Error(apiPayloadError(payload, "Failed to start card checkout."));
@@ -148,6 +161,7 @@ export function ManagedVeniceDepositModal({
       }
       await redirectToCheckoutUrl(data.url);
     } catch (topUpError) {
+      if (seq !== topUpSeqRef.current) return;
       const message = topUpError instanceof Error ? topUpError.message : "Failed to start card checkout.";
       setError(message);
       clientLog.error("managed Venice card top-up failed", topUpError, {
@@ -156,6 +170,7 @@ export function ManagedVeniceDepositModal({
         errorName: topUpError instanceof Error ? topUpError.name : typeof topUpError,
       });
     } finally {
+      topUpInFlightRef.current = false;
       setLoading(false);
     }
   }

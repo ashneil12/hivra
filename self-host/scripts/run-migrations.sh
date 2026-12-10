@@ -48,7 +48,9 @@ migration_requires_autocommit() {
   if printf '%s\n' "$stripped" | grep -qiE '^[[:space:]]*(begin|start[[:space:]]+transaction|commit|rollback)[[:space:]]*;'; then
     return 0
   fi
-  if printf '%s\n' "$stripped" | grep -qiE '(^|[^[:alnum:]_])(create|drop|reindex|refresh[[:space:]]+materialized[[:space:]]+view)([^[:alnum:]_]|$).*([^[:alnum:]_]|^)concurrently([^[:alnum:]_]|$)|(^|[^[:alnum:]_])vacuum([^[:alnum:]_]|$)'; then
+  local flattened
+  flattened="$(printf '%s\n' "$stripped" | tr '\r\n\t' '   ')"
+  if printf '%s\n' "$flattened" | grep -qiE '(^|[^[:alnum:]_])(create|drop|reindex|refresh[[:space:]]+materialized[[:space:]]+view)([^[:alnum:]_]|$).*([^[:alnum:]_]|^)concurrently([^[:alnum:]_]|$)|(^|[^[:alnum:]_])vacuum([^[:alnum:]_]|$)'; then
     return 0
   fi
   return 1
@@ -79,14 +81,20 @@ SQL
   echo "[hivra-migrate] applying ${base}..."
   if migration_requires_autocommit "$file"; then
     psql -v ON_ERROR_STOP=1 --quiet -f "$file"
-  else
-    psql -v ON_ERROR_STOP=1 --single-transaction --quiet -f "$file"
-  fi
-  psql -v ON_ERROR_STOP=1 --quiet -v ver="$version" -v mname="$name" <<'SQL'
+    psql -v ON_ERROR_STOP=1 --quiet -v ver="$version" -v mname="$name" <<'SQL'
 INSERT INTO supabase_migrations.schema_migrations (version, name)
 VALUES (:'ver', :'mname')
 ON CONFLICT (version) DO NOTHING;
 SQL
+  else
+    psql -v ON_ERROR_STOP=1 --single-transaction --quiet -v ver="$version" -v mname="$name" -v mig_file="$file" <<'SQL'
+SELECT pg_advisory_xact_lock(7421908142);
+\i :mig_file
+INSERT INTO supabase_migrations.schema_migrations (version, name)
+VALUES (:'ver', :'mname')
+ON CONFLICT (version) DO NOTHING;
+SQL
+  fi
   applied_count=$((applied_count + 1))
 done
 

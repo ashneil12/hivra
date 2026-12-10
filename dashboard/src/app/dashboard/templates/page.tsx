@@ -17,6 +17,7 @@ import { DashboardPageShell } from "@/components/layout/DashboardPageShell";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { clientLog } from "@/lib/client/logger";
 import { buildLaunchHref } from "@/lib/hivra/launch-navigation";
+import { useDebouncedTimer } from "@/hooks/primitives";
 
 type Visibility = "private" | "link" | "public";
 
@@ -77,6 +78,9 @@ export default function TemplatesPage() {
   const confirmDeleteCancelRef = useRef<HTMLButtonElement | null>(null);
   const deleteTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
   const refocusDeleteTriggerIdRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
+  const busyTemplateRef = useRef(false);
+  const copiedTimer = useDebouncedTimer();
   useEffect(() => {
     if (confirmDeleteId) {
       confirmDeleteCancelRef.current?.focus();
@@ -87,33 +91,37 @@ export default function TemplatesPage() {
     if (id) deleteTriggerRefs.current.get(id)?.focus();
   }, [confirmDeleteId]);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (signal?: AbortSignal) => {
     setError(null);
     try {
       const [agentsRes, templatesRes] = await Promise.all([
-        fetch("/api/hivra/agents").then((r) => r.json()).catch(() => null),
-        fetch("/api/hivra/templates").then((r) => r.json()).catch(() => null),
+        fetch("/api/hivra/agents", { cache: "no-store", signal }).then(async (r) => (r.ok ? r.json().catch(() => null) : null)).catch(() => null),
+        fetch("/api/hivra/templates", { cache: "no-store", signal }).then(async (r) => (r.ok ? r.json().catch(() => null) : null)).catch(() => null),
       ]);
+      if (signal?.aborted) return;
       if (agentsRes?.success) setAgents(agentsRes.data.agents ?? []);
       if (templatesRes?.success) setTemplates(templatesRes.data.templates ?? []);
-      // If neither list could load, surface a real error rather than leaving the
-      // user on a silent empty state with no idea anything failed.
       if (!agentsRes?.success && !templatesRes?.success) {
         setError("Couldn't load your agents and templates. Please try again.");
       }
     } catch (err) {
+      if (signal?.aborted) return;
       clientLog.error("Failed to load templates surface", err, { source: "hivra-templates" });
       setError("Couldn't load your agents and templates. Please try again.");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
   }, [loadAll]);
 
   const saveAsTemplate = useCallback(async (agentId: string) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSavingId(agentId);
     setError(null);
     try {
@@ -132,16 +140,19 @@ export default function TemplatesPage() {
       clientLog.error("Save as template failed", err, { source: "hivra-templates" });
       setError("Could not save that agent as a template.");
     } finally {
+      savingRef.current = false;
       setSavingId(null);
     }
   }, []);
 
   const changeVisibility = useCallback(async (id: string, visibility: Visibility) => {
+    if (busyTemplateRef.current) return;
+    busyTemplateRef.current = true;
     setConfirmPublicId(null);
     setBusyTemplateId(id);
     setError(null);
     try {
-      const res = await fetch(`/api/hivra/templates/${id}`, {
+      const res = await fetch(`/api/hivra/templates/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ visibility }),
@@ -157,16 +168,19 @@ export default function TemplatesPage() {
       clientLog.error("Change template visibility failed", err, { source: "hivra-templates" });
       setError("Could not update visibility.");
     } finally {
+      busyTemplateRef.current = false;
       setBusyTemplateId(null);
     }
   }, []);
 
   const deleteTemplate = useCallback(async (id: string) => {
+    if (busyTemplateRef.current) return;
+    busyTemplateRef.current = true;
     setConfirmDeleteId(null);
     setBusyTemplateId(id);
     setError(null);
     try {
-      const res = await fetch(`/api/hivra/templates/${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/hivra/templates/${encodeURIComponent(id)}`, { method: "DELETE" });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
         setError(data?.error || "Could not delete that template.");
@@ -177,19 +191,20 @@ export default function TemplatesPage() {
       clientLog.error("Delete template failed", err, { source: "hivra-templates" });
       setError("Could not delete that template.");
     } finally {
+      busyTemplateRef.current = false;
       setBusyTemplateId(null);
     }
   }, []);
 
   const copyShareLink = useCallback(async (template: OwnerTemplate) => {
     if (!template.share_token) return;
-    const url = `${window.location.origin}/dashboard/templates/shared/${template.share_token}`;
+    const url = `${window.location.origin}/dashboard/templates/shared/${encodeURIComponent(template.share_token)}`;
     const ok = await copyTextToClipboard(url);
     if (ok) {
       setCopiedId(template.id);
-      setTimeout(() => setCopiedId((cur) => (cur === template.id ? null : cur)), 2000);
+      copiedTimer.schedule(() => setCopiedId((cur) => (cur === template.id ? null : cur)), 2000);
     }
-  }, []);
+  }, [copiedTimer]);
 
   const launchFromTemplate = useCallback((template: OwnerTemplate) => {
     // Launch opens the template's agent under its name, and the launch

@@ -27,11 +27,6 @@ export async function POST(request: NextRequest) {
     const result = await probeLanHostsFromControlPlane();
     return noStore(apiSuccess(result));
   } catch (error) {
-    return noStore(
-      apiError(
-        error instanceof Error ? error.message : "Local network scan failed.",
-        500,
-      ),
-    );
+    return noStore(apiError("Local network scan failed.", 500));
   }
 }

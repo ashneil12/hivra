@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "crypto";
+import { formatHostLoginCommand, type HostInvocation, type HostLoginCommand } from "./proxmox/host-login-command";
 import { spawn } from "child_process";
 
 // SCRIPTURE_ANCHOR: proxmox-foundation | Luke 14:28 | Verse: Which of you, desiring to build a tower, doesn't first sit down and count the cost?
 import { Client as Ssh2Client, type ClientChannel, type ConnectConfig } from "ssh2";
 
 import { parseConnectorHostname } from "@/lib/infrastructure/home-connector-host";
+import { trimChar, trimCharEnd } from "@/lib/string-utils";
 import type { CodexVaultBundle } from "@/lib/codex-oauth";
 import type { NousVaultBundle } from "@/lib/nous-oauth";
 import type { InstanceBankrAgentConfig } from "@/lib/billing/bankr-instance-wallets";
@@ -352,7 +354,7 @@ export function shouldForceWebUIProvisionImagePull(
 
 
 function normalizeProxmoxHostSlug(value: string | null | undefined): string | null {
-  const slug = value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  const slug = trimChar(value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") ?? "", "_");
   return slug || null;
 }
 
@@ -587,7 +589,7 @@ export type ProxmoxTargetConfiguration = {
 };
 
 export function normalizeProxmoxTargetId(value: string | null | undefined): string | null {
-  const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const normalized = trimChar(value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_") ?? "", "_");
   return normalized || null;
 }
 
@@ -817,8 +819,8 @@ export function normalizeProxmoxSshHostFingerprint(fingerprint: string): string 
   if (digest.length !== 32) {
     throw new Error("Proxmox SSH host fingerprint must contain a 32-byte SHA-256 digest.");
   }
-  const canonical = digest.toString("base64").replace(/=+$/g, "");
-  if (canonical !== compactBase64.replace(/=+$/g, "")) {
+  const canonical = trimCharEnd(digest.toString("base64"), "=");
+  if (canonical !== trimCharEnd(compactBase64, "=")) {
     throw new Error("Proxmox SSH host fingerprint is not canonical base64.");
   }
   return digest.toString("hex");
@@ -826,21 +828,14 @@ export function normalizeProxmoxSshHostFingerprint(fingerprint: string): string 
 
 
 function sanitizeDnsLabel(value: string | null | undefined, fallback: string): string {
-  const label = (value?.trim() || fallback)
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+  const label = trimChar((value?.trim() || fallback).toLowerCase().replace(/[^a-z0-9-]+/g, "-"), "-").slice(0, 63);
   return label || fallback;
 }
 
 function hermesVmName(name: string, instanceId: string): string {
   const suffix = `-${instanceId.slice(0, 8).toLowerCase().replace(/[^a-z0-9-]+/g, "-")}`;
   // A 48-character legacy name may have been truncated through its ID suffix.
-  const stem = `hermes-${name}`.toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .slice(0, 47 - suffix.length)
-    .replace(/-+$/g, "");
+  const stem = trimCharEnd(`hermes-${name}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 47 - suffix.length), "-");
   return `${stem}${suffix}`;
 }
 
@@ -854,11 +849,7 @@ function hermesVmName(name: string, instanceId: string): string {
  * collide across instances.
  */
 function legacyHermesVmName(name: string, instanceId: string): string {
-  return `hermes-${name}-${instanceId.slice(0, 8)}`
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+  return trimChar(`hermes-${name}-${instanceId.slice(0, 8)}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"), "-").slice(0, 48);
 }
 
 function dashedIpv4(ipv4: string): string {
@@ -874,7 +865,7 @@ export function resolveProxmoxGatewayConfiguration(params: {
   dnsDomain?: string | null;
 }): { deployFqdn: "localhost"; fqdn: string; gatewayUrl: string } {
   const label = sanitizeDnsLabel(params.subdomain, `agent-${randomBytes(4).toString("hex")}`);
-  const domain = params.dnsDomain?.trim().replace(/^\.+|\.+$/g, "");
+  const domain = trimChar(params.dnsDomain?.trim() ?? "", ".");
   const fqdn = domain ? `${label}.${domain}` : `${label}.${dashedIpv4(params.publicIp)}.sslip.io`;
 
   return {
@@ -938,7 +929,7 @@ export function resolveProxmoxGatewayUrlFromSubdomain(params: {
   // "Gateway DNS resolution" precedence.
   const cfConfig = getCloudflareDnsConfig(env);
   const configuredGatewayDomain = envValue(env, "PROXMOX_GATEWAY_DOMAIN");
-  const cloudflareDomain = cfConfig?.domain?.trim().replace(/^\.+|\.+$/g, "") ?? "";
+  const cloudflareDomain = trimChar(cfConfig?.domain?.trim() ?? "", ".");
   const cloudflareDnsProxied = cfConfig?.proxied === true;
   const configuredGatewayIsCloudflareDomain = Boolean(
     configuredGatewayDomain &&
@@ -1603,15 +1594,7 @@ function spawnWithInput(
   });
 }
 
-/** One host script run. `loginCommand`/`loginInput` are today's exact SSH
- * command and stdin; `script`/`stdin` are what the sudo transport frames
- * instead, for connections whose privilege is "sudo". */
-type HostInvocation = {
-  loginCommand: string;
-  loginInput: string;
-  script: string;
-  stdin: string;
-};
+
 
 /**
  * Whether the early-finish marker has arrived. With `wholeLine` the line that
@@ -1677,7 +1660,7 @@ async function runProxmoxHostInvocation(
     return { ok: false, stdout: "", stderr: "", error: "Invalid host script for the sudo transport" };
   }
   const remoteLimit = typeof timeoutMsOverride === "object" && timeoutMsOverride.remoteLimit === "none" ? "none" : "bounded";
-  const command = sudoTransport ? buildSudoTransportCommand(timeoutMs, remoteLimit) : invocation.loginCommand;
+  const command = sudoTransport ? buildSudoTransportCommand(timeoutMs, remoteLimit) : formatHostLoginCommand(invocation.loginCommand);
   const input = sudoTransport ? sudoInput! : invocation.loginInput;
 
   if (mode === "local") {
@@ -2006,12 +1989,14 @@ async function runProxmoxHostInvocation(
           stream.end();
           debugLog("script.written", { bytes: input.length });
         };
-        if (session) {
-          try { conn.exec(command, consume); } catch (error) {
-            finish({ ok: false, ...capturedOutput(), error: `SSH exec failed: ${String(error)}` });
-          }
-        } else {
+        try {
           conn.exec(command, consume);
+        } catch (error) {
+          if (session) {
+            finish({ ok: false, ...capturedOutput(), error: `SSH exec failed: ${String(error)}` });
+          } else {
+            throw error;
+          }
         }
       };
 
@@ -2101,7 +2086,7 @@ export async function runProxmoxHostScript(
   timeoutMsOverride?: HostScriptTimeoutOverride,
 ): Promise<HostScriptResult> {
   return runProxmoxHostInvocation(
-    { loginCommand: "bash -s", loginInput: script, script, stdin: "" },
+    { loginCommand: { kind: "bash-stdin" }, loginInput: script, script, stdin: "" },
     env,
     timeoutMsOverride,
   );
@@ -2140,7 +2125,7 @@ export function createManagedProxmoxHostScriptSession(
       busy = true;
       try {
         return await runProxmoxHostInvocation(
-          { loginCommand: "bash -s", loginInput: script, script, stdin: "" }, resolved, timeout, session,
+          { loginCommand: { kind: "bash-stdin" }, loginInput: script, script, stdin: "" }, resolved, timeout, session,
         );
       } finally {
         busy = false;
@@ -2165,15 +2150,15 @@ export async function runProxmoxHostScriptWithStdin(
     return { ok: false, stdout: "", stderr: "", error: "Invalid Proxmox host script or stdin" };
   }
   const encoded = Buffer.from(script, "utf8").toString("base64");
-  const command = `/bin/bash -c "$(printf '%s' '${encoded}' | /usr/bin/base64 --decode)"`;
+  const loginCommand: HostLoginCommand = { kind: "base64-script", encodedScript: encoded };
   // A root login runs this command as one argument to its shell, and Linux
   // refuses any one argument of 128 KiB or more: a script near 96 KiB would
   // fail on the host as "Argument list too long".
-  if (Buffer.byteLength(command) > 128 * 1024 - 1) {
+  if (Buffer.byteLength(formatHostLoginCommand(loginCommand)) > 128 * 1024 - 1) {
     return { ok: false, stdout: "", stderr: "", error: "Invalid Proxmox host script or stdin" };
   }
   return runProxmoxHostInvocation(
-    { loginCommand: command, loginInput: stdin, script, stdin },
+    { loginCommand, loginInput: stdin, script, stdin },
     env,
     timeoutMsOverride,
   );
@@ -2257,7 +2242,7 @@ export async function provisionProxmoxInstance(params: {
   // available, the resolver returns sslip.
   const cfConfig = getCloudflareDnsConfig(env);
   const configuredGatewayDomain = envValue(env, "PROXMOX_GATEWAY_DOMAIN");
-  const cloudflareDomain = cfConfig?.domain?.trim().replace(/^\.+|\.+$/g, "") ?? "";
+  const cloudflareDomain = trimChar(cfConfig?.domain?.trim() ?? "", ".");
   const cloudflareDnsProxied = cfConfig?.proxied === true;
   const configuredGatewayIsCloudflareDomain = Boolean(
     configuredGatewayDomain &&

@@ -48,11 +48,23 @@ echo "[entrypoint] starting supervised display stack on ${DISPLAY_NUM} -> websoc
 SUPERVISED_PIDS=()
 supervise() {
   local name="$1"; shift
-  ( while true; do
-      "$@" || true
+  (
+    child_pid=""
+    stop_sub() {
+      [[ -n "$child_pid" ]] && kill "$child_pid" 2>/dev/null || true
+      exit 0
+    }
+    trap stop_sub TERM INT
+    while true; do
+      "$@" &
+      child_pid=$!
+      wait "$child_pid" || true
+      child_pid=""
       echo "[entrypoint] ${name} exited; restarting in 1s" >&2
-      sleep 1
-    done ) &
+      sleep 1 &
+      wait "$!" || true
+    done
+  ) &
   SUPERVISED_PIDS+=("$!")
 }
 
@@ -71,8 +83,13 @@ for _ in $(seq 1 50); do [[ -S "$X_SOCK" ]] && break; sleep 0.2; done
 # open /vnc/ route isn't an unauthenticated window into the agent's browser.
 # Falls back to -nopw when unset (local/dev).
 if [[ -n "${VNC_PASSWORD:-}" ]]; then
-  x11vnc -storepasswd "${VNC_PASSWORD}" /tmp/.vncpass >/dev/null 2>&1 || true
-  X11VNC_AUTH=(-rfbauth /tmp/.vncpass)
+  (
+    umask 077
+    mkdir -p /tmp/.vnc-auth
+    chmod 700 /tmp/.vnc-auth
+    printf '%s\n%s\ny\n' "${VNC_PASSWORD}" "${VNC_PASSWORD}" | x11vnc -storepasswd /tmp/.vnc-auth/passwd >/dev/null 2>&1
+  ) || { echo "[entrypoint] failed to initialize VNC password file" >&2; exit 1; }
+  X11VNC_AUTH=(-rfbauth /tmp/.vnc-auth/passwd)
 else
   X11VNC_AUTH=(-nopw)
 fi
@@ -108,23 +125,24 @@ export DISPLAY="${DISPLAY_NUM}"
 # below still runs for /health (healthcheck) and /internal/verify-novnc-url (the
 # dashboard noVNC viewer auth); its SessionManager stays dormant because the
 # agent drives Chrome over CDP, not the /session/start tool surface.
-CDP_PROXY_PID=""
 # Same truthy set as src/server.ts and the sandbox-status CLI (1/true/yes/on).
 cdp_flag="$(printf '%s' "${AGENT_CDP_ENABLED:-false}" | tr '[:upper:]' '[:lower:]')"
 if [[ "$cdp_flag" =~ ^(1|true|yes|on)$ ]]; then
   echo "[entrypoint] agent CDP bridge enabled — Chrome on :${AGENT_CDP_PORT:-9223}, proxy on :${AGENT_CDP_PROXY_PORT:-9224}"
-  node /app/cdp-proxy.mjs &
-  CDP_PROXY_PID=$!
+  supervise cdp-proxy node /app/cdp-proxy.mjs
 fi
 
+NODE_PID=""
 # Clean up child processes on shutdown so the container exits cleanly.
 cleanup() {
+  [[ -n "${NODE_PID:-}" ]] && kill "$NODE_PID" 2>/dev/null || true
   if [[ ${#SUPERVISED_PIDS[@]} -gt 0 ]]; then
     kill "${SUPERVISED_PIDS[@]}" 2>/dev/null || true
   fi
   [[ -n "${CADDY_PID:-}" ]] && kill "$CADDY_PID" 2>/dev/null || true
-  [[ -n "${CDP_PROXY_PID:-}" ]] && kill "$CDP_PROXY_PID" 2>/dev/null || true
 }
-trap cleanup EXIT
+trap cleanup EXIT TERM INT
 
-exec node dist/server.js
+node dist/server.js &
+NODE_PID=$!
+wait "$NODE_PID"

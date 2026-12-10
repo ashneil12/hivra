@@ -80,6 +80,7 @@ const connect = (retry = false) => {
 $("retry").addEventListener("click", () => connect(true));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !$("retry-actions").hidden) {
+    event.preventDefault();
     connect(true);
   }
 });

@@ -106,7 +106,7 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
       "/access/permissions",
     );
     const effectivePerms: Record<string, number> = {};
-    for (const scope of ["/", "/vms", "/nodes"]) {
+    for (const scope of ["/", "/vms", "/nodes", "/storage"]) {
       const bucket = permsRes.data?.[scope];
       if (!bucket) continue;
       for (const [priv, granted] of Object.entries(bucket)) {
@@ -186,7 +186,11 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
       .map((s) => ({
         id: `${serverId}-${s.name}`,
         name: s.name,
-        createdAt: typeof s.snaptime === "number" ? new Date(s.snaptime * 1000).toISOString() : null,
+        createdAt: (() => {
+          if (typeof s.snaptime !== "number" || !Number.isFinite(s.snaptime)) return null;
+          const d = new Date(s.snaptime * 1000);
+          return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+        })(),
         description: s.description ?? null,
       }));
   }
@@ -229,7 +233,7 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
       { command },
     );
     const pid = execRes.data?.pid;
-    if (typeof pid !== "number") {
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
       throw new ProviderError({
         provider: "Proxmox",
         code: "invalid_response",
@@ -237,12 +241,17 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
       });
     }
 
-    const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+    const timeoutMs =
+      typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? options.timeoutMs
+        : 30_000;
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const statusRes = await this.http.request<
         PveEnvelope<{
           exited: number;
           exitcode?: number;
+          signal?: number;
           "out-data"?: string;
           "err-data"?: string;
         }>
@@ -252,7 +261,7 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
       );
       if (statusRes.data?.exited === 1) {
         return {
-          exitCode: statusRes.data.exitcode ?? 0,
+          exitCode: statusRes.data.exitcode ?? (typeof statusRes.data.signal === "number" ? 128 + statusRes.data.signal : 0),
           stdout: statusRes.data["out-data"] ?? "",
           stderr: statusRes.data["err-data"] ?? "",
         };

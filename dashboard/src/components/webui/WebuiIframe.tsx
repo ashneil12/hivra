@@ -54,7 +54,7 @@ function formatDiagnostics(instanceId: string, d: PanelDiagnostics): string {
     `code: ${d.code}`,
     d.instanceStatus ? `box status: ${d.instanceStatus}` : null,
     d.requestId ? `request: ${d.requestId}` : null,
-    `at: ${new Date(d.at).toISOString()}`,
+    `at: ${Number.isFinite(d.at) && !Number.isNaN(new Date(d.at).getTime()) ? new Date(d.at).toISOString() : "unknown"}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -915,7 +915,7 @@ export function WebuiIframe({
       let probeRequestId: string | null = null;
       let probeStatus: string | null = null;
       try {
-        const r = await fetch(`/api/instances/${instanceId}/health`, {
+        const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/health`, {
           cache: 'no-store',
           credentials: 'same-origin',
         });

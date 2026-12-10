@@ -20,17 +20,28 @@ function buildHermesBinaryResolver(): string {
 // work in a single SSH round trip. When neither is running, emit the exact
 // docker "No such container" stderr and exit 1 so the gws routes' existing
 // `No such container` classification keeps returning a 503.
+const GWS_INSTANCE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function assertValidInstanceId(instanceId: string): string {
+  const trimmed = String(instanceId ?? "").trim();
+  if (!GWS_INSTANCE_ID_RE.test(trimmed)) {
+    throw new Error("Invalid instanceId for Google Workspace OAuth command");
+  }
+  return trimmed;
+}
+
 function buildAgentContainerResolver(instanceId: string): string {
+  const safeId = assertValidInstanceId(instanceId);
   return [
     'AGENT_CONTAINER=""',
-    `for candidate_container in agent-${instanceId} agent-${instanceId}-gateway; do`,
+    `for candidate_container in agent-${safeId} agent-${safeId}-gateway; do`,
     `  if docker inspect --format='{{.State.Running}}' "$candidate_container" 2>/dev/null | grep -q true; then`,
     '    AGENT_CONTAINER="$candidate_container"',
     '    break',
     '  fi',
     'done',
     'if [ -z "$AGENT_CONTAINER" ]; then',
-    `  echo "Error response from daemon: No such container: agent-${instanceId}" >&2`,
+    `  echo "Error response from daemon: No such container: agent-${safeId}" >&2`,
     '  exit 1',
     'fi',
   ].join('\n');

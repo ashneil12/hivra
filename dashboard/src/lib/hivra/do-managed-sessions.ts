@@ -516,7 +516,7 @@ async function validateVendorModelKey(harness: DigitalOceanHarness, model: Launc
     ? { url: "https://api.anthropic.com/v1/models?limit=1", headers: { "x-api-key": model.apiKey, "anthropic-version": "2023-06-01" } }
     : { url: "https://api.openai.com/v1/models", headers: { Authorization: `Bearer ${model.apiKey}` } };
   try {
-    const response = await deps.fetch(request.url, { headers: request.headers, signal: AbortSignal.timeout(8_000), cache: "no-store" });
+    const response = await deps.fetch(request.url, { headers: request.headers, redirect: "error", signal: AbortSignal.timeout(8_000), cache: "no-store" });
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 401 || response.status === 403) {
       throw new ManagedSessionError("model_key_rejected", harness === "claude-code"
@@ -1105,7 +1105,7 @@ function parseWorkspaceListing(stdout: string): { entries: ManagedWorkspaceEntry
       name,
       kind,
       sizeBytes: kind === "file" && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null,
-      modifiedAt: Number.isFinite(seconds) && seconds > 0 ? new Date(Math.round(seconds * 1000)).toISOString() : null,
+      modifiedAt: Number.isFinite(seconds) && seconds > 0 && seconds <= 8.64e12 ? new Date(Math.round(seconds * 1000)).toISOString() : null,
     });
   }
   entries.sort((left, right) => (left.kind === "directory" ? 0 : 1) - (right.kind === "directory" ? 0 : 1)

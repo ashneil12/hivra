@@ -644,7 +644,7 @@ if [ -n "$HIVRA_FOREIGN_VMIDS" ]; then
   claimed_vmids="$(printf '%s\\n%s\\n' "$claimed_vmids" "$HIVRA_FOREIGN_VMIDS" | sed '/^$/d' | sort -un)"
 fi` : ""}
 for c in $(seq ${params.vmidStart} ${params.vmidEnd}); do
-  if printf '%s\\n' "$claimed_vmids" | grep -qx "$c"; then continue; fi
+  if grep -Fxq -- "$c" <<< "$claimed_vmids"; then continue; fi
   exec 9>"/run/lock/hivra-vmids/$c.lock"
   if flock -n 9; then VMID="$c"; break; fi
   exec 9>&-
@@ -2345,6 +2345,7 @@ export async function launchHivraAgentForUser(
         async () => {
           try {
             if (!qaHolderDeadline && !emittedBoxCreatedAgentIds.has(agent.id)) {
+              if (emittedBoxCreatedAgentIds.size >= 2048) { const o = emittedBoxCreatedAgentIds.values().next().value; if (o !== undefined) emittedBoxCreatedAgentIds.delete(o); }
               emittedBoxCreatedAgentIds.add(agent.id);
               posthogClient.capture({
                 distinctId: userId,

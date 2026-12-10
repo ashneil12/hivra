@@ -62,9 +62,9 @@ export function linkHrefs(text: string): string[] {
 
 /** A heading as an element id: "What can you use it for?" becomes "what-can-you-use-it-for". */
 export function slugifyHeading(heading: string): string {
-  return heading
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  const raw = heading.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-");
+  let s = 0, e = raw.length;
+  while (s < e && raw.charCodeAt(s) === 45) s += 1;
+  while (e > s && raw.charCodeAt(e - 1) === 45) e -= 1;
+  return raw.slice(s, e);
 }

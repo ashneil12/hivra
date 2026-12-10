@@ -326,9 +326,17 @@ export function ShellTerminalWorkspace({
     [instanceId]
   );
 
+  const openSafeTerminalUri = useCallback((uri: string) => {
+    try {
+      const parsed = new URL(uri, window.location.origin);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return;
+      window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+    } catch { /* ignore invalid URI */ }
+  }, []);
+
   const handleRemoteFileLink = useCallback((uri: string, potentiallyExecutable: boolean) => {
     if (!potentiallyExecutable) {
-      window.open(uri, "_blank", "noopener,noreferrer");
+      openSafeTerminalUri(uri);
       return;
     }
     pendingFileDownloadRef.current = uri;
@@ -338,7 +346,7 @@ export function ShellTerminalWorkspace({
       title: `Executable file link detected: ${sanitizeDisplayUri(uri)}`,
       confirmLabel: "Allow download",
     });
-  }, []);
+  }, [openSafeTerminalUri]);
 
   const handleSelectAction = useCallback(
     (action: DeclarativeTerminalAction) => {
@@ -376,7 +384,7 @@ export function ShellTerminalWorkspace({
           flashActionNotice("Cleared finished notifications");
           break;
         case "copy_agent_setup":
-          navigator.clipboard?.writeText("npx @hivra/cli agents install").catch(() => undefined);
+          navigator.clipboard?.writeText("hivra agents install").catch(() => undefined);
           flashActionNotice("Copied setup command");
           break;
         case "copy_attach_command":
@@ -395,7 +403,7 @@ export function ShellTerminalWorkspace({
         const uri = pendingFileDownloadRef.current;
         pendingFileDownloadRef.current = null;
         if (!response.cancelled && response.confirmed && uri) {
-          window.open(uri, "_blank", "noopener,noreferrer");
+          openSafeTerminalUri(uri);
         }
         return;
       }

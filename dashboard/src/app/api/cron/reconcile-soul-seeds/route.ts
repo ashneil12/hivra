@@ -143,8 +143,7 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "soul_seed_reconcile_failed",
     });
-    const message = err instanceof Error ? err.message : "SOUL reconcile failed";
-    return apiError(message, 500);
+    return apiError("SOUL reconcile failed", 500);
   }
 }
 
@@ -192,7 +191,6 @@ export async function POST(req: NextRequest) {
       method: "POST",
       failureType: "soul_seed_reconcile_failed",
     });
-    const message = err instanceof Error ? err.message : "SOUL reconcile failed";
-    return apiError(message, 500);
+    return apiError("SOUL reconcile failed", 500);
   }
 }

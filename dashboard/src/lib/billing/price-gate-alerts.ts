@@ -104,6 +104,7 @@ function logRefusal(refusal: PriceGateRefusal, context: PriceGateRefusalContext,
     // this line since the previous one (0 for the first).
     refusalsSinceLastLog: state?.refusalsSinceLastLog ?? 0,
   });
+  if (logStateByKey.size >= 256 && !logStateByKey.has(key)) { const oldest = logStateByKey.keys().next().value; if (oldest !== undefined) logStateByKey.delete(oldest); }
   logStateByKey.set(key, { lastLoggedAtMs: nowMs, refusalsSinceLastLog: 0 });
   return true;
 }
@@ -111,6 +112,7 @@ function logRefusal(refusal: PriceGateRefusal, context: PriceGateRefusalContext,
 async function alertRefusal(refusal: PriceGateRefusal, context: PriceGateRefusalContext, nowMs: number): Promise<boolean> {
   const lastAlertAtMs = lastAlertAtMsByAsset.get(refusal.assetKey);
   if (lastAlertAtMs !== undefined && nowMs - lastAlertAtMs < PRICE_GATE_ALERT_INTERVAL_MS) return false;
+  if (lastAlertAtMsByAsset.size >= 256 && !lastAlertAtMsByAsset.has(refusal.assetKey)) { const oldest = lastAlertAtMsByAsset.keys().next().value; if (oldest !== undefined) lastAlertAtMsByAsset.delete(oldest); }
   lastAlertAtMsByAsset.set(refusal.assetKey, nowMs);
   const windowStart = new Date(nowMs - (nowMs % PRICE_GATE_ALERT_INTERVAL_MS)).toISOString();
   // Title and message are stable within the window (no reason, route or user),

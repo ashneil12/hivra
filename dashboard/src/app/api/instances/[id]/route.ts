@@ -43,6 +43,7 @@ import {
   releaseHostWakeSlot,
 } from "@/lib/proxmox/wake-admission";
 import { transitionClassicHolder } from "@/lib/recovery/classic-holder-idle";
+import { loadActiveHivraAgentsComputeMb } from "@/lib/hivra/resource-gate";
 import { captureWakeEvent, type WakeTelemetrySource } from "@/lib/telemetry/wake-events";
 import { deriveDnsDomainFromGatewayUrl, removeInstanceDnsBestEffort } from "@/lib/services/cloudflare-dns";
 import { buildResolveAgentContainerScript } from "@/lib/services/agent-container";
@@ -1170,8 +1171,10 @@ export async function GET(
           const healthUrl = `${gatewayUrl.replace(/\/$/, "")}${redeployProbe.pathname}`;
           const hr = await fetch(healthUrl, {
             headers: redeployProbe.headers,
+            redirect: "error",
             signal: AbortSignal.timeout(5_000),
           }).catch(() => null);
+          await hr?.body?.cancel().catch(() => {});
           const now = new Date().toISOString();
           if (hr && hr.ok && await persistInstanceLifecyclePatch(
             id,
@@ -1870,12 +1873,10 @@ export async function PATCH(
           const { data: surfaceInstances, error: surfaceErr } = await supabaseAdmin!.from("hermes_instances").select("id, cpu_limit, ram_limit").eq("user_id", userId).eq("product_surface", productSurface).not("status", "in", '("deleted")');
           if (surfaceErr) return apiError("Could not verify plan compute budget.", 503);
 
-          const otherCpu = (surfaceInstances ?? [])
-            .filter((s) => s.id !== instance!.id)
-            .reduce((acc, row) => acc + (row.cpu_limit ?? 0), 0);
-          const otherRam = (surfaceInstances ?? [])
-            .filter((s) => s.id !== instance!.id)
-            .reduce((acc, row) => acc + (row.ram_limit ?? 0), 0);
+          const hivraCompute = productSurface === "hermesos" ? await loadActiveHivraAgentsComputeMb(userId) : { cpu: 0, ramMb: 0, error: null };
+          if (hivraCompute.error) return apiError("Could not verify plan compute budget.", 503);
+          const otherCpu = (surfaceInstances ?? []).filter((s) => s.id !== instance!.id).reduce((acc, row) => acc + (row.cpu_limit ?? 0), 0) + hivraCompute.cpu;
+          const otherRam = (surfaceInstances ?? []).filter((s) => s.id !== instance!.id).reduce((acc, row) => acc + (row.ram_limit ?? 0), 0) + hivraCompute.ramMb;
 
           if (cpuIncreasing && otherCpu + targetCpu > sub.total_cpu_budget) {
             return apiError(

@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import logging
 import os
 import queue
@@ -149,7 +150,7 @@ def _resolve_config() -> Optional[_Config]:
             timeout_s = float(os.environ.get("HIVRA_APPROVAL_RELAY_TIMEOUT_S") or "")
         except (TypeError, ValueError):
             timeout_s = _DEFAULT_TIMEOUT_S
-        if timeout_s <= 0:
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
             timeout_s = _DEFAULT_TIMEOUT_S
 
         _config = _Config(

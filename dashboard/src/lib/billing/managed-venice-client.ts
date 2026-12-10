@@ -125,6 +125,8 @@ export function readManagedVeniceTokenQuote(value: Record<string, unknown> | nul
     tokenAmountRaw: value.tokenAmountRaw,
     tokenSymbol: value.tokenSymbol,
     tokenDecimals: value.tokenDecimals,
+    ...(typeof value.tokenAddress === "string" ? { tokenAddress: value.tokenAddress } : {}),
+    ...(typeof value.tokenKey === "string" ? { tokenKey: value.tokenKey } : {}),
     snapshotPriceUsd: value.snapshotPriceUsd,
     paidValueMicroUsd: value.paidValueMicroUsd,
     creditValueMicroUsd: value.creditValueMicroUsd,
@@ -266,9 +268,19 @@ export function readManagedVeniceSummary(
   return summary;
 }
 
+function veniceClientTimeoutSignal(): AbortSignal | undefined {
+  return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? AbortSignal.timeout(25_000)
+    : undefined;
+}
+
 export async function requestManagedVeniceSummary(): Promise<ManagedVeniceSummaryResult> {
   try {
-    const response = await fetch("/api/billing/managed-venice/summary");
+    const signal = veniceClientTimeoutSignal();
+    const response = await fetch("/api/billing/managed-venice/summary", {
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    });
     const payload = await readApiPayload(response);
     if (!response.ok) {
       return {
@@ -298,9 +310,12 @@ const HERMES_TOP_UP_FALLBACK_MESSAGE =
 
 export async function requestManagedVeniceHermesQuote(amountUsd: number): Promise<ManagedVeniceHermesQuoteResult> {
   try {
+    const signal = veniceClientTimeoutSignal();
     const response = await fetch("/api/billing/managed-venice/hermesos/quote", {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "application/json" },
+      ...(signal ? { signal } : {}),
       body: JSON.stringify({ targetPaidMicroUsd: managedVeniceUsdToMicroUsd(amountUsd) }),
     });
     const payload = await readApiPayload(response);
@@ -331,9 +346,12 @@ export async function checkManagedVeniceHermesQuote(
   quoteId: string
 ): Promise<ManagedVeniceHermesQuoteCheckResult> {
   try {
+    const signal = veniceClientTimeoutSignal();
     const response = await fetch("/api/billing/managed-venice/hermesos/check", {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "application/json" },
+      ...(signal ? { signal } : {}),
       body: JSON.stringify({ quoteId }),
     });
     const payload = await readApiPayload(response);

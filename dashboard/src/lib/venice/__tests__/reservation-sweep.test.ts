@@ -568,6 +568,7 @@ describe("sweep scope", () => {
       "managed_venice_anthropic_stream_capture_failed",
       "managed_venice_chat_stream_cancelled",
       "managed_venice_media_capture_failed",
+      "lite_managed_capture_failed",
     ]);
     expect([...SWEEP_RELEASE_REASONS]).toEqual([
       "managed_venice_media_release_failed",

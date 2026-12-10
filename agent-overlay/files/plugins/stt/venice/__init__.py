@@ -87,7 +87,7 @@ class VeniceTranscriptionProvider(TranscriptionProvider):
             return _fail("No Venice credentials found. Set VENICE_API_KEY (same key as Venice chat).")
 
         cfg = _load_venice_config()
-        base_url = (_clean(cfg.get("base_url")) or os.environ.get("VENICE_BASE_URL", "").strip()
+        base_url = (os.environ.get("VENICE_BASE_URL", "").strip() or _clean(cfg.get("base_url"))
                     or DEFAULT_BASE_URL).rstrip("/")
         model_id = _clean(model) or _clean(cfg.get("model")) or DEFAULT_MODEL
         lang = _clean(language) or _clean(cfg.get("language"))
@@ -106,11 +106,14 @@ class VeniceTranscriptionProvider(TranscriptionProvider):
                     files={"file": (Path(file_path).name, audio_file)},
                     data=data,
                     timeout=DEFAULT_TIMEOUT_SECONDS,
+                    allow_redirects=False,
                 )
 
             if response.status_code != 200:
                 try:
-                    detail = (response.json().get("error") or {}).get("message", "") or response.text[:300]
+                    err_body = response.json()
+                    err_obj = err_body.get("error") if isinstance(err_body, dict) else None
+                    detail = (err_obj.get("message", "") if isinstance(err_obj, dict) else str(err_obj or "")) or response.text[:300]
                 except Exception:
                     detail = response.text[:300]
                 return _fail(f"Venice STT error (HTTP {response.status_code}): {detail}")
@@ -118,7 +121,14 @@ class VeniceTranscriptionProvider(TranscriptionProvider):
             if response_format in {"text", "srt", "vtt"}:
                 transcript = response.text.strip()
             else:
-                transcript = (response.json().get("text") or "").strip()
+                try:
+                    parsed = response.json()
+                except Exception:
+                    return _fail("Venice STT returned invalid JSON")
+                if not isinstance(parsed, dict):
+                    return _fail("Venice STT returned non-object JSON")
+                raw_text = parsed.get("text")
+                transcript = raw_text.strip() if isinstance(raw_text, str) else ""
             if not transcript:
                 return _fail("Venice STT returned empty transcript")
 

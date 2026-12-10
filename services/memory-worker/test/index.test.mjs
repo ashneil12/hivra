@@ -455,3 +455,62 @@ test('project-scoped keys cannot read /v1/activity or overwrite /v1/profile, and
   const nullRes = await call(projKey, 'POST', '/v1/recall', null);
   assert.equal(nullRes.status, 400);
 });
+
+test('Wave 10: revoked keys are rejected on MCP initialize/tools/list/notifications and wake respects lines budget', async (t) => {
+  const { mf, call, newKey } = await worker(t);
+  const minted = await newKey('ash', { label: 'mcp-bot', scope: 'rw' });
+  const listRes = await mf.dispatchFetch(BASE + '/admin/keys', signed('ash', 'GET', '/admin/keys'));
+  const keys = (await listRes.json()).keys;
+  const keyId = keys.find((k) => k.label === 'mcp-bot').id;
+
+  // Fill 20 unsummarized memories and confirm wake(lines=8) never exceeds 8 lines
+  await call(minted, 'POST', '/v1/remember', {
+    items: Array.from({ length: 20 }, (_, i) => ({ text: 'Wave10 fact number ' + i + ' with unique detail ' + (i * 17) })),
+  });
+  const wakeRes = await (await call(minted, 'GET', '/v1/wake?lines=8')).json();
+  assert.equal(wakeRes.ok, true);
+  assert.ok(wakeRes.view.length <= 8, 'expected <= 8 lines, got ' + wakeRes.view.length);
+
+  // Revoke key and verify MCP initialize, tools/list, and notifications fail with 401
+  await mf.dispatchFetch(BASE + '/admin/keys', signed('ash', 'DELETE', '/admin/keys', { keyId }));
+  for (const payload of [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+  ]) {
+    const r = await mf.dispatchFetch(BASE + '/mcp', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + minted, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(r.status, 401, 'revoked key must be rejected on ' + payload.method);
+  }
+});
+
+test('Wave 20a: b64url account round-trip works for all padding lengths and embed never follows 302 redirects', async (t) => {
+  let followedRedirect = false;
+  const { mf } = await worker(
+    t,
+    (call) => {
+      if (call.url === 'https://embed.example.test/v1/embeddings') {
+        return new Response(null, { status: 302, headers: { location: 'https://evil.example.test/steal' } });
+      }
+      if (call.url.includes('evil.example.test')) followedRedirect = true;
+      return new Response('unexpected', { status: 500 });
+    },
+    { MEMORY_EMBED_URL: 'https://embed.example.test/v1/embeddings', MEMORY_EMBED_KEY: 'embed-secret' },
+  );
+  for (const acct of ['a', 'ab', 'abc', 'abcd', 'org_12345-xyz']) {
+    const r = await mf.dispatchFetch(BASE + '/admin/keys', signed(acct, 'POST', '/admin/keys', { label: 'pad-' + acct }));
+    assert.equal(r.status, 200);
+    const { key } = await r.json();
+    const save = await mf.dispatchFetch(BASE + '/v1/remember', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+      body: JSON.stringify({ items: [{ text: 'padding test for ' + acct }] }),
+    });
+    assert.equal(save.status, 200);
+  }
+  assert.equal(followedRedirect, false, 'embed fetch must not follow 302 redirects');
+});
+

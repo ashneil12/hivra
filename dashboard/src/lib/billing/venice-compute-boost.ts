@@ -94,6 +94,15 @@ export function computeVvvHoldingUsd(
   thresholdUsd: number,
   decimals: number = VVV_TOKEN_DECIMALS
 ): { usdValue: number; meetsThreshold: boolean } {
+  if (balanceRaw < 0n) {
+    throw new Error("Invalid VVV balance: negative");
+  }
+  if (!Number.isFinite(thresholdUsd) || thresholdUsd < 0) {
+    throw new Error(`Invalid VVV threshold: ${thresholdUsd}`);
+  }
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 77) {
+    throw new Error(`Invalid VVV decimals: ${decimals}`);
+  }
   const priceStr = priceUsd.trim();
   if (!/^\d+(\.\d+)?$/.test(priceStr)) {
     throw new Error(`Invalid VVV price: ${priceUsd}`);
@@ -108,8 +117,9 @@ export function computeVvvHoldingUsd(
   const thresholdCents = BigInt(Math.round(thresholdUsd * 100));
   const meetsThreshold = rawProduct * 100n >= thresholdCents * scale;
 
-  // Display/storage value — float here is fine; it never gates anything.
-  const usdValue = Number(rawProduct) / Number(scale);
+  // Compute display value via BigInt division first so huge balances/precision never yield NaN (Infinity/Infinity).
+  const microUsd = (rawProduct * 1_000_000n) / scale;
+  const usdValue = Number(microUsd) / 1_000_000;
 
   return { usdValue, meetsThreshold };
 }
@@ -185,7 +195,8 @@ export async function evaluateAndRecordVeniceComputeBoost(
   }
 
   const wasEligible = row.currently_eligible;
-  const breachAt = row.last_breach_at ? new Date(row.last_breach_at) : null;
+  const parsedBreachAt = row.last_breach_at ? new Date(row.last_breach_at) : null;
+  const breachAt = parsedBreachAt && Number.isFinite(parsedBreachAt.getTime()) ? parsedBreachAt : null;
 
   // ── Holding is at/above threshold ─────────────────────────────────────
   if (meetsThreshold) {

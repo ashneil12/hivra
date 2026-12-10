@@ -355,9 +355,9 @@ function priceExceedsCrossCheckAboveBps(
 }
 
 function isoFromUnixSeconds(value: number | null | undefined) {
-  return typeof value === "number"
-    ? new Date(value * 1000).toISOString()
-    : null;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const d = new Date(value * 1000);
+  return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
 function numberOrDefault(value: unknown, fallback: number) {
@@ -535,27 +535,25 @@ async function loadManagedVeniceTopUpSubsidyState(
     throw new Error(eventsError.message || "Failed to load managed Venice subsidy events");
   }
 
-  let userLaunchBonusUsedMicroUsd = 0;
-  let weeklyLaunchBonusUsedMicroUsd = 0;
-  // Lifetime total of every subsidy event for this user (launch + standard
-  // tier combined). Used for the hidden per-user bonus cap — the launch-only
-  // counter isn't enough because a user who's spent 10 years on the 10%
-  // standard tier could still rack up more total subsidy than the cap.
-  let lifetimeUserBonusUsedMicroUsd = 0;
+  let userLaunchBonusUsedMicroUsd = 0, weeklyLaunchBonusUsedMicroUsd = 0, lifetimeUserBonusUsedMicroUsd = 0;
   for (const event of Array.isArray(events) ? (events as Record<string, unknown>[]) : []) {
-    const metadata =
-      event.metadata && typeof event.metadata === "object"
-        ? (event.metadata as Record<string, unknown>)
-        : {};
+    const metadata = event.metadata && typeof event.metadata === "object" ? (event.metadata as Record<string, unknown>) : {};
     const discountMicroUsd = numberOrDefault(event.discount_micro_usd, 0);
-    const launchBonusMicroUsd = numberOrDefault(
-      metadata.launchSubsidyMicroUsd,
-      metadata.rate === "launch_20" ? discountMicroUsd : 0
-    );
-    userLaunchBonusUsedMicroUsd += launchBonusMicroUsd;
+    userLaunchBonusUsedMicroUsd += numberOrDefault(metadata.launchSubsidyMicroUsd, metadata.rate === "launch_20" ? discountMicroUsd : 0);
     lifetimeUserBonusUsedMicroUsd += discountMicroUsd;
-    if (typeof event.created_at === "string" && event.created_at >= since) {
-      weeklyLaunchBonusUsedMicroUsd += discountMicroUsd;
+    if (typeof event.created_at === "string" && event.created_at >= since) weeklyLaunchBonusUsedMicroUsd += discountMicroUsd;
+  }
+  const activeQ = table(db, "managed_venice_token_quotes")?.select?.("metadata, expires_at")?.eq?.("user_id", userId)?.eq?.("status", "active");
+  if (activeQ && typeof activeQ.then === "function") {
+    let openQuotes: unknown = null;
+    try { openQuotes = (await activeQ)?.data; } catch { openQuotes = null; }
+    for (const q of Array.isArray(openQuotes) ? (openQuotes as Record<string, unknown>[]) : []) {
+      if (typeof q.expires_at === "string" && q.expires_at <= now.toISOString()) continue;
+      const topUp = q.metadata && typeof q.metadata === "object" ? ((q.metadata as Record<string, unknown>).managedVeniceTopUp as Record<string, unknown> | undefined) : undefined;
+      if (!topUp || typeof topUp !== "object") continue;
+      const bonus = numberOrDefault(topUp.bonusValueMicroUsd ?? topUp.bonusMicroUsd, 0);
+      const launch = numberOrDefault(topUp.launchSubsidyMicroUsd, topUp.rate === "launch_20" ? bonus : 0);
+      userLaunchBonusUsedMicroUsd += launch; lifetimeUserBonusUsedMicroUsd += bonus; weeklyLaunchBonusUsedMicroUsd += bonus;
     }
   }
 
@@ -1468,7 +1466,7 @@ function buildSettlementClaim(
   // cap-checked against the original quote, and over-sent excess shouldn't mint
   // extra subsidy past the hidden per-user bonus cap. For an exact match every
   // value is the quote's own.
-  const paidValueMicroUsd = isOverSend
+  const paidValueMicroUsd = isOverSend && quoted > 0n
     ? Number((BigInt(quote.paidValueMicroUsd) * observed) / quoted)
     : quote.paidValueMicroUsd;
   const bonusValueMicroUsd = quote.bonusValueMicroUsd;

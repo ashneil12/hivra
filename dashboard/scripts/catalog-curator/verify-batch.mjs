@@ -106,17 +106,26 @@ function runVerifier(specFile, timeoutMs = 420_000) {
   });
 }
 
-function bumpFloorSpec(spec) {
+export function bumpFloorSpec(spec) {
   const curRam = spec.floor?.ram ?? 1;
   const nextRam = curRam < 2 ? 2 : curRam < 4 ? 4 : null;
   if (!nextRam) return null;
+  const floor = { cpu: Math.max(spec.floor?.cpu ?? 0.5, nextRam >= 4 ? 1 : 0.5), ram: nextRam };
+  const recommended = {
+    cpu: Math.max(spec.recommended?.cpu ?? 1, nextRam >= 4 ? 2 : 1),
+    ram: Math.max(spec.recommended?.ram ?? 2, nextRam * 2 <= 8 ? nextRam * 2 : nextRam),
+  };
+  const validCandidates = Array.isArray(spec.candidates)
+    ? spec.candidates.filter((c) => c && c.cpu >= floor.cpu && c.ram >= floor.ram)
+    : [];
+  const nextCandidates = validCandidates.length > 0
+    ? validCandidates
+    : (recommended.cpu === floor.cpu && recommended.ram === floor.ram ? [floor] : [recommended, floor]);
   return {
     ...spec,
-    floor: { cpu: Math.max(spec.floor?.cpu ?? 0.5, nextRam >= 4 ? 1 : 0.5), ram: nextRam },
-    recommended: {
-      cpu: Math.max(spec.recommended?.cpu ?? 1, nextRam >= 4 ? 2 : 1),
-      ram: Math.max(spec.recommended?.ram ?? 2, nextRam * 2 <= 8 ? nextRam * 2 : nextRam),
-    },
+    floor,
+    recommended,
+    ...(Array.isArray(spec.candidates) ? { candidates: nextCandidates } : {}),
   };
 }
 
