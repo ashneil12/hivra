@@ -156,6 +156,31 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
     expect(listJson.artifacts).toHaveLength(1);
   });
 
+  it("issues Supabase signed TUS endpoint (/storage/v1/upload/resumable/sign) for >40 MB uploads", async () => {
+    const actualStorage = jest.requireActual("@/lib/agent-network/mesh-artifact-storage") as typeof import("@/lib/agent-network/mesh-artifact-storage");
+    const mockDb = {
+      storage: {
+        from: () => ({
+          createSignedUploadUrl: async () => ({
+            data: {
+              signedUrl: "https://example.supabase.co/storage/v1/object/upload/sign/mesh-artifacts/org/art/big.mp4?token=sig-tok",
+              token: "sig-tok",
+            },
+            error: null,
+          }),
+        }),
+      },
+    } as unknown as Parameters<typeof actualStorage.createMeshArtifactUploadUrl>[0];
+    const grant = await actualStorage.createMeshArtifactUploadUrl(
+      mockDb,
+      { storageKey: "org/art/big.mp4", contentType: "video/mp4", sizeBytes: 55 * 1024 * 1024 },
+      {},
+    );
+    expect(grant.recommendedProtocol).toBe("tus");
+    expect(grant.tus?.endpoint).toBe("https://example.supabase.co/storage/v1/upload/resumable/sign");
+    expect(grant.tus?.token).toBe("sig-tok");
+  });
+
   it("returns 401 when bearer token is missing", async () => {
     (extractBearerBrainToken as jest.Mock).mockReturnValue(null);
     const res = await listArtifactsRoute(new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts"));

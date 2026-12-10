@@ -157,6 +157,7 @@ const BOOLEAN_FLAGS = new Set([
   "help",
   "version",
   "dry-run",
+  "local-only",
   "no-browser",
   "no-agents",
   "no-power",
@@ -1497,6 +1498,7 @@ export async function runCli(
           threadId: typeof flags.thread === "string" ? flags.thread : undefined,
           cwd: cwdResolved,
           localOnly: Boolean(flags["local-only"]),
+          requireCloud: Boolean(flags.cloud || (typeof flags.to === "string" && /^cloud:/i.test(flags.to.trim()))),
           allowExternalPath: Boolean(isExistingFile && path.isAbsolute(targetArg)),
         },
         { socketPath, fetchImpl },
@@ -1507,6 +1509,7 @@ export async function runCli(
           {
             fromPeerId,
             toPeerId: flags.to.trim(),
+            ...(location ? { location } : {}),
             body:
               typeof flags.message === "string" && flags.message.trim()
                 ? flags.message.trim()
@@ -1519,7 +1522,15 @@ export async function runCli(
           },
           { socketPath, fetchImpl },
         );
-        emit({ ok: true, artifact: art, delivery: sent }, {
+        emit(
+          {
+            ok: true,
+            artifact: art,
+            cloud_synced: Boolean(shared.cloud_synced),
+            ...(shared.cloud_sync_warning ? { cloud_sync_warning: shared.cloud_sync_warning } : {}),
+            delivery: sent,
+          },
+          {
           json,
           stdout,
           lines: [`SHARED  ${art.artifact_id} (${art.name}, ${art.size_bytes} bytes) -> ${sent.envelope?.to_peer_id}`],

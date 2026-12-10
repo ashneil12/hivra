@@ -1024,6 +1024,7 @@ export async function sharePeerArtifact(
     threadId,
     cwd = process.cwd(),
     localOnly = false,
+    requireCloud = false,
     allowExternalPath = false,
   },
   { socketPath = resolveMeshSocketPath(), brainStateDir, fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {},
@@ -1114,14 +1115,20 @@ export async function sharePeerArtifact(
     throw new Error("Provide content, filePath, or includeGitDiff to share an artifact.");
   }
 
+  if (localOnly && requireCloud) {
+    throw new Error("Cannot combine --local-only with a cloud recipient.");
+  }
+
   const artifactId = `art_${crypto.randomBytes(8).toString("hex")}`;
   let localBlobPath = null;
+  let copiedLocalBlob = false;
   if (binaryFileInfo) {
     if (binaryFileInfo.sizeBytes <= 64 * 1024 * 1024) {
       const blobDir = `${socketPath}.artifacts`;
       fs.mkdirSync(blobDir, { recursive: true, mode: 0o700 });
       localBlobPath = path.join(blobDir, `${artifactId}.blob`);
       fs.copyFileSync(binaryFileInfo.realAbs, localBlobPath);
+      copiedLocalBlob = true;
       try { fs.chmodSync(localBlobPath, 0o600); } catch {}
     } else {
       localBlobPath = binaryFileInfo.realAbs;
@@ -1149,6 +1156,16 @@ export async function sharePeerArtifact(
     } catch (err) {
       cloudUploadError = err instanceof Error ? err.message : String(err);
     }
+  }
+  if (requireCloud && !cloudArtifact) {
+    if (copiedLocalBlob && localBlobPath) {
+      try { fs.rmSync(localBlobPath, { force: true }); } catch {}
+    }
+    throw new Error(
+      cloudUploadError
+        ? `Cloud artifact upload failed for cloud recipient: ${cloudUploadError}`
+        : "Cloud mesh is not configured; cannot upload artifact for cloud recipient.",
+    );
   }
 
   const res = await meshHttpRequest({

@@ -60,7 +60,7 @@ export function buildMeshArtifactStorageKey(orgId: string, artifactId: string, s
 function deriveTusEndpoint(signedUrl: string): string | null {
   try {
     const parsed = new URL(signedUrl);
-    return `${parsed.origin}/storage/v1/upload/resumable`;
+    return `${parsed.origin}/storage/v1/upload/resumable/sign`;
   } catch {
     return null;
   }
