@@ -8,6 +8,16 @@ import { isFeatureEnabled } from "./config.mjs";
 import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { inspectCommandForCheats } from "./accountability/diff-audit.mjs";
+import {
+  isNoopVerificationCommand,
+  parseTestCounts,
+  resolveStrictShell,
+  saveEvidenceReceipt,
+  validateQaBuildFreshness,
+  verifyQaReceiptAttestation,
+} from "./accountability/evidence.mjs";
+import { captureBuildStamp, verifyQaReceipt } from "./qa/receipt.mjs";
 import { callTool, joinWithNonce } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
 import { resolveCanonicalProjectSlug } from "../../hivra-agent-link/src/project-scope.mjs";
@@ -27,6 +37,7 @@ import {
   buildLocalMemoryBriefData,
   renderLocalMemoryBriefData,
   createVerifiedCheckpoint,
+  sanitizeMemorySlug,
   forgetLocalMemory,
   getLocalMemoryStats,
   listLocalMemoryPages,
@@ -272,7 +283,7 @@ export function mergeAndRenderMemoryBrief({
   if (pinnedProject.length > 0) {
     lines.push("## Pinned Project Memory");
     for (const p of pinnedProject.slice(0, 5)) {
-      const badge = p.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const badge = trustBadge(p.trust);
       const sum = String(p.summary || "").replace(/\s+/g, " ").trim().slice(0, 150);
       lines.push(`- ${badge} **${p.title}** (\`${p.slug}\`)${sum ? `: ${sum}` : ""}`);
     }
@@ -733,12 +744,27 @@ function parseListFlag(raw, { allowSemicolonSplit = true } = {}) {
     .filter(Boolean);
 }
 
+function trustBadge(trust) {
+  if (trust === "verified") return "[VERIFIED]";
+  if (trust === "self_reported") return "[SELF-REPORTED]";
+  return "[NOTE]";
+}
+
+function parseBoolFlag(value, defaultValue = false) {
+  if (value === undefined || value === null) return defaultValue;
+  if (typeof value === "boolean") return value;
+  const s = String(value).trim().toLowerCase();
+  if (s === "false" || s === "0" || s === "no" || s === "off" || s === "") return false;
+  if (s === "true" || s === "1" || s === "yes" || s === "on") return true;
+  return Boolean(value);
+}
+
 function formatRecallHits(hits, gbrainBlock = null) {
   const lines = [];
   if (hits.length > 0) {
     lines.push(`Found ${hits.length} local memory match(es):`);
     for (const h of hits) {
-      const badge = h.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const badge = trustBadge(h.trust);
       lines.push(`- ${badge} **${h.title}** (\`${h.slug}\`)${h.headSha ? ` @ ${h.headSha}` : ""}: ${h.snippet}`);
     }
   }
@@ -946,20 +972,54 @@ export async function runMemoryCommand(
       throw new Error(`Checkpoint workspace directory does not exist or is not a directory: ${cwd}`);
     }
     const goal = positionals.join(" ").trim() || (typeof flags.goal === "string" ? flags.goal.trim() : "");
-    const verifiedChecks = parseListFlag(flags.verified);
+    const selfReportedChecks = parseListFlag(flags.verified);
+    const executedChecks = [];
+    const pendingReceipts = [];
     const runCommands = parseListFlag(flags.run, { allowSemicolonSplit: false });
     const runOutputs = [];
-    const shellBin = process.platform === "win32" ? (env?.ComSpec || "cmd.exe") : "/bin/sh";
-    const shellFlag = process.platform === "win32" ? "/c" : "-c";
+    const shell = resolveStrictShell(env);
     for (const cmdLine of runCommands) {
+      if (isNoopVerificationCommand(cmdLine)) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `No-op check "${scrubSecretsFromText(cmdLine)}" cannot mint a [VERIFIED] checkpoint. Run a real test, build, or verification command.`,
+        };
+      }
+      const cheatCheck = inspectCommandForCheats({ command: cmdLine, strictVerifyCommand: true });
+      if (cheatCheck.blocked) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `Check rejected (${cheatCheck.violations.map((v) => v.detail).join(" ")}). Checkpoint NOT marked [VERIFIED].`,
+        };
+      }
+      const startedAt = Date.now();
+      const childEnv = { ...env };
+      delete childEnv.NODE_TEST_CONTEXT;
       try {
-        const out = execFileSync(shellBin, [shellFlag, cmdLine], {
+        const out = execFileSync(shell.bin, [...shell.argsPrefix, cmdLine], {
           cwd,
-          env,
+          env: childEnv,
           encoding: "utf8",
           timeout: 120_000,
           maxBuffer: 2 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "pipe"],
         });
+        const counts = parseTestCounts(out);
+        if (counts.failedCount !== null && counts.failedCount > 0) {
+          return {
+            ok: false,
+            status: "RED",
+            verdict: "INCOMPLETE",
+            stamp: "RED / INCOMPLETE",
+            error: `Check reported ${counts.failedCount} failed test(s). Checkpoint NOT marked [VERIFIED].`,
+          };
+        }
         runOutputs.push(String(out || ""));
         const tailLines = String(out || "")
           .trim()
@@ -968,7 +1028,15 @@ export async function runMemoryCommand(
           .slice(-2)
           .map((l) => scrubSecretsFromText(l).slice(0, 140))
           .join(" | ");
-        verifiedChecks.push(`\`${scrubSecretsFromText(cmdLine)}\` -> exit 0${tailLines ? ` (${tailLines})` : ""}`);
+        executedChecks.push(`\`${scrubSecretsFromText(cmdLine)}\` -> exit 0${tailLines ? ` (${tailLines})` : ""}`);
+        pendingReceipts.push({
+          command: scrubSecretsFromText(cmdLine),
+          durationMs: Date.now() - startedAt,
+          passedCount: counts.passedCount,
+          failedCount: counts.failedCount,
+          skippedCount: counts.skippedCount,
+          stdoutTail: tailLines,
+        });
       } catch (err) {
         const detail = scrubSecretsFromText(String(err?.stderr || err?.stdout || err?.message || "non-zero exit").trim())
           .split(/\r?\n/)
@@ -977,7 +1045,95 @@ export async function runMemoryCommand(
           .slice(0, 240);
         return {
           ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
           error: `Check failed (${scrubSecretsFromText(cmdLine)}): ${detail}. Checkpoint NOT marked [VERIFIED].`,
+        };
+      }
+    }
+    let receiptDigest = "";
+    if (flags.receipt !== undefined && flags.receipt !== false) {
+      const rawReceiptFlag = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
+      if (!rawReceiptFlag) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: "--receipt requires a path to a verified QA receipt JSON file.",
+        };
+      }
+      const absReceipt = path.resolve(cwd, rawReceiptFlag);
+      if (!fs.existsSync(absReceipt)) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `QA receipt file not found: ${rawReceiptFlag}. Arbitrary strings cannot mint [VERIFIED] checkpoints.`,
+        };
+      }
+      const hmacEnvName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
+      const qaHmacKey = hmacEnvName ? env?.[hmacEnvName] : undefined;
+      if (hmacEnvName && !qaHmacKey) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `HMAC secret env var "${hmacEnvName}" is unset or empty.`,
+        };
+      }
+      try {
+        const parsedReceipt = JSON.parse(fs.readFileSync(absReceipt, "utf8"));
+        const verdict = verifyQaReceipt(parsedReceipt, { hmacKey: qaHmacKey });
+        if (!verdict.valid || !verdict.passed) {
+          return {
+            ok: false,
+            status: "RED",
+            verdict: "INCOMPLETE",
+            stamp: "RED / INCOMPLETE",
+            error: `QA receipt rejected (${verdict.reason || "failed/invalid"}). Checkpoint NOT marked [VERIFIED].`,
+          };
+        }
+        if (verdict.alg !== "hmac-sha256") {
+          const att = verifyQaReceiptAttestation({
+            digest: verdict.digest || parsedReceipt?.integrity?.digest || "",
+            cliDir: effectiveCliDir,
+            homeDir,
+            env,
+          });
+          if (!att.valid) {
+            return {
+              ok: false,
+              status: "RED",
+              verdict: "INCOMPLETE",
+              stamp: "RED / INCOMPLETE",
+              error: att.reason,
+            };
+          }
+        }
+        const curBuild = captureBuildStamp(cwd);
+        const rBuild = parsedReceipt?.payload?.build || parsedReceipt?.build || {};
+        const freshness = validateQaBuildFreshness(curBuild, rBuild);
+        if (!freshness.ok) {
+          return {
+            ok: false,
+            status: "RED",
+            verdict: "INCOMPLETE",
+            stamp: "RED / INCOMPLETE",
+            error: freshness.error,
+          };
+        }
+        receiptDigest = verdict.digest || parsedReceipt?.integrity?.digest || "";
+      } catch (err) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `Invalid QA receipt file (${err instanceof Error ? err.message : String(err)}). Checkpoint NOT marked [VERIFIED].`,
         };
       }
     }
@@ -987,6 +1143,14 @@ export async function runMemoryCommand(
       : flags["goal-contract"] && typeof flags["goal-contract"] === "object"
         ? { ...flags["goal-contract"] }
         : {};
+    const hasSelfDeclaredMetricRaw =
+      flags["actual-count"] !== undefined ||
+      flags.actualCount !== undefined ||
+      flags["actual-state"] !== undefined ||
+      flags.actualState !== undefined ||
+      rawContractInput.actual !== undefined ||
+      rawContractInput.actualCount !== undefined ||
+      rawContractInput.actualState !== undefined;
     if (flags["expected-count"] !== undefined) rawContractInput.expectedCount = flags["expected-count"];
     if (flags.expectedCount !== undefined) rawContractInput.expectedCount = flags.expectedCount;
     if (flags["actual-count"] !== undefined) rawContractInput.actualCount = flags["actual-count"];
@@ -999,38 +1163,69 @@ export async function runMemoryCommand(
     const hasStructuredContract = Object.keys(rawContractInput).length > 0;
 
     const preContract = normalizeGoalContract(hasStructuredContract ? rawContractInput : null, expectList);
-    if (verifiedChecks.length === 0 && !goalContractRequiresShell(preContract)) {
+    const hasSelfDeclaredMetric =
+      hasSelfDeclaredMetricRaw || preContract?.actualCount !== undefined || preContract?.actualState !== undefined;
+    const expectShellCommands = [];
+    if (typeof preContract?.command === "string" && preContract.command.trim()) {
+      expectShellCommands.push(preContract.command.trim());
+    }
+    for (const a of preContract?.assertions || []) {
+      if (typeof a?.command === "string" && a.command.trim()) {
+        expectShellCommands.push(a.command.trim());
+      }
+    }
+    for (const probeCmd of expectShellCommands) {
+      if (isNoopVerificationCommand(probeCmd)) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `No-op goal probe "${scrubSecretsFromText(probeCmd)}" cannot mint a [VERIFIED] checkpoint. Use a real executable check.`,
+        };
+      }
+      const probeCheat = inspectCommandForCheats({ command: probeCmd, strictVerifyCommand: true });
+      if (probeCheat.blocked) {
+        return {
+          ok: false,
+          status: "RED",
+          verdict: "INCOMPLETE",
+          stamp: "RED / INCOMPLETE",
+          error: `Goal probe rejected (${probeCheat.violations.map((v) => v.detail).join(" ")}). Checkpoint NOT marked [VERIFIED].`,
+        };
+      }
+    }
+    if (executedChecks.length === 0 && selfReportedChecks.length === 0 && !receiptDigest && !goalContractRequiresShell(preContract)) {
       return {
         ok: false,
-        error: 'Checkpoint requires observed ground truth. Pass --verified "<command & result>", --run "<command>", or a shell probe --expect "<cmd>".',
+        error: 'Checkpoint requires observed ground truth. Pass --run "<command>", --receipt <qa-receipt.json>, or a shell probe --expect "<cmd>".',
       };
     }
 
-    const rawAllowPartial = flags["allow-partial"];
-    const allowPartial =
-      rawAllowPartial === true ||
-      (typeof rawAllowPartial === "string" && ["true", "1", "yes", "on"].includes(rawAllowPartial.trim().toLowerCase()));
+    const allowPartial = parseBoolFlag(flags["allow-partial"] ?? flags.allowPartial, false);
     const goalContract = await evaluateGoalContract({
       goalContract: hasStructuredContract ? rawContractInput : null,
       expect: expectList,
       cwd,
       env,
-      observedTexts: [...verifiedChecks, ...runOutputs],
-      driftTexts: goal ? [goal] : [],
+      observedTexts: [...executedChecks, ...runOutputs],
+      driftTexts: [goal, ...selfReportedChecks].filter(Boolean),
       allowIntrinsicDriftCheck: !allowPartial,
     });
-    if (goalContract.checked && goalContract.passed && verifiedChecks.length === 0) {
-      verifiedChecks.push(`Goal contract ${goalContract.summary}`);
+    if (goalContract.checked && goalContract.passed && executedChecks.length === 0 && goalContractRequiresShell(preContract) && !hasSelfDeclaredMetric) {
+      executedChecks.push(`Goal contract ${goalContract.summary}`);
     }
 
     const constraints = parseListFlag(flags.constraint || flags.constraints);
     const nextSteps = parseListFlag(flags.next);
-    const receiptDigest = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
+    const hasObservedProof = (executedChecks.length > 0 || Boolean(receiptDigest)) && !(goalContract.checked && hasSelfDeclaredMetric);
     const { page, git } = createVerifiedCheckpoint({
       cwd,
       goal,
       constraints,
-      verifiedChecks,
+      verifiedChecks: executedChecks,
+      selfReportedChecks,
+      evidenceSource: hasObservedProof ? "observed" : "self_reported",
       nextSteps,
       receiptDigest,
       goalContract,
@@ -1077,6 +1272,8 @@ export async function runMemoryCommand(
     if (goalContract.checked && !goalContract.passed) {
       return {
         ok: false,
+        trust: page.trust,
+        verified: false,
         status: goalContract.status,
         verdict: goalContract.verdict,
         stamp: goalContract.stamp,
@@ -1094,21 +1291,60 @@ export async function runMemoryCommand(
       };
     }
 
+    const isVerified = page.trust === "verified";
+    if (isVerified && pendingReceipts.length > 0) {
+      for (const pr of pendingReceipts) {
+        try {
+          saveEvidenceReceipt({
+            cwd,
+            kind: "test_runner",
+            producer: "runAndRecordEvidence",
+            claimType: "tests_pass",
+            status: "passed",
+            execution: {
+              command: pr.command,
+              exitCode: 0,
+              durationMs: pr.durationMs,
+              passedCount: pr.passedCount,
+              failedCount: pr.failedCount,
+              skippedCount: pr.skippedCount,
+              stdoutTail: pr.stdoutTail,
+              stderrTail: "",
+            },
+            cliDir: effectiveCliDir,
+            homeDir,
+            env,
+          });
+        } catch {
+          // Never fail checkpoint if optional receipt mirror cannot write.
+        }
+      }
+    }
     return {
       ok: true,
-      status: goalContract.status,
-      verdict: goalContract.verdict,
-      stamp: goalContract.stamp,
+      trust: page.trust,
+      verified: isVerified,
+      status: isVerified ? goalContract.status : "UNVERIFIED",
+      verdict: isVerified ? goalContract.verdict : "UNVERIFIED",
+      stamp: isVerified ? goalContract.stamp : "SELF-REPORTED / UNVERIFIED",
       ...(goalContract.checked ? { goalContract } : {}),
       page,
       git,
       cloudMirrored,
+      ...(isVerified
+        ? {}
+        : {
+            warning:
+              "Saved as [SELF-REPORTED] only — pass --run \"<command>\" or --receipt <qa-receipt.json> to mint [VERIFIED] ground truth.",
+          }),
       text: [
-        `VERIFIED CHECKPOINT SAVED: ${page.slug}`,
+        `${isVerified ? "VERIFIED" : "SELF-REPORTED (UNVERIFIED)"} CHECKPOINT SAVED: ${page.slug}`,
         ...(goalContract.checked ? [`Contract  : ${goalContract.summary}`] : []),
         git ? `Git state : ${git.headSha} (${git.branch}, ${git.dirty ? `${git.dirtyCount} changed` : "clean"}, dirty_hash=${git.dirtyHash})` : "Git state : non-git workspace",
         cloudMirrored ? "Cloud sync: mirrored to encrypted Hivra Cloud" : "Cloud sync: local only (1-click Cloud Sync available anytime)",
-        "Fresh chats in this repo will now auto-load this verified ground truth on SessionStart.",
+        isVerified
+          ? "Fresh chats in this repo will now auto-load this verified ground truth on SessionStart."
+          : "Warning   : Self-reported --verified notes do NOT satisfy anti-delusion gates. Re-run with --run \"<test-cmd>\" or --receipt <qa-receipt.json>.",
       ].join("\n"),
     };
   }
@@ -1312,10 +1548,18 @@ export async function runMemoryCommand(
     }
     const cleanBody = scrubSecretsFromText(rawBody);
     const mode = flags.mode === "append" ? "append" : "replace";
-    const pinned = Boolean(flags.pinned);
+    const pinned = parseBoolFlag(flags.pinned, false);
+    const wantVerified = parseBoolFlag(flags.verified, false);
     const rawTags = flags.tags ? parseCsvFlag(flags.tags) : [];
-    const trust = flags.verified ? "verified" : "note";
-    const tags = trust === "verified" && !rawTags.includes("verified") ? [...rawTags, "verified"] : rawTags;
+    const cleanSlug = sanitizeMemorySlug(slug);
+    const isCheckpointSlug = /^checkpoint\//i.test(cleanSlug);
+    const trust = wantVerified ? (isCheckpointSlug ? "self_reported" : "verified") : "note";
+    const tags =
+      trust === "verified"
+        ? (rawTags.some((t) => t.toLowerCase() === "verified") ? rawTags : [...rawTags, "verified"])
+        : rawTags.filter((t) => t.toLowerCase() !== "verified");
+    const rawSource = flags.source ? String(flags.source).trim() : "org";
+    const safeSource = rawSource.toLowerCase() === "checkpoint" ? "org" : rawSource || "org";
     const explicitScope = flags.global
       ? "global"
       : typeof flags["memory-scope"] === "string" && ["project", "global", "ephemeral"].includes(flags["memory-scope"].trim().toLowerCase())
@@ -1333,12 +1577,12 @@ export async function runMemoryCommand(
           });
     const localPage = rememberLocalMemory({
       title,
-      slug,
+      slug: cleanSlug,
       content: cleanBody,
       mode,
       pinned,
       tags,
-      source: flags.source ? String(flags.source) : "org",
+      source: safeSource,
       trust,
       memoryScope: explicitScope,
       project: resolvedProject,
@@ -1371,7 +1615,7 @@ export async function runMemoryCommand(
         mode,
         pinned,
         ...(tags.length > 0 ? { tags } : {}),
-        ...(flags.source ? { source: String(flags.source) } : {}),
+        ...(flags.source ? { source: safeSource } : {}),
         ...(localPage.memoryScope ? { memory_scope: localPage.memoryScope } : {}),
         ...(localPage.projectSlug ? { project: localPage.projectSlug } : {}),
         ...(flags["expected-revision"] !== undefined ? { expected_revision: Number(flags["expected-revision"]) } : {}),
@@ -1480,7 +1724,7 @@ export async function runMemoryCommand(
         ? ""
         : [
             "Local Memory Pages:",
-            ...localPages.map((p) => `- [${p.trust === "verified" ? "VERIFIED" : "NOTE"}]${p.pinned ? " [PINNED]" : ""} ${p.slug} — ${p.title}`),
+            ...localPages.map((p) => `- ${trustBadge(p.trust)}${p.pinned ? " [PINNED]" : ""} ${p.slug} — ${p.title}`),
           ].join("\n");
     if (!cfg) {
       return { ok: true, source: "local", pages: localPages, text: localText || "No local memory pages yet." };

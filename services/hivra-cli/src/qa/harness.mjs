@@ -12,6 +12,7 @@ import { SecretRedactor } from "../redactor.mjs";
 import { runLocalChromeCdpSteps, runSidecarBrowserSteps, scrubBrowserText } from "./browser-cdp.mjs";
 import { collectScopedCookiesForSteps } from "./cookies.mjs";
 import { defaultBoundaryForDriver, validateQaPlan } from "./plan.mjs";
+import { attestQaReceiptDigest } from "../accountability/evidence.mjs";
 import { buildQaReceipt, captureBuildStamp, writeQaReceiptFile } from "./receipt.mjs";
 import { provisionQaTarget, QaEnvironmentBlockedError } from "./target-env.mjs";
 
@@ -545,6 +546,8 @@ export async function runQaPlan({
   goalContractOverride = null,
   expect = [],
   localMemoryDir,
+  cliDir,
+  accountabilityDir,
   homeDir = os.homedir(),
   env = process.env,
   envOverride = null,
@@ -938,6 +941,20 @@ export async function runQaPlan({
 
   const receipt = { payload: built.payload, integrity: built.integrity };
   const savedPath = receiptOutputPath ? writeQaReceiptFile(receiptOutputPath, receipt) : null;
+  if (built.coverage.passed && built.integrity?.digest) {
+    try {
+      attestQaReceiptDigest({
+        digest: built.integrity.digest,
+        cwd: repoDir,
+        accountabilityDir,
+        cliDir,
+        homeDir,
+        env,
+      });
+    } catch {
+      // Do not fail QA execution if optional accountability directory is read-only.
+    }
+  }
 
   let checkpoint = null;
   if (recordCheckpoint && (built.coverage.passed || (goalContractResult?.checked && !goalContractResult.passed))) {

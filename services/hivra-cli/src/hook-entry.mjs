@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 
 import {
   isMemoryModeOff,
@@ -29,7 +30,24 @@ export async function runFastHookEntry(argv, { homeDir = os.homedir(), env = pro
 
   const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
   const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
-  if (event === "done" && (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0))) {
+  const accDir = env?.HIVRA_ACCOUNTABILITY_DIR ? path.resolve(env.HIVRA_ACCOUNTABILITY_DIR) : path.join(cliDir, "accountability");
+  let hasLiveContract = false;
+  const contractsRoot = path.join(accDir, "contracts");
+  if (event === "done" && fs.existsSync(contractsRoot)) {
+    try {
+      for (const entry of fs.readdirSync(contractsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const ptr = path.join(contractsRoot, entry.name, "active.json");
+        if (!fs.existsSync(ptr)) continue;
+        const raw = JSON.parse(fs.readFileSync(ptr, "utf8"));
+        if (raw && raw.activeContractId) { hasLiveContract = true; break; }
+      }
+    } catch {
+      hasLiveContract = true;
+    }
+  }
+  const strictAccountability = env?.HIVRA_ACCOUNTABILITY_STRICT === "1" || hasLiveContract;
+  if (event === "done" && !strictAccountability && (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0))) {
     return 0;
   }
 

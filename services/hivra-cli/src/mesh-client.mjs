@@ -30,6 +30,7 @@ import {
   readBriefCache,
   runMemoryCommand,
 } from "./memory-bridge.mjs";
+import { evaluateCompletionGate, evaluatePreToolGuard, loadActiveContract, recordTrajectoryEvent } from "./accountability/index.mjs";
 import { isSecretPath } from "./move-engine.mjs";
 import {
   DEFAULT_WAKE_MAX_DURATION_MS,
@@ -1812,17 +1813,31 @@ function readDelegationBanner(homeDir = os.homedir()) {
   }
 }
 
-function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking = false, stopHookActive = false, cursorLoopCount = 0 }) {
+function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking = false, stopHookActive = false, cursorLoopCount = 0, allowStopRetry = false, denyTool = false }) {
   if (!combinedContext) return null;
   if (event === "pre-compact") return null;
   if (event === "done") {
-    if (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0)) {
+    if (!allowStopRetry && (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0))) {
       return null;
     }
     if (runtime === "cursor") {
       return blocking ? { followup_message: combinedContext } : null;
     }
     return blocking ? { decision: "block", reason: combinedContext } : { systemMessage: combinedContext };
+  }
+  if (denyTool && event === "working") {
+    if (runtime === "cursor") {
+      return { permission: "deny", user_message: combinedContext, agent_message: combinedContext };
+    }
+    return {
+      decision: "block",
+      reason: combinedContext,
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: combinedContext,
+      },
+    };
   }
   if (runtime === "cursor") {
     return { additional_context: combinedContext };
@@ -2132,6 +2147,114 @@ export async function runAgentHook({
   }
 
   let blockingReason = false;
+  let denyToolCall = false;
+  let allowStopRetry = false;
+  if (event === "working") {
+    try {
+      const ti = stdinPayload?.tool_input && typeof stdinPayload.tool_input === "object" ? stdinPayload.tool_input : {};
+      const rawToolName = String(stdinPayload?.tool_name || stdinPayload?.tool || "").toLowerCase();
+      const toolCmd = String(ti.command || ti.CommandLine || stdinPayload?.command || "");
+      const toolFile = String(ti.file_path || ti.path || ti.Path || stdinPayload?.file_path || "");
+      const isCodemodeTool =
+        ti.ServerName === "codemode" ||
+        rawToolName === "call_mcp_tool" ||
+        rawToolName.includes("codemode");
+      const codemodeCode = isCodemodeTool ? String(ti.Arguments?.code || ti.code || "") : "";
+      const preGuard = evaluatePreToolGuard({
+        cwd: effectiveCwd,
+        command: toolCmd,
+        codemodeCode,
+        filePath: toolFile,
+        cliDir: effectiveCliDir,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+      if (preGuard.decision === "deny") {
+        contextParts.push(preGuard.reason);
+        blockingReason = true;
+        denyToolCall = true;
+      } else {
+        const editedFiles = [];
+        if (toolFile && /edit|write|patch|replace/.test(rawToolName)) editedFiles.push(toolFile);
+        if (codemodeCode) {
+          for (const m of codemodeCode.matchAll(/(?<!\.)\b(?:edit|multiEdit|write|writeJson)\s*\(\s*(["'`])([^"'`]+)\1/g)) {
+            editedFiles.push(m[2]);
+          }
+        }
+        for (const ef of editedFiles) {
+          const traj = recordTrajectoryEvent({
+            cwd: effectiveCwd,
+            sessionKey: sessionRef || peerId,
+            event: "edit",
+            filePath: ef,
+            cliDir: effectiveCliDir,
+            homeDir,
+            env,
+          });
+          if (traj.intervention?.action === "require_root_cause" && traj.intervention.reason) {
+            contextParts.push(`[HIVRA TRAJECTORY SUPERVISOR] ${traj.intervention.reason}`);
+            break;
+          }
+        }
+      }
+    } catch {
+      // Never break hook execution on pre-tool guard errors.
+    }
+  }
+  if (event === "done") {
+    try {
+      const activeCtr = loadActiveContract({ cwd: effectiveCwd, cliDir: effectiveCliDir, homeDir, env });
+      const strictAcc = env?.HIVRA_ACCOUNTABILITY_STRICT === "1" || activeCtr.exists;
+      if (strictAcc) {
+        let responseText = String(
+          stdinPayload?.last_assistant_message ||
+            stdinPayload?.["last-assistant-message"] ||
+            stdinPayload?.response ||
+            stdinPayload?.assistant_message ||
+            "",
+        );
+        if (!responseText && typeof stdinPayload?.transcript_path === "string" && fs.existsSync(stdinPayload.transcript_path)) {
+          try {
+            const rawTx = fs.readFileSync(stdinPayload.transcript_path, "utf8").trim().split(/\r?\n/);
+            for (let ti = rawTx.length - 1; ti >= Math.max(0, rawTx.length - 30); ti -= 1) {
+              const row = JSON.parse(rawTx[ti]);
+              const msg = row?.message?.role === "assistant" ? row.message.content : row?.role === "assistant" ? row.content : null;
+              if (typeof msg === "string" && msg.trim()) { responseText = msg.trim(); break; }
+              if (Array.isArray(msg)) {
+                const txt = msg.filter((b) => typeof b?.text === "string").map((b) => b.text).join("\n").trim();
+                if (txt) { responseText = txt; break; }
+              }
+            }
+          } catch {
+            // ignore malformed transcript
+          }
+        }
+        const gate = evaluateCompletionGate({
+          cwd: effectiveCwd,
+          sessionKey: sessionRef || peerId,
+          responseText,
+          cliDir: effectiveCliDir,
+          localMemoryDir: resolvedLocalMemDir,
+          homeDir,
+          env,
+        });
+        if (!gate.authorized) {
+          allowStopRetry = true;
+          blockingReason = true;
+          contextParts.push(
+            [
+              `[HIVRA ACCOUNTABILITY GATE — ${gate.status} (risk=${gate.riskTier}, bounce=${gate.bounces || 1}/${gate.maxBounces || 3})]`,
+              ...gate.reasons.map((r) => `- ${r}`),
+              gate.nextRequiredAction ? `Next required: ${gate.nextRequiredAction}` : "",
+            ].filter(Boolean).join("\n"),
+          );
+        }
+      }
+    } catch {
+      // Never break hook execution.
+    }
+  }
   if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !(event === "done" && stopHookActive)) {
     try {
       const guard = evaluateSessionAntiDelusion({
@@ -2188,6 +2311,8 @@ export async function runAgentHook({
     blocking: blockingReason,
     stopHookActive,
     cursorLoopCount,
+    allowStopRetry,
+    denyTool: denyToolCall,
   });
   if (!hookOutput) {
     return { emitted: false, peerId, blocking: false, additionalContext: null };
@@ -2196,7 +2321,7 @@ export async function runAgentHook({
   return {
     emitted: true,
     peerId,
-    blocking: blockingReason && !stopHookActive,
+    blocking: blockingReason && (!stopHookActive || allowStopRetry),
     additionalContext: combinedContext,
     hookOutput,
   };

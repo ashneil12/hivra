@@ -170,7 +170,7 @@ export function serializeGbrainMarkdownPage(meta, body) {
     `slug: ${JSON.stringify(meta.slug)}`,
     `title: ${JSON.stringify(meta.title)}`,
     `source: ${JSON.stringify(meta.source || "org")}`,
-    `trust: ${JSON.stringify(meta.trust === "verified" ? "verified" : "note")}`,
+    `trust: ${JSON.stringify(meta.trust === "verified" ? "verified" : meta.trust === "self_reported" ? "self_reported" : "note")}`,
     `pinned: ${meta.pinned ? "true" : "false"}`,
     `tags: ${JSON.stringify(meta.tags || [])}`,
     `revision: ${Number(meta.revision) || 1}`,
@@ -225,7 +225,7 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
       slug: typeof meta.slug === "string" ? meta.slug : "",
       title: typeof meta.title === "string" ? meta.title : "",
       source: typeof meta.source === "string" ? meta.source : "org",
-      trust: meta.trust === "verified" ? "verified" : "note",
+      trust: meta.trust === "verified" ? "verified" : meta.trust === "self_reported" ? "self_reported" : "note",
       pinned: Boolean(meta.pinned),
       tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [],
       revision: Number(meta.revision) || 1,
@@ -639,7 +639,7 @@ export function rememberLocalMemory({
       slug: safeSlug,
       title: cleanTitle,
       source: String(source || existing?.source || "org").trim() || "org",
-      trust: trust === "verified" ? "verified" : "note",
+      trust: trust === "verified" && source !== "checkpoint" && /^checkpoint\//i.test(safeSlug) ? "self_reported" : trust === "verified" ? "verified" : trust === "self_reported" ? "self_reported" : "note",
       pinned: Boolean(pinned || (isAppend && existing?.pinned)),
       tags: nextTags,
       revision: existing ? existing.revision + 1 : 1,
@@ -726,7 +726,7 @@ export function listLocalMemoryPages({
   const index = loadIndex(dir);
   const wantTag = typeof tag === "string" && tag.trim() ? tag.trim().toLowerCase() : null;
   const wantSource = typeof source === "string" && source.trim() ? source.trim().toLowerCase() : null;
-  const wantTrust = trust === "verified" || trust === "note" ? trust : null;
+  const wantTrust = trust === "verified" || trust === "self_reported" || trust === "note" ? trust : null;
 
   let items = Object.values(index.pages || {});
   if (wantTag) items = items.filter((p) => Array.isArray(p.tags) && p.tags.includes(wantTag));
@@ -858,6 +858,8 @@ export function createVerifiedCheckpoint({
   goal = "",
   constraints = [],
   verifiedChecks = [],
+  selfReportedChecks = [],
+  evidenceSource = "observed",
   nextSteps = [],
   receiptDigest = "",
   goalContract = null,
@@ -875,9 +877,28 @@ export function createVerifiedCheckpoint({
   const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
   const slug = `checkpoint/${repoSlug}`;
   const contractFailed = Boolean(goalContract?.checked && !goalContract.passed);
+  const cleanChecks = (Array.isArray(verifiedChecks) ? verifiedChecks : [verifiedChecks])
+    .map((c) => scrubSecretsFromText(String(c || "").trim()))
+    .filter(Boolean);
+  const cleanSelfReported = (Array.isArray(selfReportedChecks) ? selfReportedChecks : [selfReportedChecks])
+    .map((c) => scrubSecretsFromText(String(c || "").trim()))
+    .filter(Boolean);
+  const isSelfReportedOnly = evidenceSource === "self_reported";
+  const observedChecks = isSelfReportedOnly ? [] : cleanChecks;
+  const reportedNotes = isSelfReportedOnly ? [...cleanChecks, ...cleanSelfReported] : cleanSelfReported;
+  const hasVerifiedTruth = !isSelfReportedOnly && (observedChecks.length > 0 || Boolean(String(receiptDigest || "").trim())) && !contractFailed;
+  const trustLevel = contractFailed ? "note" : hasVerifiedTruth ? "verified" : (isSelfReportedOnly || reportedNotes.length > 0) ? "self_reported" : "note";
+  const verdict = contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "GREEN / VERIFIED" : "UNVERIFIED";
+  const headingLabel = contractFailed
+    ? "RED / INCOMPLETE Checkpoint"
+    : hasVerifiedTruth
+      ? "Verified Checkpoint"
+      : trustLevel === "self_reported"
+        ? "Self-Reported Checkpoint"
+        : "Unverified Checkpoint";
 
   const lines = [
-    `# ${contractFailed ? "RED / INCOMPLETE Checkpoint" : "Verified Checkpoint"} — ${repoName}`,
+    `# ${headingLabel} — ${repoName}`,
     "",
     `- **Captured at:** ${new Date().toISOString()}`,
   ];
@@ -900,25 +921,25 @@ export function createVerifiedCheckpoint({
   }
 
   if (goalContract?.checked) {
+    const gcBadge = contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "VERIFIED" : "SELF-REPORTED";
     lines.push(
       "",
       "## Goal Contract",
-      `- [${contractFailed ? "RED / INCOMPLETE" : "VERIFIED"}] ${scrubSecretsFromText(goalContract.summary)}`,
+      `- [${gcBadge}] ${scrubSecretsFromText(goalContract.summary)}`,
       ...(Array.isArray(goalContract.failures) && goalContract.failures.length > 0
         ? goalContract.failures.map((f) => `- [INCOMPLETE] ${scrubSecretsFromText(f)}`)
         : []),
     );
   }
-
-  const cleanChecks = (Array.isArray(verifiedChecks) ? verifiedChecks : [verifiedChecks])
-    .map((c) => scrubSecretsFromText(String(c || "").trim()))
-    .filter(Boolean);
-  if (cleanChecks.length > 0) {
+  if (observedChecks.length > 0) {
     lines.push(
       "",
       contractFailed ? "## Sub-Checks Observed (Goal Incomplete)" : "## Verified Ground Truth (Observed)",
-      ...cleanChecks.map((c) => `- [${contractFailed ? "NOTE" : "VERIFIED"}] ${c}`),
+      ...observedChecks.map((c) => `- [${contractFailed ? "NOTE" : "VERIFIED"}] ${c}`),
     );
+  }
+  if (reportedNotes.length > 0) {
+    lines.push("", "## Self-Reported Notes (Unverified Prose)", ...reportedNotes.map((c) => `- [SELF-REPORTED] ${c}`));
   }
 
   const cleanConstraints = (Array.isArray(constraints) ? constraints : [constraints])
@@ -939,11 +960,9 @@ export function createVerifiedCheckpoint({
     lines.push("", `## Receipt Digest\n\`${String(receiptDigest).trim()}\``);
   }
 
-  const hasVerifiedTruth = cleanChecks.length > 0 && !contractFailed;
-  const verdict = contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "GREEN / VERIFIED" : "UNVERIFIED";
   const canonicalProj = resolveCanonicalProjectSlug({ cwd: resolvedCwd, homeDir, env }) || repoSlug;
   const page = rememberLocalMemory({
-    title: `${contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "Verified" : "Unverified"} Checkpoint: ${repoName}`,
+    title: `${contractFailed ? "RED / INCOMPLETE" : hasVerifiedTruth ? "Verified" : trustLevel === "self_reported" ? "Self-Reported" : "Unverified"} Checkpoint: ${repoName}`,
     slug,
     content: lines.join("\n"),
     mode: "replace",
@@ -951,12 +970,14 @@ export function createVerifiedCheckpoint({
     source: "checkpoint",
     memoryScope: "project",
     project: canonicalProj,
-    trust: hasVerifiedTruth ? "verified" : "note",
+    trust: trustLevel,
     tags: contractFailed
       ? ["checkpoint", "incomplete", "red", repoSlug]
       : hasVerifiedTruth
         ? ["checkpoint", "verified", repoSlug]
-        : ["checkpoint", "unverified", repoSlug],
+        : trustLevel === "self_reported"
+          ? ["checkpoint", "self-reported", repoSlug]
+          : ["checkpoint", "unverified", repoSlug],
     evidence: git
       ? {
           repo: repoSlug,
@@ -1242,7 +1263,7 @@ export function renderLocalMemoryBriefData(data) {
   if (data.pinned.length > 0) {
     lines.push("## Pinned Project Memory");
     for (const p of data.pinned) {
-      const badge = p.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const badge = p.trust === "verified" ? "[VERIFIED]" : p.trust === "self_reported" ? "[SELF-REPORTED]" : "[NOTE]";
       lines.push(`- ${badge} **${p.title}** (\`${p.slug}\`): ${String(p.excerpt || "").replace(/\s+/g, " ").slice(0, 160)}`);
     }
   }
@@ -1271,7 +1292,7 @@ export function renderLocalMemoryBriefData(data) {
   if (data.recent.length > 0) {
     lines.push("## Recent Project Pages");
     for (const r of data.recent) {
-      const badge = r.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      const badge = r.trust === "verified" ? "[VERIFIED]" : r.trust === "self_reported" ? "[SELF-REPORTED]" : "[NOTE]";
       lines.push(`- ${badge} \`${r.slug}\` — ${r.title}`);
     }
   }
