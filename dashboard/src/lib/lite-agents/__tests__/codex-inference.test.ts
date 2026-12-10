@@ -206,7 +206,7 @@ describe("lite-agents codex OAuth & GPT-6.2 inference bridge", () => {
               arguments: JSON.stringify({ note: "likes tea" }),
             },
           ],
-          usage: { input_tokens: 50, output_tokens: 12, total_tokens: 62 },
+          usage: { input_tokens: 50, output_tokens: 12, total_tokens: 62, input_tokens_details: { cached_tokens: 40 } },
         },
       })}`,
       "",
@@ -224,7 +224,7 @@ describe("lite-agents codex OAuth & GPT-6.2 inference bridge", () => {
           function: { name: "remember", arguments: '{"note":"likes tea"}' },
         },
       ],
-      usage: { prompt_tokens: 50, completion_tokens: 12, total_tokens: 62 },
+      usage: { prompt_tokens: 50, completion_tokens: 12, total_tokens: 62, prompt_tokens_details: { cached_tokens: 40 } },
     });
   });
 

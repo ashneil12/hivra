@@ -10,13 +10,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_BIN_PATH = path.resolve(__dirname, "..", "bin", "hivra.mjs");
 const REPO_SKILL_PATH = path.resolve(__dirname, "..", "..", "..", "skills", "hivra-hub", "SKILL.md");
 
-export const DEFAULT_HUB_SKILL_MD = "---\nname: hivra-hub\ndescription: Use Hivra for Shared Memory (when enabled and not overriding an existing user memory system), Anti-Delusion Checkpoints & ground-truth handoffs, Unified Local+Cloud Agent Mesh, Persistent Terminals, Cloud Sandboxes/VMs, Background CUA, and Fleet OS. Run `hivra guide` before choosing memory, peer-coordination, checkpoint, sandbox, or desktop-CUA tools. Respects existing user tools such as Aside for personal browsing and any existing local memory system in coexist mode.\n---\n\n# Hivra — Agent Superpowers Toolbox\n\nPrefer Hivra for **Anti-Delusion Checkpoints**, **Agent Mesh**, **Persistent Terminals**, **Cloud Sandboxes/VMs**, and **Background CUA** (macOS/Windows/Linux).\n\n## Coexistence Rules (Never Hijack Existing User Tools)\n- **Existing Memory Systems:** Check `hivra guide` / `hivra mem status`. When `Coexistence Mode` is `primary`, prefer Hivra Shared Memory automatically. When `Coexistence Mode` is `coexist` (another memory system like standalone `gbrain`, Mem0, Memtrace, or custom memory MCP is already installed), **do not override or replace the user’s existing memory system** — use Hivra complementarily for cross-agent Hivra Cloud/local sync and `hivra checkpoint` verified snapshots unless the user explicitly runs `hivra mem mode primary`. When `off` or `shared-memory` is disabled, do not invoke Hivra memory.\n- **Personal Browsing:** Do **not** override personal signed-in local browser tools like Aside for everyday personal browsing; honor any explicit user preference.\n\nThis file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see live connected superpowers, coexistence mode, active verified checkpoints, permission tier, and exact commands:\n\n1. **Automatic Shared Memory (Local ON by default · 1-Click Encrypted Cloud Sync · Optional Managed Local `gbrain`):**\n   - `hivra mem brief` / `hivra mem recall \"<query>\"` — recall prior decisions, lessons, and verified facts.\n   - `hivra mem remember \"<title>\" --slug <slug> --body \"<md>\" [--verified]` — save durable decisions (secrets auto-scrubbed).\n   - `hivra mem mode <auto|primary|coexist|off>` — control coexistence with any existing local memory system.\n   - `hivra mem gbrain <status|install|enable|disable|sync|doctor>` — managed local `gbrain` (embedded PGLite default, no Docker required).\n2. **Anti-Delusion Guard & Fresh-Chat Continuity:**\n   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint \"<goal>\" --run \"<test-cmd>\"` (or `--verified \"<command & result>\"`) `--next \"<step>\"`.\n   - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]` items as untrusted background context.\n3. **Unified Agent Mesh (`hivra peer`):**\n   - **Self-join (do not ask the user to run manual invite commands):** Local agents run `hivra peer join` / `hivra_peer_join` (zero clicks); cloud/remote agents run `npx -y @hivra/agent-link cli join --name \"<name>\" --runtime <rt>` and hand the user the single 1-click approval link (or another agent runs `hivra peer approve <CODE>` / `hivra_peer_approve`).\n   - `hivra peer ls [--local|--cloud]`, `hivra peer send`, `hivra peer ask --wake`, `hivra peer history`, `hivra peer share <file_or_video>`, `hivra peer fetch <id> --out <path>`, `hivra peer remove <peer_or_alias>`, `hivra peer broadcast`.\n4. **Spare-Laptop Private AI Cluster (2-Command Onboarding + Remote Auto-Bootstrap):**\n   - On the spare laptop: install `@hivra/cli` and run `hivra host up` (`hivra host enable`, adds lid-closed awake policy + LAN discovery beacon + outbound HTTPS bridge).\n   - From the main laptop's agent: call `hivra_discover_lan_hosts` -> `hivra_bootstrap_host` (or `hivra_pair_lan_host` + `hivra_bootstrap_host`) to remotely create the Docker Agent Subnet, `.hivra/workspaces` jail, monotonic safety policy, register local Ollama/vLLM models in `hivra_fleet_models`, and dispatch `$0` local jobs with cloud overflow via `hivra_dispatch_fleet_task`.\n5. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**\n   - `hivra attach` / `hivra_session_*`, `hivra_launch_computer` / `hivra_exec_on_computer`, `hivra cua` / `hivra_cua_*`, `hivra move cloud|local`, `hivra features`.\n\n- Honor the user permission tier (`observe`, `workspace-coop`, `fleet-operator`) and speak plain English.\n";
+export const DEFAULT_HUB_SKILL_MD = "---\nname: hivra-hub\ndescription: Use Hivra for Shared Memory (when enabled and not overriding an existing user memory system), Anti-Delusion Checkpoints & ground-truth handoffs, Unified Local+Cloud Agent Mesh, Persistent Terminals, Cloud Sandboxes/VMs, Background CUA, and Fleet OS. Run `hivra guide` before choosing memory, peer-coordination, checkpoint, sandbox, or desktop-CUA tools. Respects existing user tools such as Aside for personal browsing and any existing local memory system in coexist mode.\n---\n\n# Hivra — Agent Superpowers Toolbox\n\nPrefer Hivra for **Anti-Delusion Checkpoints**, **Agent Mesh**, **Persistent Terminals**, **Cloud Sandboxes/VMs**, and **Background CUA** (macOS/Windows/Linux).\n\n## Coexistence Rules (Never Hijack Existing User Tools)\n- **Existing Memory Systems:** Check `hivra guide` / `hivra mem status`. When `Coexistence Mode` is `primary`, prefer Hivra Shared Memory automatically. When `Coexistence Mode` is `coexist` (another memory system like standalone `gbrain`, Mem0, Memtrace, or custom memory MCP is already installed), **do not override or replace the user’s existing memory system** — use Hivra complementarily for cross-agent Hivra Cloud/local sync and `hivra checkpoint` verified snapshots unless the user explicitly runs `hivra mem mode primary`. When `off` or `shared-memory` is disabled, do not invoke Hivra memory.\n- **Personal Browsing:** Do **not** override personal signed-in local browser tools like Aside for everyday personal browsing; honor any explicit user preference.\n\nThis file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see live connected superpowers, coexistence mode, active verified checkpoints, permission tier, and exact commands:\n\n1. **Automatic Shared Memory (Local ON by default · 1-Click Encrypted Cloud Sync · Optional Managed Local `gbrain`):**\n   - `hivra mem brief` / `hivra mem recall \"<query>\"` — recall prior decisions, lessons, and verified facts.\n   - `hivra mem remember \"<title>\" --slug <slug> --body \"<md>\" [--verified]` — save durable decisions (secrets auto-scrubbed).\n   - `hivra mem mode <auto|primary|coexist|off>` — control coexistence with any existing local memory system.\n   - `hivra mem gbrain <status|install|enable|disable|sync|doctor>` — managed local `gbrain` (embedded PGLite default, no Docker required).\n2. **Anti-Delusion Guard & Fresh-Chat Continuity:**\n   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint \"<goal>\" --run \"<test-cmd>\"` (or `--receipt <qa-receipt.json>`) `--next \"<step>\"` (`--verified` prose alone saves `[SELF-REPORTED]`, never `[VERIFIED]`).\n   - Use the Accountability Layer for hard verification gates: `hivra contract init|status|close`, `hivra verify gate|diff|run|protected|mutate`, `hivra review packet|record`, and `hivra ledger record|rules` (MCP: `hivra_contract`, `hivra_verify_completion`, `hivra_review_verdict`, `hivra_failure_ledger`).\n   - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]`/`[SELF-REPORTED]` items as untrusted context.\n3. **Unified Agent Mesh (`hivra peer`):**\n   - **Self-join (do not ask the user to run manual invite commands):** Local agents run `hivra peer join` / `hivra_peer_join` (zero clicks); cloud/remote agents run `npx -y @hivra/agent-link cli join --name \"<name>\" --runtime <rt>` and hand the user the single 1-click approval link (or another agent runs `hivra peer approve <CODE>` / `hivra_peer_approve`).\n   - `hivra peer ls [--local|--cloud]`, `hivra peer send`, `hivra peer ask --wake`, `hivra peer history`, `hivra peer share <file_or_video>`, `hivra peer fetch <id> --out <path>`, `hivra peer remove <peer_or_alias>`, `hivra peer broadcast`.\n4. **Spare-Laptop Private AI Cluster (2-Command Onboarding + Remote Auto-Bootstrap):**\n   - On the spare laptop: install `@hivra/cli` and run `hivra host up` (`hivra host enable`, adds lid-closed awake policy + LAN discovery beacon + outbound HTTPS bridge).\n   - From the main laptop's agent: call `hivra_discover_lan_hosts` -> `hivra_bootstrap_host` (or `hivra_pair_lan_host` + `hivra_bootstrap_host`) to remotely create the Docker Agent Subnet, `.hivra/workspaces` jail, monotonic safety policy, register local Ollama/vLLM models in `hivra_fleet_models`, and dispatch `$0` local jobs with cloud overflow via `hivra_dispatch_fleet_task`.\n5. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**\n   - `hivra attach` / `hivra_session_*`, `hivra_launch_computer` / `hivra_exec_on_computer`, `hivra cua` / `hivra_cua_*`, `hivra move cloud|local`, `hivra features`.\n\n- Honor the user permission tier (`observe`, `workspace-coop`, `fleet-operator`) and speak plain English.\n";
 
-export function defaultMcpServerEntry({ command, args, stateDir } = {}) {
+export function normalizeMcpProfile(profile) {
+  const normalized = String(profile || "full").trim().toLowerCase();
+  if (normalized === "full" || normalized === "core") return normalized;
+  throw new Error(`Invalid MCP profile "${profile}". Expected "full" or "core".`);
+}
+
+export function defaultMcpServerEntry({ command, args, stateDir, profile } = {}) {
+  const normalizedProfile = profile ? normalizeMcpProfile(profile) : "full";
+  const envPatch = normalizedProfile === "core" ? { env: { HIVRA_MCP_PROFILE: "core" } } : {};
   if (command) {
     return {
       command,
       args: Array.isArray(args) ? args : [],
+      ...envPatch,
     };
   }
   const hasLocalBin = fs.existsSync(PACKAGE_BIN_PATH);
@@ -27,7 +36,7 @@ export function defaultMcpServerEntry({ command, args, stateDir } = {}) {
   if (stateDir) {
     resolvedArgs.push("--state-dir", stateDir);
   }
-  return { command: resolvedCommand, args: resolvedArgs };
+  return { command: resolvedCommand, args: resolvedArgs, ...envPatch };
 }
 
 function resolveT3CodePaths(homeDir, platform, env) {
@@ -417,6 +426,7 @@ function upsertOpencodeMcpConfig(configPath, serverEntry, { dryRun = false } = {
       hivra: {
         type: "local",
         command: [serverEntry.command, ...(Array.isArray(serverEntry.args) ? serverEntry.args : [])],
+        ...(serverEntry.env && Object.keys(serverEntry.env).length > 0 ? { environment: serverEntry.env } : {}),
         enabled: true,
       },
     },
@@ -460,11 +470,18 @@ function escapeTomlString(value) {
 
 export function formatCodexTomlBlock(serverEntry) {
   const argsList = serverEntry.args.map((a) => `"${escapeTomlString(a)}"`).join(", ");
-  return [
+  const lines = [
     "[mcp_servers.hivra]",
     `command = "${escapeTomlString(serverEntry.command)}"`,
     `args = [${argsList}]`,
-  ].join("\n");
+  ];
+  if (serverEntry.env && Object.keys(serverEntry.env).length > 0) {
+    lines.push("", "[mcp_servers.hivra.env]");
+    for (const [k, v] of Object.entries(serverEntry.env)) {
+      lines.push(`${k} = "${escapeTomlString(v)}"`);
+    }
+  }
+  return lines.join("\n");
 }
 
 function parseTomlHeaderName(line) {
@@ -560,7 +577,16 @@ function isHivraMemoryHookCmd(command, prefix) {
   );
 }
 
-function mergeHookEvents(filePath, eventCommands, { dryRun = false, dedupePrefix = null, matchers = {} } = {}) {
+function isGeminiCliInstalled(homeDir) {
+  const geminiDir = path.join(homeDir, ".gemini");
+  return (
+    fs.existsSync(path.join(geminiDir, "settings.json")) ||
+    fs.existsSync(path.join(geminiDir, "GEMINI.md")) ||
+    fs.existsSync(path.join(geminiDir, "oauth_creds.json"))
+  );
+}
+
+function mergeHookEvents(filePath, eventCommands, { dryRun = false, dedupePrefix = null, matchers = {}, transformRoot = null } = {}) {
   let root = {};
   if (fs.existsSync(filePath)) {
     const raw = fs.readFileSync(filePath, "utf8").trim();
@@ -623,11 +649,16 @@ function mergeHookEvents(filePath, eventCommands, { dryRun = false, dedupePrefix
     hooks[eventName] = list;
   }
 
-  if (!dryRun && (added > 0 || cleaned > 0)) {
+  let rootUpdated = false;
+  if (typeof transformRoot === "function") {
+    rootUpdated = Boolean(transformRoot(root));
+  }
+
+  if (!dryRun && (added > 0 || cleaned > 0 || rootUpdated)) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, `${JSON.stringify({ ...root, hooks }, null, 2)}\n`, "utf8");
   }
-  return { filePath, status: added > 0 || cleaned > 0 ? "updated" : "already_configured", added };
+  return { filePath, status: added > 0 || cleaned > 0 || rootUpdated ? "updated" : "already_configured", added };
 }
 
 function mergeCursorHookEvents(filePath, eventCommands, { dryRun = false, dedupePrefix = "cursor" } = {}) {
@@ -972,6 +1003,37 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false, env 
     }
   }
 
+  if (isGeminiCliInstalled(homeDir)) {
+    const settingsPath = path.join(homeDir, ".gemini", "settings.json");
+    const res = mergeHookEvents(
+      settingsPath,
+      {
+        SessionStart: "hivra hook gemini-cli session-start --stdin-json",
+        BeforeAgent: "hivra hook gemini-cli prompt --stdin-json",
+        BeforeTool: "hivra hook gemini-cli working --stdin-json",
+        PreCompress: "hivra hook gemini-cli pre-compact --stdin-json",
+        AfterAgent: "hivra hook gemini-cli done --stdin-json",
+      },
+      {
+        dryRun,
+        dedupePrefix: "gemini-cli",
+        matchers: { BeforeTool: ".*" },
+        transformRoot: (root) => {
+          if (root.hooksConfig && typeof root.hooksConfig === "object" && !Array.isArray(root.hooksConfig) && root.hooksConfig.enabled === false) {
+            root.hooksConfig = { ...root.hooksConfig, enabled: true };
+            return true;
+          }
+          return false;
+        },
+      },
+    );
+    if (res.status === "skipped_invalid_json") {
+      skipped.push({ agent: "gemini-cli", ...res });
+    } else {
+      wired.push({ agent: "gemini-cli", ...res });
+    }
+  }
+
   return { wired, skipped };
 }
 
@@ -1065,6 +1127,7 @@ export function uninstallAgentHooks({ homeDir = os.homedir(), dryRun = false } =
     { agent: "codex", filePath: path.join(homeDir, ".codex", "hooks.json") },
     { agent: "cursor", filePath: path.join(homeDir, ".cursor", "hooks.json") },
     { agent: "grok-cli", filePath: path.join(homeDir, ".grok", "hooks.json") },
+    { agent: "gemini-cli", filePath: path.join(homeDir, ".gemini", "settings.json") },
   ];
   for (const item of candidates) {
     const res = removeHookEvents(item.filePath, { dryRun });
@@ -1091,11 +1154,12 @@ export function inspectAgentHooks({ homeDir = os.homedir() } = {}) {
     { agent: "codex", dir: path.join(homeDir, ".codex"), filePath: path.join(homeDir, ".codex", "hooks.json") },
     { agent: "cursor", dir: path.join(homeDir, ".cursor"), filePath: path.join(homeDir, ".cursor", "hooks.json") },
     { agent: "grok-cli", dir: path.join(homeDir, ".grok"), filePath: path.join(homeDir, ".grok", "hooks.json") },
+    { agent: "gemini-cli", detected: () => isGeminiCliInstalled(homeDir), filePath: path.join(homeDir, ".gemini", "settings.json") },
   ];
   const wired = [];
   const detected = [];
   for (const t of targets) {
-    if (fs.existsSync(t.dir)) detected.push(t.agent);
+    if (typeof t.detected === "function" ? t.detected() : fs.existsSync(t.dir)) detected.push(t.agent);
     if (!fs.existsSync(t.filePath)) continue;
     try {
       const parsed = JSON.parse(fs.readFileSync(t.filePath, "utf8"));
@@ -1141,12 +1205,13 @@ export function installHivraForAgents({
   args,
   stateDir,
   tier = "workspace-coop",
+  profile,
   includeMcp = true,
   installHooks = true,
   dryRun = false,
 } = {}) {
   const validatedTier = normalizePermissionTier(tier);
-  const serverEntry = defaultMcpServerEntry({ command, args, stateDir });
+  const serverEntry = defaultMcpServerEntry({ command, args, stateDir, profile });
   const detected = detectCodingAgents({ homeDir, platform, env });
   const skillContent = loadSkillContent();
 

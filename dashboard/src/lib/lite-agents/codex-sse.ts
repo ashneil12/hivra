@@ -68,10 +68,20 @@ function extractItemsFromResponseObject(
     const promptTokens = typeof u.input_tokens === "number" ? u.input_tokens : u.prompt_tokens;
     const completionTokens =
       typeof u.output_tokens === "number" ? u.output_tokens : u.completion_tokens;
+    const rawDetails = u.input_tokens_details ?? u.prompt_tokens_details;
+    const inputDetails =
+      rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails)
+        ? (rawDetails as Record<string, unknown>)
+        : null;
+    const cachedTokens =
+      inputDetails && typeof inputDetails.cached_tokens === "number" && inputDetails.cached_tokens >= 0
+        ? inputDetails.cached_tokens
+        : null;
     usage = {
       ...(typeof promptTokens === "number" ? { prompt_tokens: promptTokens } : {}),
       ...(typeof completionTokens === "number" ? { completion_tokens: completionTokens } : {}),
       ...(typeof u.total_tokens === "number" ? { total_tokens: u.total_tokens } : {}),
+      ...(cachedTokens !== null ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
     };
   }
 

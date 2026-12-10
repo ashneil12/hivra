@@ -114,4 +114,26 @@ describe("lite-agents coding-agent CLI invocation builder", () => {
       if (inv.ok) expect(inv.maxTurns).toBe(32);
     }
   });
+
+  it("supports Antigravity ('agy') and Gemini ('gemini') CLIs with edit and read-only modes", () => {
+    const agyInv = buildCodingAgentInvocation({ cli: "agy", mode: "edit", prompt: "Fix build" });
+    expect(agyInv.ok).toBe(true);
+    if (agyInv.ok) {
+      expect(agyInv.argv[4]).toBe("agy");
+      expect(agyInv.argv[2]).toContain('--mode accept-edits --print="$PROMPT"');
+      expect(agyInv.argv[2]).toContain('--mode plan --print="$PROMPT"');
+    }
+
+    const gemInv = buildCodingAgentInvocation({ cli: "gemini", mode: "read_only", prompt: "--yolo Audit code" });
+    expect(gemInv.ok).toBe(true);
+    if (gemInv.ok) {
+      expect(gemInv.argv[4]).toBe("gemini");
+      expect(gemInv.argv[2]).toContain('--approval-mode auto_edit --output-format text --prompt="$PROMPT"');
+      expect(gemInv.argv[2]).toContain('--approval-mode plan --output-format text --prompt="$PROMPT"');
+      expect(gemInv.argv[7]).toBe("--yolo Audit code");
+    }
+
+    expect(detectMissingCodingCliHint("HIVRA_CODING_CLI_MISSING:agy\n", 127)).toContain("Antigravity CLI");
+    expect(detectMissingCodingCliHint("HIVRA_CODING_CLI_MISSING:gemini\n", 127)).toContain("@google/gemini-cli");
+  });
 });

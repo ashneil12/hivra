@@ -102,10 +102,20 @@ export interface AnthropicModelCapabilities {
   minThinkingMaxTokens: number;
 }
 
+export interface OpenAiWireCapabilities {
+  useMaxCompletionTokens: boolean;
+  supportsTemperature: boolean;
+  supportsReasoningEffort: boolean;
+  minReasoningMaxTokens: number;
+  preserveToolExtraContent: boolean;
+  preserveAssistantReasoningContent: boolean;
+}
+
 export interface ByokToolCall {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
+  extra_content?: Record<string, unknown>;
 }
 
 export type ByokChatMessage =
@@ -116,6 +126,8 @@ export type ByokChatMessage =
       content: string | null;
       tool_calls?: ByokToolCall[];
       anthropic_thinking?: AnthropicThinkingBlock[];
+      reasoning_content?: string;
+      extra_content?: Record<string, unknown>;
     }
   | { role: "tool"; content: string; tool_call_id: string };
 
@@ -259,21 +271,57 @@ export function resolveOpenAiChatEndpoint(baseUrl: string): string {
   return new URL(`${clean}/chat/completions`).toString();
 }
 
-export function shouldUseOpenAiMaxCompletionTokens(model: string): boolean {
+const OPENAI_REASONING_MODEL_RE = /^(?:o[134](?:$|[-.])|gpt-[56](?:$|[-.]))/i;
+const GEMINI_THINKING_MODEL_RE = /^gemini-(?:2\.5|[3-9]\d*)(?:$|[-.])/i;
+const GEMINI_3PLUS_MODEL_RE = /^gemini-[3-9]\d*(?:$|[-.])/i;
+const GROK_4_MODEL_RE = /^grok-4(?:$|[-.])/i;
+
+export function resolveOpenAiWireCapabilities(
+  model: string,
+  providerId?: ByokProviderId,
+): OpenAiWireCapabilities {
   const lower = model.trim().toLowerCase();
   const base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
-  return (
-    base.startsWith("o1") ||
-    base.startsWith("o3") ||
-    base.startsWith("o4") ||
-    base.startsWith("gpt-5")
+  const isOpenAiReasoning = OPENAI_REASONING_MODEL_RE.test(base);
+  const isGeminiThinking = GEMINI_THINKING_MODEL_RE.test(base);
+  const isGemini3Plus = GEMINI_3PLUS_MODEL_RE.test(base);
+  const isDeepSeekReasoner = base === "deepseek-reasoner" || base.startsWith("deepseek-r1");
+  const isDeepSeekThinking = isDeepSeekReasoner || base.startsWith("deepseek-v4-pro");
+  const isGrokReasoning = GROK_4_MODEL_RE.test(base) && !base.includes("non-reasoning");
+  const anthCaps = base.startsWith("claude-") ? resolveAnthropicModelCapabilities(base) : null;
+
+  const supportsTemperature = !(
+    isOpenAiReasoning ||
+    isGemini3Plus ||
+    isDeepSeekReasoner ||
+    (anthCaps !== null && !anthCaps.supportsTemperature)
   );
+  const supportsReasoningEffort =
+    (isOpenAiReasoning && (providerId === undefined || providerId === "openai")) ||
+    (isGeminiThinking && providerId === "gemini");
+  const minReasoningMaxTokens =
+    isOpenAiReasoning || isGeminiThinking || isDeepSeekThinking || isGrokReasoning
+      ? 16_000
+      : anthCaps && anthCaps.minThinkingMaxTokens > 0
+        ? anthCaps.minThinkingMaxTokens
+        : 0;
+
+  return {
+    useMaxCompletionTokens: isOpenAiReasoning,
+    supportsTemperature,
+    supportsReasoningEffort,
+    minReasoningMaxTokens,
+    preserveToolExtraContent: providerId === "gemini",
+    preserveAssistantReasoningContent: providerId === "deepseek" || isDeepSeekThinking,
+  };
+}
+
+export function shouldUseOpenAiMaxCompletionTokens(model: string): boolean {
+  return resolveOpenAiWireCapabilities(model).useMaxCompletionTokens;
 }
 
 export function supportsOpenAiTemperature(model: string): boolean {
-  const lower = model.trim().toLowerCase();
-  const base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
-  return !(base.startsWith("o1") || base.startsWith("o3") || base.startsWith("o4"));
+  return resolveOpenAiWireCapabilities(model).supportsTemperature;
 }
 
 const CLAUDE_VERSION_RE =
@@ -1504,6 +1552,22 @@ function keepDiscoveredWorkerModel(providerId: ByokProviderId, id: string): bool
   const lower = id.toLowerCase();
   if (!lower || lower.length > 140) return false;
   if (providerId === "anthropic") return lower.startsWith("claude-");
+  if (providerId === "gemini") {
+    const base = lower.startsWith("models/") ? lower.slice(7) : lower;
+    if (!base.startsWith("gemini-")) return false;
+    if (
+      base.includes("embedding") ||
+      base.includes("imagen") ||
+      base.includes("veo") ||
+      base.includes("tts") ||
+      base.includes("aqa") ||
+      base.includes("audio") ||
+      base.includes("robotics")
+    ) {
+      return false;
+    }
+    return true;
+  }
   if (providerId === "openai") {
     if (
       lower.includes("embedding") ||
@@ -1558,7 +1622,11 @@ export async function verifyStoredOwnKey(
         for (const item of parsed.data) {
           if (!item || typeof item !== "object") continue;
           const rec = item as { id?: unknown; display_name?: unknown; name?: unknown };
-          const id = typeof rec.id === "string" ? rec.id.trim() : "";
+          const rawId = typeof rec.id === "string" ? rec.id.trim() : "";
+          const id =
+            ownKey.providerId === "gemini" && rawId.toLowerCase().startsWith("models/")
+              ? rawId.slice(7)
+              : rawId;
           if (!id || seen.has(id) || !keepDiscoveredWorkerModel(ownKey.providerId, id)) continue;
           seen.add(id);
           const label =
@@ -1586,10 +1654,14 @@ export async function verifyStoredOwnKey(
       const probeEndpoint = new URL(
         ownKey.wire === "anthropic" ? `${cleanBase}/messages` : `${cleanBase}/chat/completions`,
       ).toString();
-      const useMaxCompletion =
-        ownKey.wire === "openai" && shouldUseOpenAiMaxCompletionTokens(ownKey.model);
+      const openAiProbeCaps =
+        ownKey.wire === "openai"
+          ? resolveOpenAiWireCapabilities(ownKey.model, ownKey.providerId)
+          : null;
       const anthProbeCaps =
         ownKey.wire === "anthropic" ? resolveAnthropicModelCapabilities(ownKey.model) : null;
+      const openAiProbeMaxTokens =
+        openAiProbeCaps && openAiProbeCaps.minReasoningMaxTokens > 0 ? 16 : 1;
       const probeBody =
         ownKey.wire === "anthropic"
           ? {
@@ -1600,7 +1672,10 @@ export async function verifyStoredOwnKey(
             }
           : {
               model: ownKey.model,
-              ...(useMaxCompletion ? { max_completion_tokens: 1 } : { max_tokens: 1 }),
+              ...(openAiProbeCaps?.useMaxCompletionTokens
+                ? { max_completion_tokens: openAiProbeMaxTokens }
+                : { max_tokens: openAiProbeMaxTokens }),
+              ...(openAiProbeCaps?.supportsReasoningEffort ? { reasoning_effort: "low" } : {}),
               messages: [{ role: "user", content: "hi" }],
               stream: false,
             };

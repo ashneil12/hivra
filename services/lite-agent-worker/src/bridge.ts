@@ -41,6 +41,7 @@ export type ManagedInferenceBridgeResponse =
       model: string;
       content: string | null;
       toolCalls: BridgeToolCall[];
+      stopReason?: string | null;
       billing?: ManagedBillingReceipt;
     }
   | {
@@ -152,6 +153,7 @@ export async function callManagedInferenceBridge(
     model?: string | null;
     messages: unknown[];
     tools?: readonly unknown[];
+    toolChoice?: "auto" | "none";
     maxTokens?: number;
     temperature?: number;
   },
@@ -160,7 +162,7 @@ export async function callManagedInferenceBridge(
     messages: input.messages,
     ...(input.provider ? { provider: input.provider } : {}),
     ...(typeof input.model === "string" && input.model.trim() ? { model: input.model.trim() } : {}),
-    ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: "auto" } : {}),
+    ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: input.toolChoice ?? "auto" } : {}),
     ...(typeof input.temperature === "number" ? { temperature: input.temperature } : {}),
     max_tokens: input.maxTokens ?? 1500,
   });
@@ -183,7 +185,10 @@ export async function callManagedInferenceBridge(
     starterAllowance?: unknown;
     model?: unknown;
     billing?: ManagedBillingReceipt;
-    choices?: Array<{ message?: { content?: string | null; tool_calls?: BridgeToolCall[] } }>;
+    choices?: Array<{
+      finish_reason?: string | null;
+      message?: { content?: string | null; refusal?: string | null; tool_calls?: BridgeToolCall[] };
+    }>;
   };
 
   if (!response.ok) {
@@ -202,16 +207,25 @@ export async function callManagedInferenceBridge(
     return { ok: false, status: response.status, code, extra };
   }
 
-  const message = parsed.choices?.[0]?.message;
+  const firstChoice = parsed.choices?.[0];
+  const message = firstChoice?.message;
   if (!message) {
     return { ok: false, status: 502, code: "managed_reply_failed", extra: {} };
   }
+  const stopReason =
+    firstChoice?.finish_reason === "content_filter" ||
+    (typeof message.refusal === "string" && message.refusal.trim().length > 0)
+      ? "refusal"
+      : typeof firstChoice?.finish_reason === "string"
+        ? firstChoice.finish_reason
+        : null;
 
   return {
     ok: true,
     model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : "hivra-managed",
     content: message.content ?? null,
     toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+    ...(stopReason ? { stopReason } : {}),
     ...(parsed.billing ? { billing: parsed.billing } : {}),
   };
 }
@@ -225,6 +239,7 @@ export async function callManagedInferenceBridgeStream(
     model?: string | null;
     messages: unknown[];
     tools?: readonly unknown[];
+    toolChoice?: "auto" | "none";
     maxTokens?: number;
     temperature?: number;
     onDelta?: (delta: string) => void;
@@ -236,7 +251,7 @@ export async function callManagedInferenceBridgeStream(
     messages: input.messages,
     ...(input.provider ? { provider: input.provider } : {}),
     ...(typeof input.model === "string" && input.model.trim() ? { model: input.model.trim() } : {}),
-    ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: "auto" } : {}),
+    ...(input.tools && input.tools.length > 0 ? { tools: input.tools, tool_choice: input.toolChoice ?? "auto" } : {}),
     ...(typeof input.temperature === "number" ? { temperature: input.temperature } : {}),
     max_tokens: input.maxTokens ?? 1500,
     stream: true,
@@ -271,7 +286,10 @@ export async function callManagedInferenceBridgeStream(
       starterAllowance?: unknown;
       model?: unknown;
       billing?: ManagedBillingReceipt;
-      choices?: Array<{ message?: { content?: string | null; tool_calls?: BridgeToolCall[] } }>;
+      choices?: Array<{
+        finish_reason?: string | null;
+        message?: { content?: string | null; refusal?: string | null; tool_calls?: BridgeToolCall[] };
+      }>;
     };
     if (!response.ok) {
       const code =
@@ -288,11 +306,19 @@ export async function callManagedInferenceBridgeStream(
       }
       return { ok: false, status: response.status, code, extra };
     }
-    const message = parsed.choices?.[0]?.message;
+    const firstChoice = parsed.choices?.[0];
+    const message = firstChoice?.message;
     if (!message) {
       return { ok: false, status: 502, code: "managed_reply_failed", extra: {} };
     }
     const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+    const stopReason =
+      firstChoice?.finish_reason === "content_filter" ||
+      (typeof message.refusal === "string" && message.refusal.trim().length > 0)
+        ? "refusal"
+        : typeof firstChoice?.finish_reason === "string"
+          ? firstChoice.finish_reason
+          : null;
     if (input.onDelta && message.content && toolCalls.length === 0 && !input.signal?.aborted) {
       input.onDelta(message.content);
     }
@@ -301,6 +327,7 @@ export async function callManagedInferenceBridgeStream(
       model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : "hivra-managed",
       content: message.content ?? null,
       toolCalls,
+      ...(stopReason ? { stopReason } : {}),
       ...(parsed.billing ? { billing: parsed.billing } : {}),
     };
   }
@@ -435,18 +462,30 @@ export async function callManagedInferenceBridgeStream(
   const dp = donePayload as {
     model?: unknown;
     billing?: ManagedBillingReceipt;
-    choices?: Array<{ message?: { content?: string | null; tool_calls?: BridgeToolCall[] } }>;
+    choices?: Array<{
+      finish_reason?: string | null;
+      message?: { content?: string | null; refusal?: string | null; tool_calls?: BridgeToolCall[] };
+    }>;
   } | null;
-  const message = dp?.choices?.[0]?.message;
+  const firstChoice = dp?.choices?.[0];
+  const message = firstChoice?.message;
   if (!dp || !message) {
     return { ok: false, status: 502, code: "managed_reply_failed", extra: {} };
   }
+  const stopReason =
+    firstChoice?.finish_reason === "content_filter" ||
+    (typeof message.refusal === "string" && message.refusal.trim().length > 0)
+      ? "refusal"
+      : typeof firstChoice?.finish_reason === "string"
+        ? firstChoice.finish_reason
+        : null;
 
   return {
     ok: true,
     model: typeof dp.model === "string" && dp.model.trim() ? dp.model.trim() : "hivra-managed",
     content: message.content ?? null,
     toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+    ...(stopReason ? { stopReason } : {}),
     ...(dp.billing ? { billing: dp.billing } : {}),
   };
 }

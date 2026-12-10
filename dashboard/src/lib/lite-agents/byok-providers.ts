@@ -329,10 +329,46 @@ export async function upsertOwnerByokVaultKey(
   return { ok: true, vaultKeyId: (data as { id: string }).id, keyPreview };
 }
 
+const OPENAI_MAX_COMPLETION_RE = /^(?:o[134](?:$|[-.])|gpt-[56](?:$|[-.]))/i;
+const GEMINI_THINKING_RE = /^gemini-(?:2\.5|[3-9]\d*)(?:$|[-.])/i;
+
 function shouldUseOpenAiMaxCompletionTokens(model: string): boolean {
   const lower = model.trim().toLowerCase();
   const base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
-  return base.startsWith("o1") || base.startsWith("o3") || base.startsWith("o4") || base.startsWith("gpt-5");
+  return OPENAI_MAX_COMPLETION_RE.test(base);
+}
+
+function resolveOpenAiProbeOptions(
+  providerId: LiteByokProviderId,
+  model: string,
+): { tokenCap: number; reasoningEffort?: "low" } {
+  const lower = model.trim().toLowerCase();
+  const base = lower.includes("/") ? lower.slice(lower.lastIndexOf("/") + 1) : lower;
+  if (providerId === "gemini" && GEMINI_THINKING_RE.test(base)) {
+    return { tokenCap: 16, reasoningEffort: "low" };
+  }
+  if (providerId === "openai" && OPENAI_MAX_COMPLETION_RE.test(base)) {
+    return { tokenCap: 16, reasoningEffort: "low" };
+  }
+  if (
+    providerId === "deepseek" &&
+    (base === "deepseek-reasoner" || base.startsWith("deepseek-r1") || base.startsWith("deepseek-v4-pro"))
+  ) {
+    return { tokenCap: 16 };
+  }
+  if (
+    (providerId === "openrouter" || providerId === "xai" || providerId === "venice") &&
+    (GEMINI_THINKING_RE.test(base) ||
+      OPENAI_MAX_COMPLETION_RE.test(base) ||
+      base === "deepseek-reasoner" ||
+      base.startsWith("deepseek-r1") ||
+      base.startsWith("deepseek-v4-pro") ||
+      /^grok-4(?:$|[.-])/.test(base) ||
+      isAlwaysOnThinkingAnthropicModel(base))
+  ) {
+    return { tokenCap: 16 };
+  }
+  return { tokenCap: 1 };
 }
 
 const ANTHROPIC_VERSION_RE =
@@ -380,6 +416,22 @@ function shouldKeepDiscoveredModel(providerId: LiteByokProviderId, id: string): 
   if (providerId === "anthropic") {
     return lower.startsWith("claude-");
   }
+  if (providerId === "gemini") {
+    const base = lower.startsWith("models/") ? lower.slice(7) : lower;
+    if (!base.startsWith("gemini-")) return false;
+    if (
+      base.includes("embedding") ||
+      base.includes("imagen") ||
+      base.includes("veo") ||
+      base.includes("tts") ||
+      base.includes("aqa") ||
+      base.includes("audio") ||
+      base.includes("robotics")
+    ) {
+      return false;
+    }
+    return true;
+  }
   return true;
 }
 
@@ -426,7 +478,11 @@ function parseModelsListPayload(
   for (const item of data) {
     if (!item || typeof item !== "object") continue;
     const rec = item as { id?: unknown; display_name?: unknown; name?: unknown };
-    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const rawId = typeof rec.id === "string" ? rec.id.trim() : "";
+    const id =
+      providerId === "gemini" && rawId.toLowerCase().startsWith("models/")
+        ? rawId.slice(7)
+        : rawId;
     if (!id || seen.has(id) || !shouldKeepDiscoveredModel(providerId, id)) continue;
     seen.add(id);
     const label =
@@ -683,6 +739,7 @@ export async function verifyLiteByokCredentials(
       wire === "anthropic" ? `${cleanBaseUrl}/messages` : `${cleanBaseUrl}/chat/completions`,
     );
     const useMaxCompletion = wire === "openai" && shouldUseOpenAiMaxCompletionTokens(probeModel);
+    const openAiProbe = wire === "openai" ? resolveOpenAiProbeOptions(preset.id, probeModel) : null;
     const probeBody =
       wire === "anthropic"
         ? isAlwaysOnThinkingAnthropicModel(probeModel)
@@ -695,7 +752,10 @@ export async function verifyLiteByokCredentials(
           : { model: probeModel, max_tokens: 1, messages: [{ role: "user", content: "hi" }] }
         : {
             model: probeModel,
-            ...(useMaxCompletion ? { max_completion_tokens: 1 } : { max_tokens: 1 }),
+            ...(useMaxCompletion
+              ? { max_completion_tokens: openAiProbe?.tokenCap ?? 1 }
+              : { max_tokens: openAiProbe?.tokenCap ?? 1 }),
+            ...(openAiProbe?.reasoningEffort ? { reasoning_effort: openAiProbe.reasoningEffort } : {}),
             messages: [{ role: "user", content: "hi" }],
             stream: false,
           };

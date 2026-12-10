@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { detectCodingAgents, installAgentHooks, installHivraForAgents, uninstallAgentHooks, uninstallHivraForAgents } from "../src/agent-installer.mjs";
 import { runCli } from "../src/cli.mjs";
@@ -5307,6 +5308,326 @@ test("Headless wake does not clamp pre-first-byte silence to 3s, surfaces maxMs 
     assert.equal(resumeWithMail.emitted, true);
     assert.ok(resumeWithMail.additionalContext.includes("URGENT_DELTA_AFTER_RESUME"));
     assert.equal(resumeWithMail.additionalContext.includes("ONLINE AGENTS"), false);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Gemini CLI and Antigravity wake, hooks, MCP profile=core, and bundled hub skill parity", async () => {
+  const { buildPeerWakeCommand } = await import("../src/mesh-daemon.mjs");
+  const { parseRuntimeStreamLine } = await import("../src/mesh-wake.mjs");
+  const { runAgentHook, sendPeerMessage } = await import("../src/mesh-client.mjs");
+  const {
+    DEFAULT_HUB_SKILL_MD,
+    defaultMcpServerEntry,
+    formatCodexTomlBlock,
+    inspectAgentHooks,
+    installAgentHooks,
+    installHivraForAgents,
+    uninstallAgentHooks,
+  } = await import("../src/agent-installer.mjs");
+
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const repoSkill = fs.readFileSync(path.resolve(testDir, "..", "..", "..", "skills", "hivra-hub", "SKILL.md"), "utf8");
+  assert.equal(DEFAULT_HUB_SKILL_MD.trim(), repoSkill.trim(), "DEFAULT_HUB_SKILL_MD must stay in sync with skills/hivra-hub/SKILL.md");
+
+  const agyCmd = buildPeerWakeCommand({ runtime: "antigravity", session_ref: "conv-agy-1" }, "Inspect peer state");
+  const agySettingsIdx = agyCmd.args.indexOf("--settings");
+  assert.ok(agySettingsIdx >= 0);
+  const agySettings = JSON.parse(agyCmd.args[agySettingsIdx + 1]);
+  assert.ok(agySettings.permissions.allow.includes("mcp(hivra/hivra_tool_search)"));
+  assert.ok(agySettings.permissions.allow.includes("mcp(hivra/hivra_guide)"));
+  assert.ok(agySettings.permissions.allow.includes("mcp(hivra/hivra_status)"));
+  assert.ok(agySettings.permissions.allow.includes("mcp(hivra/hivra_move_status)"));
+
+  const geminiStreamCmd = buildPeerWakeCommand(
+    { runtime: "gemini-cli", session_ref: "gem-sess-42" },
+    "Summarize diff",
+    { streamJson: true },
+  );
+  assert.equal(geminiStreamCmd.bin, "gemini");
+  assert.equal(geminiStreamCmd.streamJson, true);
+  assert.ok(geminiStreamCmd.args.includes("--resume"));
+  assert.equal(geminiStreamCmd.args[geminiStreamCmd.args.indexOf("--resume") + 1], "gem-sess-42");
+  assert.ok(geminiStreamCmd.args.includes("--output-format"));
+  assert.equal(geminiStreamCmd.args[geminiStreamCmd.args.indexOf("--output-format") + 1], "stream-json");
+  assert.ok(geminiStreamCmd.args.includes("-p"));
+
+  const geminiPlainCmd = buildPeerWakeCommand({ runtime: "gemini" }, "Quick answer", { streamJson: false });
+  assert.equal(geminiPlainCmd.streamJson, false);
+  assert.equal(geminiPlainCmd.args.includes("--output-format"), false);
+
+  assert.deepEqual(
+    parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "init", session_id: "gem-s1" })),
+    { activity: true, structured: true, phase: "starting", sessionRef: "gem-s1" },
+  );
+  assert.deepEqual(
+    parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "tool_use", name: "read_file" })),
+    { activity: true, structured: true, phase: "tool", sessionRef: undefined },
+  );
+  assert.deepEqual(
+    parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "message", role: "assistant", content: "Hello ", delta: true })),
+    { activity: true, structured: true, phase: "model", sessionRef: undefined, deltaText: "Hello " },
+  );
+  assert.deepEqual(
+    parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "message", role: "assistant", content: "Full reply" })),
+    { activity: true, structured: true, phase: "model", sessionRef: undefined, assistantText: "Full reply" },
+  );
+  assert.deepEqual(
+    parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "result", status: "success", response: "Done" })),
+    { activity: true, structured: true, phase: "done", sessionRef: undefined, finalText: "Done" },
+  );
+  assert.deepEqual(
+    parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "result", status: "error", error: { message: "quota_exceeded" } })),
+    { activity: true, structured: true, phase: "done", sessionRef: undefined, errorText: "quota_exceeded" },
+  );
+  assert.deepEqual(
+    parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "error", severity: "warning", message: "Loop detected" })),
+    { activity: true, structured: true, phase: "model", sessionRef: undefined },
+  );
+  const structuredErr = parseRuntimeStreamLine("gemini-cli", JSON.stringify({ type: "result", status: "error", error: { type: "QuotaExceededError", code: 429 } }));
+  assert.equal(structuredErr.errorText.includes("QuotaExceededError"), true);
+  assert.equal(structuredErr.errorText.includes("[object Object]"), false);
+
+  // Antigravity-only ~/.gemini/antigravity must NOT trigger Gemini CLI hook installation
+  const agyOnlyHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-agy-only-"));
+  const geminiHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-gemini-hooks-"));
+  const socketPath = path.join(geminiHome, "mesh.sock");
+  const cliDir = path.join(geminiHome, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  const daemon = await startMeshDaemon({ socketPath, cliDir, homeDir: geminiHome });
+
+  try {
+    fs.mkdirSync(path.join(agyOnlyHome, ".gemini", "antigravity"), { recursive: true });
+    const agyHookRes = installAgentHooks({ homeDir: agyOnlyHome });
+    assert.equal(agyHookRes.wired.some((w) => w.agent === "gemini-cli"), false);
+    assert.equal(fs.existsSync(path.join(agyOnlyHome, ".gemini", "settings.json")), false);
+    const agyInspect = inspectAgentHooks({ homeDir: agyOnlyHome });
+    assert.equal(agyInspect.detected.includes("gemini-cli"), false);
+
+    // Gemini CLI installation with existing user hook preserved across install/uninstall
+    fs.mkdirSync(path.join(geminiHome, ".gemini"), { recursive: true });
+    fs.mkdirSync(path.join(geminiHome, ".codex"), { recursive: true });
+    fs.mkdirSync(path.join(geminiHome, ".config", "opencode"), { recursive: true });
+    const geminiSettingsPath = path.join(geminiHome, ".gemini", "settings.json");
+    fs.writeFileSync(
+      geminiSettingsPath,
+      JSON.stringify({
+        hooksConfig: { enabled: false, disabled: ["my-disabled-hook"], notifications: false },
+        hooks: {
+          BeforeTool: [{ matcher: "grep_search", hooks: [{ type: "command", command: "echo user-hook" }] }],
+        },
+      }, null, 2),
+      "utf8",
+    );
+
+    const installed = installHivraForAgents({
+      agents: ["gemini-cli", "codex", "opencode"],
+      homeDir: geminiHome,
+      stateDir: cliDir,
+      profile: "core",
+      env: { ...process.env, HIVRA_SKIP_CODEX_TRUST_SYNC: "1" },
+    });
+    assert.equal(installed.ok, true);
+    const geminiSettings = JSON.parse(fs.readFileSync(geminiSettingsPath, "utf8"));
+    assert.equal("enableHooks" in geminiSettings, false, "must not write invalid top-level enableHooks");
+    assert.deepEqual(geminiSettings.hooksConfig, { enabled: true, disabled: ["my-disabled-hook"], notifications: false });
+    assert.equal(geminiSettings.mcpServers.hivra.env.HIVRA_MCP_PROFILE, "core");
+    assert.ok(geminiSettings.hooks.SessionStart.some((e) => e.hooks?.some((h) => h.command === "hivra hook gemini-cli session-start --stdin-json")));
+    assert.ok(geminiSettings.hooks.BeforeAgent.some((e) => e.hooks?.some((h) => h.command === "hivra hook gemini-cli prompt --stdin-json")));
+    assert.ok(geminiSettings.hooks.BeforeTool.some((e) => e.matcher === ".*" && e.hooks?.some((h) => h.command === "hivra hook gemini-cli working --stdin-json")));
+    assert.ok(geminiSettings.hooks.BeforeTool.some((e) => e.matcher === "grep_search"));
+    assert.ok(geminiSettings.hooks.PreCompress.some((e) => e.hooks?.some((h) => h.command === "hivra hook gemini-cli pre-compact --stdin-json")));
+    assert.ok(geminiSettings.hooks.AfterAgent.some((e) => e.hooks?.some((h) => h.command === "hivra hook gemini-cli done --stdin-json")));
+
+    const codexToml = fs.readFileSync(path.join(geminiHome, ".codex", "config.toml"), "utf8");
+    assert.match(codexToml, /\[mcp_servers\.hivra\.env\]\nHIVRA_MCP_PROFILE = "core"/);
+    const opencodeJson = JSON.parse(fs.readFileSync(path.join(geminiHome, ".config", "opencode", "opencode.json"), "utf8"));
+    assert.deepEqual(opencodeJson.mcp.hivra.environment, { HIVRA_MCP_PROFILE: "core" });
+
+    const inspected = inspectAgentHooks({ homeDir: geminiHome });
+    assert.ok(inspected.detected.includes("gemini-cli"));
+    assert.ok(inspected.wired.some((w) => w.agent === "gemini-cli"));
+
+    const removedHooks = uninstallAgentHooks({ homeDir: geminiHome });
+    assert.ok(removedHooks.removed.some((r) => r.agent === "gemini-cli"));
+    const afterUninstall = JSON.parse(fs.readFileSync(geminiSettingsPath, "utf8"));
+    assert.equal(afterUninstall.hooks.SessionStart, undefined);
+    assert.equal(afterUninstall.hooks.BeforeTool.length, 1);
+    assert.equal(afterUninstall.hooks.BeforeTool[0].matcher, "grep_search");
+
+    // hivra mcp-config --profile core across JSON, OpenCode, and Codex TOML + strict --profile validation
+    const runMcpConfig = async (args) => {
+      let out = "";
+      const code = await runCli(args, {
+        cliDir,
+        homeDir: geminiHome,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: () => {} },
+      });
+      return { code, out };
+    };
+    const jsonCore = await runMcpConfig(["mcp-config", "--client", "gemini-cli", "--profile", "core"]);
+    assert.equal(jsonCore.code, 0);
+    assert.equal(JSON.parse(jsonCore.out).mcpServers.hivra.env.HIVRA_MCP_PROFILE, "core");
+    await assert.rejects(() => runMcpConfig(["mcp-config", "--profile"]), /Missing value for --profile/);
+    await assert.rejects(() => runMcpConfig(["mcp-config", "--profile="]), /Missing value for --profile/);
+    const badSetupDir = path.join(geminiHome, "bad-setup-state");
+    await assert.rejects(
+      () => runCli(["setup", "--no-memory", "--profile", "bogus"], { cliDir: badSetupDir, homeDir: geminiHome, stdout: { write: () => {} }, stderr: { write: () => {} } }),
+      /Invalid MCP profile/,
+    );
+    assert.equal(fs.existsSync(path.join(badSetupDir, "features.json")), false, "invalid --profile must fail before writing features.json");
+    const opencodeCore = await runMcpConfig(["mcp-config", "--client", "opencode", "--profile", "core"]);
+    assert.equal(opencodeCore.code, 0);
+    assert.deepEqual(JSON.parse(opencodeCore.out).mcp.hivra.environment, { HIVRA_MCP_PROFILE: "core" });
+    const codexCore = await runMcpConfig(["mcp-config", "--client", "codex", "--profile", "core"]);
+    assert.equal(codexCore.code, 0);
+    assert.match(codexCore.out, /\[mcp_servers\.hivra\.env\]/);
+    assert.equal(defaultMcpServerEntry({ stateDir: cliDir }).env, undefined);
+    assert.match(formatCodexTomlBlock(defaultMcpServerEntry({ stateDir: cliDir, profile: "core" })), /HIVRA_MCP_PROFILE = "core"/);
+
+    // Gemini CLI hook output dialect: SessionStart + BeforeAgent + AfterAgent deny
+    await reportPresence(
+      { peer_id: "local:lead:gemtest", runtime: "claude-code", repo_root: geminiHome, state: "idle" },
+      { socketPath },
+    );
+    const startHook = await runAgentHook({
+      runtime: "gemini-cli",
+      event: "session-start",
+      stdinPayload: { source: "startup", cwd: geminiHome, session_id: "gem-hook-1" },
+      cwd: geminiHome,
+      homeDir: geminiHome,
+      cliDir,
+      socketPath,
+      env: { ...process.env, HOME: geminiHome, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(startHook.emitted, true);
+    assert.equal(startHook.hookOutput?.hookSpecificOutput?.hookEventName, "SessionStart");
+
+    const gemPeer = (await listPeers({ socketPath })).find((p) => p.session_ref === "gem-hook-1");
+    assert.equal(gemPeer?.runtime, "gemini-cli");
+    await sendPeerMessage(
+      { fromPeerId: "local:lead:gemtest", toPeerId: gemPeer.peer_id, body: "GEMINI_HOOK_PING" },
+      { socketPath },
+    );
+    const promptHook = await runAgentHook({
+      runtime: "gemini",
+      event: "prompt",
+      stdinPayload: { cwd: geminiHome, session_id: "gem-hook-1" },
+      cwd: geminiHome,
+      homeDir: geminiHome,
+      cliDir,
+      socketPath,
+      env: { ...process.env, HOME: geminiHome, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(promptHook.emitted, true);
+    assert.equal(promptHook.hookOutput?.hookSpecificOutput?.hookEventName, "BeforeAgent");
+    assert.ok(promptHook.additionalContext.includes("GEMINI_HOOK_PING"));
+
+    await sendPeerMessage(
+      { fromPeerId: "local:lead:gemtest", toPeerId: gemPeer.peer_id, body: "GEMINI_DONE_PING" },
+      { socketPath },
+    );
+    const doneHook = await runAgentHook({
+      runtime: "gemini-cli",
+      event: "done",
+      stdinPayload: { cwd: geminiHome, session_id: "gem-hook-1" },
+      cwd: geminiHome,
+      homeDir: geminiHome,
+      cliDir,
+      socketPath,
+      env: { ...process.env, HOME: geminiHome, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(doneHook.emitted, true);
+    assert.equal(doneHook.blocking, true);
+    assert.equal(doneHook.hookOutput?.decision, "deny");
+    assert.ok(doneHook.hookOutput?.reason?.includes("GEMINI_DONE_PING"));
+
+    // Gemini CLI AfterAgent prompt_response triggers accountability gate
+    const gateDoneHook = await runAgentHook({
+      runtime: "gemini-cli",
+      event: "done",
+      stdinPayload: {
+        cwd: geminiHome,
+        session_id: "gem-hook-2",
+        prompt: "Fix the bug",
+        prompt_response: "All fixed and all tests pass! Ready to merge.",
+        stop_hook_active: false,
+      },
+      cwd: geminiHome,
+      homeDir: geminiHome,
+      cliDir,
+      socketPath,
+      env: { ...process.env, HOME: geminiHome, HIVRA_MESH_NO_AUTOSTART: "1", HIVRA_ACCOUNTABILITY_STRICT: "1" },
+    });
+    assert.equal(gateDoneHook.emitted, true);
+    assert.equal(gateDoneHook.blocking, true);
+    assert.equal(gateDoneHook.hookOutput?.decision, "deny");
+  } finally {
+    await daemon.stop();
+    fs.rmSync(agyOnlyHome, { recursive: true, force: true });
+    fs.rmSync(geminiHome, { recursive: true, force: true });
+  }
+});
+
+test("Gemini CLI wake handles non-fatal warnings and multi-turn delta replies across tool calls", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-gemini-wake-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+
+  const spawnImpl = () => {
+    const child = new EventEmitter();
+    child.pid = 99444;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = () => {
+      child.emit("close", null, "SIGTERM");
+      return true;
+    };
+    setImmediate(() => {
+      const lines = [
+        { type: "init", session_id: "gem-multi-1" },
+        { type: "message", role: "assistant", content: "Checking the files first... ".repeat(4) },
+        { type: "tool_use", name: "read_file" },
+        { type: "tool_result", name: "read_file", status: "success" },
+        { type: "error", severity: "warning", message: "Loop warning, continuing" },
+        { type: "message", role: "assistant", content: "Final ", delta: true },
+        { type: "message", role: "assistant", content: "answer: 42", delta: true },
+        { type: "result", status: "success", stats: { total_tokens: 120 } },
+      ];
+      for (const row of lines) {
+        child.stdout.write(JSON.stringify(row) + "\n");
+      }
+      child.stdout.end();
+      child.emit("close", 0, null);
+    });
+    return child;
+  };
+
+  const daemon = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, spawnImpl });
+  try {
+    await reportPresence(
+      { peer_id: "local:gemini-cli:multi", runtime: "gemini-cli", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+    const res = await askPeer(
+      {
+        fromPeerId: "local:lead:multi",
+        toPeerId: "local:gemini-cli:multi",
+        question: "What is the answer?",
+        wake: true,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    assert.equal(res.routed, "local_wake");
+    assert.equal(res.answer?.body, "Final answer: 42");
   } finally {
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
