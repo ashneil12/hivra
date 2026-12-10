@@ -46,6 +46,9 @@ export async function POST(req: NextRequest) {
   const brainToken = extractBearerBrainToken(req.headers.get("authorization"));
   const verifiedBrain = brainToken ? verifyBrainAccessToken(brainToken) : null;
 
+  if (verifiedBrain && !verifiedBrain.ok) {
+    return jsonNoStore({ error: "Invalid or expired brain access token" }, 401);
+  }
   if (verifiedBrain?.ok) {
     orgId = verifiedBrain.claims.orgId;
     actorPrincipalId = verifiedBrain.claims.principalId;
@@ -65,7 +68,12 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
     actorUserId = orgRow?.personal_owner_user_id ? String(orgRow.personal_owner_user_id) : null;
   } else {
-    const resolved = await resolveHubUserId(req);
+    let resolved = null;
+    try {
+      resolved = await resolveHubUserId(req);
+    } catch {
+      return jsonNoStore({ error: "Unauthorized" }, 401);
+    }
     if (!resolved) return jsonNoStore({ error: "Unauthorized" }, 401);
     if (!hasCliScope(resolved, "hosts:write")) {
       return jsonNoStore({ error: "Token lacks hosts:write scope" }, 403);
