@@ -682,7 +682,7 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     expect(script).toContain('claimed_vmids="$existing_vmids"');
     expect(script).toContain('if [ -n "$RESERVED_VMIDS" ]; then');
     expect(script).toContain('claimed_vmids="$(printf');
-    expect(script).toContain('| grep -qx "$candidate"');
+    expect(script).toContain('grep -Fxq -- "$candidate" <<< "$claimed_vmids"');
     expect(script).toContain("used_octets=");
     expect(script).toContain("/etc/pve/qemu-server/*.conf");
     expect(script).toContain("already assigned");
