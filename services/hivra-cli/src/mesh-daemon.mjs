@@ -1583,11 +1583,21 @@ export async function startMeshDaemon({
   socketLivenessIntervalMs = 2000,
 } = {}) {
   const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const envBrainDir =
+    (typeof env?.HIVRA_BRAIN_STATE_DIR === "string" && env.HIVRA_BRAIN_STATE_DIR.trim()) ||
+    (typeof env?.HIVRA_BRAIN_LINK_DIR === "string" && env.HIVRA_BRAIN_LINK_DIR.trim()) ||
+    "";
+  const cliBrainDir = path.join(effectiveCliDir, "brain-link");
+  const primaryBrainDir = path.join(homeDir, ".hivra", "brain-link");
+  const legacyBrainDir = path.join(homeDir, ".config", "hivra", "brain-link");
   const effectiveBrainDir =
     brainStateDir ||
-    (typeof env?.HIVRA_BRAIN_STATE_DIR === "string" && env.HIVRA_BRAIN_STATE_DIR.trim()
-      ? env.HIVRA_BRAIN_STATE_DIR.trim()
-      : path.join(homeDir, ".config", "hivra", "brain-link"));
+    envBrainDir ||
+    (fs.existsSync(path.join(cliBrainDir, "config.json"))
+      ? cliBrainDir
+      : fs.existsSync(path.join(primaryBrainDir, "config.json"))
+        ? primaryBrainDir
+        : legacyBrainDir);
   const store = new LocalMeshStore();
   store.setAliases(loadPeerAliases(effectiveCliDir));
   const sseClients = new Set();

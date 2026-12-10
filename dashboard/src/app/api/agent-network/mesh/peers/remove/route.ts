@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
       : "Removed from agent mesh";
 
   const targetPeerId = rawPeerId || null;
-  let targetPrincipalId = UUID_PATTERN.test(rawPrincipalId) ? rawPrincipalId : null;
+  let targetPrincipalId = UUID_PATTERN.test(rawPrincipalId) ? rawPrincipalId.toLowerCase() : null;
 
   if (!targetPeerId && !targetPrincipalId) {
     return jsonNoStore({ error: "peer_id or principal_id is required" }, 400);
@@ -107,21 +107,19 @@ export async function POST(req: NextRequest) {
       const peers = await listMeshPresence(supabaseAdmin, orgId);
       const match = peers.find((p) => p.peerId === targetPeerId);
       if (match) {
-        targetPrincipalId = match.principalId;
+        targetPrincipalId = match.principalId.toLowerCase();
       }
     }
 
-    // In multi-user team orgs, an agent cannot revoke another agent's principal (only self or human owner).
-    if (
-      actorPrincipalId &&
-      orgKind !== "personal" &&
-      targetPrincipalId &&
-      targetPrincipalId !== actorPrincipalId
-    ) {
-      return jsonNoStore(
-        { error: "Only organization owners can remove other principals in team organizations" },
-        403,
-      );
+    // In multi-user team orgs, an agent can only remove its own presence/principal (never another principal).
+    if (actorPrincipalId && orgKind !== "personal") {
+      if (targetPrincipalId && targetPrincipalId !== actorPrincipalId.toLowerCase()) {
+        return jsonNoStore(
+          { error: "Only organization owners can remove other principals in team organizations" },
+          403,
+        );
+      }
+      targetPrincipalId = actorPrincipalId.toLowerCase();
     }
 
     const removedPresenceCount = await removeMeshPresence(supabaseAdmin, {
@@ -142,7 +140,7 @@ export async function POST(req: NextRequest) {
         });
         revoked = true;
       } catch (err) {
-        if (!(err instanceof AgentNetworkError && err.status === 404)) {
+        if (!(err instanceof AgentNetworkError && (err.status === 404 || err.status === 409))) {
           throw err;
         }
       }

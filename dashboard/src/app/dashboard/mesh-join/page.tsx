@@ -1,3 +1,4 @@
+import { auth } from "@clerk/nextjs/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { lookupMeshJoinRequestByCode } from "@/lib/agent-network/mesh-store";
 import { MeshJoinClient, type JoinPreview } from "./MeshJoinClient";
@@ -9,6 +10,7 @@ export default async function MeshJoinPage({
 }: {
   searchParams: Promise<{ code?: string }>;
 }) {
+  await auth.protect();
   const params = await searchParams;
   const rawCode = typeof params?.code === "string" ? params.code.trim().toUpperCase() : "";
   let initialPreview: JoinPreview | null = null;

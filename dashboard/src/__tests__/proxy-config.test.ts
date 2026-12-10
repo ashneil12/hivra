@@ -80,7 +80,7 @@ describe("proxy config", () => {
   it("keeps /api/instances/:id/aeon-gate out of the Clerk proxy matcher", async () => {
     const { config } = await import("@/proxy");
 
-    expect(apiExclusions(config.matcher)).toEqual(["instances/[^/]+/aeon-gate$", "infrastructure/first-boot/enroll$", "infrastructure/server-enrollments/report$", "infrastructure/home-connector/install$", "infrastructure/home-connector/enrol$", "activity/ingest$", "activity/collector/renew$", "agent-link$", "agent-bridge$", "agent-network/brain/mcp$", "agent-network/mesh/presence$", "agent-network/mesh/messages$", "agent-network/mesh/messages/[^/]+/ack$", "hivra/bridge/install$", "hivra/bridge/enrol$", "hivra/ingress/wake-report$", "hivra/ingress/wake-request$", "mcp/install$", "mcp/hub$", "oauth/register$", "oauth/token$", "oauth/revoke$"]);
+    expect(apiExclusions(config.matcher)).toEqual(["instances/[^/]+/aeon-gate$", "infrastructure/first-boot/enroll$", "infrastructure/server-enrollments/report$", "infrastructure/home-connector/install$", "infrastructure/home-connector/enrol$", "activity/ingest$", "activity/collector/renew$", "agent-link$", "agent-bridge$", "agent-network/brain/mcp$", "agent-network/mesh/presence$", "agent-network/mesh/messages$", "agent-network/mesh/messages/[^/]+/ack$", "agent-network/mesh/artifacts$", "agent-network/mesh/artifacts/[^/]+$", "agent-network/mesh/artifacts/[^/]+/complete$", "agent-network/mesh/peers/remove$", "hivra/bridge/install$", "hivra/bridge/enrol$", "hivra/ingress/wake-report$", "hivra/ingress/wake-request$", "mcp/install$", "mcp/hub$", "oauth/register$", "oauth/token$", "oauth/revoke$"]);
   });
 
   it("routes only the exact brain MCP capability path around Clerk", async () => {
@@ -103,6 +103,10 @@ describe("proxy config", () => {
       "/api/agent-network/mesh/presence",
       "/api/agent-network/mesh/messages",
       `/api/agent-network/mesh/messages/${msgId}/ack`,
+      "/api/agent-network/mesh/artifacts",
+      "/api/agent-network/mesh/artifacts/art_123",
+      "/api/agent-network/mesh/artifacts/art_123/complete",
+      "/api/agent-network/mesh/peers/remove",
     ]) {
       expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
     }
@@ -110,6 +114,8 @@ describe("proxy config", () => {
       "/api/agent-network/mesh/presence/extra",
       "/api/agent-network/mesh/messages/extra",
       `/api/agent-network/mesh/messages/${msgId}/ack/extra`,
+      "/api/agent-network/mesh/artifacts/art_123/complete/extra",
+      "/api/agent-network/mesh/peers/remove/extra",
       "/api/account/shared-memory/mesh",
     ]) {
       expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);

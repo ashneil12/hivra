@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowLeft, Bot, CheckCircle2, ShieldCheck, XCircle } from "lucide-react";
 
@@ -30,23 +30,35 @@ export function MeshJoinClient({
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<{ status: "approved" | "denied"; peerId?: string; name?: string } | null>(null);
   const [error, setError] = useState<string | null>(initialError);
+  const lookupSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const submittingRef = useRef(false);
 
   async function lookupCode(raw: string) {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    const seq = ++lookupSeqRef.current;
     const clean = raw.trim();
     if (clean.replace(/[^A-Za-z0-9]/g, "").length !== 8) {
       setPreview(null);
       setError(null);
+      setLoadingPreview(false);
       return;
     }
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoadingPreview(true);
     setError(null);
     try {
-      const res = await fetch(`/api/agent-network/mesh/join-requests/by-code/${encodeURIComponent(clean)}`);
+      const res = await fetch(`/api/agent-network/mesh/join-requests/by-code/${encodeURIComponent(clean)}`, {
+        signal: controller.signal,
+      });
       const json = (await res.json()) as {
         ok?: boolean;
         request?: Omit<JoinPreview, "agentType"> & { runtime?: string };
         error?: string;
       };
+      if (seq !== lookupSeqRef.current) return;
       if (!res.ok || !json.request) {
         setPreview(null);
         setError(json.error || "Could not find this join code.");
@@ -62,14 +74,19 @@ export function MeshJoinClient({
         status: json.request.status,
         expiresAt: json.request.expiresAt,
       });
-    } catch {
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError" || seq !== lookupSeqRef.current) return;
       setError("Could not load join request details.");
     } finally {
-      setLoadingPreview(false);
+      if (seq === lookupSeqRef.current) {
+        setLoadingPreview(false);
+      }
     }
   }
 
   async function submitDecision(decision: "approve" | "deny") {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -97,9 +114,13 @@ export function MeshJoinClient({
     } catch {
       setError("Network error while approving agent. Try again.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
+
+  const isNonPending = preview !== null && preview.status !== "pending";
+  const hasValidLength = userCode.trim().replace(/[^A-Za-z0-9]/g, "").length === 8;
 
   return (
     <main className="min-h-screen flex items-center justify-center bg-[#09090b] text-zinc-100 p-6">
@@ -189,6 +210,11 @@ export function MeshJoinClient({
                   <span className="text-zinc-400">Location</span>
                   <span className="uppercase font-medium text-zinc-200">{preview.location}</span>
                 </div>
+                {isNonPending && (
+                  <div className="pt-1 text-amber-300">
+                    This request is already <span className="font-mono">{preview.status}</span> and can no longer be approved or denied.
+                  </div>
+                )}
               </div>
             )}
 
@@ -202,7 +228,7 @@ export function MeshJoinClient({
             <div className="flex items-center gap-3 pt-1">
               <button
                 type="button"
-                disabled={submitting || !userCode.trim() || (preview !== null && preview.status !== "pending")}
+                disabled={submitting || loadingPreview || !hasValidLength || isNonPending}
                 onClick={() => submitDecision("approve")}
                 className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-zinc-950 transition cursor-pointer"
               >
@@ -211,7 +237,7 @@ export function MeshJoinClient({
               </button>
               <button
                 type="button"
-                disabled={submitting || !userCode.trim()}
+                disabled={submitting || loadingPreview || !hasValidLength || isNonPending}
                 onClick={() => submitDecision("deny")}
                 className="rounded-xl border border-zinc-700 hover:border-zinc-600 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-zinc-300 transition cursor-pointer"
               >
