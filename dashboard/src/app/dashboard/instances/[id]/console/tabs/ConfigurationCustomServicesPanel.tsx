@@ -284,11 +284,7 @@ export function ConfigurationCustomServicesPanel({
         if (data.workspaceRoot === '/home/bux' || data.workspaceRoot === '/workspace') {
           const nextRoot = data.workspaceRoot;
           setWorkspaceRoot(nextRoot);
-          setWorkingDir((prev) =>
-            !workingDirTouched && (prev.startsWith('/workspace/') || prev === '/workspace' || prev.startsWith('/home/bux/') || prev === '/home/bux')
-              ? `${nextRoot}/services/${slug.trim().toLowerCase() || 'my-service'}`
-              : prev,
-          );
+          setWorkingDir((prev) => (!workingDirTouched && (prev.startsWith('/workspace') || prev.startsWith('/home/bux')) ? `${nextRoot}/services/${slug.trim().toLowerCase() || 'my-service'}` : prev));
         }
         if (typeof data.maxServices === 'number') setMaxServices(data.maxServices);
         setServices(nextServices);
