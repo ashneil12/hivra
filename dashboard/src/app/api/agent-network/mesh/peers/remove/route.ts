@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
       ? body.reason.trim().slice(0, 200)
       : "Removed from agent mesh";
 
-  let targetPeerId = rawPeerId || null;
+  const targetPeerId = rawPeerId || null;
   let targetPrincipalId = UUID_PATTERN.test(rawPrincipalId) ? rawPrincipalId : null;
 
   if (!targetPeerId && !targetPrincipalId) {
@@ -151,9 +151,9 @@ export async function POST(req: NextRequest) {
     await appendAudit(supabaseAdmin, {
       orgId,
       action: "mesh.peer.remove",
-      actorUserId: actorPrincipalId ? null : actorUserId,
-      actorPrincipalId,
-      subjectPrincipalId: targetPrincipalId,
+      actorUserId: actorPrincipalId ? undefined : (actorUserId ?? undefined),
+      actorPrincipalId: actorPrincipalId ?? undefined,
+      subjectPrincipalId: targetPrincipalId ?? undefined,
       resource: `peer:${targetPeerId || targetPrincipalId}`.slice(0, 256),
       decision: "allow",
       rule: actorPrincipalId ? "mesh:peer_remove_agent" : "mesh:peer_remove_owner",

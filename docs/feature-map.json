@@ -383,7 +383,8 @@
         "/dashboard/settings/agents",
         "/dashboard/settings/help",
         "/dashboard/settings/lab",
-        "/dashboard/settings/referral"
+        "/dashboard/settings/referral",
+        "/dashboard/mesh-join"
       ],
       "apiRoutes": [
         "/api/account/memory",
