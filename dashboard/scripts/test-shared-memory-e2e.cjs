@@ -607,7 +607,8 @@ function createGatewayServer({ db, testEnv, capturedJoinBodies }) {
       if (err instanceof storeMod.AgentNetworkError) {
         return sendJson(res, err.status, { error: err.message });
       }
-      return sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      console.error("[test-shared-memory-e2e gateway error]", err);
+      return sendJson(res, 500, { error: "Internal server error" });
     }
   });
 }
