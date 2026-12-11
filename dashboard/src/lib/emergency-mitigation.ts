@@ -18,12 +18,17 @@ const BLOCKED_INTERNAL_HEADERS = [
   "x-middleware-invoke",
 ] as const;
 
-const CLERK_AUTH_SERVER_ACTION_PATHS = [
+export const CLERK_AUTH_SERVER_ACTION_PATHS = [
   "/sign-in",
   "/sign-up",
   "/desktop/sign-in",
   "/sso-callback",
 ] as const;
+
+export function isClerkAuthServerActionPath(pathname: string): boolean {
+  const normalizedPath = normalizePath(pathname);
+  return CLERK_AUTH_SERVER_ACTION_PATHS.some((rule) => matchesPathRule(normalizedPath, rule));
+}
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -89,10 +94,9 @@ export function evaluateEmergencyMitigation(
   const rawAllowServerActions = env.HIVRA_ALLOW_SERVER_ACTIONS?.trim().toLowerCase();
   const allowServerActions = rawAllowServerActions === "true";
   const forceBlockAllServerActions = rawAllowServerActions === "false";
-  const isClerkAuthServerActionPath =
-    !forceBlockAllServerActions &&
-    CLERK_AUTH_SERVER_ACTION_PATHS.some((rule) => matchesPathRule(normalizedPath, rule));
-  if (!allowServerActions && !isClerkAuthServerActionPath && request.headers.has("next-action")) {
+  const allowClerkAuthServerAction =
+    !forceBlockAllServerActions && isClerkAuthServerActionPath(normalizedPath);
+  if (!allowServerActions && !allowClerkAuthServerAction && request.headers.has("next-action")) {
     return {
       status: 405,
       code: "server_actions_disabled",
