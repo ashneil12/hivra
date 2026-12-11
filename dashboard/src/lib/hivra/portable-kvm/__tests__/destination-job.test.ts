@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, pbkdf2Sync } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,7 +85,7 @@ subprocess.Popen(["/bin/bash", "-c",
 `);
   jest.mocked(buildPortableKvmDestinationDiskScript).mockReturnValue(`set -euo pipefail
 IFS= read -r key
-[ "$(printf '%s' "$key" | sha256sum | cut -d ' ' -f 1)" = ${createHash("sha256").update(password).digest("hex")} ]
+[ "$(printf '%s' "$key" | python3 -c 'import hashlib,sys; print(hashlib.pbkdf2_hmac("sha256", sys.stdin.read().encode(), b"hivra-kvm-test-salt", 100000).hex())')" = ${pbkdf2Sync(password, "hivra-kvm-test-salt", 100_000, 32, "sha256").toString("hex")} ]
 until [ -e "$TEST_ROOT/release" ]; do sleep 0.02; done
 echo write >> "$TEST_ROOT/writes"
 printf '%s\\n' ${shellQuote(diskOutput)}
