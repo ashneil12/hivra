@@ -6,6 +6,7 @@ import type { ComponentProps, ComponentType, ReactNode } from 'react';
 import { clerkAssetScriptUrls, clerkAssetVersions } from '@/lib/clerk-assets';
 
 import { HIVRA_CLERK_LOCALIZATION } from './clerk-localization';
+import { installClerkSignOutGuard } from './clerk-signout-guard';
 
 function envOrDefault(value: string | undefined, fallback: string): string {
   return value?.trim() || fallback;
@@ -38,12 +39,16 @@ export function AuthClerkProviderClient({
 }: {
   children: ReactNode;
 }) {
+  if (typeof window !== 'undefined') {
+    installClerkSignOutGuard();
+  }
   return (
     <InternalClerkProvider
       __internal_clerkJSUrl={clerkJSUrl}
       __internal_clerkJSVersion={clerkJSVersion}
       __internal_clerkUIUrl={clerkUIUrl}
       __internal_clerkUIVersion={clerkUIVersion}
+      afterSignOutUrl="/"
       localization={HIVRA_CLERK_LOCALIZATION}
     >
       {children}
