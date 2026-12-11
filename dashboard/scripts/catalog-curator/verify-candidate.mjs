@@ -50,8 +50,8 @@ export function extractFirstPartyAssetPath(html, currentPath = "/") {
   ];
   for (const m of tagMatches) {
     const raw = (m[1] ?? "").trim();
-    if (!raw || raw.startsWith("data:") || raw.startsWith("javascript:") || raw.startsWith("//")) continue;
-    if (/^https?:\/\//i.test(raw)) continue;
+    const compactSchemeCheck = raw.replace(/[\t\n\r]+/g, "");
+    if (!raw || compactSchemeCheck.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(compactSchemeCheck)) continue;
     try {
       const resolved = new URL(raw, `http://${GATEWAY_PUBLIC_HOST}${currentPath}`);
       if (resolved.hostname === GATEWAY_PUBLIC_HOST) {
@@ -62,6 +62,56 @@ export function extractFirstPartyAssetPath(html, currentPath = "/") {
     }
   }
   return null;
+}
+
+function stripHtmlTagBlock(html, tagName) {
+  // ASCII-only lowercasing preserves 1:1 UTF-16 indices (toLowerCase() expands chars like \u0130).
+  const lower = html.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+  const openPrefix = `<${tagName}`;
+  const closePrefix = `</${tagName}`;
+  let out = "";
+  let pos = 0;
+
+  while (pos < html.length) {
+    const start = lower.indexOf(openPrefix, pos);
+    if (start === -1) {
+      out += html.slice(pos);
+      break;
+    }
+    const afterOpen = lower[start + openPrefix.length];
+    if (afterOpen !== ">" && afterOpen !== "/" && !/\s/.test(afterOpen ?? "")) {
+      out += html.slice(pos, start + openPrefix.length);
+      pos = start + openPrefix.length;
+      continue;
+    }
+    out += html.slice(pos, start);
+    const openEnd = lower.indexOf(">", start + openPrefix.length);
+    if (openEnd === -1) {
+      out += html.slice(start);
+      break;
+    }
+    let searchFrom = openEnd + 1;
+    let closeEnd = -1;
+    while (searchFrom < lower.length) {
+      const closeIdx = lower.indexOf(closePrefix, searchFrom);
+      if (closeIdx === -1) break;
+      const afterClose = lower[closeIdx + closePrefix.length];
+      if (afterClose === ">" || afterClose === "/" || /\s/.test(afterClose ?? "")) {
+        const gtIdx = lower.indexOf(">", closeIdx + closePrefix.length);
+        if (gtIdx !== -1) closeEnd = gtIdx + 1;
+        break;
+      }
+      searchFrom = closeIdx + closePrefix.length;
+    }
+    if (closeEnd === -1) {
+      out += html.slice(start);
+      break;
+    }
+    out += " ";
+    pos = closeEnd;
+  }
+
+  return out;
 }
 
 export function evaluateUiQuality(body, contentType = "") {
@@ -76,7 +126,7 @@ export function evaluateUiQuality(body, contentType = "") {
   // Strip script/style blocks before checking visible error signatures so JS
   // bundles containing error strings do not cause false positives.
   const visible = isHtml
-    ? text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
+    ? stripHtmlTagBlock(stripHtmlTagBlock(text, "script"), "style")
     : text;
   for (const { label, re } of FATAL_BODY_PATTERNS) {
     if (re.test(visible)) {

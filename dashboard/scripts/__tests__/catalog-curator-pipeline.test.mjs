@@ -36,9 +36,26 @@ describe("catalog-curator quality gate helpers", () => {
   it("ignores external CDN assets and resolves relative first-party assets", () => {
     const html = `<!doctype html><html><head>
       <script src="https://cdn.example.com/lib.js"></script>
+      <script src="vbscript:msgbox(1)"></script>
+      <script src="JAVASCRIPT:alert(1)"></script>
       <link rel="stylesheet" href="static/main.css">
     </head><body></body></html>`;
     assert.equal(extractFirstPartyAssetPath(html, "/app/home"), "/app/static/main.css");
+  });
+
+  it("strips script and style blocks with closing-tag whitespace without ReDoS or stripping custom tags", () => {
+    const scriptHtml = `<!doctype html><html><head><script>502 Bad Gateway</script ></head><body><p>Healthy application home page content that exceeds minimum HTML size.</p></body></html>`;
+    const styleHtml = `<!doctype html><html><head><style>502 Bad Gateway</style\t></head><body><p>Healthy application home page content that exceeds minimum HTML size.</p></body></html>`;
+    const customTagHtml = `<!doctype html><html><body><style-box>502 Bad Gateway</style-box><span>padding text for html threshold</span></body></html>`;
+    const unclosedStorm = "<script>".repeat(40000) + "<body><p>Healthy application home page content that exceeds minimum HTML size.</p></body>";
+    assert.equal(evaluateUiQuality(scriptHtml, "text/html").ok, true);
+    assert.equal(evaluateUiQuality(styleHtml, "text/html").ok, true);
+    assert.equal(evaluateUiQuality(customTagHtml, "text/html").ok, false);
+    const unicodeShift = `<!doctype html><html><body><p>${"\u0130".repeat(30)}</p><script>502 Bad Gateway</script><p>Healthy app body content here.</p></body></html>`;
+    assert.equal(evaluateUiQuality(unicodeShift, "text/html").ok, true);
+    const t0 = performance.now();
+    assert.equal(evaluateUiQuality(unclosedStorm, "text/html").ok, true);
+    assert.ok(performance.now() - t0 < 500);
   });
 });
 
