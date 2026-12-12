@@ -50,12 +50,15 @@ hivra uninstall --keep-auth
 
 See [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the full agent skill reference and 1-click desktop app setup.
 
-## Codex checkpoint warnings
+## Checkpoint warnings
 
-With shared memory enabled, Codex can report a missing or stale checkpoint alongside
-the final answer. This leaves the answer intact and does not mark the work verified.
-Failed goal checks, active task contracts and `HIVRA_ACCOUNTABILITY_STRICT=1`
-still enforce completion checks.
+When shared memory is enabled, a missing or stale checkpoint alone no longer
+starts another agent turn. Agents that support notices can show a warning with
+the final answer. Cursor stays silent because a follow-up would restart work.
+The warning does not mark the workspace verified.
+
+Active task contracts and `HIVRA_ACCOUNTABILITY_STRICT=1` still require a current
+checkpoint for completion claims. Failed goal checks still block completion.
 
 ## Testing
 

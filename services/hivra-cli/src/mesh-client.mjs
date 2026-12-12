@@ -2229,8 +2229,8 @@ export async function runAgentHook({
     try {
       const activeCtr = loadActiveContract({ cwd: effectiveCwd, cliDir: effectiveCliDir, homeDir, env });
       const strictAcc = env?.HIVRA_ACCOUNTABILITY_STRICT === "1" || activeCtr.exists;
-      // A blocking Codex Stop can replace the original answer with a checkpoint receipt.
-      advisoryMissingCheckpoint = normalizedRuntime === "codex" && !strictAcc;
+      // A blocking Stop can replace the original answer with a checkpoint receipt.
+      advisoryMissingCheckpoint = !strictAcc;
       if (strictAcc) {
         let responseText = String(
           stdinPayload?.last_assistant_message ||

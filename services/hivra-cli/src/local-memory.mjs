@@ -1625,8 +1625,8 @@ export function evaluateSessionAntiDelusion({
     turnsSinceCheckpoint: sess.turnsSinceCheckpoint,
     blocking,
     warnings,
-    notice: event === "done" && !blocking
-      ? warnings[0] ?? null
-      : warnings.length > 0 ? `[HIVRA ANTI-DELUSION GUARD]\n${warnings.map((w) => `- ${w}`).join("\n")}` : null,
+    notice: !warnings.length ? null
+      : event === "done" && !blocking ? warnings.join("\n")
+      : `[HIVRA ANTI-DELUSION GUARD]\n${warnings.map((w) => `- ${w}`).join("\n")}`,
   };
 }
