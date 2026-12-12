@@ -241,7 +241,7 @@ describe("PwaAppExperience", () => {
     }) as typeof fetch;
 
     try {
-      render(<PwaAppExperience attentionCount={0} />);
+      render(<PwaAppExperience attentionCount={0} reserveWorkspaceBar />);
 
       const pageShow = new Event("pageshow") as PageTransitionEvent;
       Object.defineProperty(pageShow, "persisted", { value: true });
@@ -251,6 +251,7 @@ describe("PwaAppExperience", () => {
 
       const pill = await screen.findByRole("button", { name: /update ready · tap to refresh/i });
       expect(reloadSpy).not.toHaveBeenCalled();
+      expect(pill.closest('[role="status"]')).toHaveStyle({ marginTop: "44px" });
 
       fireEvent.click(pill);
       expect(reloadSpy).toHaveBeenCalledTimes(1);
