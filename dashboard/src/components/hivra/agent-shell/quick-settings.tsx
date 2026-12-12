@@ -217,7 +217,12 @@ export function AgentQuickSettings({
           icon,
           label: action.label,
           onLeave: () => { if (!restarting) setRestartMessage(null); },
-          render: (ctx) => (
+          render: (ctx) => restartMessage && !restartMessage.tone && !restarting ? (
+            <>
+              <p role="status" aria-live="polite" className={styles.line}>{restartMessage.text}</p>
+              <button type="button" className={styles.secondary} onClick={ctx.back}>Done</button>
+            </>
+          ) : (
             <>
               <p className={styles.textStrong}>Restart {name}&apos;s computer?</p>
               <p className={styles.text}>{name} is unavailable for about a minute. Anything it is doing stops and starts again.</p>
