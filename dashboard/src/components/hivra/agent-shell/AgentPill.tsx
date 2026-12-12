@@ -4,7 +4,6 @@ import {
   useCallback, useEffect, useId, useRef, useState,
   type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from "react";
-import { useLatestRef } from "@/hooks/primitives";
 import { ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, PanelLeft, PanelLeftClose, X } from "lucide-react";
 import { StatusText } from "@/components/ui/StatusText";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
@@ -239,18 +238,21 @@ export function AgentPill({
   }, [open, returnFocus]);
 
   // A setting's pop-up gets focus on its back button; the menu gets it back on the row.
-  const prevSub = useRef<string | null>(null);
-  const settingsRef = useLatestRef(quickSettings);
+  const subSetting = sub ? quickSettings.find((setting) => setting.id === sub) ?? null : null;
+  // A lifecycle transition can remove a setting temporarily. Never reopen a
+  // previous confirmation when the setting becomes available again.
+  if (sub && !subSetting) setSub(null);
+  const prevSub = useRef<AgentPillSetting | null>(null);
   useEffect(() => {
     const previous = prevSub.current;
-    prevSub.current = sub;
-    if (previous === sub) return;
-    if (previous) settingsRef.current.find((setting) => setting.id === previous)?.onLeave?.();
+    prevSub.current = subSetting;
+    if (previous?.id === subSetting?.id) return;
+    previous?.onLeave?.();
     const drop = dropRef.current;
     if (!drop) return;
     if (sub) drop.querySelector<HTMLElement>("[data-pill-back]")?.focus();
-    else if (previous) Array.from(drop.querySelectorAll<HTMLElement>("[data-setting]")).find((row) => row.dataset.setting === previous)?.focus();
-  }, [sub, settingsRef]);
+    else if (previous) Array.from(drop.querySelectorAll<HTMLElement>("[data-setting]")).find((row) => row.dataset.setting === previous.id)?.focus();
+  }, [sub, subSetting]);
 
   // Escape (a pop-up goes back to the menu first) and a press outside close it.
   // Nothing closes it by itself: an embedded agent page taking focus, or the
@@ -316,7 +318,6 @@ export function AgentPill({
   };
 
   // ----- What the dropdown shows -----
-  const subSetting = sub ? quickSettings.find((setting) => setting.id === sub) ?? null : null;
   const ctx: AgentPillSettingContext = { back: () => setSub(null), close: () => closeMenu(true) };
 
   const onDropKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

@@ -43,16 +43,17 @@ async function setup(agent: HivraAgent = agentRow("openclaw"), overrides: Partia
     onConnectionServiceRestarted: jest.fn(),
     ...overrides,
   };
-  const ui = (
+  const renderSettings = (agent: HivraAgent) => (
     <AgentQuickSettings key={agent.id} agent={agent} surfaces={tabsFor(agent)} enabled={agent.status === "running"} {...props}>
       {({ settings, busy, suggestion }) => (
         <AgentPill name={agent.name} status={agent.status} busy={busy} quickSettings={settings} suggestion={suggestion} actionSurface="aeon" views={[]} />
       )}
     </AgentQuickSettings>
   );
+  const ui = renderSettings(agent);
   let view!: ReturnType<typeof render>;
   await act(async () => { view = render(ui); });
-  return { ...view, ...props, agent, remount: async () => { view.unmount(); await act(async () => { view = render(ui); }); } };
+  return { ...view, ...props, agent, refresh: (next: HivraAgent) => view.rerender(renderSettings(next)), remount: async () => { view.unmount(); await act(async () => { view = render(ui); }); } };
 }
 
 const openPill = () => fireEvent.click(screen.getByRole("button", { name: /Show controls$/ }));
@@ -176,6 +177,21 @@ describe("AgentQuickSettings restart", () => {
     expect(mockRestart).toHaveBeenCalledWith(agent.id);
     await waitFor(() => expect(status()).toHaveTextContent("Restart started. OpenClaw is back in about a minute."));
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("does not revive a confirmed restart when the computer comes back", async () => {
+    const { agent, refresh } = await setup();
+    openRow(/^Restart/);
+    fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+    await waitFor(() => expect(status()).toHaveTextContent("Restart started"));
+    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
+    refresh({ ...agent, status: "provisioning" });
+    refresh(agent);
+    expect(screen.queryByText("Restart OpenClaw's computer?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Restart/ }));
+    expect(screen.getByText("Restart OpenClaw's computer?")).toBeInTheDocument();
+    expect(status()).not.toHaveTextContent("Restart started");
+    expect(mockRestart).toHaveBeenCalledTimes(1);
   });
 
   it("says Restarting on the pill while it runs, and reports a restart that fails", async () => {
