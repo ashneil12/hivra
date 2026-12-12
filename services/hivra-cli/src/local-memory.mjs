@@ -971,6 +971,7 @@ export function inspectActiveRepoCheckpoint({
     };
   }
   if (cp.trust !== "verified") {
+    const isIncomplete = (cp.tags || []).includes("incomplete") || String(cp.verdict || "").includes("INCOMPLETE");
     return {
       exists: true,
       slug: cpSlug,
@@ -978,10 +979,12 @@ export function inspectActiveRepoCheckpoint({
       repoSlug,
       git,
       page: cp,
-      status: "unverified",
-      statusLabel: git
-        ? `UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded (${git.headSha})`
-        : "UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded",
+      status: isIncomplete ? "incomplete" : "unverified",
+      statusLabel: isIncomplete
+        ? `RED / INCOMPLETE · goal contract failed${git ? ` (${git.headSha})` : ""} (complete full scope before claiming done)`
+        : git
+          ? `UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded (${git.headSha})`
+          : "UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded",
     };
   }
   const matchesTree = git
@@ -1294,6 +1297,7 @@ export function evaluateSessionAntiDelusion({
   stdinPayload = {},
   longSessionTurns = 18,
   repeatEditThreshold = 5,
+  advisoryMissingCheckpoint = false,
   localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -1303,7 +1307,8 @@ export function evaluateSessionAntiDelusion({
   const { response, toolFile, toolName, toolCommand } = extractPayloadText(stdinPayload);
   const claimDetected = event === "done" && hasUnverifiedCompletionClaim(response);
 
-  const git = claimDetected ? inspectGitWorkspace(cwd) : null;
+  const checkpoint = claimDetected ? inspectActiveRepoCheckpoint({ cwd, localMemoryDir: dir, homeDir, env }) : null;
+  const git = checkpoint?.git;
   const identity = git || resolveGitRepoIdentity(cwd);
   const repoSlug = identity?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
 
@@ -1368,13 +1373,15 @@ export function evaluateSessionAntiDelusion({
     }
   }
 
-  if (claimDetected) {
-    const cp = readLocalMemoryPage({ slug: `checkpoint/${repoSlug}`, localMemoryDir: dir, homeDir, env });
-    const verifiedCurrent = git
-      ? Boolean(cp && cp.trust === "verified" && cp.headSha === git.headSha && cp.dirtyHash === git.dirtyHash)
-      : Boolean(cp && cp.trust === "verified" && !cp.headSha);
-    if (!verifiedCurrent) {
+  if (checkpoint && checkpoint.status !== "verified") {
+    if (checkpoint.status === "incomplete") {
       blocking = true;
+      warnings.push("Anti-delusion check: RED / INCOMPLETE goal. Continue the original task, verify the remaining requirements, then give the full answer or explain the blocker.");
+    } else if (advisoryMissingCheckpoint) {
+      warnings.push("Hivra has no verified checkpoint for this version of the workspace.");
+    } else {
+      blocking = true;
+      const cp = checkpoint.page;
       const reasonDetail = git
         ? `no [VERIFIED] Hivra checkpoint matches current git state (${git.headSha}${git.dirty ? ", dirty" : ""})`
         : cp?.headSha
@@ -1399,6 +1406,8 @@ export function evaluateSessionAntiDelusion({
     turnsSinceCheckpoint: sess.turnsSinceCheckpoint,
     blocking,
     warnings,
-    notice: warnings.length > 0 ? `[HIVRA ANTI-DELUSION GUARD]\n${warnings.map((w) => `- ${w}`).join("\n")}` : null,
+    notice: !warnings.length ? null
+      : event === "done" && !blocking ? warnings.join("\n")
+      : `[HIVRA ANTI-DELUSION GUARD]\n${warnings.map((w) => `- ${w}`).join("\n")}`,
   };
 }
