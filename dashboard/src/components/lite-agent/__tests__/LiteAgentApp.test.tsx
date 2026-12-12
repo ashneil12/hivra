@@ -685,7 +685,7 @@ describe("LiteAgentApp", () => {
 
     // 4. Check-ins preset deduplication + 2-step delete confirmation
     fireEvent.click(screen.getByRole("button", { name: /^Check-ins$/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Morning brief/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Morning brief/i }));
     await waitFor(() => expect(schedulePosts).toBe(1));
     await waitFor(() => expect(screen.getByRole("button", { name: /Morning brief · Added/i })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /Morning brief · Added/i }));
