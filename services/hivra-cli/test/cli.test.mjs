@@ -6341,3 +6341,16 @@ test("MCP tools/list filters disabled features, supports HIVRA_MCP_PROFILE=core 
   }
 });
 
+
+test("term help separates session and block selectors from commands and input", async () => {
+  let help = "";
+  const code = await runCli(["term", "--help"], {
+    stdout: { write: (s) => { help += s; } },
+  });
+  assert.equal(code, 0);
+  assert.match(help, /term new \[label\] \[-- command\.\.\.\]/);
+  assert.match(help, /term run -s <session> -- <command\.\.\.>/);
+  for (const action of ["capture", "send", "close"]) {
+    assert.ok(help.includes(`term ${action} -s <session> -b <block>`));
+  }
+});
