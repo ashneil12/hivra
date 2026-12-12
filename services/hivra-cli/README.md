@@ -50,6 +50,16 @@ hivra uninstall --keep-auth
 
 See [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the full agent skill reference and 1-click desktop app setup.
 
+## Checkpoint warnings
+
+When shared memory is enabled, a missing or stale checkpoint alone no longer
+starts another agent turn. Agents that support notices can show a warning with
+the final answer. Cursor stays silent because a follow-up would restart work.
+The warning does not mark the workspace verified.
+
+Set `HIVRA_ACCOUNTABILITY_STRICT=1` in the agent environment to require a current
+checkpoint for completion claims.
+
 ## Testing
 
 ```bash

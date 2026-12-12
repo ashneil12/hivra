@@ -3355,21 +3355,35 @@ test("Anti-delusion runtime schemas, stop_hook_active loop break, PreCompact pre
     });
     assert.equal(honestNeg.notice, null);
 
-    const claudeBlock = await runAgentHook({
-      runtime: "claude",
+    const stopOptions = {
       event: "done",
-      stdinPayload: { session_id: "c1", last_assistant_message: "Everything works and build passes cleanly!" },
       cwd: repoDir,
       homeDir,
       cliDir,
       socketPath,
       brainStateDir: brainDir,
       localMemoryDir: localMemDir,
+    };
+    const claim = "Everything works and build passes cleanly!";
+    for (const runtime of ["claude", "codex", "grok-cli"]) {
+      const result = await runAgentHook({
+        ...stopOptions,
+        runtime,
+        stdinPayload: { session_id: runtime, last_assistant_message: claim },
+      });
+      assert.equal(result.blocking, false, runtime);
+      assert.deepEqual(result.hookOutput, { systemMessage: result.additionalContext }, runtime);
+      assert.match(result.additionalContext, /checkpoint/i);
+    }
+
+    const strict = await runAgentHook({
+      ...stopOptions,
+      runtime: "claude",
+      stdinPayload: { session_id: "strict", last_assistant_message: claim },
+      env: { HIVRA_ACCOUNTABILITY_STRICT: "1" },
     });
-    assert.equal(claudeBlock.emitted, true);
-    assert.equal(claudeBlock.hookOutput.decision, "block");
-    assert.ok(claudeBlock.hookOutput.reason.includes("Anti-delusion check"));
-    assert.equal(claudeBlock.hookOutput.hookSpecificOutput, undefined);
+    assert.equal(strict.hookOutput.decision, "block");
+    assert.match(strict.hookOutput.reason, /Anti-delusion check/);
 
     const claudeStopActive = await runAgentHook({
       runtime: "claude",
@@ -3410,8 +3424,16 @@ test("Anti-delusion runtime schemas, stop_hook_active loop break, PreCompact pre
       brainStateDir: brainDir,
       localMemoryDir: localMemDir,
     });
-    assert.equal(cursorDone.emitted, true);
-    assert.equal(typeof cursorDone.hookOutput.followup_message, "string");
+    // Cursor's followup_message would start a new turn, so advisory stops stay silent.
+    assert.equal(cursorDone.emitted, false);
+    assert.equal(cursorDone.blocking, false);
+    const cursorStrict = await runAgentHook({
+      ...stopOptions,
+      runtime: "cursor",
+      stdinPayload: { session_id: "cursor-strict", last_assistant_message: claim },
+      env: { HIVRA_ACCOUNTABILITY_STRICT: "1" },
+    });
+    assert.match(cursorStrict.hookOutput.followup_message, /Anti-delusion check/);
 
     const preCompact = await runAgentHook({
       runtime: "claude",
@@ -3587,13 +3609,14 @@ test("Dirty-file content drift, --run/--verified fail-closed checkpoints, memory
     );
     assert.equal(fastRead.trim(), "");
 
-    const fastStopBlock = execFileSync(
+    const fastStopWarning = execFileSync(
       process.execPath,
       [binPath, "hook", "claude", "done", "--stdin-json", "--state-dir", cliDir, "--cwd", repoDir, "--socket", socketPath],
       { input: JSON.stringify({ session_id: "fast-1", last_assistant_message: "All tests pass and build succeeds!" }), encoding: "utf8", env: hookEnv },
     );
-    const stopParsed = JSON.parse(fastStopBlock);
-    assert.equal(stopParsed.decision, "block");
+    const stopParsed = JSON.parse(fastStopWarning);
+    assert.equal(stopParsed.decision, undefined);
+    assert.match(stopParsed.systemMessage, /checkpoint/i);
 
     const fastStopActive = execFileSync(
       process.execPath,
@@ -5544,6 +5567,19 @@ test("Gemini CLI and Antigravity wake, hooks, MCP profile=core, and bundled hub 
     assert.equal(doneHook.blocking, true);
     assert.equal(doneHook.hookOutput?.decision, "deny");
     assert.ok(doneHook.hookOutput?.reason?.includes("GEMINI_DONE_PING"));
+
+    const advisory = await runAgentHook({
+      runtime: "gemini-cli",
+      event: "done",
+      stdinPayload: { session_id: "gem-checkpoint", prompt_response: "All tests pass." },
+      cwd: geminiHome,
+      homeDir: geminiHome,
+      cliDir,
+      socketPath,
+      env: { HOME: geminiHome, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(advisory.blocking, false);
+    assert.match(advisory.hookOutput?.systemMessage, /checkpoint/i);
 
     // Gemini CLI AfterAgent prompt_response triggers accountability gate
     const gateDoneHook = await runAgentHook({
