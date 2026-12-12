@@ -3365,13 +3365,11 @@ test("Anti-delusion runtime schemas, stop_hook_active loop break, PreCompact pre
       localMemoryDir: localMemDir,
     };
     const claim = "Everything works and build passes cleanly!";
-    for (const runtime of ["claude", "codex", "grok-cli", "gemini-cli"]) {
+    for (const runtime of ["claude", "codex", "grok-cli"]) {
       const result = await runAgentHook({
         ...stopOptions,
         runtime,
-        stdinPayload: runtime === "gemini-cli"
-          ? { session_id: runtime, prompt_response: claim }
-          : { session_id: runtime, last_assistant_message: claim },
+        stdinPayload: { session_id: runtime, last_assistant_message: claim },
       });
       assert.equal(result.blocking, false, runtime);
       assert.deepEqual(result.hookOutput, { systemMessage: result.additionalContext }, runtime);
@@ -5569,6 +5567,19 @@ test("Gemini CLI and Antigravity wake, hooks, MCP profile=core, and bundled hub 
     assert.equal(doneHook.blocking, true);
     assert.equal(doneHook.hookOutput?.decision, "deny");
     assert.ok(doneHook.hookOutput?.reason?.includes("GEMINI_DONE_PING"));
+
+    const advisory = await runAgentHook({
+      runtime: "gemini-cli",
+      event: "done",
+      stdinPayload: { session_id: "gem-checkpoint", prompt_response: "All tests pass." },
+      cwd: geminiHome,
+      homeDir: geminiHome,
+      cliDir,
+      socketPath,
+      env: { HOME: geminiHome, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(advisory.blocking, false);
+    assert.match(advisory.hookOutput?.systemMessage, /checkpoint/i);
 
     // Gemini CLI AfterAgent prompt_response triggers accountability gate
     const gateDoneHook = await runAgentHook({

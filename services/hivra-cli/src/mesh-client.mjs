@@ -1932,6 +1932,8 @@ export async function runAgentHook({
   const isHotFastEvent = event === "working" || event === "prompt";
   const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
   const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
+  // A blocking Stop can replace the original answer with a checkpoint receipt.
+  let strictCheckpoint = env?.HIVRA_ACCOUNTABILITY_STRICT === "1";
   const stopSuppressed = event === "done" && (stopHookActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
   const hookSource = typeof stdinPayload?.source === "string" ? stdinPayload.source.trim().toLowerCase() : "";
   const isSessionResume = event === "session-start" && hookSource === "resume";
@@ -2171,7 +2173,6 @@ export async function runAgentHook({
   let blockingReason = false;
   let denyToolCall = false;
   let allowStopRetry = false;
-  let advisoryMissingCheckpoint = false;
   if (event === "working") {
     try {
       const ti = stdinPayload?.tool_input && typeof stdinPayload.tool_input === "object" ? stdinPayload.tool_input : {};
@@ -2228,10 +2229,8 @@ export async function runAgentHook({
   if (event === "done") {
     try {
       const activeCtr = loadActiveContract({ cwd: effectiveCwd, cliDir: effectiveCliDir, homeDir, env });
-      const strictAcc = env?.HIVRA_ACCOUNTABILITY_STRICT === "1" || activeCtr.exists;
-      // A blocking Stop can replace the original answer with a checkpoint receipt.
-      advisoryMissingCheckpoint = !strictAcc;
-      if (strictAcc) {
+      strictCheckpoint ||= activeCtr.exists;
+      if (strictCheckpoint) {
         let responseText = String(
           stdinPayload?.last_assistant_message ||
             stdinPayload?.["last-assistant-message"] ||
@@ -2278,13 +2277,14 @@ export async function runAgentHook({
         }
       }
     } catch {
-      // Never break hook execution.
+      // Preserve the checkpoint requirement if contract lookup fails.
+      strictCheckpoint = true;
     }
   }
   if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !(event === "done" && stopHookActive)) {
     try {
       const guard = evaluateSessionAntiDelusion({
-        advisoryMissingCheckpoint,
+        advisoryMissingCheckpoint: !strictCheckpoint,
         sessionKey: sessionRef || peerId,
         cwd: effectiveCwd,
         event,

@@ -57,8 +57,8 @@ starts another agent turn. Agents that support notices can show a warning with
 the final answer. Cursor stays silent because a follow-up would restart work.
 The warning does not mark the workspace verified.
 
-Active task contracts and `HIVRA_ACCOUNTABILITY_STRICT=1` still require a current
-checkpoint for completion claims. Failed goal checks still block completion.
+Set `HIVRA_ACCOUNTABILITY_STRICT=1` in the agent environment to require a current
+checkpoint for completion claims.
 
 ## Testing
 
