@@ -25,7 +25,7 @@ import {
 } from "../src/accountability/index.mjs";
 import { runCli } from "../src/cli.mjs";
 import { saveFeatures } from "../src/config.mjs";
-import { inspectActiveRepoCheckpoint } from "../src/local-memory.mjs";
+import { createVerifiedCheckpoint, inspectActiveRepoCheckpoint } from "../src/local-memory.mjs";
 import { handleMcpMessage } from "../src/mcp-server.mjs";
 import { isNoopVerificationCommand } from "../src/accountability/evidence.mjs";
 import { runMemoryCommand } from "../src/memory-bridge.mjs";
@@ -441,6 +441,54 @@ test("Layer 4 + Layer 5: Protected suite detects tampering, diff mutation probe 
     assert.equal(rec2.escalatedNow, true);
     const activeRules = getActiveLedgerRules({ cwd: fx.repoDir, changedFiles: ["calc.mjs"], localMemoryDir: fx.localMemoryDir, homeDir: fx.homeDir });
     assert.ok(activeRules.some((r) => r.enforcedRule.requiresEvidence === "http_live"));
+  } finally {
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test("Codex Stop warns about absent or stale evidence but enforces failed goals and contracts", async () => {
+  const fx = makeGitFixture("hivra-codex-stop-");
+  try {
+    saveFeatures({ "agent-mesh": false }, fx.cliDir);
+    const workspace = { cwd: fx.repoDir, homeDir: fx.homeDir, localMemoryDir: fx.localMemoryDir };
+    const stop = (payload = {}, env = {}) => runAgentHook({
+      ...workspace,
+      runtime: "codex",
+      event: "done",
+      cliDir: fx.cliDir,
+      socketPath: path.join(fx.root, "missing.sock"),
+      stdinPayload: { session_id: "codex-stop", last_assistant_message: "All tests pass.", ...payload },
+      env,
+    });
+    const missing = await stop();
+    assert.equal(missing.blocking, false);
+    assert.deepEqual(missing.hookOutput, { systemMessage: missing.additionalContext });
+    assert.match(missing.hookOutput.systemMessage, /checkpoint/i);
+    assert.equal(inspectActiveRepoCheckpoint(workspace).exists, false);
+    assert.equal((await stop({ stop_hook_active: true })).emitted, false);
+    assert.equal((await stop({}, { HIVRA_ACCOUNTABILITY_STRICT: "1" })).hookOutput.decision, "block");
+
+    createVerifiedCheckpoint({ ...workspace, verifiedChecks: ["node --test -> 1 passed"] });
+    assert.equal((await stop()).emitted, false);
+    fs.appendFileSync(path.join(fx.repoDir, "calc.mjs"), "// changed after verification\n");
+    const stale = await stop();
+    assert.equal(stale.blocking, false);
+    assert.deepEqual(stale.hookOutput, { systemMessage: stale.additionalContext });
+    assert.equal(inspectActiveRepoCheckpoint(workspace).status, "stale");
+
+    createVerifiedCheckpoint({
+      ...workspace,
+      goalContract: { checked: true, passed: false, summary: "Only one of two requirements met" },
+    });
+    const incomplete = await stop();
+    assert.equal(incomplete.hookOutput.decision, "block");
+    assert.match(incomplete.hookOutput.reason, /INCOMPLETE/);
+
+    createVerifiedCheckpoint({ ...workspace, verifiedChecks: ["node --test -> 1 passed"] });
+    createTaskContract({ ...workspace, cliDir: fx.cliDir, goal: "Check calc", requirements: ["r1::Pass tests::test_runner"] });
+    const gated = await stop();
+    assert.equal(gated.hookOutput.decision, "block");
+    assert.match(gated.hookOutput.reason, /ACCOUNTABILITY GATE/);
   } finally {
     fs.rmSync(fx.root, { recursive: true, force: true });
   }

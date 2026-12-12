@@ -2171,6 +2171,7 @@ export async function runAgentHook({
   let blockingReason = false;
   let denyToolCall = false;
   let allowStopRetry = false;
+  let advisoryMissingCheckpoint = false;
   if (event === "working") {
     try {
       const ti = stdinPayload?.tool_input && typeof stdinPayload.tool_input === "object" ? stdinPayload.tool_input : {};
@@ -2228,6 +2229,8 @@ export async function runAgentHook({
     try {
       const activeCtr = loadActiveContract({ cwd: effectiveCwd, cliDir: effectiveCliDir, homeDir, env });
       const strictAcc = env?.HIVRA_ACCOUNTABILITY_STRICT === "1" || activeCtr.exists;
+      // A blocking Codex Stop can replace the original answer with a checkpoint receipt.
+      advisoryMissingCheckpoint = normalizedRuntime === "codex" && !strictAcc;
       if (strictAcc) {
         let responseText = String(
           stdinPayload?.last_assistant_message ||
@@ -2281,6 +2284,7 @@ export async function runAgentHook({
   if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !(event === "done" && stopHookActive)) {
     try {
       const guard = evaluateSessionAntiDelusion({
+        advisoryMissingCheckpoint,
         sessionKey: sessionRef || peerId,
         cwd: effectiveCwd,
         event,
