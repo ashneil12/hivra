@@ -16,6 +16,8 @@ interface PwaAppExperienceProps {
   attentionCount: number;
   /** Hide the floating install/push nudge on chat, modal, keyboard, or Applications routes. */
   suppressNudge?: boolean;
+  /** Leave Back and the workspace controls available while an update is pending. */
+  reserveWorkspaceBar?: boolean;
 }
 
 type BeforeInstallPromptEventLike = Event & {
@@ -49,6 +51,7 @@ function dismissNudgeForWeek(): void {
 export function PwaAppExperience({
   attentionCount,
   suppressNudge = false,
+  reserveWorkspaceBar = false,
 }: PwaAppExperienceProps) {
   const [offlineState, setOfflineState] = useState<"online" | "offline" | "reconnected">("online");
   const { hasPendingUpdate, setWaitingWorker, markControllerChanged, applyUpdate } =
@@ -249,6 +252,7 @@ export function PwaAppExperience({
           className="pointer-events-none fixed left-1/2 z-[85] max-w-[calc(100vw-24px)] -translate-x-1/2"
           style={{
             top: "calc(12px + env(safe-area-inset-top, 0px))",
+            marginTop: reserveWorkspaceBar ? 44 : 0,
           }}
         >
           {offlineState !== "online" ? (

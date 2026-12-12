@@ -199,7 +199,7 @@ export function ClientLayoutWrapper({
         </main>
 
         {!desktopShell && (
-          <PwaAppExperience attentionCount={attentionCount} suppressNudge={suppressPwaNudge} />
+          <PwaAppExperience attentionCount={attentionCount} suppressNudge={suppressPwaNudge} reserveWorkspaceBar={isWorkspacePage || isInstancePage} />
         )}
 
         {showPwaBottomNavigation && (
