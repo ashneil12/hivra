@@ -2132,6 +2132,7 @@ export async function runAgentHook({
   if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !(event === "done" && stopHookActive)) {
     try {
       const guard = evaluateSessionAntiDelusion({
+        advisoryMissingCheckpoint: env?.HIVRA_ACCOUNTABILITY_STRICT !== "1",
         sessionKey: sessionRef || peerId,
         cwd: effectiveCwd,
         event,
