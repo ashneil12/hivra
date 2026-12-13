@@ -36,7 +36,7 @@ export const WELCOME_AGENT_TYPES: WelcomeAgentTypeDefinition[] = [
     key: "general",
     name: "Hermes Agent",
     eyebrow: "General operator",
-    tagline: "A clean HermesOS agent you shape yourself.",
+    tagline: "A clean Hivra agent you shape yourself.",
     description:
       "Start with the standard cloud agent: provider setup, persistent memory, browser/tools, scheduling, and root-enabled build room inside its VM.",
     defaultName: "MY_FIRST_AGENT",
@@ -47,8 +47,8 @@ export const WELCOME_AGENT_TYPES: WelcomeAgentTypeDefinition[] = [
       eyebrow: "General-purpose deploy card",
       title: "Launch a blank Hermes Agent.",
       summary:
-        "This is the flexible starter. Pick the model provider, name the agent, and Hivra provisions the managed HermesOS workspace without forcing a niche template.",
-      included: ["Persistent HermesOS workspace", "Browser, terminal, files, skills, and cron", "Provider and memory settings editable after launch"],
+        "This is the flexible starter. Pick the model provider, name the agent, and Hivra provisions a managed workspace without forcing a niche template.",
+      included: ["Persistent Hivra workspace", "Browser, terminal, files, skills, and cron", "Provider and memory settings editable after launch"],
       starterTasks: ["Research a topic and return a sourced brief", "Automate a recurring workflow", "Build or debug inside the agent workspace"],
       guardrails: ["You stay in control of provider keys", "Destructive actions still require approval", "No specialist assumptions are baked in"],
       ctaLabel: "Deploy Hermes Agent",

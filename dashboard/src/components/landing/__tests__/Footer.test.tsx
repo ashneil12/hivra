@@ -33,7 +33,7 @@ describe("Footer", () => {
     expect(footerSource).not.toContain("new Date()");
   });
 
-  it("links the product, token, status, and stats entries and credits HermesOS", () => {
+  it("links the product, token, status, and stats entries and brands as Hivra", () => {
     render(<Footer tokenSurfaces />);
 
     expect(screen.getByRole("link", { name: "Ecosystem" })).toHaveAttribute("href", "/ecosystem");
@@ -42,6 +42,7 @@ describe("Footer", () => {
     expect(screen.getByRole("link", { name: "Status" })).toHaveAttribute("href", "/status");
     expect(screen.getByRole("link", { name: "Stats" })).toHaveAttribute("href", "/stats");
     expect(screen.getByText(/Powered by Hivra/i)).toBeInTheDocument();
+    expect(screen.queryByText(/HermesOS/i)).not.toBeInTheDocument();
   });
 
   it("links the trust pages from the Company column: About and Security", () => {

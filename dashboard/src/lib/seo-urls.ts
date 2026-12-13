@@ -136,7 +136,7 @@ export function getSiteUrls({ tokenSurfaces = true }: { tokenSurfaces?: boolean 
       priority: 0.4,
     },
     {
-      // The entity home: who and what Hivra is, formerly HermesOS, contact.
+      // The entity home: who and what Hivra is, contact.
       url: `${SITE_URL}/about`,
       lastModified: dayToDate(PAGE_LAST_MODIFIED.about),
       changeFrequency: "monthly",

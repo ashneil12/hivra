@@ -60,17 +60,17 @@ function allStrings(value: unknown): string[] {
 }
 
 describe("homepage identity structured data", () => {
-  it("names Hivra, with the former names only on Organization and the domain as the site-name fallback", async () => {
+  it("brands Organization, WebSite, and SoftwareApplication as Hivra with the domain as the site-name fallback", async () => {
     const schema = findSchema(await LandingPage({}));
     const organization = nodeOf(schema, "Organization");
     const website = nodeOf(schema, "WebSite");
     const app = nodeOf(schema, "SoftwareApplication");
 
     expect(organization.name).toBe("Hivra");
-    expect(organization.alternateName).toEqual(["HermesOS", "Hermes OS"]);
+    expect(organization).not.toHaveProperty("alternateName");
     expect(organization.description).toBe(SITE_DESCRIPTION);
     expect(organization.description).toBe(
-      "Hivra (hivra.cloud, formerly HermesOS) is an open-source computer for you and your AI agents, on Hivra Cloud or your own server.",
+      "Hivra (hivra.cloud) is an open-source computer for you and your AI agents, on Hivra Cloud or your own server.",
     );
     // Google will not give two global sites the same name, and hivra.ai, hivra.app
     // and hivra.space already call themselves Hivra, so the domain is the fallback.
@@ -117,6 +117,7 @@ describe("homepage identity structured data", () => {
     expect(markup.length).toBeGreaterThan(20);
 
     const FORBIDDEN: Array<[RegExp, string]> = [
+      [/hermes\s*os|formerly hermes/i, "homepage markup brands strictly as Hivra"],
       [/hermes cloud/i, "Hermes Cloud is Nous Research's hosted product"],
       [/hermes agent os/i, "Hermes Agent is Nous Research's product name"],
       [/nous research|nousresearch/i, "no Nous Research names in Hivra's own markup"],

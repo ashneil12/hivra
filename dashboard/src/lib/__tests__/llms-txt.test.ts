@@ -17,7 +17,7 @@ describe("buildLlmsTxt", () => {
     // The owner's one-line description, word for word (2026-09-30).
     expect(txt).toContain(`\n> ${SITE_DESCRIPTION}\n`);
     expect(SITE_DESCRIPTION).toBe(
-      "Hivra (hivra.cloud, formerly HermesOS) is an open-source computer for you and your AI agents, on Hivra Cloud or your own server.",
+      "Hivra (hivra.cloud) is an open-source computer for you and your AI agents, on Hivra Cloud or your own server.",
     );
   });
 

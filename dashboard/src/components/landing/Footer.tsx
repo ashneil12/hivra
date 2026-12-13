@@ -83,7 +83,6 @@ export default function Footer({ tokenSurfaces = false, freePlanClosed = false }
       <Link href="/" className={styles.footerWordmark} aria-label="Hivra, back to homepage">Hivra<span aria-hidden="true">.</span></Link>
       <div className={styles.footerBottom}>
         <p>Powered by Hivra</p>
-        {tokenSurfaces ? <Link href="/why-hivra/evolution">Formerly HermesOS<ArrowUpRight size={13} strokeWidth={1.5} aria-hidden="true" /></Link> : <p>Formerly HermesOS</p>}
         <p>© Hivra</p>
       </div>
     </footer>

@@ -105,7 +105,7 @@ export function llmsTxtSections(
           : []),
         { label: "Ecosystem", path: "/ecosystem", note: "What is available now, what is planned next and then, and what is still research, with the status of each product" },
         { label: "Features", path: "/features", note: "Persistent memory, browser automation, scheduled tasks and several agents on one account, and which agent and plan each depends on" },
-        { label: "About", path: "/about", note: "How Hivra began as HermesOS, what it does today and what it is not, its open source code, what it costs, where it is going and how to contact it" },
+        { label: "About", path: "/about", note: "What Hivra is, what it does today and what it is not, its open source code, what it costs, where it is going and how to contact it" },
         { label: "Why I'm building Hivra", path: "/why-hivra", note: "The founder's note on why AI agents need separate computers, meaningful limits and infrastructure people can inspect" },
         { label: "Compare", path: "/compare", note: "Compare personal agent hosting, sandbox services and self-hosting" },
         { label: "Best OpenClaw hosting", path: "/compare/best-openclaw-hosting", note: "Compare Hivra Cloud, a connected Proxmox server, a DIY VPS and managed OpenClaw hosts" },

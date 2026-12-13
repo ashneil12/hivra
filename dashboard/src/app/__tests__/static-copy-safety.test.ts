@@ -107,7 +107,7 @@ describe("Static copy safety", () => {
     for (const keyword of keywords) {
       // "one click" is an unmeasured speed claim. "nous" and "hermes agent os"
       // are Nous Research's names, which Hivra must not use as its own.
-      expect(keyword).not.toMatch(/one[- ]click|nous|hermes agent os|hermes cloud/i);
+      expect(keyword).not.toMatch(/one[- ]click|nous|hermes agent os|hermes cloud|^hermes\s*os$/i);
     }
   });
 });

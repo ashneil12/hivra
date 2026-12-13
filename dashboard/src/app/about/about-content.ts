@@ -36,7 +36,7 @@ import { SECURITY_EMAIL } from "@/lib/security-contact";
 
 export const ABOUT_TITLE = "About Hivra | Open-source computers for AI agents";
 export const ABOUT_DESCRIPTION =
-  "Hivra, formerly HermesOS, gives AI agents their own computers. Learn what Hivra does, how it works, what it costs and how to reach us.";
+  "Hivra gives AI agents their own computers. Learn what Hivra does, how it works, what it costs and how to reach us.";
 
 const REPOSITORY_URL = PUBLIC_PROJECT_LINKS.repository.href ?? "https://github.com/ashneil12/hivra";
 export const REPOSITORY_LABEL = "github.com/ashneil12/hivra";

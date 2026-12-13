@@ -34,7 +34,7 @@ jest.mock("next/link", () => {
 // The owner's title and description for the page (the md header lines).
 const MD_TITLE = "About Hivra | Open-source computers for AI agents";
 const MD_DESCRIPTION =
-  "Hivra, formerly HermesOS, gives AI agents their own computers. Learn what Hivra does, how it works, what it costs and how to reach us.";
+  "Hivra gives AI agents their own computers. Learn what Hivra does, how it works, what it costs and how to reach us.";
 
 // Shows only the offending words on failure instead of the whole page text.
 function hits(text: string, pattern: RegExp): string[] {
