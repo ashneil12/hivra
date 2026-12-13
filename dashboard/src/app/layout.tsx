@@ -45,11 +45,9 @@ export const metadata: Metadata = {
     "Launch an agent on a computer of its own, or start with a computer and use it yourself. Use Hivra Cloud, your own infrastructure or self-hosting, with your own AI key.",
   // Search engines ignore this tag, so it only needs to stay true: no speed
   // claims ("one click"), and no Nous Research names or marks ("hermes nous
-  // research", "hermes agent os"). Former name and agent names only.
+  // research", "hermes agent os"). Brand and agent names only.
   keywords: [
     "hivra",
-    "hermesos",
-    "hermes os",
     "hermes agent hosting",
     "managed ai agent",
     "deploy hermes agent",

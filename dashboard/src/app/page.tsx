@@ -32,14 +32,11 @@ import { getHomeAgentsDeployed } from "@/components/landing/home/agents-deployed
 import { AGENT_LAUNCH_HREF, HOME_AGENTS, SHOW_FOUNDER_SECTION, STICKY, homepageFaq, publicLaunchHref } from "@/components/landing/home/content";
 import styles from "@/components/landing/home/home.module.css";
 
-// "Hermes OS" stays at the front of the homepage title: in Search Console
-// (Jun-Sep 2026) about three quarters of hivra.cloud's clicks came from
-// "hermes os" / "hermes agent os" / "hermesos" searches landing here, and the
-// retired site's "Hermes OS is now Hivra" title earned 20-26% CTR at positions
-// 1-3. Kept at 59 characters so Google does not truncate it in SERPs, while
-// adding non-brand "Cloud computers for your AI agents" intent. The title is
-// written finished, so the root layout's " | Hivra" template is not added twice.
-const HOME_TITLE = "Hermes OS is now Hivra | Cloud computers for your AI agents";
+// Kept within 60 characters so Google does not truncate it in SERPs, while
+// carrying non-brand "Cloud computers for your AI agents" intent. Written
+// finished (absoluteTitle) so the root layout's " | Hivra" template is not
+// added twice.
+const HOME_TITLE = "Hivra | Cloud computers for your AI agents";
 const HOME_DESCRIPTION = `Run Claude Code, Codex, Hermes and OpenClaw on dedicated cloud computers. Bring your own AI key. Hivra Cloud from ${ENTRY_PLAN_PRICE}/month, or use your own server.`;
 
 export const metadata: Metadata = {
@@ -55,14 +52,13 @@ export const metadata: Metadata = {
   }),
 };
 
-// Identity markup (owner decision 2026-09-30, checklist E1 to E3):
-// - Organization carries the one-line description and the FORMER names only
-//   ("HermesOS", "Hermes OS"). Never another company's product name: "Hermes
-//   Cloud" and "Hermes Agent OS" are Nous Research's, and Google's structured
-//   data policy bars markup that misrepresents affiliation.
+// Identity markup:
+// - Organization carries the Hivra name and one-line description only. Never
+//   another company's product name ("Hermes Cloud" and "Hermes Agent OS" are
+//   Nous Research's, and Google's structured data policy bars markup that
+//   misrepresents affiliation).
 // - WebSite.name is "Hivra" with the lowercase domain as the fallback site name,
-//   because hivra.ai, hivra.app and hivra.space also call themselves Hivra. Old
-//   names stay out of WebSite and SoftwareApplication.
+//   because hivra.ai, hivra.app and hivra.space also call themselves Hivra.
 // - The logo is the square 512x512 brand mark, not the 1200x630 social banner.
 // - sameAs lists only profiles Hivra controls (officialProfileLinks()).
 // homepage-structured-data.test.tsx scans this graph for forbidden strings.
@@ -76,7 +72,6 @@ function buildHomepageSchema(faq: readonly { q: string; a: string }[]) {
         "@type": "Organization",
         "@id": `${SITE_URL}/#organization`,
         name: "Hivra",
-        alternateName: ["HermesOS", "Hermes OS"],
         description: SITE_DESCRIPTION,
         url: SITE_URL,
         logo: {

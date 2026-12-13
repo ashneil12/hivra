@@ -29,13 +29,12 @@ describe('route Open Graph metadata', () => {
     expect(getOpenGraphValue(homeMetadata.openGraph, 'description')).toBe(homeMetadata.description);
   });
 
-  it('keeps the Hermes OS brand bridge on the homepage title within 60 chars so SERPs do not truncate it', () => {
-    // ~75% of hivra.cloud's Search Console clicks (Jun-Sep 2026) were "hermes os" searches.
+  it('brands the homepage title strictly as Hivra within 60 chars so SERPs do not truncate it', () => {
     // The title is written finished (absoluteTitle), so the layout does not add " | Hivra" after it.
     const title = (homeMetadata.title as { absolute: string }).absolute;
-    expect(title).toBe('Hermes OS is now Hivra | Cloud computers for your AI agents');
+    expect(title).toBe('Hivra | Cloud computers for your AI agents');
     expect(title.length).toBeLessThanOrEqual(60);
-    expect(title).toMatch(/^Hermes OS is now Hivra \| /);
+    expect(title).not.toMatch(/Hermes\s*OS/i);
     expect(getOpenGraphValue(homeMetadata.openGraph, 'title')).toBe(title);
     expect(getTwitterValue(homeMetadata.twitter, 'title')).toBe(title);
   });

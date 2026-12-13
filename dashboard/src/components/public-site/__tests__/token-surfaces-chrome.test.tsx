@@ -19,13 +19,14 @@ describe("site chrome while the new token surfaces are off", () => {
   it("the footer links none of the held-back pages", () => {
     const { container } = render(<Footer />);
     expect(hrefs(container).filter((h) => HELD.test(h ?? ""))).toEqual([]);
-    expect(screen.getByText("Formerly HermesOS")).toBeTruthy();
+    expect(screen.queryByText(/Formerly HermesOS/i)).toBeNull();
     expect(screen.getByText("Pricing")).toBeTruthy();
   });
 
   it("the footer links them when on", () => {
     const { container } = render(<Footer tokenSurfaces />);
-    expect(hrefs(container)).toEqual(expect.arrayContaining(["/token", "/docs/litepaper/index.html", "/why-hivra/evolution"]));
+    expect(hrefs(container)).toEqual(expect.arrayContaining(["/token", "/docs/litepaper/index.html"]));
+    expect(screen.queryByText(/Formerly HermesOS/i)).toBeNull();
   });
 
   it("PublicSite follows the switch (header and footer)", () => {
