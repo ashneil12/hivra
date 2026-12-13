@@ -391,6 +391,12 @@ function handoffHtml(controlOrigin) {
 function createRemoteDesktopBroker(options) {
   const control = canonicalOrigin(options.controlOrigin, 'control_origin');
   const publicUrl = canonicalOrigin(options.publicOrigin, 'public_origin');
+  // The managed dashboard embeds the guest across sites. Strict cookies never
+  // reach its stream. Bind this cookie to the embedding site's partition and
+  // require requests from the guest document even on clients without CHIPS.
+  const embeddedGuest = control.origin === 'https://hivra.cloud'
+    && /^box-[a-z0-9-]+\.hermesos\.cloud$/.test(publicUrl.host);
+  const cookiePolicy = embeddedGuest ? 'SameSite=None; Partitioned' : 'SameSite=Strict';
   const controlBypassSecret = options.controlBypassSecret === undefined ? '' : options.controlBypassSecret;
   if (!['hermes-instance', 'hivra-agent'].includes(options.computerKind)
     || !UUID_RE.test(options.computerId)
@@ -704,7 +710,7 @@ function createRemoteDesktopBroker(options) {
     res.writeHead(204, {
       // The opaque cookie is browser-session scoped. Server authorization,
       // revocation and the rolling lease remain the actual validity fence.
-      'set-cookie': `${COOKIE_NAME}-${session.sessionId}=v1.${session.cookieId}; Path=/desktop/sessions/${session.sessionId}/; HttpOnly; Secure; SameSite=Strict`,
+      'set-cookie': `${COOKIE_NAME}-${session.sessionId}=v1.${session.cookieId}; Path=/desktop/sessions/${session.sessionId}/; HttpOnly; Secure; ${cookiePolicy}`,
       'cache-control': 'private, no-store',
       'referrer-policy': 'no-referrer',
     });
@@ -754,7 +760,9 @@ function createRemoteDesktopBroker(options) {
       await exchange(req, res); return;
     }
     const media = mediaTarget(target);
-    if (!media) { errorResponse(res, 401); return; }
+    if (!media || (embeddedGuest && req.headers['sec-fetch-site'] !== 'same-origin')) {
+      errorResponse(res, 401); return;
+    }
     const session = sessionFor(req, media.sessionId);
     if (!session || session.inputRole !== 'controller') { errorResponse(res, 401); return; }
     if (media.upstreamPath === '/api/session' && req.method === 'GET' && !target.search) {

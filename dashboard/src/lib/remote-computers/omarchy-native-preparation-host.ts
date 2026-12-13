@@ -126,6 +126,9 @@ export async function loadOmarchyNativeGuardianBundle(
   };
 }
 
+// Keep guidance outside the size-limited guest payload. Diagnostics report only
+// runtime hashes and modes. Convergence repairs drift after validating file type,
+// ownership and link count. Only installer fields cross the web boundary.
 export const OMARCHY_NATIVE_INSTALL_PROGRAM = String.raw`import base64,hashlib,ipaddress,json,os,pathlib,pwd,re,stat,subprocess,sys
 def fail(code):
  print('HIVRA_PREPARATION_FAILURE '+code,file=sys.stderr); raise SystemExit(1)
@@ -192,9 +195,6 @@ def safe_directory(path,create=False):
   os.mkdir(path,0o755); info=os.lstat(path); sync_directory(path.parent)
  if not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or info.st_gid!=0 or info.st_mode&0o022: fail('directory_unsafe')
 def observe(path,info,existing):
- # Report what is actually on the guest when a guard rejects it, so a stuck
- # preparation names its own cause instead of only failing. These are hashes and
- # modes of Hivra's own runtime files, never credentials or session material.
  print('HIVRA_PREPARATION_OBSERVED '+path.name+' sha256='+hashlib.sha256(existing).hexdigest()
    +' mode='+oct(stat.S_IMODE(info.st_mode))+' uid='+str(info.st_uid)+' gid='+str(info.st_gid)
    +' nlink='+str(info.st_nlink),file=sys.stderr)
@@ -207,11 +207,6 @@ def install(path,data,mode,replace_hashes=(),converge=False):
   if (not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_gid!=0 or info.st_nlink!=1):
    observe(path,info,existing); fail('installed_source_conflict')
   if existing==data and stat.S_IMODE(info.st_mode)==mode: return
-  # Preparing converges a guest onto the pinned release. Requiring the existing
-  # bytes to be a named predecessor instead makes any local edit permanent:
-  # inspection fails on the same mismatch, so neither refresh nor prepare can
-  # clear it. The regular-file, root-owned, single-link shape stays mandatory
-  # above; converge additionally normalises content and mode onto the pin.
   if not converge and (stat.S_IMODE(info.st_mode)!=mode
       or hashlib.sha256(existing).hexdigest() not in replace_hashes):
    observe(path,info,existing); fail('installed_source_conflict')
@@ -247,9 +242,6 @@ try: observed=json.loads(result.stdout,object_pairs_hook=unique)
 except Exception: fail('guardian_result_invalid')
 expected={'protocol':'hivra-omarchy-native-guardian-preparation-v3','binding':binding,'administrationPrepared':True,'activation':'forbidden','desktopReady':False}
 if observed!=expected: fail('guardian_result_mismatch')
-# The web installer has a deliberately exact request shape. The guardian
-# binding also carries operation/VM identity for the preparation receipt, but
-# those fields are not installer input and must not cross this boundary.
 web_request={
  'computerId':binding['computerId'],'guestPrivateIpv4':binding['guestPrivateIpv4'],
  'ownerUid':binding['ownerUid'],'waylandDisplay':binding['waylandDisplay'],
