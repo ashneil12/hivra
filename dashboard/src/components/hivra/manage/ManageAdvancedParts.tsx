@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { hasSafeHttpAccessUrl } from "@/lib/safe-http-url";
+import { useSurfaceBootstrap } from "../useSurfaceBootstrap";
 import { getAgentEvents } from "@/lib/hivra/agent-api";
 import type { ComputerHistoryEvent } from "@/lib/hivra/computer-history";
 import type { ManageCapabilities } from "@/lib/hivra/manage-sections";
@@ -145,5 +147,60 @@ export function ManageFixedSize({ size, reason, plain = false }: {
       {plain ? null : <div className="serif" style={{ fontSize: 16, fontWeight: 600, color: "var(--ink-black)" }}>Fixed size · {size}</div>}
       <div style={plain ? { ...manageValue, lineHeight: 1.55 } : manageMuted}>{reason}</div>
     </div>
+  );
+}
+
+const OPEN_ENDPOINT_STYLE = {
+  color: "var(--text-secondary)",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  minWidth: 40,
+  minHeight: 40,
+  border: "1px solid var(--etched-border)",
+  boxSizing: "border-box" as const,
+};
+
+export function OpenEndpointControl({ url, token, running, destination }: {
+  url: string;
+  token?: string | null;
+  running: boolean;
+  destination: string;
+}) {
+  const visible = useManageSectionVisible();
+  const openFormRef = useRef<HTMLFormElement>(null);
+  const safeUrl = hasSafeHttpAccessUrl(url);
+  const probeUrl = safeUrl ? `${url.replace(/\/$/, "")}${destination}` : "";
+  const { status, bootstrapUrl, destination: verifiedDestination } = useSurfaceBootstrap({
+    url: probeUrl,
+    token: visible && running && safeUrl && token && typeof fetch === "function" ? token : null,
+    active: visible && running,
+    expected: false,
+  });
+
+  if (!safeUrl) return null;
+  if (status === "ready" && bootstrapUrl && verifiedDestination && token && running) {
+    return (
+      <>
+        <form ref={openFormRef} action={bootstrapUrl} method="POST" target="_blank" rel="noopener noreferrer" style={{ display: "none" }}>
+          <input type="hidden" name="token" value={token} />
+          <input type="hidden" name="destination" value={verifiedDestination} />
+        </form>
+        <button
+          type="button"
+          onClick={() => openFormRef.current?.requestSubmit()}
+          title="Open"
+          aria-label="Open endpoint"
+          style={{ ...OPEN_ENDPOINT_STYLE, background: "transparent", cursor: "pointer" }}
+        >
+          <ExternalLink size={13} />
+        </button>
+      </>
+    );
+  }
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" title="Open" aria-label="Open endpoint" style={OPEN_ENDPOINT_STYLE}>
+      <ExternalLink size={13} />
+    </a>
   );
 }

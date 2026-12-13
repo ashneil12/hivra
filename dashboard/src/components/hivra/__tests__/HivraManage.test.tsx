@@ -993,6 +993,105 @@ describe("HivraManage lifecycle guidance", () => {
       expect(screen.getByRole("link", { name: "Open endpoint" }))
         .toHaveAttribute("href", "https://box.example.com");
     });
+
+    it("signs in via POST /auth/bootstrap in a new tab once /api/meta confirms post-cookie-v1", async () => {
+      const originalFetch = globalThis.fetch;
+      const fetchMock = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ surfaceAuth: "post-cookie-v1", agentKind: "hermes" }),
+      } as Response);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const submitSpy = jest.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(() => {});
+      try {
+        render(
+          <HivraManage
+            agent={{ ...agent, type: "hermes", status: "running", chat_url: "https://box.example.com", api_token: "test-box-token" }}
+            def={getAgent("hermes")}
+            plan={plan}
+            browserOn={false}
+            onChanged={jest.fn()}
+            onDestroyed={jest.fn()}
+          />,
+        );
+        openSection("Advanced");
+
+        const openButton = await screen.findByRole("button", { name: "Open endpoint" });
+        expect(fetchMock).toHaveBeenCalledWith(
+          "https://box.example.com/api/meta",
+          expect.objectContaining({ cache: "no-store", credentials: "omit" }),
+        );
+        const form = openButton.parentElement?.querySelector("form");
+        expect(form).toHaveAttribute("action", "https://box.example.com/auth/bootstrap");
+        expect(form).toHaveAttribute("method", "POST");
+        expect(form).toHaveAttribute("target", "_blank");
+        expect(form).toHaveAttribute("rel", "noopener noreferrer");
+        expect(form?.querySelector('input[name="token"]')).toHaveValue("test-box-token");
+        expect(form?.querySelector('input[name="destination"]')).toHaveValue("/hermes/");
+
+        fireEvent.click(openButton);
+        expect(submitSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        submitSpy.mockRestore();
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("uses root destination for CLI agents on verified bootstrap open", async () => {
+      const originalFetch = globalThis.fetch;
+      const fetchMock = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ surfaceAuth: "post-cookie-v1", agentKind: "codex" }),
+      } as Response);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      try {
+        render(
+          <HivraManage
+            agent={{ ...agent, type: "codex", status: "running", chat_url: "https://box.example.com", api_token: "test-box-token" }}
+            def={getAgent("codex")}
+            plan={plan}
+            browserOn={false}
+            onChanged={jest.fn()}
+            onDestroyed={jest.fn()}
+          />,
+        );
+        openSection("Advanced");
+
+        const openButton = await screen.findByRole("button", { name: "Open endpoint" });
+        const form = openButton.parentElement?.querySelector("form");
+        expect(form?.querySelector('input[name="destination"]')).toHaveValue("/");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("never renders a bootstrap form with api_token when /api/meta does not verify post-cookie-v1", async () => {
+      const originalFetch = globalThis.fetch;
+      const fetchMock = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ agentKind: "hermes" }),
+      } as Response);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      try {
+        render(
+          <HivraManage
+            agent={{ ...agent, type: "hermes", status: "running", chat_url: "https://box.example.com", api_token: "test-box-token" }}
+            def={getAgent("hermes")}
+            plan={plan}
+            browserOn={false}
+            onChanged={jest.fn()}
+            onDestroyed={jest.fn()}
+          />,
+        );
+        openSection("Advanced");
+
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("https://box.example.com/api/meta", expect.anything()));
+        expect(screen.queryByRole("button", { name: "Open endpoint" })).not.toBeInTheDocument();
+        expect(document.querySelector('form[action*="/auth/bootstrap"]')).toBeNull();
+        expect(screen.getByRole("link", { name: "Open endpoint" })).toHaveAttribute("href", "https://box.example.com");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
   });
 
   describe("optimistic UI, graceful degradation, and progressive disclosure", () => {
