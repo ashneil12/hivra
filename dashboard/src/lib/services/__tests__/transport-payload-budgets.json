@@ -271,31 +271,31 @@
     },
     "omarchy-preparation": {
       "script": {
-        "bytes": 249795,
+        "bytes": 249658,
         "limit": "sudo-transport-script",
         "percent": 25
       },
       "stdin": {
-        "bytes": 235900,
+        "bytes": 236612,
         "limit": "guest-exec-stdin",
-        "percent": 22.5
+        "percent": 22.6
       },
       "guestProgram": {
-        "bytes": 9311,
+        "bytes": 8465,
         "limit": "linux-argument",
-        "percent": 7.1
+        "percent": 6.5
       }
     },
     "remote-desktop-capability": {
       "script": {
-        "bytes": 37285,
+        "bytes": 37441,
         "limit": "sudo-transport-script",
         "percent": 3.7
       },
       "guestArgument": {
-        "bytes": 33992,
+        "bytes": 34148,
         "limit": "linux-argument",
-        "percent": 25.9
+        "percent": 26.1
       }
     },
     "remote-desktop-install": {
@@ -305,9 +305,9 @@
         "percent": 1.6
       },
       "broker.cjs argument": {
-        "bytes": 54988,
+        "bytes": 55700,
         "limit": "linux-argument",
-        "percent": 42
+        "percent": 42.5
       },
       "install-guest.py argument": {
         "bytes": 82188,
