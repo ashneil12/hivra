@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
-  Power, RefreshCw, Trash2, Check, Copy, ExternalLink, Loader2,
+  Power, RefreshCw, Trash2, Check, Copy, Loader2,
   AlertTriangle, Cpu, MemoryStick, Globe, Server, ShieldCheck, KeyRound, Wrench, LogIn,
 } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
@@ -20,7 +20,7 @@ import { restorePointsEnabled } from "./hermes-restore-points";
 import { ManageLayout, ManageNotice, ManagePanel, type ManageFeedback } from "./ManageLayout";
 import { useManageSection } from "./useManageSection";
 import { ManageHeader } from "./manage/ManageHeader";
-import { CopyButton, ManageDetails, ManageFixedSize, ManageHistory, ManageNotAvailable } from "./manage/ManageAdvancedParts";
+import { CopyButton, ManageDetails, ManageFixedSize, ManageHistory, ManageNotAvailable, OpenEndpointControl } from "./manage/ManageAdvancedParts";
 import { agentSoftwareUpdateError, type AgentSoftwareUpdateOutcome, type SoftwareRecovery } from "./agent-software-helpers";
 import { AgentSoftwareChip } from "./AgentSoftwareChip";
 import { followAgentSoftware } from "./useAgentSoftware";
@@ -57,7 +57,7 @@ import {
   type ManageCap, type ManageSectionId,
 } from "@/lib/hivra/manage-sections";
 import type { ChatReadiness } from "@/lib/hivra/chat-readiness";
-import { hasSafeHttpAccessUrl } from "@/lib/safe-http-url";
+import { CATALOG_APP_GATEWAY_ENTRY } from "@/lib/hivra/catalog-manifests/ids";
 import { agentSleepUiEnabled, agentSleepView } from "@/lib/hivra/agent-sleep-ui";
 import { ManageSleepSettings } from "./manage/ManageSleepSettings";
 import {
@@ -646,6 +646,16 @@ function HivraManageContent({
     handledSectionRequest.current = sectionRequest.id;
     openAndFocus(sectionRequest.section);
   }, [sectionRequest, sections, openAndFocus]);
+
+  const openEndpointDestination = useMemo(() => {
+    if (def?.surface !== "dashboard") return "/";
+    return def.dashboardPath ?? (
+      def.id === "deepseek-harness" ? "/" :
+      def.id === "openclaw" || def.id === "agent-zero" || def.id === "openbot" ||
+      def.id === "nuphos" || def.id === "hermes" || def.id === "aeon" ? `/${def.id}/` :
+      CATALOG_APP_GATEWAY_ENTRY
+    );
+  }, [def]);
 
   const maximumCapCpu = budget.selfManaged
     ? MAX_CPU
@@ -1716,9 +1726,12 @@ function HivraManageContent({
                   <span style={{ display: "inline-flex", gap: 8, flexShrink: 0 }}>
                     <button type="button" onClick={() => void copyEndpoint()} title="Copy URL" className="mono" style={{ ...label, border: "1px solid var(--etched-border)", background: "transparent", padding: "4px 10px", minHeight: 40, cursor: "pointer", color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5 }}>{copied ? <Check size={11} /> : <Copy size={11} />}{copied ? "Copied" : "Copy"}</button>
                     {/* chat_url is server-returned data — never let a non-http(s) scheme reach an href. */}
-                    {hasSafeHttpAccessUrl(agent.chat_url) ? (
-                      <a href={agent.chat_url} target="_blank" rel="noopener noreferrer" title="Open" aria-label="Open endpoint" style={{ color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 40, minHeight: 40, border: "1px solid var(--etched-border)", boxSizing: "border-box" }}><ExternalLink size={13} /></a>
-                    ) : null}
+                    <OpenEndpointControl
+                      url={agent.chat_url}
+                      token={agent.api_token}
+                      running={agent.status === "running"}
+                      destination={openEndpointDestination}
+                    />
                   </span>
                 </div>
               ) : null}
