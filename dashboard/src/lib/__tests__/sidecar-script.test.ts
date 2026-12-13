@@ -182,12 +182,29 @@ describe("sidecar script generation", () => {
     expect(SIDECAR_SERVER_CODE).toContain("expiresInMs");
   });
 
-  it("webui session cookie ships SameSite=None; Secure for top-level handoff (no Partitioned)", () => {
-    // Plain SameSite=None;Secure works for top-level navigation — the
-    // "Open in new tab" button is the supported flow. Partitioned was
-    // tried earlier for the inline iframe path but had unreliable handoff
-    // behavior across the redirect and broke top-level navigation in some
-    // contexts; reverted to match the working dashboard-login pattern.
+  it("partitions iframe handoffs without changing new-tab cookies", () => {
+    const code = SIDECAR_SERVER_CODE + WEBUI_HANDOFF_APPENDAGE;
+    const helpers = ["handoffCookie", "dashboardCookieSameSiteAttribute", "buildDashboardCookie", "buildWebuiCookie"]
+      .map(name => code.match(new RegExp("function " + name + "\\([^]*?\\n}"))![0]).join("\n");
+    const issue = new Script(helpers + `
+      dest => [buildDashboardCookie("test"), buildWebuiCookie("test")].map(cookie =>
+        handoffCookie({ headers: { "sec-fetch-dest": dest } }, cookie))`).runInNewContext({
+      DASHBOARD_SESSION_COOKIE: "dashboard", WEBUI_SESSION_COOKIE: "webui",
+      DASHBOARD_SESSION_TTL_MS: 60000, WEBUI_SESSION_TTL_MS: 60000,
+    }) as (dest?: string) => string[];
+    for (const cookie of issue("iframe")) {
+      expect(cookie).toContain("HttpOnly");
+      expect(cookie).toContain("SameSite=None");
+      expect(cookie).toContain("; Secure");
+      expect(cookie).toMatch(/; Partitioned$/);
+    }
+    expect(issue("document")).toEqual(issue());
+    expect(issue("document").join("")).not.toContain("Partitioned");
+    expect(code.match(/'Set-Cookie': handoffCookie\(req, build(?:Dashboard|Webui)Cookie/g)).toHaveLength(2);
+    expect(code).toContain("clearDashboardCookie(secureCookie) + '; Partitioned'");
+  });
+
+  it("keeps the first-party WebUI cookie secure", () => {
     expect(WEBUI_HANDOFF_APPENDAGE).toContain("SameSite=None; Secure; Max-Age=");
     expect(WEBUI_HANDOFF_APPENDAGE).not.toMatch(/SameSite=Lax;/);
     // buildWebuiCookie no longer takes a secure flag — production traffic

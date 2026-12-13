@@ -699,6 +699,11 @@ function dashboardCookieSameSiteAttribute(secure) {
   return secure ? '; SameSite=None' : '; SameSite=Lax';
 }
 
+// Partition only embedded handoffs. A new tab must keep its own first-party session.
+function handoffCookie(req, cookie) {
+  return req.headers['sec-fetch-dest'] === 'iframe' ? cookie + '; Partitioned' : cookie;
+}
+
 function buildDashboardCookie(sessionId, secure = true) {
   return DASHBOARD_SESSION_COOKIE + '=' + sessionId + '; Path=/; HttpOnly' + dashboardCookieSameSiteAttribute(secure) + '; Max-Age=' + Math.floor(DASHBOARD_SESSION_TTL_MS / 1000) + (secure ? '; Secure' : '');
 }
@@ -1015,7 +1020,7 @@ async function handleDashboardLogin(req, res, requestUrl) {
 
   res.writeHead(302, {
     'Location': nextPath,
-    'Set-Cookie': buildDashboardCookie(sessionId, secureCookie),
+    'Set-Cookie': handoffCookie(req, buildDashboardCookie(sessionId, secureCookie)),
     'Cache-Control': 'no-store, no-cache, must-revalidate',
   });
   res.end();
@@ -1025,7 +1030,7 @@ async function handleDashboardLogout(req, res) {
   const secureCookie = shouldUseSecureDashboardCookie(req);
   res.writeHead(302, {
     'Location': '/',
-    'Set-Cookie': clearDashboardCookie(secureCookie),
+    'Set-Cookie': [clearDashboardCookie(secureCookie), clearDashboardCookie(secureCookie) + '; Partitioned'],
     'Cache-Control': 'no-store, no-cache, must-revalidate',
   });
   res.end();
@@ -4381,7 +4386,7 @@ async function handleWebuiLogin(req, res, u) {
   if (usedWebuiNonces.size >= 2048) { const o = usedWebuiNonces.keys().next().value; if (o !== undefined) usedWebuiNonces.delete(o); } usedWebuiNonces.set(n, e);
   res.writeHead(302, {
     'Location': p,
-    'Set-Cookie': buildWebuiCookie(createWebuiSession().sessionId),
+    'Set-Cookie': handoffCookie(req, buildWebuiCookie(createWebuiSession().sessionId)),
     'Cache-Control': 'no-store, no-cache, must-revalidate',
   });
   res.end();
