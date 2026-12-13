@@ -118,3 +118,5 @@ Release `2026.12.03.1` blocks all `*.env` secret files in `hivra-chat/guarded-fi
 Release `2026.12.03.2` adds bounded `userns` seccomp profile and `shmSizeMb` support to `hivra-catalog-app.py` for containerized Electron/Chromium sandboxes, and narrows catalog-app `/api/login` gateway reservations in `hivra-chat/server.js` to exact `/api/login/status` and `/api/login/complete` so catalog apps own `/api/login/*` endpoints.
 
 Release `2026.12.07.1` seals the `cross-spawn` `7.1.2` dependency security override in `deepseek-harness/package.json` and compacted `deepseek-harness/package-lock.json` (clearing `GHSA-w3gc-668g-rf8f` / `CVE-2026-137197` while keeping the bundle under the 2 MiB guest delivery cap). The host wake proxy, admission helper, and other guest runtime assets are unchanged.
+
+Release `2026.12.12.1` disables pooled HTTP keep-alive reuse in `hivra-chat/server.js` `proxyHttp` to eliminate loopback `ECONNRESET` 503s against short-keep-alive backends, and runs `hermes update --yes` inside the agent user's systemd session with a post-upgrade `hermes gateway restart` in `hivra-agent-app-update.sh`.

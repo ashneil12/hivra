@@ -700,9 +700,9 @@ hermes_webapp_on() {
   as_agent timeout -k 10 120 "$BIN" config set webapp.enabled true >/dev/null 2>&1 </dev/null
 }
 hermes_webapp_ready() {
-  local i
+  local force_restart="${1:-0}" i
   as_agent timeout -k 30 "$HERMES_UPDATE_SECONDS" "$BIN" webapp --build-only >/dev/null 2>&1 </dev/null || return 1
-  [ "$(http_code "$HERMES_WEBAPP_URL")" = 200 ] && return 0
+  if [ "$force_restart" != 1 ] && [ "$(http_code "$HERMES_WEBAPP_URL")" = 200 ]; then return 0; fi
   as_agent_session timeout -k 10 240 "$BIN" gateway restart >/dev/null 2>&1 </dev/null || return 1
   for i in $(seq 1 40); do
     [ "$(http_code "$HERMES_WEBAPP_URL")" = 200 ] && return 0
@@ -716,7 +716,7 @@ hermes_webapp_ready() {
 # surface, restarts the dashboard, makes sure the Webapp is served and reports
 # what it finds.
 run_hermes() {
-  local rc=0 now
+  local rc=0 now changed=0
   [ -f "$UNIT_FILE" ] || { write_status failed not_installed; exit 1; }
   FROM="$(installed_version || true)"
   if [ "$(free_mb "$AGENT_HOME")" -lt "$NEED_FREE_MB" ]; then
@@ -727,7 +727,7 @@ run_hermes() {
   wait_until_idle
   write_status installing
   hermes_webapp_on || echo "WARNING: could not turn on Hermes's Webapp (hermes config set webapp.enabled true)" >&2
-  as_agent timeout -k 30 "$HERMES_UPDATE_SECONDS" "$BIN" update --yes >/dev/null 2>&1 </dev/null || rc=$?
+  as_agent_session timeout -k 30 "$HERMES_UPDATE_SECONDS" "$BIN" update --yes >/dev/null 2>&1 </dev/null || rc=$?
   if [ "$rc" -ne 0 ]; then
     # Exit 2 is Hermes saying it would not touch local changes (or another
     # update holds its lock); anything else did not complete.
@@ -745,7 +745,8 @@ run_hermes() {
     write_status failed install_failed
     exit 1
   fi
-  hermes_webapp_ready || echo "WARNING: Hermes's Webapp is not served; the agent page shows the dashboard until it is (hermes webapp --build-only, then hermes gateway restart)" >&2
+  if [ -n "$FROM" ] && [ "$FROM" != "$now" ]; then changed=1; fi
+  hermes_webapp_ready "$changed" || echo "WARNING: Hermes's Webapp is not served; the agent page shows the dashboard until it is (hermes webapp --build-only, then hermes gateway restart)" >&2
   release_lock
   write_record "$now"
   write_status done

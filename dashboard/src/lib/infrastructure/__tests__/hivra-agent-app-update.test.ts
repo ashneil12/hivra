@@ -180,9 +180,10 @@ fakes="${fakes}"
 case "$1" in
   --version) echo "Hermes Agent v$(cat "$home/.hermes-version") (2026.11.1)"; echo "Install directory: $home/.hermes/hermes-agent" ;;
   update)
-    echo "hermes $* lock=$([ -e "$home/../agent-app-update.lock" ] && echo held || echo free)" >> "$home/hermes-calls"
+    echo "hermes $* lock=$([ -e "$home/../agent-app-update.lock" ] && echo held || echo free) session=\${XDG_RUNTIME_DIR:-none}" >> "$home/hermes-calls"
     code=$(cat "$home/.hermes-update-exit" 2>/dev/null || echo 0)
-    [ "$code" = 0 ] && echo 0.24.0 > "$home/.hermes-version"
+    next=$(cat "$home/.hermes-next-version" 2>/dev/null || echo 0.24.0)
+    [ "$code" = 0 ] && echo "$next" > "$home/.hermes-version"
     exit "$code" ;;
   config|webapp|gateway)
     echo "hermes $* lock=$([ -e "$home/../agent-app-update.lock" ] && echo held || echo free) session=\${XDG_RUNTIME_DIR:-none}" >> "$home/hermes-calls"
@@ -290,16 +291,15 @@ describe("hivra-agent-app-update.sh", () => {
       expect(runWith(f, "hermes", NEW_DIGEST).status).toBe(64);
     });
 
-    it("runs Hermes's own updater as the agent's user under the lock, then reports the new version", () => {
+    it("runs Hermes's own updater in the agent's user session under the lock, restarts the gateway when upgraded, and reports the new version", () => {
       const f = make("hermes");
       const result = run(f, "hermes", "latest");
       expect(result.status).toBe(0);
-      // The Webapp is turned on first, so the update builds it; it is already
-      // served here, so the gateway is left alone.
       expect(calls(f)).toEqual([
         "hermes config set webapp.enabled true lock=held session=none",
-        "hermes update --yes lock=held",
+        "hermes update --yes lock=held session=/run/user/1000",
         "hermes webapp --build-only lock=held session=none",
+        "hermes gateway restart lock=held session=/run/user/1000",
       ]);
       expect(result.log.filter((line) => line.startsWith("runuser ")).every((line) => line.startsWith("runuser bux "))).toBe(true);
       expect(result.log).toContain("systemctl restart bux-hermes.service lock=held");
@@ -309,8 +309,23 @@ describe("hivra-agent-app-update.sh", () => {
       expect(fs.existsSync(path.join(f.state, "agent-app-swap"))).toBe(false);
     });
 
+    it("leaves Hermes's gateway alone when the version did not change and the Webapp already answers 200", () => {
+      const f = make("hermes");
+      fs.writeFileSync(path.join(f.home, ".hermes-next-version"), "0.23.1");
+      const result = run(f, "hermes", "latest");
+      expect(result.status).toBe(0);
+      expect(calls(f)).toEqual([
+        "hermes config set webapp.enabled true lock=held session=none",
+        "hermes update --yes lock=held session=/run/user/1000",
+        "hermes webapp --build-only lock=held session=none",
+      ]);
+      expect(result.doc).toMatchObject({ name: "hermes", state: "done", from: "0.23.1", to: "latest" });
+      expect(result.record).toMatchObject({ name: "hermes", version: "0.23.1" });
+    });
+
     it("restarts Hermes's gateway once, in the agent's user session, when it does not serve the Webapp yet", () => {
       const f = make("hermes");
+      fs.writeFileSync(path.join(f.home, ".hermes-next-version"), "0.23.1");
       fs.writeFileSync(path.join(f.fakes, "webapp-code"), "000");
       const result = run(f, "hermes", "latest");
       expect(result.status).toBe(0);

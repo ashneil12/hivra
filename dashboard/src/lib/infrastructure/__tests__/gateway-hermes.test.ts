@@ -632,4 +632,35 @@ describe("gateway Hermes mount", () => {
       expect.objectContaining({ reason: "update_lock", operation: "websocket" }),
     ]));
   });
+
+  it("closes loopback proxy connections instead of reusing stale keep-alive sockets", async () => {
+    const seenConnections: Array<string | undefined> = [];
+    let count = 0;
+    const server = http.createServer((req, res) => {
+      seenConnections.push(req.headers.connection);
+      count += 1;
+      const body = req.url === "/" ? "<!doctype html><title>Hermes</title>" : JSON.stringify({ ok: true, count });
+      res.writeHead(200, {
+        "Content-Type": req.url === "/" ? "text/html; charset=utf-8" : "application/json",
+        Connection: "keep-alive",
+      });
+      res.end(body, () => {
+        if (req.url !== "/") req.socket.destroy();
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    closers.push(() => new Promise((resolve) => server.close(() => resolve())));
+    const upstreamPort = (server.address() as AddressInfo).port;
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(await closedPort()), HERMES_WEBAPP_PORT: String(upstreamPort) });
+    for (let tries = 0; tries < 40 && seenConnections.length === 0; tries += 1) await new Promise((r) => setTimeout(r, 15));
+
+    const first = await request(port, "/hermes/api/status", { Connection: "keep-alive" });
+    expect(first.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 20));
+    const second = await request(port, "/hermes/api/status", { Connection: "keep-alive" });
+    expect(second.status).toBe(200);
+    expect(seenConnections.slice(-2)).toEqual(["close", "close"]);
+    expect((await request(port, "/api/surface-watchdog")).json.proxyEvents).toBeUndefined();
+  });
 });
