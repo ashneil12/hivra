@@ -2811,11 +2811,15 @@ function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders 
     headers.cookie = headers.cookie.split(";").map(part => part.trim()).filter(part => part && part.split("=", 1)[0] !== AUTH_COOKIE).join("; ");
     if (!headers.cookie) delete headers.cookie;
   }
+  delete headers.connection;
+  delete headers["keep-alive"];
   const opts = target.socketPath
-    ? { socketPath: target.socketPath, method: req.method, path, headers }
-    : { host: "127.0.0.1", port: target.port, method: req.method, path, headers };
+    ? { socketPath: target.socketPath, method: req.method, path, headers, agent: false }
+    : { host: "127.0.0.1", port: target.port, method: req.method, path, headers, agent: false };
   const p = http.request(opts, (pr) => {
     const h = Object.assign({}, pr.headers);
+    delete h.connection;
+    delete h["keep-alive"];
     // The dashboard embeds these surfaces in a same-origin iframe behind our token
     // gate. Drop the backend's anti-framing controls so the embed isn't blocked:
     // X-Frame-Options outright, and ONLY the frame-ancestors directive from the CSP

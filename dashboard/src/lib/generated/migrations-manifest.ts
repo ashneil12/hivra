@@ -621,4 +621,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261210080000", name: "mesh_permanent_history_conversations_large_files" },
   { version: "20261210140000", name: "hivra_agent_custom_services" },
   { version: "20261210150000", name: "brain_project_scoping_and_hygiene" },
+  { version: "20261213001000", name: "provider_release_admission_2026_12_12_1" },
 ];
