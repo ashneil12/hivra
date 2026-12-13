@@ -32,6 +32,7 @@ const BASIC = `Basic ${Buffer.from('fixture-user:fixture-password').toString('ba
 const CONTROL_BYPASS_SECRET = 'canary_control_bypass_1234567890';
 
 async function fixture(t, {
+  controlOrigin = CONTROL, publicOrigin = PUBLIC,
   inputRole = 'controller',
   disconnectGraceMs = 10000,
   statePath = null,
@@ -109,7 +110,7 @@ async function fixture(t, {
         inputRole,
         inputReady: false,
         audience: `hivra-computer:hivra-agent:${COMPUTER_ID}:desktop`,
-        brokerOrigin: PUBLIC,
+        brokerOrigin: publicOrigin,
         expiresAt: new Date(Date.now() + grantTtlMs).toISOString(),
       } }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
@@ -170,8 +171,8 @@ async function fixture(t, {
   };
 
   const broker = createRemoteDesktopBroker({
-    controlOrigin: CONTROL,
-    publicOrigin: PUBLIC,
+    controlOrigin,
+    publicOrigin,
     computerKind: 'hivra-agent',
     computerId: COMPUTER_ID,
     transport: 'selkies-websocket',
@@ -195,7 +196,7 @@ async function fixture(t, {
   async function request(url, { method = 'GET', cookie = '', body, headers = {} } = {}) {
     return new Promise((resolve, reject) => {
       const req = http.request({ hostname: '127.0.0.1', port: front.address().port, path: url, method,
-        headers: { host: 'computer.example.test', ...(cookie ? { cookie } : {}), ...headers } }, res => {
+        headers: { host: new URL(publicOrigin).host, ...(cookie ? { cookie } : {}), ...headers } }, res => {
         let responseBody = '';
         res.setEncoding('utf8');
         res.on('data', chunk => { responseBody += chunk; });
@@ -210,7 +211,7 @@ async function fixture(t, {
     if (!grants.has(sessionId)) grants.set(sessionId, { sessionId, sessionToken: `hrs1_${sessionId.replaceAll('-', '')}${'b'.repeat(11)}`, active: false, revoked: false });
     const response = await request('/desktop/api/exchange', {
       method: 'POST',
-      headers: { origin: PUBLIC, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      headers: { origin: publicOrigin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
       body: JSON.stringify({ sessionId, exchangeCode: EXCHANGE_CODE, verifier: VERIFIER }),
     });
     return { response, cookie: String(response.headers['set-cookie'] || '').split(';')[0] };
@@ -234,6 +235,22 @@ async function fixture(t, {
     setAcceptedAuthorizeBarrier: barrier => { acceptedAuthorizeBarrier = barrier; },
   };
 }
+
+test('managed cross-site desktop partitions the cookie and only serves media to the guest document', async t => {
+  const f = await fixture(t, {
+    controlOrigin: 'https://hivra.cloud',
+    publicOrigin: 'https://box-fixture.hermesos.cloud',
+  });
+  const { response, cookie } = await f.exchange();
+  assert.equal(response.status, 204);
+  assert.match(String(response.headers['set-cookie']), /HttpOnly; Secure; SameSite=None; Partitioned$/);
+  for (const site of [undefined, 'cross-site', 'same-site', 'none']) {
+    const headers = site ? { 'sec-fetch-site': site } : {};
+    assert.equal((await f.request(MEDIA_ROOT + '/', { cookie, headers })).status, 401);
+  }
+  const headers = { 'sec-fetch-site': 'same-origin' };
+  assert.equal((await f.request(MEDIA_ROOT + '/', { cookie, headers })).status, 200);
+});
 
 async function executeGeneratedHandoff(fetchFn, beforeValid = []) {
   const script = handoffHtml(CONTROL).match(/<script>([\s\S]*)<\/script>/)[1];

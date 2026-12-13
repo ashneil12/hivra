@@ -120,3 +120,5 @@ Release `2026.12.03.2` adds bounded `userns` seccomp profile and `shmSizeMb` sup
 Release `2026.12.07.1` seals the `cross-spawn` `7.1.2` dependency security override in `deepseek-harness/package.json` and compacted `deepseek-harness/package-lock.json` (clearing `GHSA-w3gc-668g-rf8f` / `CVE-2026-137197` while keeping the bundle under the 2 MiB guest delivery cap). The host wake proxy, admission helper, and other guest runtime assets are unchanged.
 
 Release `2026.12.12.1` disables pooled HTTP keep-alive reuse in `hivra-chat/server.js` `proxyHttp` to eliminate loopback `ECONNRESET` 503s against short-keep-alive backends, and runs `hermes update --yes` inside the agent user's systemd session with a post-upgrade `hermes gateway restart` in `hivra-agent-app-update.sh`.
+
+Release `2026.12.13.1` partitions the managed Ubuntu desktop session cookie for cross-site embedding and restricts media requests to the guest origin.
