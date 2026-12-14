@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 20;
 
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -11,11 +12,18 @@ import {
 } from "@/lib/agent-network/mesh-conversations-store";
 import { authorizeMeshAction } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
-function jsonNoStore(body: unknown, status: number): NextResponse {
+const MESH_CONVOS_GET_RATE_LIMIT = { limit: 120, windowMs: 60_000 };
+
+function jsonNoStore(body: unknown, status: number, extraHeaders?: Record<string, string>): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("Cache-Control", "no-store");
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) res.headers.set(k, v);
+  }
   return res;
 }
 
@@ -28,6 +36,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!verified.ok) return jsonNoStore({ error: "Invalid or expired access token" }, 401);
 
   const { orgId, principalId } = verified.claims;
+  const rl = enforceRateLimit(`mesh_convos_get:${orgId}:${principalId}`, MESH_CONVOS_GET_RATE_LIMIT);
+  if (!rl.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, {
+      "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+    });
+  }
   try {
     const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
       orgId,

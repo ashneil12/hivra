@@ -8,6 +8,7 @@ import { decodeActivityCursor, getActivitySnapshot } from "@/lib/activity-observ
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 15;
 
 function boundedInt(value:string|null,fallback:number,min:number,max:number):number|null {
   if(value===null) return fallback; if(!/^\d+$/.test(value)) return null;

@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 30;
 
 import { createHash, randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
@@ -24,13 +25,20 @@ import {
   type MeshArtifactKind,
 } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const ARTIFACT_ID_RE = /^[a-z0-9_-]{6,64}$/;
+const MESH_ARTIFACTS_GET_RATE_LIMIT = { limit: 120, windowMs: 60_000 };
+const MESH_ARTIFACTS_POST_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
 
-function jsonNoStore(body: unknown, status: number): NextResponse {
+function jsonNoStore(body: unknown, status: number, extraHeaders?: Record<string, string>): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("Cache-Control", "no-store");
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) res.headers.set(k, v);
+  }
   return res;
 }
 
@@ -52,6 +60,12 @@ export async function GET(req: NextRequest) {
   if (!verified.ok) return jsonNoStore({ error: "Invalid bearer token", reason: verified.reason }, 401);
 
   const { orgId, principalId } = verified.claims;
+  const rl = enforceRateLimit(`mesh_artifacts_get:${orgId}:${principalId}`, MESH_ARTIFACTS_GET_RATE_LIMIT);
+  if (!rl.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, {
+      "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+    });
+  }
   try {
     const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
       orgId,
@@ -79,6 +93,14 @@ export async function POST(req: NextRequest) {
   const verified = verifyBrainAccessToken(token);
   if (!verified.ok) return jsonNoStore({ error: "Invalid bearer token", reason: verified.reason }, 401);
 
+  const { orgId, principalId } = verified.claims;
+  const rl = enforceRateLimit(`mesh_artifacts_post:${orgId}:${principalId}`, MESH_ARTIFACTS_POST_RATE_LIMIT);
+  if (!rl.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, {
+      "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+    });
+  }
+
   let body: Record<string, unknown>;
   try {
     const parsed = await req.json();
@@ -90,7 +112,6 @@ export async function POST(req: NextRequest) {
     return jsonNoStore({ error: "Invalid JSON body" }, 400);
   }
 
-  const { orgId, principalId } = verified.claims;
   try {
     const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
       orgId,

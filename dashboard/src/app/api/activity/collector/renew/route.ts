@@ -9,6 +9,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 15;
 
 // Guest reporter credential renewal.
 // Contract: docs/superpowers/specs/2026-09-22-agent-run-tracing-contract.md
