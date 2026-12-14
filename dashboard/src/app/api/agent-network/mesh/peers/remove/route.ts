@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 15;
 
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -13,30 +14,27 @@ import {
   createSupabaseAuthzStore,
   transitionPrincipal,
 } from "@/lib/agent-network/store";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const MAX_PEER_REMOVE_BYTES = 16 * 1024;
+const MESH_PEER_REMOVE_RATE_LIMIT = { limit: 30, windowMs: 60_000 };
 
-function jsonNoStore(body: unknown, status: number): NextResponse {
+function jsonNoStore(body: unknown, status: number, extraHeaders?: Record<string, string>): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("Cache-Control", "no-store");
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) res.headers.set(k, v);
+  }
   return res;
 }
 
 export async function POST(req: NextRequest) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
-
-  let body: Record<string, unknown>;
-  try {
-    const parsed = await req.json();
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return jsonNoStore({ error: "Request body must be a JSON object" }, 400);
-    }
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return jsonNoStore({ error: "Invalid JSON body" }, 400);
-  }
 
   let orgId: string | null = null;
   let orgKind = "personal";
@@ -52,6 +50,12 @@ export async function POST(req: NextRequest) {
   if (verifiedBrain?.ok) {
     orgId = verifiedBrain.claims.orgId;
     actorPrincipalId = verifiedBrain.claims.principalId;
+    const rl = enforceRateLimit(`mesh_peer_remove:${orgId}:${actorPrincipalId}`, MESH_PEER_REMOVE_RATE_LIMIT);
+    if (!rl.success) {
+      return jsonNoStore({ error: "Too Many Requests" }, 429, {
+        "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+      });
+    }
     const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
       orgId,
       principalId: actorPrincipalId,
@@ -82,6 +86,12 @@ export async function POST(req: NextRequest) {
       return jsonNoStore({ error: "Forbidden" }, 403);
     }
     actorUserId = resolved.userId;
+    const rl = enforceRateLimit(`mesh_peer_remove:user:${actorUserId}`, MESH_PEER_REMOVE_RATE_LIMIT);
+    if (!rl.success) {
+      return jsonNoStore({ error: "Too Many Requests" }, 429, {
+        "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+      });
+    }
     const { data: orgRow } = await supabaseAdmin
       .from("hivra_orgs")
       .select("id, kind")
@@ -93,6 +103,20 @@ export async function POST(req: NextRequest) {
     }
     orgId = String(orgRow.id);
     orgKind = String(orgRow.kind || "personal");
+  }
+
+  const bounded = await readBoundedText(req, MAX_PEER_REMOVE_BYTES);
+  if (!bounded.ok) return jsonNoStore({ error: bounded.error }, bounded.status);
+
+  let body: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(bounded.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return jsonNoStore({ error: "Request body must be a JSON object" }, 400);
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return jsonNoStore({ error: "Invalid JSON body" }, 400);
   }
 
   const rawPeerId = typeof body.peer_id === "string" ? body.peer_id.trim() : "";

@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 60;
 
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -8,11 +9,18 @@ import { extractBearerBrainToken, verifyBrainAccessToken } from "@/lib/agent-net
 import { upsertMeshConversation } from "@/lib/agent-network/mesh-conversations-store";
 import { authorizeMeshAction } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
-function jsonNoStore(body: unknown, status: number): NextResponse {
+const MESH_CONVOS_SYNC_RATE_LIMIT = { limit: 180, windowMs: 60_000 };
+
+function jsonNoStore(body: unknown, status: number, extraHeaders?: Record<string, string>): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("Cache-Control", "no-store");
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) res.headers.set(k, v);
+  }
   return res;
 }
 
@@ -23,6 +31,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!token) return jsonNoStore({ error: "Missing Bearer access token" }, 401);
   const verified = verifyBrainAccessToken(token);
   if (!verified.ok) return jsonNoStore({ error: "Invalid or expired access token" }, 401);
+
+  const { orgId, principalId } = verified.claims;
+  const rl = enforceRateLimit(`mesh_convos_sync:${orgId}:${principalId}`, MESH_CONVOS_SYNC_RATE_LIMIT);
+  if (!rl.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, {
+      "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+    });
+  }
 
   let body: { conversations?: Array<Record<string, unknown>> };
   try {
@@ -40,7 +56,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return jsonNoStore({ error: "conversations array is required" }, 400);
   }
 
-  const { orgId, principalId } = verified.claims;
   try {
     const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
       orgId,

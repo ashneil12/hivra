@@ -11,6 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 15;
 
 const ROUTE="/api/activity/ingest";
 const MAX_BODY_BYTES=1_048_576;
