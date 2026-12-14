@@ -321,12 +321,6 @@ const nextConfig: NextConfig = {
         source: "/outreach",
         destination: "https://clearweb.one/outreach",
       },
-      // US Roofing GTM landing page — static HTML in public/.
-      // Serves hivra.cloud/roofing as a self-contained landing page.
-      {
-        source: "/roofing",
-        destination: "/roofing.html",
-      },
       {
         source: "/p/static/:path*",
         destination: "https://us-assets.i.posthog.com/static/:path*",
@@ -468,19 +462,6 @@ const nextConfig: NextConfig = {
             ].join("; "),
           },
         ],
-      },
-      // /roofing is an off-topic outreach landing page (static HTML in public/).
-      // It stays up for the people who were sent there, but it must not be
-      // indexed under hivra.cloud. A header works for both the rewritten path
-      // and the file's own URL, and robots.txt must keep allowing the page so
-      // crawlers can read this directive.
-      {
-        source: "/roofing",
-        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
-      },
-      {
-        source: "/roofing.html",
-        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
       {
         source: "/fonts/:path*",
