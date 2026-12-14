@@ -1796,7 +1796,7 @@ test("Local mesh resolves persisted aliases and still fires desktop ping when ta
   const daemon = await startMeshDaemon({
     socketPath,
     cliDir,
-    enableCloudSync: false,
+    enableCloudBridge: false,
     desktopNotify: true,
     notifyImpl: ({ targetPeer, envelope }) => {
       notifications.push({ targetPeer, to: envelope.to_peer_id, body: envelope.body });
@@ -1862,7 +1862,7 @@ test("Mesh preserves durable in_reply_to IDs across reverse-order replies, separ
   let daemon = await startMeshDaemon({
     socketPath,
     cliDir,
-    enableCloudSync: false,
+    enableCloudBridge: false,
     enablePersistence: true,
     autoNotifyOnSend: true,
     notifyImpl: ({ targetPeer, envelope }) => {
@@ -2002,7 +2002,8 @@ test("Mesh preserves durable in_reply_to IDs across reverse-order replies, separ
     daemon = await startMeshDaemon({
       socketPath,
       cliDir,
-      enableCloudSync: false,
+      homeDir: tmpDir,
+      enableCloudBridge: false,
       enablePersistence: true,
     });
     const afterRestartQ2 = await getPeerMessageReceipt(q2.envelope.message_id, { socketPath });
@@ -2035,7 +2036,8 @@ test("Smooth cross-agent collaboration: MCP checkin, shared artifact drop + auto
   let daemon = await startMeshDaemon({
     socketPath,
     cliDir,
-    enableCloudSync: false,
+    homeDir: tmpDir,
+    enableCloudBridge: false,
     enablePersistence: true,
   });
 
@@ -2181,7 +2183,8 @@ test("Smooth cross-agent collaboration: MCP checkin, shared artifact drop + auto
     daemon = await startMeshDaemon({
       socketPath,
       cliDir,
-      enableCloudSync: false,
+      homeDir: tmpDir,
+      enableCloudBridge: false,
       enablePersistence: true,
     });
     const fetchedAfterRestart = await fetchPeerArtifact(artifactId, { socketPath });
@@ -2203,7 +2206,7 @@ test("LocalMeshStore enforces idempotent artifact writes (409 on conflict) and m
   const socketPath = path.join(tmpDir, "mesh.sock");
   const cliDir = path.join(tmpDir, "cli");
   fs.mkdirSync(cliDir, { recursive: true });
-  const daemon = await startMeshDaemon({ socketPath, cliDir, enableCloudSync: false });
+  const daemon = await startMeshDaemon({ socketPath, cliDir, enableCloudBridge: false });
   try {
     // 1. Idempotent artifact write with same id/owner/thread/hash succeeds; conflicting overwrite returns 409
     const first = await meshHttpRequest({
@@ -5668,4 +5671,217 @@ test("Gemini CLI wake handles non-fatal warnings and multi-turn delta replies ac
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("LocalMeshStore LRU-caps knownLocalPeers and cloud sync batches, throttles, gates idle wake peers, falls back safely, and backs off on POST/429 failures", async (t) => {
+  const {
+    LocalMeshStore,
+    MAX_KNOWN_LOCAL_PEERS,
+    MAX_CLOUD_ADVERTISE_PEERS,
+  } = await import("../src/mesh-daemon.mjs");
+
+  // 1. Store enforces true LRU capping on live upsert and deduplicated newest-first snapshot import
+  const store = new LocalMeshStore();
+  for (let i = 0; i < MAX_KNOWN_LOCAL_PEERS; i += 1) {
+    store.upsertPresence(
+      {
+        peer_id: `local:codex:repo-${i}`,
+        runtime: "codex",
+        repo_root: "/tmp/repo",
+        state: "working",
+      },
+      { location: "local" },
+    );
+  }
+  // Re-touch repo-0 so LRU promotion keeps repo-0 while repo-1 is evicted on overflow
+  store.upsertPresence(
+    { peer_id: "local:codex:repo-0", runtime: "codex", repo_root: "/tmp/repo", state: "working" },
+    { location: "local" },
+  );
+  store.upsertPresence(
+    { peer_id: "local:codex:repo-overflow", runtime: "codex", repo_root: "/tmp/repo", state: "working" },
+    { location: "local" },
+  );
+  assert.equal(store.knownLocalPeers.size, MAX_KNOWN_LOCAL_PEERS);
+  assert.equal(store.knownLocalPeers.has("local:codex:repo-0"), true);
+  assert.equal(store.knownLocalPeers.has("local:codex:repo-overflow"), true);
+  assert.equal(store.knownLocalPeers.has("local:codex:repo-1"), false);
+
+  const restored = new LocalMeshStore();
+  const futureExp = Date.now() + 3600_000;
+  // Intentionally unsorted (newest first) + duplicate entries to prove dedup & newest-N sorting
+  const unsortedSnap = Array.from({ length: MAX_KNOWN_LOCAL_PEERS + 25 }, (_, i) => ({
+    peer_id: `local:codex:snap-${i}`,
+    runtime: "codex",
+    location: "local",
+    repo_root: "/tmp/repo",
+    updated_at: new Date(Date.now() - i * 1000).toISOString(),
+    known_expires_at_ms: futureExp,
+  }));
+  unsortedSnap.push({ ...unsortedSnap[0] });
+  restored.importKnownLocalPeersSnapshot(unsortedSnap);
+  assert.equal(restored.knownLocalPeers.size, MAX_KNOWN_LOCAL_PEERS);
+  assert.equal(restored.knownLocalPeers.has("local:codex:snap-0"), true);
+  assert.equal(restored.knownLocalPeers.has(`local:codex:snap-${MAX_KNOWN_LOCAL_PEERS - 1}`), true);
+  assert.equal(restored.knownLocalPeers.has(`local:codex:snap-${MAX_KNOWN_LOCAL_PEERS}`), false);
+
+  // 2. Cloud sync batches multi-peer updates into a single POST, caps count, skips unchanged peers, and backs off on 429 / POST errors
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-presence-batch-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const sockPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(brainDir, { recursive: true });
+
+  const { saveFeatures } = await import("../src/config.mjs");
+  saveFeatures({ "agent-mesh": true, "peer-wake": true, "cloud-peer-wake": true }, cliDir);
+
+  const { ensureAgentKeyPair, saveConfig } = await import("../../hivra-agent-link/src/key-store.mjs");
+  const { publicKey } = ensureAgentKeyPair(brainDir);
+  saveConfig(brainDir, {
+    gatewayUrl: "http://127.0.0.1:49993",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000022",
+    publicKey,
+  });
+
+  // Pre-seed an inbox snapshot with 60 persisted wakeable peers
+  const snapPath = `${sockPath}.inbox.json`;
+  fs.writeFileSync(
+    snapPath,
+    JSON.stringify({
+      version: 3,
+      messages: [],
+      channels: [],
+      knownLocalPeers: Array.from({ length: 60 }, (_, i) => ({
+        peer_id: `local:antigravity:repo-${i}`,
+        runtime: "antigravity",
+        location: "local",
+        host_label: "mac",
+        repo_root: tmpDir,
+        state: "idle",
+        updated_at: new Date(Date.now() - (60 - i) * 1000).toISOString(),
+        known_expires_at_ms: futureExp,
+      })),
+    }),
+  );
+
+  let presencePostBodies = [];
+  let presencePostMode = "batch_ok";
+  let inFlightPosts = 0;
+  let maxInFlightPosts = 0;
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (u.endsWith("/api/agent-network/brain/challenge")) {
+      return new Response(JSON.stringify({ nonce: "n-batch" }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/brain/token")) {
+      return new Response(JSON.stringify({ token: "tok-batch", expiresIn: 3600 }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "POST") {
+      inFlightPosts += 1;
+      maxInFlightPosts = Math.max(maxInFlightPosts, inFlightPosts);
+      const parsed = JSON.parse(init.body);
+      presencePostBodies.push(parsed);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlightPosts -= 1;
+      if (presencePostMode === "legacy_400" && Array.isArray(parsed.peers)) {
+        return new Response(JSON.stringify({ error: "peer_id is required (1..160 chars)" }), { status: 400 });
+      }
+      if (presencePostMode === "fail_500") {
+        return new Response(JSON.stringify({ error: "Internal Server Error" }), { status: 500 });
+      }
+      if (presencePostMode === "rate_429") {
+        return new Response(JSON.stringify({ error: "Too Many Requests" }), {
+          status: 429,
+          headers: { "Retry-After": "60" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "GET") {
+      return new Response(JSON.stringify({ ok: true, peers: [] }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/messages") && method === "GET") {
+      return new Response(JSON.stringify({ ok: true, messages: [] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath: sockPath,
+    cliDir,
+    brainStateDir: brainDir,
+    homeDir: tmpDir,
+    enablePersistence: true,
+    autoWakeOnSend: true,
+    cloudSyncIntervalMs: 0,
+    fetchImpl: mockFetch,
+  });
+  t.after(() => daemon.stop());
+
+  // Wait for initial boot sync to settle deterministically, then verify exact single batched POST of newest 20 peers
+  await daemon.syncWithCloudBridge({ force: false });
+  assert.equal(presencePostBodies.length, 1);
+  assert.equal(Array.isArray(presencePostBodies[0].peers), true);
+  assert.equal(presencePostBodies[0].peers.length, MAX_CLOUD_ADVERTISE_PEERS);
+  assert.equal(presencePostBodies[0].peers[0].peer_id, "local:antigravity:repo-59");
+  assert.equal(
+    presencePostBodies[0].peers[MAX_CLOUD_ADVERTISE_PEERS - 1].peer_id,
+    `local:antigravity:repo-${60 - MAX_CLOUD_ADVERTISE_PEERS}`,
+  );
+
+  // Second non-forced sync immediately after: unchanged peers within heartbeat window -> ZERO POSTs!
+  presencePostBodies = [];
+  await daemon.syncWithCloudBridge({ force: false });
+  assert.equal(presencePostBodies.length, 0);
+
+  // When cloud-peer-wake is disabled, idle knownLocalPeers are NOT advertised at all
+  saveFeatures({ "agent-mesh": true, "peer-wake": true, "cloud-peer-wake": false }, cliDir);
+  presencePostBodies = [];
+  await daemon.syncWithCloudBridge({ force: true });
+  assert.equal(presencePostBodies.length, 0);
+
+  // Re-enable cloud-peer-wake and verify POST 500 triggers backoff even when GETs return 200
+  saveFeatures({ "agent-mesh": true, "peer-wake": true, "cloud-peer-wake": true }, cliDir);
+  presencePostMode = "fail_500";
+  presencePostBodies = [];
+  await daemon.syncWithCloudBridge({ force: false });
+  assert.equal(presencePostBodies.length, 1);
+  // Immediately calling non-forced sync must be skipped due to backoff
+  await daemon.syncWithCloudBridge({ force: false });
+  assert.equal(presencePostBodies.length, 1);
+
+  // Verify HTTP 429 Retry-After in batch mode blocks even forced syncs during cooldown
+  presencePostMode = "rate_429";
+  presencePostBodies = [];
+  await daemon.syncWithCloudBridge({ force: true });
+  assert.equal(presencePostBodies.length, 1);
+  assert.equal(Array.isArray(presencePostBodies[0].peers), true);
+  await daemon.syncWithCloudBridge({ force: true });
+  assert.equal(presencePostBodies.length, 1);
+
+  // Separate daemon for legacy 400 fallback + poison-pill skip verification (maxInFlightPosts === 1)
+  const sockPath2 = path.join(tmpDir, "mesh-legacy.sock");
+  fs.copyFileSync(snapPath, `${sockPath2}.inbox.json`);
+  presencePostMode = "legacy_400";
+  presencePostBodies = [];
+  maxInFlightPosts = 0;
+  const daemon2 = await startMeshDaemon({
+    socketPath: sockPath2,
+    cliDir,
+    brainStateDir: brainDir,
+    homeDir: tmpDir,
+    enablePersistence: true,
+    autoWakeOnSend: true,
+    cloudSyncIntervalMs: 0,
+    fetchImpl: mockFetch,
+  });
+  t.after(() => daemon2.stop());
+  await daemon2.syncWithCloudBridge({ force: false });
+  assert.equal(maxInFlightPosts, 1);
+  assert.equal(presencePostBodies.length, 1 + MAX_CLOUD_ADVERTISE_PEERS);
 });
