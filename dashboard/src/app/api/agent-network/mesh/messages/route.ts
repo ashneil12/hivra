@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 15;
 
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
@@ -20,17 +21,24 @@ import {
   type MeshMessageKind,
 } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
 import { readBoundedText } from "@/lib/mcp/bounded-body";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const MAX_MESH_MESSAGE_BYTES = 64 * 1024;
+const MESH_MESSAGE_GET_RATE_LIMIT = { limit: 120, windowMs: 60_000 };
 const MESH_MESSAGE_RATE_LIMIT = { limit: 120, windowMs: 60_000 };
 
-function jsonNoStore(body: unknown, status: number): NextResponse {
+function jsonNoStore(body: unknown, status: number, extraHeaders?: Record<string, string>): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("Cache-Control", "no-store");
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      res.headers.set(k, v);
+    }
+  }
   return res;
 }
 
@@ -42,6 +50,12 @@ export async function GET(req: NextRequest) {
   if (!verified.ok) return jsonNoStore({ error: "Invalid bearer token", reason: verified.reason }, 401);
 
   const { orgId, principalId } = verified.claims;
+  const rl = enforceRateLimit(`mesh_msg_get:${orgId}:${principalId}`, MESH_MESSAGE_GET_RATE_LIMIT);
+  if (!rl.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, {
+      "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+    });
+  }
   try {
     const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
       orgId,
@@ -99,7 +113,11 @@ export async function POST(req: NextRequest) {
 
   const { orgId, principalId } = verified.claims;
   const rl = enforceRateLimit(`mesh_msg_post:${orgId}:${principalId}`, MESH_MESSAGE_RATE_LIMIT);
-  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
+  if (!rl.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, {
+      "Retry-After": String(retryAfterSeconds(rl.retryAfterMs)),
+    });
+  }
 
   const bounded = await readBoundedText(req, MAX_MESH_MESSAGE_BYTES);
   if (!bounded.ok) return jsonNoStore({ error: bounded.error }, bounded.status);
@@ -160,6 +178,7 @@ export async function POST(req: NextRequest) {
           .select("location")
           .eq("org_id", orgId)
           .eq("principal_id", principalId)
+          .eq("peer_id", fromPeerId)
           .maybeSingle();
         if (presenceError || presenceRow?.location === "cloud") {
           senderIsCloud = true;

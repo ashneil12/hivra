@@ -34,7 +34,13 @@ import {
 export { DEFAULT_WAKE_MAX_DURATION_MS, DEFAULT_WAKE_SILENCE_MS };
 export const MAX_HOP_DEPTH = 8;
 export const DEFAULT_PRESENCE_TTL_MS = 5 * 60 * 1000;
-export const KNOWN_LOCAL_PEER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const KNOWN_LOCAL_PEER_TTL_MS = 24 * 60 * 60 * 1000;
+export const MAX_KNOWN_LOCAL_PEERS = 24;
+export const MAX_CLOUD_ADVERTISE_PEERS = 20;
+export const CLOUD_PRESENCE_TTL_SECONDS = 120;
+export const CLOUD_PRESENCE_HEARTBEAT_MS = 45_000;
+const LEGACY_PRESENCE_REPROBE_MS = 10 * 60 * 1000;
+const MAX_PRESENCE_BATCH_BYTES = 48 * 1024;
 export const DEFAULT_MESSAGE_TTL_MS = null;
 export const MAX_MESSAGE_TTL_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 export const DEFAULT_ARTIFACT_TTL_MS = null;
@@ -601,10 +607,12 @@ export class LocalMeshStore {
     };
     targetMap.set(peerId, record);
     if (record.location === "local") {
+      this.knownLocalPeers.delete(peerId);
       this.knownLocalPeers.set(peerId, {
         ...record,
         _knownExpiresAtMs: nowMs + KNOWN_LOCAL_PEER_TTL_MS,
       });
+      this._trimKnownLocalPeers();
     }
     return this.publicPeer(record);
   }
@@ -1474,20 +1482,44 @@ export class LocalMeshStore {
     return out;
   }
 
+  _trimKnownLocalPeers() {
+    while (this.knownLocalPeers.size > MAX_KNOWN_LOCAL_PEERS) {
+      const oldestKey = this.knownLocalPeers.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.knownLocalPeers.delete(oldestKey);
+    }
+  }
+
   importKnownLocalPeersSnapshot(records = []) {
     if (!Array.isArray(records)) return;
     const nowMs = this.now();
+    const deduped = new Map();
     for (const rec of records) {
-      if (!rec?.peer_id || rec.location !== "local") continue;
+      const peerId = typeof rec?.peer_id === "string" ? rec.peer_id.trim() : "";
+      if (!peerId || peerId.length > 160 || rec.location !== "local") continue;
       const exp = Number(rec.known_expires_at_ms || 0);
       if (exp > 0 && exp <= nowMs) continue;
-      this.knownLocalPeers.set(rec.peer_id, {
-        ...rec,
+      const updatedMs = Date.parse(rec.updated_at || "") || 0;
+      const prev = deduped.get(peerId);
+      if (!prev || updatedMs >= prev.updatedMs) {
+        deduped.set(peerId, {
+          rec: { ...rec, peer_id: peerId },
+          exp: exp > nowMs ? Math.min(exp, nowMs + KNOWN_LOCAL_PEER_TTL_MS) : nowMs + KNOWN_LOCAL_PEER_TTL_MS,
+          updatedMs,
+        });
+      }
+    }
+    const valid = [...deduped.values()].sort((a, b) => a.updatedMs - b.updatedMs);
+    for (const item of valid.slice(-MAX_KNOWN_LOCAL_PEERS)) {
+      if (this.knownLocalPeers.has(item.rec.peer_id)) continue;
+      this.knownLocalPeers.set(item.rec.peer_id, {
+        ...item.rec,
         state: "idle",
         _expiresAtMs: nowMs - 1,
-        _knownExpiresAtMs: exp > nowMs ? exp : nowMs + KNOWN_LOCAL_PEER_TTL_MS,
+        _knownExpiresAtMs: item.exp,
       });
     }
+    this._trimKnownLocalPeers();
   }
 
   listHistory({ peerId = null, threadId = null, query = null, limit = 50 } = {}) {
@@ -1611,7 +1643,7 @@ export async function startMeshDaemon({
   autoNotifyOnSend,
   enableCloudBridge = true,
   enablePersistence = true,
-  cloudSyncIntervalMs = 8_000,
+  cloudSyncIntervalMs = 15_000,
   socketLivenessIntervalMs = 2000,
 } = {}) {
   const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
@@ -1811,13 +1843,153 @@ export async function startMeshDaemon({
     }
   }
 
+  let stopped = false;
   let inFlightSync = null;
   let consecutiveSyncFailures = 0;
   let nextAllowedSyncAtMs = 0;
+  let rateLimitedUntilMs = 0;
+  const lastAdvertisedPresence = new Map();
+  let lastCloudTargetKey = "";
+  let legacySinglePresenceUntilMs = 0;
+
+  function monotonicNowMs() {
+    return performance.now();
+  }
+
+  function parseRetryAfterMs(res) {
+    const raw = res?.headers?.get?.("retry-after");
+    if (!raw) return 0;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return 0;
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const secs = Number(trimmed);
+      if (!Number.isFinite(secs) || secs <= 0) return 0;
+      return Math.min(300_000, Math.max(15_000, Math.ceil(secs * 1000)));
+    }
+    const atMs = Date.parse(trimmed);
+    if (Number.isFinite(atMs)) {
+      const delta = atMs - Date.now();
+      return delta > 0 ? Math.min(300_000, Math.max(15_000, delta)) : 0;
+    }
+    return 0;
+  }
+
+  function chunkPresenceByByteBudget(items) {
+    const chunks = [];
+    let current = [];
+    let currentBytes = 12;
+    for (const item of items) {
+      const itemBytes = Buffer.byteLength(JSON.stringify(item.payload), "utf8") + 1;
+      if (current.length > 0 && currentBytes + itemBytes > MAX_PRESENCE_BATCH_BYTES) {
+        chunks.push(current);
+        current = [];
+        currentBytes = 12;
+      }
+      current.push(item);
+      currentBytes += itemBytes;
+    }
+    if (current.length > 0) chunks.push(current);
+    return chunks;
+  }
+
+  async function pushPresenceUpdates(base, headers, items) {
+    if (items.length === 0) {
+      return { ok: true, status: 200, retryAfterMs: 0 };
+    }
+    const recordSynced = (syncedItems) => {
+      const syncedAtMs = monotonicNowMs();
+      for (const item of syncedItems) {
+        lastAdvertisedPresence.set(item.peerId, { signature: item.signature, syncedAtMs });
+      }
+    };
+    const postPayload = async (bodyObj) => {
+      if (stopped) return null;
+      try {
+        return await fetchImpl(`${base}/api/agent-network/mesh/presence`, {
+          method: "POST",
+          headers,
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify(bodyObj),
+        });
+      } catch {
+        return null;
+      }
+    };
+
+    const pushSequentially = async (seqItems) => {
+      let anySucceeded = false;
+      let lastRejectStatus = 0;
+      for (const item of seqItems) {
+        if (stopped) return { ok: anySucceeded, status: 0, retryAfterMs: 0 };
+        const res = await postPayload(item.payload);
+        if (res?.ok) {
+          anySucceeded = true;
+          recordSynced([item]);
+          continue;
+        }
+        const status = res?.status ?? 0;
+        // Skip individual non-retryable client-validation errors (400/422) so one bad peer cannot starve valid peers.
+        if (status === 400 || status === 422) {
+          lastRejectStatus = status;
+          continue;
+        }
+        return { ok: false, status, retryAfterMs: parseRetryAfterMs(res) };
+      }
+      if (!anySucceeded && lastRejectStatus > 0) {
+        return { ok: false, status: lastRejectStatus, retryAfterMs: 0 };
+      }
+      return { ok: true, status: 200, retryAfterMs: 0 };
+    };
+
+    if (items.length === 1) {
+      const res = await postPayload(items[0].payload);
+      if (res?.ok) {
+        recordSynced(items);
+        return { ok: true, status: res.status, retryAfterMs: 0 };
+      }
+      return { ok: false, status: res?.status ?? 0, retryAfterMs: parseRetryAfterMs(res) };
+    }
+
+    if (monotonicNowMs() >= legacySinglePresenceUntilMs) {
+      const chunks = chunkPresenceByByteBudget(items);
+      for (let idx = 0; idx < chunks.length; idx += 1) {
+        const chunk = chunks[idx];
+        if (chunk.length === 1) {
+          const singleRes = await pushSequentially(chunk);
+          if (!singleRes.ok) return singleRes;
+          continue;
+        }
+        const batchRes = await postPayload({ peers: chunk.map((i) => i.payload) });
+        if (batchRes?.ok) {
+          recordSynced(chunk);
+          continue;
+        }
+        const status = batchRes?.status ?? 0;
+        if (status === 400) {
+          const errText = await batchRes.text().catch(() => "");
+          if (/peer_id is required/i.test(errText)) {
+            legacySinglePresenceUntilMs = monotonicNowMs() + LEGACY_PRESENCE_REPROBE_MS;
+          }
+          // Fall back sequentially for remaining unsent items (handles both legacy servers and a single poison-pill item).
+          return pushSequentially(chunks.slice(idx).flat());
+        }
+        if (status === 413) {
+          return pushSequentially(chunks.slice(idx).flat());
+        }
+        return { ok: false, status, retryAfterMs: parseRetryAfterMs(batchRes) };
+      }
+      return { ok: true, status: 200, retryAfterMs: 0 };
+    }
+
+    return pushSequentially(items);
+  }
+
   async function syncWithCloudBridge({ force = false } = {}) {
-    if (!enableCloudBridge) return;
+    if (!enableCloudBridge || stopped) return;
     if (!isFeatureEnabled("agent-mesh", effectiveCliDir)) return;
-    if (!force && Date.now() < nextAllowedSyncAtMs) return;
+    const gateNow = monotonicNowMs();
+    if (gateNow < rateLimitedUntilMs) return;
+    if (!force && gateNow < nextAllowedSyncAtMs) return;
     if (inFlightSync) return inFlightSync;
     inFlightSync = (async () => {
       try {
@@ -1826,54 +1998,89 @@ export async function startMeshDaemon({
         if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return;
         const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
         const base = stripTrailingSlashes(cfg.gatewayUrl);
+        const targetKey = `${base}|${cfg.orgId}|${cfg.principalId}`;
+        if (targetKey !== lastCloudTargetKey) {
+          lastCloudTargetKey = targetKey;
+          lastAdvertisedPresence.clear();
+          legacySinglePresenceUntilMs = 0;
+        }
         const headers = {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         };
 
-        const activeLocalPeers = store.listPeers({ location: "local" });
+        const activeLocalPeers = store.listPeers({ location: "local" }).sort(
+          (a, b) => (Date.parse(b.updated_at || "") || 0) - (Date.parse(a.updated_at || "") || 0),
+        );
         const activeLocalIds = new Set(activeLocalPeers.map((p) => p.peer_id));
         const allowCloudWake =
           enableAutoWake &&
-          isFeatureEnabled("peer-wake", cliDir) &&
-          isFeatureEnabled("cloud-peer-wake", cliDir);
-        const advertisePeers = [...activeLocalPeers];
-        for (const known of store.knownLocalPeers.values()) {
-          if (activeLocalIds.has(known.peer_id)) continue;
-          if (!buildPeerWakeCommand(known, "ping")) continue;
-          advertisePeers.push({
-            ...store.publicPeer(known),
-            state: "idle",
-            summary: known.summary || "Idle — wakeable via cloud mesh",
-          });
+          isFeatureEnabled("peer-wake", effectiveCliDir) &&
+          isFeatureEnabled("cloud-peer-wake", effectiveCliDir);
+        const advertisePeers = activeLocalPeers.slice(0, MAX_CLOUD_ADVERTISE_PEERS);
+        if (allowCloudWake && advertisePeers.length < MAX_CLOUD_ADVERTISE_PEERS) {
+          const wakeableIdle = [];
+          for (const known of store.knownLocalPeers.values()) {
+            if (activeLocalIds.has(known.peer_id)) continue;
+            if (!buildPeerWakeCommand(known, "ping")) continue;
+            wakeableIdle.push(known);
+          }
+          wakeableIdle.sort(
+            (a, b) => (Date.parse(b.updated_at || "") || 0) - (Date.parse(a.updated_at || "") || 0),
+          );
+          for (const known of wakeableIdle) {
+            if (advertisePeers.length >= MAX_CLOUD_ADVERTISE_PEERS) break;
+            advertisePeers.push({
+              ...store.publicPeer(known),
+              state: "idle",
+              summary: known.summary || "Idle — wakeable via cloud mesh",
+            });
+          }
         }
-        const [, presenceRes, inboxRes] = await Promise.all([
-          Promise.all(
-            advertisePeers.map((localPeer) => {
-              const baseCaps = Array.isArray(localPeer.capabilities) ? [...localPeer.capabilities] : ["memory", "mesh_inbox"];
-              const canCloudWakePeer = allowCloudWake && Boolean(buildPeerWakeCommand(localPeer, "ping"));
-              const caps = canCloudWakePeer
-                ? [...new Set([...baseCaps, "cloud_wake"])]
-                : baseCaps.filter((c) => c !== "cloud_wake");
-              return fetchImpl(`${base}/api/agent-network/mesh/presence`, {
-                method: "POST",
-                headers,
-                signal: AbortSignal.timeout(10_000),
-                body: JSON.stringify({
-                  peer_id: localPeer.peer_id,
-                  runtime: localPeer.runtime,
-                  location: "local",
-                  host_label: localPeer.host_label,
-                  repo_label: localPeer.repo_label,
-                  git_branch: localPeer.git_branch,
-                  state: localPeer.state,
-                  summary: localPeer.summary,
-                  capabilities: caps,
-                  ttl_seconds: 90,
-                }),
-              }).catch(() => {});
-            }),
-          ),
+
+        const advertisedIdSet = new Set(advertisePeers.map((p) => p.peer_id));
+        for (const key of lastAdvertisedPresence.keys()) {
+          if (!advertisedIdSet.has(key)) lastAdvertisedPresence.delete(key);
+        }
+
+        const nowMs = monotonicNowMs();
+        const peersToPush = [];
+        for (const localPeer of advertisePeers) {
+          const baseCaps = Array.isArray(localPeer.capabilities) ? [...localPeer.capabilities] : ["memory", "mesh_inbox"];
+          const canCloudWakePeer = allowCloudWake && Boolean(buildPeerWakeCommand(localPeer, "ping"));
+          const caps = (canCloudWakePeer
+            ? [...new Set([...baseCaps, "cloud_wake"])]
+            : baseCaps.filter((c) => c !== "cloud_wake")
+          ).slice(0, 12);
+          const payload = {
+            peer_id: localPeer.peer_id,
+            runtime: localPeer.runtime,
+            location: "local",
+            host_label: localPeer.host_label,
+            repo_label: localPeer.repo_label,
+            git_branch: localPeer.git_branch,
+            state: localPeer.state,
+            summary: localPeer.summary,
+            capabilities: caps,
+            ttl_seconds: CLOUD_PRESENCE_TTL_SECONDS,
+          };
+          const signature = JSON.stringify({
+            runtime: payload.runtime,
+            host_label: payload.host_label,
+            repo_label: payload.repo_label,
+            git_branch: payload.git_branch,
+            state: payload.state,
+            summary: payload.summary,
+            capabilities: payload.capabilities,
+          });
+          const prev = lastAdvertisedPresence.get(localPeer.peer_id);
+          if (force || !prev || prev.signature !== signature || nowMs - prev.syncedAtMs >= CLOUD_PRESENCE_HEARTBEAT_MS) {
+            peersToPush.push({ peerId: localPeer.peer_id, signature, payload });
+          }
+        }
+
+        const [presencePushRes, presenceRes, inboxRes] = await Promise.all([
+          pushPresenceUpdates(base, headers, peersToPush),
           fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null),
           fetchImpl(`${base}/api/agent-network/mesh/messages`, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null),
         ]);
@@ -1940,18 +2147,34 @@ export async function startMeshDaemon({
             );
           }
         }
-        if (presenceRes?.ok || inboxRes?.ok) {
+        const retryAfterMs = Math.max(
+          presencePushRes.retryAfterMs || 0,
+          parseRetryAfterMs(presenceRes),
+          parseRetryAfterMs(inboxRes),
+        );
+        const rateLimited =
+          presencePushRes.status === 429 ||
+          presenceRes?.status === 429 ||
+          inboxRes?.status === 429 ||
+          (retryAfterMs > 0 && (presencePushRes.status === 503 || presenceRes?.status === 503 || inboxRes?.status === 503));
+        if (!rateLimited && presencePushRes.ok && Boolean(presenceRes?.ok) && Boolean(inboxRes?.ok)) {
           consecutiveSyncFailures = 0;
           nextAllowedSyncAtMs = 0;
+          rateLimitedUntilMs = 0;
         } else {
           consecutiveSyncFailures += 1;
-          const backoffMs = Math.min(300_000, Math.max(cloudSyncIntervalMs, 10_000) * Math.pow(2, Math.min(consecutiveSyncFailures, 4)));
-          nextAllowedSyncAtMs = Date.now() + backoffMs;
+          const expBackoffMs = Math.min(300_000, Math.max(cloudSyncIntervalMs, 15_000) * Math.pow(2, Math.min(consecutiveSyncFailures, 4)));
+          const backoffMs = Math.max(expBackoffMs, retryAfterMs);
+          const untilMs = monotonicNowMs() + backoffMs;
+          nextAllowedSyncAtMs = untilMs;
+          if (rateLimited) {
+            rateLimitedUntilMs = Math.max(rateLimitedUntilMs, untilMs);
+          }
         }
       } catch {
         consecutiveSyncFailures += 1;
-        const backoffMs = Math.min(300_000, Math.max(cloudSyncIntervalMs, 10_000) * Math.pow(2, Math.min(consecutiveSyncFailures, 4)));
-        nextAllowedSyncAtMs = Date.now() + backoffMs;
+        const backoffMs = Math.min(300_000, Math.max(cloudSyncIntervalMs, 15_000) * Math.pow(2, Math.min(consecutiveSyncFailures, 4)));
+        nextAllowedSyncAtMs = monotonicNowMs() + backoffMs;
       } finally {
         inFlightSync = null;
       }
@@ -2385,6 +2608,7 @@ export async function startMeshDaemon({
             : String(body.peer_id || body.peer || "").trim();
         const location = body.location === "local" || body.location === "cloud" ? body.location : undefined;
         const removed = store.removePeer(needle, { location });
+        lastAdvertisedPresence.delete(removed.peer_id);
         // Cancel any active or queued wake for this peer
         try {
           const wakes = wakeManager.listWakes({ peerId: removed.peer_id });
@@ -3413,7 +3637,6 @@ export async function startMeshDaemon({
     livenessTimer.unref?.();
   }
 
-  let stopped = false;
   async function stopDaemon() {
     if (stopped) return;
     stopped = true;
