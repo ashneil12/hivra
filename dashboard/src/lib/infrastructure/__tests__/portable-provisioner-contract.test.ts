@@ -701,7 +701,7 @@ describe("portable provisioner source contract", () => {
     expect(server).toContain('const AUTH_COOKIE = "__Host-hivra_auth"');
     expect(server).toContain("cookieAuthMayMutate(req)");
     expect(server).toContain('parsed.protocol === "https:" && parsed.host.toLowerCase() === host');
-    expect(server).toContain('String(req.headers["upgrade"] || "").toLowerCase() === "websocket"');
+    expect(server).toContain('Boolean(req.headers["upgrade"])');
     expect(server).not.toContain('searchParams.get("token")');
     expect(server).not.toContain("?token=");
     expect(server).toContain('surfaceAuth: "post-cookie-v1"');
