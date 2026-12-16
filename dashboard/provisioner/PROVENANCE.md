@@ -122,3 +122,5 @@ Release `2026.12.07.1` seals the `cross-spawn` `7.1.2` dependency security overr
 Release `2026.12.12.1` disables pooled HTTP keep-alive reuse in `hivra-chat/server.js` `proxyHttp` to eliminate loopback `ECONNRESET` 503s against short-keep-alive backends, and runs `hermes update --yes` inside the agent user's systemd session with a post-upgrade `hermes gateway restart` in `hivra-agent-app-update.sh`.
 
 Release `2026.12.13.1` partitions the managed Ubuntu desktop session cookie for cross-site embedding and restricts media requests to the guest origin.
+
+Release `2026.12.16.1` routes Agent Zero's built-in desktop Xpra session (`/desktop/session/agent-zero-desktop`) and virtual desktop control endpoints (`/desktop/resize`, `/desktop/health`) through the authenticated native Agent Zero gateway instead of Hivra's full-computer remote-desktop broker.
