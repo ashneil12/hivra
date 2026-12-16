@@ -1514,7 +1514,8 @@ export function SharedMemorySettingsPanel() {
 
           <div className={styles.disclosure}>
             <p>
-              Shared Memory starts off. No agent memory is stored until you explicitly enable it.
+              Shared Memory starts off. Connected agents can search the same saved pages.
+              Connecting an agent doesn’t copy its past chats or local files into those pages.
             </p>
             <p>
               {state.isSelfHosted
@@ -1693,6 +1694,23 @@ export function SharedMemorySettingsPanel() {
               {isPaused ? "Paused" : "Active"}
             </span>
           </div>
+        </div>
+
+        <div className={styles.disclosure}>
+          <strong>Share a note between two agents</strong>
+          <p>
+            <a href="#backfill-port-heading">Connect existing agents</a> by choosing Connect beside each name.
+            Auto-join applies to future launches. Connecting alone doesn’t import old notes.
+          </p>
+          <p>
+            Go to <a href="#memory-explorer-heading">stored pages</a> and choose Add / Pin Memory.
+            Save a note like “Weekly reports go out on Friday” with Save Memory.
+            Ask the other agent to search shared memory for the report day.
+          </p>
+          <p>
+            <a href="#connected-agents-heading">Check agent access</a> for each agent’s status and key registration.
+            Only save information you want to share with those agents.
+          </p>
         </div>
 
         <div className={styles.statusBar}>
