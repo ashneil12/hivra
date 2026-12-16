@@ -1215,9 +1215,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         policy: capacityPolicy,
         allowReduction: reductionOnly,
       });
-      // Agent Zero runs in a dedicated VM without a separate Docker ceiling.
-      // The VM quota and memory envelope enforce the selected limits.
-      const usesVmEnvelopeOnly = agent.type === "linux-desktop" || agent.type === "agent-zero";
+      const usesVmEnvelopeOnly = agent.type === "linux-desktop" || agent.type === "agent-zero" || agent.type === "hermes";
       const strictContainerCgroup = !usesVmEnvelopeOnly
         ? Buffer.from(buildAgentContainerCgroupScript({
             memoryMb: ramEnvelope.ceilingMb,

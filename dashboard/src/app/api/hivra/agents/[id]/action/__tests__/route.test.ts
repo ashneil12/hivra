@@ -811,7 +811,23 @@ ${start}
     expect(mockSupabaseRpc.mock.calls.some(([rpc]) => rpc === "continue_hivra_agent_resize_operation")).toBe(false);
   });
 
-  it.each(["linux-desktop", "agent-zero"])("resizes the %s VM using its VM resource envelope", async (type) => {
+  it("raises only the Hermes memory ceiling without requiring a Docker gateway", async () => {
+    mockAgent = { ...mockAgent, type: "hermes", cpu_max: 1, ram_max: 2 };
+    const response = await POST(
+      makeRequest({ action: "resize", cpu: 1, ram: 2, maximumCpu: 1, maximumRam: 8 }) as never,
+      { params: Promise.resolve({ id: "agent-1" }) },
+    );
+
+    expect(response.status).toBe(200);
+    const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+    expect(script).toContain("qm set 1090 --cores 1 --cpulimit 1 --memory 8192 --balloon 2048");
+    expect(script).not.toContain("apply_guest_cgroup");
+    expect(mockSupabaseRpc).toHaveBeenCalledWith("continue_hivra_agent_resize_operation", expect.objectContaining({
+      p_cpu: 1, p_ram: 2, p_cpu_max: 1, p_ram_max: 8,
+    }));
+  });
+
+  it.each(["linux-desktop", "agent-zero", "hermes"])("resizes the %s VM using its VM resource envelope", async (type) => {
     mockAgent.type = type;
     const response = await POST(
       makeRequest({ action: "resize", cpu: 2, ram: 4, maximumCpu: 4, maximumRam: 8 }) as never,
@@ -822,6 +838,10 @@ ${start}
     const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
     expect(script).toContain("qm set 1090 --cores 4 --cpulimit 4 --memory 8192 --balloon 4096");
     expect(script).not.toContain("CGROUP_SCRIPT_B64");
+    expect(script).not.toContain("apply_guest_cgroup");
+    expect(mockSupabaseRpc).toHaveBeenCalledWith("continue_hivra_agent_resize_operation", expect.objectContaining({
+      p_cpu: 2, p_ram: 4, p_cpu_max: 4, p_ram_max: 8,
+    }));
   });
 
   it.each([

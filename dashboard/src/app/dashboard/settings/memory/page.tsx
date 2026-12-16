@@ -32,8 +32,8 @@ export default async function AccountMemoryPage() {
           </Link>
           <h1 className={styles.title}>Shared agent memory<span aria-hidden="true">.</span></h1>
           <p className={styles.intro}>
-            Turn on Live Shared Memory or GBrain so your personal agent and cloud agents remember the
-            same things automatically, or edit the warm-start notes given to every new agent.
+            Shared Memory lets connected agents look up notes as you update them. Warm-start notes
+            give new agents a copy of your instructions at launch. Editing those notes won’t update existing agents.
           </p>
         </header>
 

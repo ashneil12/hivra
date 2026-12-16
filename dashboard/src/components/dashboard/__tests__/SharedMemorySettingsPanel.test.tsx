@@ -155,6 +155,7 @@ describe("SharedMemorySettingsPanel", () => {
 
     render(<SharedMemorySettingsPanel />);
 
+    expect(await screen.findByText(/Connected agents can search the same saved pages/i)).toBeInTheDocument();
     expect(await screen.findByText(/Shared notes are stored on Hivra Cloud/i)).toBeInTheDocument();
     const autoJoinCheckbox = screen.getByRole("checkbox", {
       name: /Automatically connect newly launched agents/i,
@@ -499,6 +500,7 @@ describe("SharedMemorySettingsPanel", () => {
     expect(await screen.findByText("Builder Codex")).toBeInTheDocument();
     expect(screen.getByText(/no OAuth tokens or credentials are ever stored/i)).toBeInTheDocument();
 
+    expect(screen.getByRole("link", { name: "Connect existing agents" })).toHaveAttribute("href", "#backfill-port-heading");
     fireEvent.click(screen.getByRole("button", { name: "Connect & Backfill All" }));
     await waitFor(() => {
       expect(
