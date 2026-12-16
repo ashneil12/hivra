@@ -54,6 +54,7 @@ describe("dependency security", () => {
   it.each([
     ["js-yaml", { "3": "3.15.2", "4": "4.3.2" }],
     ["brace-expansion", { "1": "1.1.21", "5": "5.0.12" }],
+    ["semver", { "6": "6.3.2", "7": "7.8.6" }],
   ] as const)("keeps every %s major line on its reviewed patch", (name, floors) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);
@@ -118,6 +119,34 @@ describe("dependency security", () => {
     expect(copies.length).toBeGreaterThan(0);
     for (const copy of copies) {
       expect({ path: copy.path, secure: compareSemver(copy.version, "7.30.2") >= 0 })
+        .toEqual({ path: copy.path, secure: true });
+    }
+  });
+
+  it.each([
+    "browser-sidecar",
+    "host-relay-worker",
+    "posthog-proxy-worker",
+    "venice-proxy-worker",
+    "lite-agent-worker",
+    "memory-worker",
+  ])("keeps the %s semver override and lockfile copy at the reviewed floor 7.8.6", (service) => {
+    const dir = join(__dirname, "..", "..", "services", service);
+    const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+      overrides?: Record<string, string>;
+    };
+    const serviceLock = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")) as {
+      packages: Record<string, { version?: string }>;
+    };
+    const configuredFloor = manifest.overrides?.semver ?? manifest.overrides?.["semver@^7"];
+    expect(configuredFloor).toBe("7.8.6");
+    const copies = Object.entries(serviceLock.packages)
+      .filter(([path]) => path === "node_modules/semver" || path.endsWith("/node_modules/semver"))
+      .map(([path, info]) => ({ path, version: info.version ?? "0.0.0" }));
+    expect(copies.length).toBeGreaterThan(0);
+    for (const copy of copies) {
+      expect(copy.version).toMatch(/^\d+\.\d+\.\d+$/);
+      expect({ path: copy.path, secure: compareSemver(copy.version, "7.8.6") >= 0 })
         .toEqual({ path: copy.path, secure: true });
     }
   });
