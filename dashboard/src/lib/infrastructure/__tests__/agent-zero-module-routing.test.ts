@@ -295,12 +295,17 @@ describe("Agent Zero mounted module graph", () => {
   });
 
   const browserPath = "/desktop/session/browser-" + "a".repeat(32) + "/";
-  it("serves the Xpra iframe, assets and session info from their original root URLs", async () => {
+  const desktopPath = "/desktop/session/agent-zero-desktop/";
+  it.each([
+    ["built-in browser", browserPath],
+    ["built-in desktop", desktopPath],
+  ])("serves the %s Xpra iframe, assets and session info from their original root URLs", async (_label, sessionPath) => {
     const cookie = await sessionCookie();
     for (const [url, ref] of [
-      [browserPath + "index.html?path=" + encodeURIComponent(browserPath), "/agent-zero/"],
-      [browserPath + "js/Client.js", browserPath + "index.html"],
-      [browserPath + "Info", undefined],
+      [sessionPath + "index.html?path=" + encodeURIComponent(sessionPath), "/agent-zero/"],
+      [sessionPath + "js/Client.js", sessionPath + "index.html"],
+      [sessionPath + "Info", undefined],
+      [sessionPath.slice(0, -1), undefined],
     ] as const) {
       const before = dispatched.length;
       expect(await request(url, { ref, auth: false })).toMatchObject({ status: 401 });
@@ -308,19 +313,77 @@ describe("Agent Zero mounted module graph", () => {
       expect(dispatched.slice(before)).toEqual([expect.objectContaining({ method: "GET", path: url })]);
       expect(dispatched.at(-1)?.cookie ?? "").not.toContain(cookie);
     }
-    for (const url of ["/desktop/handoff", "/desktop/sessions/test/", "/desktop/session/browser-no-match/"]) {
+    for (const url of [
+      "/desktop/handoff",
+      "/desktop/api/exchange",
+      "/desktop/sessions/test/",
+      "/desktop/session/browser-no-match/",
+      "/desktop/session/agent-zero-desktop-other/",
+    ]) {
       expect(await request(url, { cookie })).toMatchObject({ status: 403, body: "desktop broker" });
     }
   });
 
-  it("routes the Xpra WebSocket with the same owner session and Origin checks as the native app", async () => {
+  it("routes Agent Zero /desktop/resize and /desktop/health with CSRF and method guards", async () => {
+    const cookie = await sessionCookie();
+    const resizeUrl = "/desktop/resize?token=agent-zero-desktop&width=1440&height=900";
+    expect(await request("/desktop/health", { auth: false })).toMatchObject({ status: 401 });
+    expect(await request("/desktop/health", { auth: false, cookie })).toMatchObject({ status: 200, location: undefined });
+    expect(await request("/desktop/health", { method: "POST", auth: false, cookie, headers: { Origin: ORIGIN } })).toMatchObject({ status: 403, body: "desktop broker" });
+
+    expect(await request(resizeUrl, { auth: false })).toMatchObject({ status: 401 });
+    expect(await request(resizeUrl, { auth: false, cookie })).toMatchObject({ status: 401 });
+    expect(await request(resizeUrl, { auth: false, cookie, headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site", Referer: "https://evil.example/" } })).toMatchObject({ status: 401 });
+    expect(await request(resizeUrl, { method: "HEAD", auth: false, cookie, headers: { "Sec-Fetch-Site": "same-origin" } })).toMatchObject({ status: 403, body: "" });
+    const getBefore = dispatched.length;
+    expect(await request(resizeUrl, { auth: false, cookie, headers: { "Sec-Fetch-Site": "same-origin" } })).toMatchObject({ status: 200, location: undefined });
+    expect(dispatched.slice(getBefore)).toEqual([expect.objectContaining({ method: "GET", path: resizeUrl })]);
+    expect(dispatched.at(-1)?.cookie ?? "").not.toContain(cookie);
+
+    const postBefore = dispatched.length;
+    expect(await request("/desktop/resize", { method: "POST", auth: false, body: "{}" })).toMatchObject({ status: 401 });
+    expect(await request("/desktop/resize", { method: "POST", auth: false, cookie, body: "{}" })).toMatchObject({ status: 401 });
+    expect(await request("/desktop/resize", {
+      method: "POST", auth: false, cookie,
+      body: JSON.stringify({ token: "agent-zero-desktop", width: 1280, height: 720 }),
+      headers: { "Content-Type": "application/json", Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" },
+    })).toMatchObject({ status: 401 });
+    expect(await request("/desktop/resize", {
+      method: "POST", auth: false, cookie,
+      body: JSON.stringify({ token: "agent-zero-desktop", width: 1280, height: 720 }),
+      headers: { "Content-Type": "application/json", Origin: ORIGIN, "Sec-Fetch-Site": "same-origin" },
+    })).toMatchObject({ status: 200, location: undefined });
+    expect(dispatched.slice(postBefore)).toEqual([expect.objectContaining({ method: "POST", path: "/desktop/resize" })]);
+    expect(await request("/desktop/resize", { method: "DELETE", auth: false, cookie, headers: { Origin: ORIGIN } })).toMatchObject({ status: 403, body: "desktop broker" });
+  });
+
+  it("rejects dot-segment and encoded traversal on Agent Zero desktop session routes", async () => {
+    const cookie = await sessionCookie();
+    for (const url of [
+      "/desktop/session/agent-zero-desktop/../../../index.html",
+      "/desktop/session/agent-zero-desktop/%2e%2e/%2e%2e/api/csrf_token",
+      "/desktop/sessions/test/../../session/agent-zero-desktop/",
+    ]) {
+      expect(await request(url, { cookie })).toMatchObject({ status: 403, body: "desktop broker" });
+    }
+    expect(await request(desktopPath + "Info", { method: "POST", auth: false, cookie, headers: { Origin: ORIGIN } })).toMatchObject({ status: 403, body: "desktop broker" });
+    expect(await upgrade("/desktop/session/agent-zero-desktop/../../../socket.io/?EIO=4&transport=websocket", { Cookie: cookie, Origin: ORIGIN })).toBe(403);
+    expect(await upgrade("/desktop/resize", { Cookie: cookie, Origin: ORIGIN })).toBe(403);
+    expect(await upgrade("/desktop/health", { Cookie: cookie, Origin: ORIGIN })).toBe(403);
+  });
+
+  it.each([
+    ["built-in browser", browserPath],
+    ["built-in desktop", desktopPath],
+  ])("routes the %s Xpra WebSocket with the same owner session and Origin checks as the native app", async (_label, sessionPath) => {
     const cookie = await sessionCookie();
     const before = upgrades.length;
-    const url = browserPath + "?encoding=jpeg";
+    const url = sessionPath + "?encoding=jpeg";
     await request("/agent-zero/api/csrf_token", { cookie });
     try {
       expect(await upgrade(url, {})).toBe(401);
       expect(await upgrade(url, { Cookie: cookie })).toBe(401);
+      expect(await upgrade(url, { Cookie: cookie, Origin: "https://evil.example" })).toBe(401);
       expect(await upgrade(url, { Cookie: cookie, Origin: ORIGIN, "Sec-WebSocket-Protocol": "binary" })).toBe(101);
       expect(upgrades.slice(before)).toEqual([expect.objectContaining({ path: url,
         headers: expect.objectContaining({ cookie: `${NATIVE_COOKIE}; native_aux=retained; csrf_token_${RUNTIME_ID}=${CSRF_TOKEN}`, "sec-websocket-protocol": "binary" }) })]);

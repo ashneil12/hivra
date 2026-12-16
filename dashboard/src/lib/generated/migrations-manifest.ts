@@ -623,4 +623,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261210150000", name: "brain_project_scoping_and_hygiene" },
   { version: "20261213001000", name: "provider_release_admission_2026_12_12_1" },
   { version: "20261213072000", name: "provider_release_admission_2026_12_13_1" },
+  { version: "20261216194000", name: "provider_release_admission_2026_12_16_1" },
 ];

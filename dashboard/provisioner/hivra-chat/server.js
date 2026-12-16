@@ -709,8 +709,8 @@ function sameBoxOrigin(req) {
 }
 function cookieAuthMayMutate(req) {
   const method = String(req.method || "GET").toUpperCase();
-  const websocket = String(req.headers["upgrade"] || "").toLowerCase() === "websocket";
-  if (!websocket && (method === "GET" || method === "HEAD" || method === "OPTIONS")) return true;
+  const upgrade = Boolean(req.headers["upgrade"]);
+  if (!upgrade && (method === "GET" || method === "HEAD" || method === "OPTIONS")) return true;
   return sameBoxOrigin(req);
 }
 // API fetches use the long-lived bearer header. Embedded surfaces use a
@@ -2944,9 +2944,36 @@ function a0Login(cb, isCurrent) {
 // A0's own public discovery endpoint and needs no sign-in.
 const A0_CONNECTOR_REQS = new WeakSet();
 // Agent Zero gives Xpra a root-absolute path for both its assets and its
-// stream. Only its browser sessions belong to A0, not the desktop broker.
-function a0BrowserSession(pathname) {
-  return AGENT_KIND === "agent-zero" && /^\/desktop\/session\/browser-[a-f0-9]{32}(?:\/|$)/.test(pathname);
+// stream. Its built-in browser and desktop sessions (plus /desktop/resize and
+// /desktop/health) belong to A0, not Hivra's full-computer desktop broker.
+function a0VirtualDesktopSession(pathname) {
+  if (AGENT_KIND !== "agent-zero" || !pathname || pathname.includes("\\") || /%2e|%2f|%5c/i.test(pathname)) return false;
+  try {
+    if (new URL(pathname, "http://hivra.invalid").pathname !== pathname) return false;
+  } catch {
+    return false;
+  }
+  return /^\/desktop\/session\/(?:agent-zero-desktop|browser-[a-f0-9]{32})(?:\/|$)/.test(pathname);
+}
+function sameBoxFetchSiteOrReferer(req) {
+  if (sameBoxOrigin(req)) return true;
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+  if (fetchSite) return fetchSite === "same-origin";
+  const ref = String(req.headers["referer"] || "");
+  const host = String(req.headers["host"] || "").trim().toLowerCase();
+  if (!ref || !host) return false;
+  try {
+    const parsed = new URL(ref);
+    return parsed.protocol === "https:" && parsed.host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+function a0VirtualDesktopControl(pathname, method) {
+  if (AGENT_KIND !== "agent-zero") return false;
+  if (pathname === "/desktop/resize") return method === "GET" || method === "POST";
+  if (pathname === "/desktop/health") return method === "GET" || method === "HEAD";
+  return false;
 }
 function a0SocketIoPath(pathname) {
   return AGENT_KIND === "agent-zero" && (pathname === "/socket.io" || pathname === "/socket.io/");
@@ -5186,7 +5213,14 @@ const server = http.createServer((req, res) => {
   // in-app request (Referer is the /agent-zero surface) back under /agent-zero, where
   // the mount below strips the prefix before forwarding to the container.
   if (AGENT_KIND === "agent-zero" && !u.startsWith("/agent-zero")) {
-    if (a0BrowserSession(u) && (req.method === "GET" || req.method === "HEAD")) {
+    if (a0VirtualDesktopSession(u) && (req.method === "GET" || req.method === "HEAD")) {
+      req.url = "/agent-zero" + req.url;
+      return a0Proxy(req, res);
+    }
+    if (a0VirtualDesktopControl(u, req.method)) {
+      if (u === "/desktop/resize" && req.method === "GET" && !bearerAuthed(req) && !sameBoxFetchSiteOrReferer(req)) {
+        return denyHtml(req, res);
+      }
       req.url = "/agent-zero" + req.url;
       return a0Proxy(req, res);
     }
@@ -5374,9 +5408,9 @@ server.on("upgrade", (req, socket, head) => {
   // the one WebSocket that passes without the Hivra gate, and it never counts
   // as use of the app through Hivra.
   const nuphosAcp = AGENT_KIND === "nuphos" && u === NUPHOS_ACP;
-  const a0BrowserUpgrade = a0BrowserSession(u);
+  const a0VirtualDesktopUpgrade = a0VirtualDesktopSession(u);
   const a0SocketIoUpgrade = a0SocketIoPath(u);
-  const remoteDesktopUpgrade = !a0BrowserUpgrade && u.startsWith("/desktop/");
+  const remoteDesktopUpgrade = !a0VirtualDesktopUpgrade && u.startsWith("/desktop/");
   const hermesDesktopUpgrade = hermesDesktopMounted(u);
   let hermesDesktopUpstreamUrl = null;
   if (hermesDesktopUpgrade && ["/api/ws", "/api/pty"].some(p => u === HERMES_DESKTOP_MOUNT + p)) {
@@ -5402,7 +5436,7 @@ server.on("upgrade", (req, socket, head) => {
   else if (u.startsWith("/aeon")) port = AEON_PORT; // Next.js HMR ws (dev); no strip (basePath=/aeon)
   else if (u.startsWith("/openclaw")) { port = OPENCLAW_PORT; strip = openclawStrip(); } // gateway WS control/RPC (at its basePath, or at root on an older computer)
   else if (u.startsWith("/agent-zero")) { port = AGENT_ZERO_PORT; strip = "/agent-zero"; } // Agent Zero WS (served at root)
-  else if (a0BrowserUpgrade || a0SocketIoUpgrade) port = AGENT_ZERO_PORT;
+  else if (a0VirtualDesktopUpgrade || a0SocketIoUpgrade) port = AGENT_ZERO_PORT;
   else if (hermesDesktopUpgrade) { port = HERMES_PORT; strip = HERMES_DESKTOP_MOUNT; }
   else if (hermesMounted(u)) { port = hermesPort(req, u); strip = HERMES_MOUNT; } // Hermes's WebSockets (served at root)
   else if (AGENT_KIND === "openbot" && !openbotGatewayPath(u)) port = OPENBOT_PORT; // OpenBot's WebSockets (served at the root)
