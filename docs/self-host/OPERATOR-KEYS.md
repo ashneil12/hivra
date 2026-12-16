@@ -114,3 +114,17 @@ public-source candidate on a clean machine, plus provider-agent restart and
 model-inference acceptance, is still pending.
 Track those in [ROADMAP.md](../../ROADMAP.md) and the
 [canonical design](../superpowers/specs/2026-08-24-hivra-agent-computers-design.md).
+
+## Recover a chat key with a trailing line ending
+
+The server normally requires exactly 64 hexadecimal characters. If a secret
+store added a single LF or CRLF to a previously working chat key, temporarily
+set `HIVRA_CHAT_KEY_ALLOW_TERMINAL_NEWLINE=1` on the server. This allows
+that one line ending on `CHAT_ENCRYPTION_KEY` and
+`CHAT_ENCRYPTION_KEY_LEGACY` only. Other whitespace and malformed values
+still fail validation. The key-file helper remains strict.
+
+Verify an existing conversation, correct the formatting in the secret store
+without changing the 64 digits, remove the temporary setting, restart the
+server and verify the conversation again. This option does not rotate keys
+or rewrite stored data.

@@ -44,17 +44,20 @@ function parseChatKey(
     throw new Error(`${envName} env var not set`);
   }
 
-  if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
+  const hex = process.env.HIVRA_CHAT_KEY_ALLOW_TERMINAL_NEWLINE === "1"
+    ? raw.replace(/\r?\n$/, "")
+    : raw;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
     throw new Error(`${envName} must be 32 bytes (64 hex chars)`);
   }
-  const buf = Buffer.from(raw, "hex");
+  const buf = Buffer.from(hex, "hex");
   if (buf.length !== 32) {
     throw new Error(`${envName} must be 32 bytes (64 hex chars)`);
   }
 
   return {
     key: buf,
-    keyHex: raw.toLowerCase(),
+    keyHex: buf.toString("hex"),
     source,
   };
 }
