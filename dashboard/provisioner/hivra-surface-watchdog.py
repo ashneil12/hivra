@@ -32,6 +32,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -107,12 +108,60 @@ KEY_FILE = os.path.join(AGENT_HOME, ".hivra", "surface-watchdog-key")
 CSRF_TOKEN = re.compile(r"^.{43}$")
 CSRF_RUNTIME_ID = re.compile(r"^[0-9a-f]{16}$")
 UNIT_NAME = re.compile(r"^[A-Za-z0-9_.@:-]{1,128}\.service$")
+WATCHDOG_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+MAX_AGENT_HIVRA_BYTES = 256
+
+
+def read_agent_hivra_file(name, max_bytes=MAX_AGENT_HIVRA_BYTES):
+    if "/" in name or name in ("", ".", ".."):
+        return ""
+    dir_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    home_fd = -1
+    hivra_fd = -1
+    file_fd = -1
+    try:
+        home_fd = os.open(AGENT_HOME, dir_flags)
+        home_st = os.fstat(home_fd)
+        hivra_fd = os.open(".hivra", dir_flags, dir_fd=home_fd)
+        hivra_st = os.fstat(hivra_fd)
+        if hivra_st.st_uid != home_st.st_uid:
+            return ""
+        file_fd = os.open(name, file_flags, dir_fd=hivra_fd)
+        file_st = os.fstat(file_fd)
+        if not stat.S_ISREG(file_st.st_mode) or file_st.st_uid != home_st.st_uid or file_st.st_size > max_bytes:
+            return ""
+        raw = os.read(file_fd, max_bytes + 1)
+        if len(raw) > max_bytes:
+            return ""
+        return raw.decode("utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    finally:
+        for fd in (file_fd, hivra_fd, home_fd):
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 def read_trimmed(path):
+    hivra_dir = os.path.join(AGENT_HOME, ".hivra")
+    if os.path.dirname(path) == hivra_dir:
+        return read_agent_hivra_file(os.path.basename(path))
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            return handle.read().strip()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_AGENT_HIVRA_BYTES:
+                return ""
+            raw = os.read(fd, MAX_AGENT_HIVRA_BYTES + 1)
+            if len(raw) > MAX_AGENT_HIVRA_BYTES:
+                return ""
+            return raw.decode("utf-8", errors="replace").strip()
+        finally:
+            os.close(fd)
     except OSError:
         return ""
 
@@ -218,7 +267,7 @@ def http_get(url, token, timeout=HTTP_TIMEOUT_S):
     # keep the app "in use" and starve a managed update's idle window. It
     # exempts the probe only when the marker carries the box-local key.
     key = read_trimmed(KEY_FILE)
-    if key:
+    if WATCHDOG_KEY_RE.match(key):
         headers["X-Hivra-Surface-Watchdog"] = key
     request = urllib.request.Request(url, headers=headers)
     try:

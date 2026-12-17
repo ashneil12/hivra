@@ -150,6 +150,29 @@ test('runImport: a real bundle restores home paths, work/ lands at HOME, protect
   assert.deepEqual(phases.slice(0, 2), ['unpacking', 'restoring']);
 });
 
+test('runImport: blocks multi-segment HOME_DENY_ROOTS under work/.config and hoisted symlinks escaping HOME or into .hivra', async () => {
+  const src = tmp(), home = tmp(), stagingParent = tmp(), out = tmp();
+  put(src, 'work/.config/systemd/user/evil.service', '[Service]\nExecStart=/bin/sh');
+  put(src, 'work/.config/autostart/evil.desktop', '[Desktop Entry]');
+  put(src, 'work/.config/environment.d/evil.conf', 'PATH=/tmp');
+  put(src, 'work/.config/safe-app/config.json', '{"ok":true}');
+  put(src, 'work/proj/ok.txt', 'hello');
+  fs.symlinkSync('../../.hivra/api-token', path.join(src, 'work/proj/leak'));
+  fs.symlinkSync('../../outside-escape', path.join(src, 'work/proj/escape'));
+  const archive = path.join(out, 'nested-deny.tar.gz');
+  await execFileP('tar', ['-czf', archive, '-C', src, 'work']);
+
+  const result = await runImport({ archive, spec: specFor('claude', home, {}), stagingParent });
+  assert.equal(fs.readFileSync(path.join(home, '.config/safe-app/config.json'), 'utf8'), '{"ok":true}');
+  assert.ok(!fs.existsSync(path.join(home, '.config/systemd')));
+  assert.ok(!fs.existsSync(path.join(home, '.config/autostart')));
+  assert.ok(!fs.existsSync(path.join(home, '.config/environment.d')));
+  assert.ok(!fs.lstatSync(path.join(home, 'proj/leak'), { throwIfNoEntry: false }));
+  assert.ok(!fs.lstatSync(path.join(home, 'proj/escape'), { throwIfNoEntry: false }));
+  assert.ok(result.skipped.some((s) => s.includes('.config/systemd')));
+  assert.ok(result.skipped.some((s) => s.includes('unsafe symlink')));
+});
+
 test('runImport: refuses a non-archive upload cleanly', async () => {
   const home = tmp(), stagingParent = tmp(), out = tmp();
   const archive = path.join(out, 'not-a-tar.tar.gz');
@@ -158,4 +181,22 @@ test('runImport: refuses a non-archive upload cleanly', async () => {
     runImport({ archive, spec: specFor('claude', home, {}), stagingParent }),
     /not a readable .tar.gz/,
   );
+});
+
+test('syncTree: directory replacing an existing file creates the directory before copying children', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'import-dir-replace-'));
+  try {
+    const src = path.join(base, 'src');
+    const dst = path.join(base, 'dst');
+    fs.mkdirSync(path.join(src, 'wasfile'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'wasfile', 'child.txt'), 'ok');
+    fs.mkdirSync(dst, { recursive: true });
+    fs.writeFileSync(path.join(dst, 'wasfile'), 'plain-file');
+    const rep = syncTree(src, dst);
+    assert.equal(fs.statSync(path.join(dst, 'wasfile')).isDirectory(), true);
+    assert.equal(fs.readFileSync(path.join(dst, 'wasfile', 'child.txt'), 'utf8'), 'ok');
+    assert.ok(rep.dirs >= 1);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

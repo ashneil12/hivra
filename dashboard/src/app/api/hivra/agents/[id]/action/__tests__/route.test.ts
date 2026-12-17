@@ -203,6 +203,7 @@ describe("POST /api/hivra/agents/[id]/action", () => {
       name: "CLAUDE_CODE_AGENT",
       status: "running",
       chat_url: "https://box-agent-1.hivra.cloud",
+      cf_hostname: "box-agent-1.hivra.cloud",
       api_token: "box-token",
       vmid: 1090,
       proxmox_host: "fixturenode21",
@@ -676,7 +677,7 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     // The floor came from the box's LIVE browser state, not a hardcoded OFF.
     expect(mockFetch).toHaveBeenCalledWith(
       "https://box-agent-1.hivra.cloud/api/browser/status",
-      expect.objectContaining({ headers: { Authorization: "Bearer box-token" } }),
+      expect.objectContaining({ headers: { Authorization: "Bearer box-token", "X-Hivra-Background": "1" } }),
     );
   });
 
@@ -720,9 +721,8 @@ ${start}
       expect.any(Object),
     );
     const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
-    expect(script).toContain("agent container ceiling could not be enforced");
-    expect(Buffer.from(script.match(/CGROUP_SCRIPT_B64='([^']+)'/)?.[1] ?? "", "base64").toString("utf8"))
-      .toBe("CGROUP memory=4096 cpus=2 strict=true");
+    expect(script).not.toContain("apply_guest_cgroup");
+    expect(script).not.toContain("CGROUP_SCRIPT_B64");
     expect(mockSupabaseRpc).toHaveBeenCalledWith("continue_hivra_agent_resize_operation", expect.objectContaining({
       p_cpu: 0.5, p_ram: 1, p_cpu_max: 2, p_ram_max: 4,
     }));
@@ -769,7 +769,7 @@ ${start}
     expect(mockSupabaseRpc.mock.calls.some(([rpc]) => rpc === "continue_hivra_agent_resize_operation")).toBe(false);
   });
 
-  it("reapplies the container ceiling when omitted maxima rise to the new guarantee", async () => {
+  it("raises the VM resource envelope without invoking legacy guest cgroup SSH when omitted maxima rise to the new guarantee", async () => {
     mockAgent.cpu_max = 1;
     mockAgent.ram_max = 2;
     const response = await POST(
@@ -779,20 +779,21 @@ ${start}
 
     expect(response.status).toBe(200);
     const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
-    expect(Buffer.from(script.match(/CGROUP_SCRIPT_B64='([^']+)'/)?.[1] ?? "", "base64").toString("utf8"))
-      .toBe("CGROUP memory=4096 cpus=2 strict=true");
+    expect(script).toContain("qm set 1090 --cores 2 --cpulimit 2 --memory 4096 --balloon 4096");
+    expect(script).not.toContain("CGROUP_SCRIPT_B64");
+    expect(script).not.toContain("apply_guest_cgroup");
     expect(mockSupabaseRpc).toHaveBeenCalledWith("continue_hivra_agent_resize_operation", expect.objectContaining({
       p_cpu: 2, p_ram: 4, p_cpu_max: 2, p_ram_max: 4,
     }));
   });
 
-  it("restores the full prior VM and container envelope when guest cgroup enforcement fails", async () => {
+  it("restores the prior VM envelope when starting the resized VM fails", async () => {
     mockAgent.cpu_max = 1;
     mockAgent.ram_max = 2;
     mockRunProxmoxHostScript.mockResolvedValueOnce({
       ok: false,
       stdout: "HIVRA_RESIZE_ROLLED_BACK\n",
-      stderr: "agent container ceiling could not be enforced",
+      stderr: "new size failed to start",
     });
 
     const response = await POST(
@@ -803,9 +804,8 @@ ${start}
     expect(response.status).toBe(502);
     const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
     expect(script).toContain('qm set 1090 --cores "$OLD_CORES" --cpulimit "$OLD_CPULIMIT" --memory "$OLD_MEMORY" --balloon "$OLD_BALLOON" --cpuunits "$OLD_CPUUNITS"');
-    expect(script).toContain("restore_previous_size_and_restart 1");
-    expect(Buffer.from(script.match(/PREVIOUS_CGROUP_SCRIPT_B64='([^']+)'/)?.[1] ?? "", "base64").toString("utf8"))
-      .toBe("CGROUP memory=2048 cpus=1 strict=true");
+    expect(script).toContain("restore_previous_size_and_restart");
+    expect(script).not.toContain("apply_guest_cgroup");
     expect(mockSupabaseRpc).toHaveBeenCalledWith("release_hivra_agent_operation", expect.objectContaining({ p_mark_error: false }));
     expect(mockSupabaseRpc.mock.calls.some(([rpc]) => rpc === "record_hivra_agent_operation_failure")).toBe(false);
     expect(mockSupabaseRpc.mock.calls.some(([rpc]) => rpc === "continue_hivra_agent_resize_operation")).toBe(false);
@@ -827,7 +827,7 @@ ${start}
     }));
   });
 
-  it.each(["linux-desktop", "agent-zero", "hermes"])("resizes the %s VM using its VM resource envelope", async (type) => {
+  it.each(["linux-desktop", "agent-zero", "hermes", "claude-code", "codex", "openclaw", "aeon", "openbot", "nuphos", "deepseek-harness", "github-app", "anythingllm"])("resizes the %s VM using its VM resource envelope", async (type) => {
     mockAgent.type = type;
     const response = await POST(
       makeRequest({ action: "resize", cpu: 2, ram: 4, maximumCpu: 4, maximumRam: 8 }) as never,
@@ -883,6 +883,36 @@ ${start}
       expect(mockFetch).not.toHaveBeenCalled();
     },
   );
+
+  it("refuses start/stop/restart for provider-vm deepseek-harness before claiming a power lease", async () => {
+    mockAgent = { ...mockAgent, type: "deepseek-harness", computer_substrate: "provider-vm", deployment_mode: "self-managed", vmid: null };
+    for (const action of ["start", "stop", "restart"] as const) {
+      const req = new Request("https://hivra.cloud/api/hivra/agents/agent-1/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Host: "hivra.cloud", Origin: "https://hivra.cloud", "Sec-Fetch-Site": "same-origin" },
+        body: JSON.stringify({ action }),
+      });
+      const response = await POST(
+        req as never,
+        { params: Promise.resolve({ id: "agent-1" }) },
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ success: false, error: expect.stringMatching(/DeepSeek on My cloud/i) });
+    }
+    expect(mockClaimProviderPower).not.toHaveBeenCalled();
+  });
+
+  it("refuses to probe an unpinned chat_url during resize and fails safe to browser-ON", async () => {
+    mockAgent = { ...mockAgent, chat_url: "https://evil.example.com", cf_hostname: "box-agent-1.hivra.cloud" };
+    mockValidateAgentResources.mockResolvedValueOnce({ ok: false, status: 400, message: "below browser floor" });
+    const response = await POST(
+      makeRequest({ action: "resize", cpu: 1, ram: 2 }) as never,
+      { params: Promise.resolve({ id: "agent-1" }) },
+    );
+    expect(response.status).toBe(400);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockValidateAgentResources).toHaveBeenCalledWith(expect.objectContaining({ browser: true }));
+  });
 
   it("refuses to resize a browser-ON box below its 2 CPU / 4 GB browser floor", async () => {
     // Box reports browser ENABLED -> claude-code floor is base (0.5/1) + browser

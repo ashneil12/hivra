@@ -101,15 +101,27 @@ os.replace(staged, path)
 # True while any chat run is still in flight: a live runner, or a run that was
 # just admitted and has no runner yet.
 chat_run_in_flight() {
-  python3 -I -c '
-import glob, json, os, sys, time
+  runuser -u "$AGENT_USER" -- env -i PATH="$AGENT_PATH" HOME="$AGENT_HOME" LANG=C.UTF-8 python3 -I -c '
+import glob, json, os, stat, sys, time
+flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 for status in glob.glob(os.path.join(sys.argv[1], "*", "status.json")):
+    fd = -1
     try:
-        with open(status, encoding="utf-8") as handle:
-            doc = json.load(handle)
-        age = time.time() - os.stat(status).st_mtime
+        fd = os.open(status, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 65536:
+            continue
+        raw = os.read(fd, 65537)
+        if len(raw) > 65536:
+            continue
+        doc = json.loads(raw.decode("utf-8"))
+        age = time.time() - st.st_mtime
     except (OSError, ValueError):
         continue
+    finally:
+        if fd >= 0:
+            try: os.close(fd)
+            except OSError: pass
     if not isinstance(doc, dict) or doc.get("state") not in ("starting", "running"):
         continue
     pid = doc.get("runnerPid")

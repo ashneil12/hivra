@@ -480,4 +480,16 @@ esac
     expect(run.kinds).toEqual([]);
     expect(run.credentialFileLeft).toBe(false);
   });
+
+  it("preserves root ownership of gateway assets, trusts only root-owned unit kind for privileged branches, and avoids predictable watchdog staging dirs", () => {
+    expect(GUEST_SOURCE).not.toContain("install -o bux -g bux -m 0644");
+    expect(GUEST_SOURCE).toContain('install -T -o root -g root -m 0644 "$WORK/$asset" "$DEST/$asset.next"');
+    expect(GUEST_SOURCE).toContain('install -T -o root -g root -m 0644 "$BACKUP/$asset" "$DEST/$asset"');
+    expect(GUEST_SOURCE).toContain('chown root:root "$DEST"');
+    expect(GUEST_SOURCE).toContain('TRUSTED_KIND="$(awk');
+    expect(GUEST_SOURCE).toContain('if [ "$TRUSTED_KIND" = linux-desktop ]; then');
+    expect(GUEST_SOURCE).not.toContain(".watchdog-key-stage");
+    expect(GUEST_SOURCE).toContain("O_CREAT | os.O_EXCL | os.O_NOFOLLOW");
+    expect(GUEST_SOURCE.indexOf('[ ! -L "$TOKEN" ]')).toBeLessThan(GUEST_SOURCE.indexOf('TOKEN_HASH_BEFORE='));
+  });
 });

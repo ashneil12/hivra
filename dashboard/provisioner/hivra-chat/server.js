@@ -12,7 +12,7 @@ const { spawn, execFile } = require("child_process");
 const net = require("net");
 const crypto = require("crypto");
 const { PROTOCOL: LLM_APPLICATION_PROTOCOL, createLlmApplicationStore, LlmApplicationError } = require("./llm-application.js");
-const { createGuardedFiles } = require("./guarded-files.cjs");
+const { createGuardedFiles, protectedPath: isProtectedFilePath } = require("./guarded-files.cjs");
 const { SOURCES: A0_EDITOR_SOURCES, rewriteNativeEditorAsset } = require("./agent-zero-editor.cjs");
 const IMPORTER = require("./import-state.cjs");
 
@@ -989,17 +989,19 @@ function isValidSigninPasswordRecord(raw) {
     && Number.isInteger(r) && r >= 1 && r <= 8
     && Number.isInteger(p) && p >= 1 && p <= 4;
 }
-function verifySigninPassword(candidate, stored) {
-  if (!stored) return false;
+function verifySigninPasswordAsync(candidate, stored, done) {
+  if (!stored) return done(false);
   const m = SIGNIN_SCRYPT_RE.exec(stored);
-  if (!m) return false;
+  if (!m) return done(false);
   const N = Number(m[1]), r = Number(m[2]), p = Number(m[3]);
   if (!(N >= 16384 && N <= 65536 && (N & (N - 1)) === 0 && r >= 1 && r <= 8 && p >= 1 && p <= 4)) {
-    return false;
+    return done(false);
   }
   const salt = Buffer.from(m[4], "hex");
-  const derived = crypto.scryptSync(String(candidate), salt, 32, { N, r, p, maxmem: 128 * 1024 * 1024 }).toString("hex");
-  return safeEq(derived, m[5]);
+  crypto.scrypt(String(candidate), salt, 32, { N, r, p, maxmem: 128 * 1024 * 1024 }, (err, derived) => {
+    if (err || !derived) return done(false);
+    return done(safeEq(derived.toString("hex"), m[5]));
+  });
 }
 (function loadSigninPassword() {
   if (!authStoreDirectoryTrusted()) return;
@@ -1055,6 +1057,8 @@ function handleSigninPasswordSet(req, res) {
       return jsonRes(res, 400, { error: "password must be 8-128 printable characters, no spaces" });
     }
     SIGNIN_PASSWORD_HASH = hashSigninPassword(password);
+    loginFails = 0;
+    loginBlockedUntil = 0;
     return jsonRes(res, 200, { ok: true, set: true, persisted: writeSigninPassword() });
   });
 }
@@ -1073,6 +1077,7 @@ const LOGIN_FAIL_UNIT_MS = 1500;
 const LOGIN_FAIL_CAP_MS = 30000;
 let loginFails = 0;
 let loginBlockedUntil = 0;
+let loginActive = false;
 function loginPage(destination, error) {
   const notice = error ? "<p style=\"color:#c96f5f;margin:0 0 14px\">" + error + "</p>" : "";
   const hint = SIGNIN_PASSWORD_HASH || CONNECT_GRANTS.size
@@ -1185,29 +1190,59 @@ function handleConnectLogin(req, res) {
     // A failed guess delays the next answer rather than rejecting it outright:
     // a script's attempts stay throttled while a real owner who mistyped once
     // only waits a moment before the right password goes through.
-    const process = () => {
-      if (res.writableEnded) return;
+    if (loginActive) {
+      const retrySec = Math.max(1, Math.ceil(Math.max(loginBlockedUntil - Date.now(), LOGIN_FAIL_UNIT_MS) / 1000));
+      res.setHeader("Retry-After", String(retrySec));
+      return serveLoginPage(res, next || "/", "Too many sign-in attempts. Wait a moment and try again.", 429);
+    }
+    loginActive = true;
+    let loginTimer = null;
+    let finished = false;
+    let verifying = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (loginTimer) { clearTimeout(loginTimer); loginTimer = null; }
+      loginActive = false;
+    };
+    res.on("close", () => { if (!verifying) finish(); });
+    const runAttempt = () => {
+      loginTimer = null;
+      if (finished || res.writableEnded || res.destroyed) return finish();
+      const remaining = loginBlockedUntil - Date.now();
+      if (remaining > 0) { loginTimer = setTimeout(runAttempt, remaining); return; }
       // The dashboard only ever mints the username "hivra", so a password-only
       // post still redeems a grant; an explicit different username is honoured.
       const granted = redeemConnectGrant(username || "hivra", password);
       if (granted) {
         loginFails = 0;
+        loginBlockedUntil = 0;
+        finish();
         // Agent Zero's own semantics: honour the form's `next` when it points at a
         // real path on this box; its default "/" (what a self-hosted A0 root would
         // be) means the surface the grant was minted for.
         return answerConnectSession(res, next && next !== "/" ? next : granted);
       }
-      if (verifySigninPassword(password, SIGNIN_PASSWORD_HASH)) {
-        loginFails = 0;
-        return answerConnectSession(res, next || "/");
-      }
-      loginFails += 1;
-      loginBlockedUntil = Date.now() + Math.min(loginFails * LOGIN_FAIL_UNIT_MS, LOGIN_FAIL_CAP_MS);
-      return serveLoginPage(res, next || "/", "Wrong password.", 401);
+      verifying = true;
+      verifySigninPasswordAsync(password, SIGNIN_PASSWORD_HASH, (ok) => {
+        verifying = false;
+        if (ok) {
+          loginFails = 0;
+          loginBlockedUntil = 0;
+          finish();
+          if (res.writableEnded || res.destroyed) return;
+          return answerConnectSession(res, next || "/");
+        }
+        loginFails += 1;
+        loginBlockedUntil = Date.now() + Math.min(loginFails * LOGIN_FAIL_UNIT_MS, LOGIN_FAIL_CAP_MS);
+        finish();
+        if (res.writableEnded || res.destroyed) return;
+        return serveLoginPage(res, next || "/", "Wrong password.", 401);
+      });
     };
     const wait = loginBlockedUntil - Date.now();
-    if (wait > 0) return setTimeout(process, wait);
-    return process();
+    if (wait > 0) { loginTimer = setTimeout(runAttempt, wait); return; }
+    return runAttempt();
   });
 }
 
@@ -1397,11 +1432,17 @@ function handleFileWrite(req, res) {
   let body = "";
   let over = false;
   req.on("data", (c) => {
+    if (over) return;
     body += c;
-    if (body.length > FILE_WRITE_MAX * 1.4) { over = true; req.destroy(); }
+    if (body.length > FILE_WRITE_MAX * 1.4) {
+      over = true;
+      res.setHeader("Connection", "close");
+      res.once("finish", () => req.destroy());
+      jsonRes(res, 413, { error: "file too large (>512KB)" });
+    }
   });
   req.on("end", () => {
-    if (over) return jsonRes(res, 413, { error: "file too large (>512KB)" });
+    if (over) return;
     let rel = "", content = "";
     try { const j = JSON.parse(body || "{}"); rel = String(j.path || ""); content = typeof j.content === "string" ? j.content : null; } catch {}
     if (!rel || content === null) return jsonRes(res, 400, { error: "need path + content (string)" });
@@ -1711,9 +1752,13 @@ function jsonRes(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 function readBody(req, cb) {
-  let b = "";
-  req.on("data", (c) => { b += c; if (b.length > 1e5) req.destroy(); });
-  req.on("end", () => cb(b));
+  let b = ""; let tooBig = false;
+  req.on("data", (c) => {
+    if (tooBig) return;
+    b += c;
+    if (b.length > 1e5) { tooBig = true; req.destroy(); }
+  });
+  req.on("end", () => { if (!tooBig) cb(b); });
 }
 
 // Larger body reader for cookie uploads (the shared readBody caps at 100KB; a
@@ -1817,9 +1862,37 @@ function parseCookies(input) {
 function ck_rpc(ws, method, params) {
   return new Promise((resolve, reject) => {
     const id = Math.floor(Math.random() * 1e9);
-    const h = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.id === id) { ws.removeEventListener("message", h); m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result); } };
-    ws.addEventListener("message", h);
-    ws.send(JSON.stringify({ id, method, params }));
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      ws.removeEventListener("message", onMessage);
+      ws.removeEventListener("close", onFail);
+      ws.removeEventListener("error", onFail);
+    };
+    const onFail = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("cdp socket closed"));
+    };
+    const onMessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.id !== id || settled) return;
+      settled = true;
+      cleanup();
+      m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("cdp rpc timeout"));
+    }, 15000);
+    ws.addEventListener("message", onMessage);
+    ws.addEventListener("close", onFail);
+    ws.addEventListener("error", onFail);
+    try { ws.send(JSON.stringify({ id, method, params })); }
+    catch (err) { settled = true; cleanup(); reject(err); }
   });
 }
 // Inject into the box's live Chrome (the persistent profile the agent drives) via
@@ -1937,10 +2010,41 @@ function handleGitCommit(res, body) {
   try { const j = JSON.parse(body || "{}"); dir = String(j.dir || "."); message = String(j.message || "").trim(); paths = Array.isArray(j.paths) ? j.paths.map(String) : []; } catch {}
   if (!message || message.length > 500) return jsonRes(res, 400, { error: "commit message required (max 500 chars)" });
   if (!paths.length || paths.length > 200) return jsonRes(res, 400, { error: "select 1-200 files to commit" });
-  if (paths.some((p) => !p || p.includes("..") || p.startsWith("/") || p.startsWith("-"))) return jsonRes(res, 400, { error: "bad path in selection" });
+  if (paths.some((p) => !p || p.includes("..") || p.includes("\0") || p.startsWith("/") || p.startsWith("-") || p.startsWith(":"))) return jsonRes(res, 400, { error: "bad path in selection" });
   gitRoot(dir, (root) => {
     if (!root) return jsonRes(res, 400, { error: "not a git repo" });
-    execFile(GIT, ["-C", root, "add", "--", ...paths], GIT_OPTS, (e1, _o, se1) => {
+    const inspectCommitTarget = (target, depth) => {
+      if (depth > 32) return { status: 403, error: "directory too deep to commit" };
+      if ((target !== root && !target.startsWith(root + path.sep)) || isProtectedFilePath(target)) {
+        return { status: 403, error: "protected file cannot be committed" };
+      }
+      let lst = null;
+      try { lst = fs.lstatSync(target); } catch {}
+      if (!lst) return null; // deleted tracked file: git add stages the deletion
+      if (lst.isDirectory()) {
+        let entries;
+        try { entries = fs.readdirSync(target); } catch { return { status: 403, error: "cannot inspect directory" }; }
+        for (const name of entries) {
+          if (name === ".git") continue;
+          const bad = inspectCommitTarget(path.join(target, name), depth + 1);
+          if (bad) return bad;
+        }
+        return null;
+      }
+      if (process.platform === "linux") {
+        try { GUARDED_FILES.inspectFile(path.relative(WORKSPACE_ROOT, target), true); }
+        catch (e) { return { fileErr: e }; }
+      }
+      return null;
+    };
+    for (const p of paths) {
+      const bad = inspectCommitTarget(path.resolve(root, p), 0);
+      if (bad) {
+        if (bad.fileErr) return fileError(res, bad.fileErr);
+        return jsonRes(res, bad.status, { error: bad.error });
+      }
+    }
+    execFile(GIT, ["--literal-pathspecs", "-C", root, "add", "--", ...paths], GIT_OPTS, (e1, _o, se1) => {
       if (e1) return jsonRes(res, 500, { error: "git add failed: " + String(se1 || "").slice(0, 200) });
       // Fall back to a box identity only when the user never configured one
       // (-c would otherwise override their real identity).
@@ -1980,11 +2084,17 @@ function handleUpload(req, res) {
   let body = "";
   let over = false;
   req.on("data", (c) => {
+    if (over) return;
     body += c;
-    if (body.length > UPLOAD_MAX * 1.5) { over = true; req.destroy(); }
+    if (body.length > UPLOAD_MAX * 1.5) {
+      over = true;
+      res.setHeader("Connection", "close");
+      res.once("finish", () => req.destroy());
+      jsonRes(res, 413, { error: "file too large (>8MB)" });
+    }
   });
   req.on("end", () => {
-    if (over) return jsonRes(res, 413, { error: "file too large (>8MB)" });
+    if (over) return;
     let name = "", data = "";
     try { const j = JSON.parse(body || "{}"); name = String(j.name || ""); data = String(j.dataBase64 || ""); } catch {}
     name = path.basename(name).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
@@ -2013,7 +2123,7 @@ const IMPORT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const IMPORT_MAX = 256 * 1024 * 1024; // compressed bytes
 const IMPORT_SPEC = IMPORTER.specFor(AGENT_KIND, HOME, process.env);
 const importStatus = { state: "idle", detail: "", restored: [], skipped: [], files: 0, error: null, updatedAt: Date.now(), finishedAt: null };
-const IMPORT_BUSY = new Set(["unpacking", "restoring", "restarting"]);
+const IMPORT_BUSY = new Set(["uploading", "unpacking", "restoring", "restarting"]);
 
 function importTokenDigest(raw) { return crypto.createHash("sha256").update(raw).digest("hex"); }
 function mintImportToken() {
@@ -2044,14 +2154,23 @@ function handleImportStatus(res) {
 function handleImportUpload(req, res) {
   if (!IMPORT_SPEC) return jsonRes(res, 409, { error: "This agent has no movable state to import." });
   if (IMPORT_BUSY.has(importStatus.state)) return jsonRes(res, 409, { error: "An import is already running." });
+  Object.assign(importStatus, { state: "uploading", detail: "Receiving bundle", error: null, updatedAt: Date.now() });
   const archive = path.join(HOME, ".hivra", "import-" + crypto.randomBytes(6).toString("hex") + ".tar.gz");
   fs.mkdirSync(path.dirname(archive), { recursive: true });
   const out = fs.createWriteStream(archive);
   let size = 0, over = false, failed = false;
-  const fail = (status, error) => { if (!failed) { failed = true; out.destroy(); fs.rmSync(archive, { force: true }); jsonRes(res, status, { error }); } };
+  const fail = (status, error) => {
+    if (!failed) {
+      failed = true;
+      if (importStatus.state === "uploading") Object.assign(importStatus, { state: "error", detail: "", error, finishedAt: Date.now(), updatedAt: Date.now() });
+      out.destroy();
+      fs.rmSync(archive, { force: true });
+      jsonRes(res, status, { error });
+    }
+  };
   req.on("data", (chunk) => {
     size += chunk.length;
-    if (size > IMPORT_MAX && !over) { over = true; fail(413, "bundle too large (>256MB)"); req.destroy(); }
+    if (size > IMPORT_MAX && !over) { over = true; res.setHeader("Connection", "close"); res.once("finish", () => req.destroy()); fail(413, "bundle too large (>256MB)"); }
   });
   req.on("aborted", () => fail(400, "upload aborted"));
   req.on("error", () => fail(400, "upload failed"));
@@ -2086,7 +2205,7 @@ function handleImportUpload(req, res) {
 // claude: drive the official `claude mcp` CLI (user scope) and read the result
 // back from ~/.claude.json. codex: prefer `codex mcp`; fall back to editing
 // ~/.codex/config.toml [mcp_servers.<name>] sections directly.
-const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const MCP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 
 function listMcpClaude() {
   try {

@@ -128,6 +128,7 @@ export function buildProxmoxGatewayCaddySite(params: {
   }
   handle @options {
     header Access-Control-Allow-Origin "${params.dashboardOrigin}"
+    header Access-Control-Allow-Credentials "true"
     header Access-Control-Allow-Methods "GET, POST, OPTIONS"
     header Access-Control-Allow-Headers "Content-Type, Authorization, x-hermes-trace-id"
     respond 204

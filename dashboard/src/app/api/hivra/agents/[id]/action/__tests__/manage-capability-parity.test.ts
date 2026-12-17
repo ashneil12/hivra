@@ -76,7 +76,7 @@ const base = {
   id: "agent-1", user_id: "owner", name: "Fixture", status: "running", desired_state: "running", cpu: 2, ram: 4,
   vmid: 1113, ip: "10.250.21.63", proxmox_host: "fixturenode11", deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm",
   infrastructure_binding_token_hash: "b".repeat(64), infrastructure_binding_token_enforced: true,
-  operation_id: null, operation_kind: null, chat_url: "https://box-agent-1.example.test", api_token: "fixture-bearer",
+  operation_id: null, operation_kind: null, chat_url: "https://box-agent-1.example.test", cf_hostname: "box-agent-1.example.test", api_token: "fixture-bearer",
 };
 const rows: Record<string, Record<string, unknown>> = {
   ubuntu: { ...base, type: "linux-desktop", computer_profile: "ubuntu-desktop" },
@@ -88,6 +88,7 @@ const rows: Record<string, Record<string, unknown>> = {
   windowsMyServer: { ...base, type: "linux-desktop", computer_profile: "windows", deployment_mode: "self-managed" },
   hetzner: { ...base, type: "linux-desktop", computer_profile: "ubuntu-desktop", computer_substrate: "provider-vm", deployment_mode: "self-managed", vmid: null },
   hetznerCodex: { ...base, type: "codex", computer_profile: null, computer_substrate: "provider-vm", deployment_mode: "self-managed", vmid: null },
+  hetznerDeepseek: { ...base, type: "deepseek-harness", computer_profile: null, computer_substrate: "provider-vm", deployment_mode: "self-managed", vmid: null },
   gvisor: { ...base, type: "linux-desktop", computer_profile: "linux-terminal", computer_substrate: "gvisor", deployment_mode: "self-managed", vmid: null },
   digitalocean: { ...base, type: "codex", computer_substrate: "do-managed-session", deployment_mode: "self-managed", vmid: null },
 };

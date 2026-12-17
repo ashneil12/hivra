@@ -18,6 +18,7 @@ describe("buildProxmoxGatewayCaddySite", () => {
     );
     expect(out).toContain("reverse_proxy 10.250.20.77:80");
     expect(out).toContain("flush_interval -1");
+    expect(out).toMatch(/handle @options \{[\s\S]*?header Access-Control-Allow-Credentials "true"[\s\S]*?respond 204/);
   });
 
   it.each(["abc123.203-0-113-10.sslip.io", "abc.example.com"])(

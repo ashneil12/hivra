@@ -114,25 +114,40 @@ function syncTree(src, dst, options) {
   const exists = (p) => fs.lstatSync(p, { throwIfNoEntry: false }) != null;
   const seen = new Set();
 
+  const homeRoot = opts.homeRoot ? path.resolve(opts.homeRoot) : null;
+  const fullRelOf = (rel) => opts.relPrefix ? path.join(opts.relPrefix, rel) : rel;
+
   const copy = (s, d, rel) => {
-    if (opts.deny && opts.deny(rel)) { skip(rel, 'protected'); return; }
+    const fullRel = fullRelOf(rel);
+    if (opts.deny && opts.deny(fullRel)) { skip(fullRel, 'protected'); return; }
     const st = fs.lstatSync(s);
     seen.add(rel.split(path.sep).join('/'));
     if (st.isDirectory()) {
       const at = fs.lstatSync(d, { throwIfNoEntry: false });
       if (at && !at.isDirectory()) rmAny(d);
-      if (!at) { fs.mkdirSync(d, { mode: st.mode & 0o777 }); report.dirs += 1; }
+      if (!at || !at.isDirectory()) { fs.mkdirSync(d, { mode: st.mode & 0o777 }); report.dirs += 1; }
       for (const name of fs.readdirSync(s)) {
         copy(path.join(s, name), path.join(d, name), path.join(rel, name));
       }
       return;
     }
-    if (exists(d)) rmAny(d);
     if (st.isSymbolicLink()) {
-      fs.symlinkSync(fs.readlinkSync(s), d);
+      const target = fs.readlinkSync(s);
+      if (homeRoot) {
+        const resolved = path.resolve(path.dirname(d), target);
+        const inside = resolved === homeRoot || resolved.startsWith(homeRoot + path.sep);
+        const targetRel = inside ? path.relative(homeRoot, resolved) : null;
+        if (!inside || (opts.deny && targetRel && opts.deny(targetRel))) {
+          skip(fullRel, 'unsafe symlink');
+          return;
+        }
+      }
+      if (exists(d)) rmAny(d);
+      fs.symlinkSync(target, d);
       report.files += 1;
       return;
     }
+    if (exists(d)) rmAny(d);
     if (!st.isFile()) { skip(rel, 'not a file'); return; }
     fs.copyFileSync(s, d);
     try { fs.chmodSync(d, st.mode & 0o777); } catch {}
@@ -234,7 +249,13 @@ async function runImport(input) {
           if (!fs.lstatSync(workDir).isDirectory()) continue;
           for (const inner of fs.readdirSync(workDir)) {
             if (isDeniedHome(inner)) { skipped.push(inner + ' (protected)'); continue; }
-            const r = syncTree(path.join(workDir, inner), path.join(spec.home, inner), { deny: isDeniedHome });
+            const srcPath = path.join(workDir, inner);
+            const isDir = fs.lstatSync(srcPath).isDirectory();
+            const r = syncTree(srcPath, path.join(spec.home, inner), {
+              deny: isDeniedHome,
+              relPrefix: isDir ? inner : '',
+              homeRoot: spec.home,
+            });
             files += r.files; skipped.push(...r.skipped);
             restored.push(inner);
           }
@@ -244,7 +265,13 @@ async function runImport(input) {
         // net below also guards it, in case an allowlisted name ever overlaps
         // a protected root (say, a seeded import-roots file gone wrong).
         if (!spec.roots.includes(name) || isDeniedHome(name)) { skipped.push(name + (isDeniedHome(name) ? ' (protected)' : ' (not agent state)')); continue; }
-        const r = syncTree(path.join(staging, name), path.join(spec.home, name), { deny: isDeniedHome });
+        const srcPath = path.join(staging, name);
+        const isDir = fs.lstatSync(srcPath).isDirectory();
+        const r = syncTree(srcPath, path.join(spec.home, name), {
+          deny: isDeniedHome,
+          relPrefix: isDir ? name : '',
+          homeRoot: spec.home,
+        });
         files += r.files; skipped.push(...r.skipped);
         restored.push(name);
       }

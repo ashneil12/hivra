@@ -21,6 +21,7 @@ import {
 } from "@/lib/agent-computers/agent-surfaces";
 import {
   errorKeepsComputer,
+  PROVIDER_DEEPSEEK_POWER_REFUSAL,
   folderRecoveryEligible,
   hasOwnershipBinding,
   isPreparedProfile,
@@ -140,6 +141,10 @@ function powerCaps(row: ManageCapabilitiesRow, variant: ManageVariant, ctx: Mana
     : stopped ? blocked("stopped", "Start this computer first.") : available;
   if (variant === "digitalocean") return { start, stop, restart: null, forceStop: null, forceRestart: null, labels: { start: "Resume", stop: "Pause" } };
   if (variant === "linux-sandbox") return { start, stop, restart: null, forceStop: null, forceRestart: null };
+  if (variant === "my-cloud-agent" && row.type === "deepseek-harness") {
+    const cap = unavailable("my_cloud", PROVIDER_DEEPSEEK_POWER_REFUSAL);
+    return { start: cap, stop: cap, restart: cap, forceStop: cap, forceRestart: cap };
+  }
   if (variant === "my-cloud" || variant === "my-cloud-agent") {
     // The Hetzner power client never forces power; the route refuses both.
     const cap = unavailable("my_cloud", MY_CLOUD_FORCE);
@@ -324,7 +329,7 @@ function agentAppFor(row: ManageCapabilitiesRow, variant: ManageVariant): Manage
   // Hivra pins no app version: every update goes to upstream's newest release.
   if (row.type === "aeon" || row.type === "openclaw" || row.type === "agent-zero"
     || row.type === "hermes" || row.type === "openbot" || row.type === "nuphos"
-    || isCatalogAppId(row.type)) {
+    || row.type === "github-app" || isCatalogAppId(row.type)) {
     return { name: row.type, vetted: null };
   }
   return null;
@@ -334,10 +339,8 @@ function agentAppFor(row: ManageCapabilitiesRow, variant: ManageVariant): Manage
 function hasModelSection(row: ManageCapabilitiesRow, variant: ManageVariant): boolean {
   if (variant !== "chat-agent" && variant !== "dashboard-agent" && variant !== "my-cloud-agent") return false;
   const def = catalogAgent(String(row.type));
-  // DeepSeek Harness gets its model at launch; changing it afterwards from
-  // Manage has no delivery path yet.
   if (def?.id === "deepseek-harness") return false;
-  return Boolean(def && (def.cliKind === "claude" || def.cliKind === "codex" || def.browser || def.llm?.providers.includes("venice")));
+  return Boolean(def && (def.cliKind === "claude" || def.cliKind === "codex" || def.browser || def.id === "hermes"));
 }
 
 function osOrAgentName(row: ManageCapabilitiesRow, isComputer: boolean): string {

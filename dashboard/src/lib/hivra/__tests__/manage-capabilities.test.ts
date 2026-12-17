@@ -373,6 +373,18 @@ describe("manageCapabilitiesFor", () => {
       expect(map("deepseek").connectionServiceUpdate).toEqual({ state: "available" });
       const myCloud = manageCapabilitiesFor({ ...rows.deepseek, computer_substrate: "provider-vm" }, { preparedMatch: true });
       expect(myCloud.connectionServiceUpdate).toMatchObject({ state: "unavailable", code: "my_cloud", reason: "Hivra can't update DeepSeek on My cloud computers yet." });
+      expect(myCloud.power.start).toMatchObject({ state: "unavailable", code: "my_cloud" });
+      expect(myCloud.power.stop).toMatchObject({ state: "unavailable", code: "my_cloud" });
+      expect(myCloud.power.restart).toMatchObject({ state: "unavailable", code: "my_cloud" });
+      const ghApp = manageCapabilitiesFor({ ...rows.codex, type: "github-app" }, { preparedMatch: true });
+      expect(ghApp.agentApp).toEqual({ name: "github-app", vetted: null });
+      for (const noModelSection of ["agent-zero", "openbot"] as const) {
+        const cap = manageCapabilitiesFor({ ...rows.codex, type: noModelSection }, { preparedMatch: true });
+        expect(cap.sections).not.toContain("model");
+      }
+      // OpenClaw ships a browser toggle (so Model & tools stays for browser), while Hermes has Hermes model settings.
+      expect(manageCapabilitiesFor({ ...rows.codex, type: "openclaw" }, { preparedMatch: true }).sections).toContain("model");
+      expect(manageCapabilitiesFor({ ...rows.codex, type: "hermes" }, { preparedMatch: true }).sections).toContain("model");
     });
 
     // Omarchy and Windows computers, DigitalOcean sessions and Linux

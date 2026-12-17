@@ -91,10 +91,17 @@ export const PROVIDER_REFUSED_ACTIONS = {
 } as const;
 export type ProviderRefusedAction = keyof typeof PROVIDER_REFUSED_ACTIONS;
 
-export function providerRefusalFor(action: string): string | null {
-  return Object.prototype.hasOwnProperty.call(PROVIDER_REFUSED_ACTIONS, action)
-    ? PROVIDER_REFUSED_ACTIONS[action as ProviderRefusedAction]
-    : null;
+export const PROVIDER_DEEPSEEK_POWER_REFUSAL =
+  "Hivra can't start, stop or restart DeepSeek on My cloud computers yet. Use your provider's console for now.";
+
+export function providerRefusalFor(action: string, agentType?: string | null): string | null {
+  if (Object.prototype.hasOwnProperty.call(PROVIDER_REFUSED_ACTIONS, action)) {
+    return PROVIDER_REFUSED_ACTIONS[action as ProviderRefusedAction];
+  }
+  if (agentType === "deepseek-harness" && (action === "start" || action === "stop" || action === "restart")) {
+    return PROVIDER_DEEPSEEK_POWER_REFUSAL;
+  }
+  return null;
 }
 
 // ── Kinds ──────────────────────────────────────────────────────────────────

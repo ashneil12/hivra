@@ -22,7 +22,7 @@ import {
 
 export const AGENT_CLI_NAMES = ["claude-code", "codex"] as const;
 export type AgentCliName = (typeof AGENT_CLI_NAMES)[number];
-export const AGENT_APP_NAMES = ["aeon", "openclaw", "agent-zero", "hermes", "openbot", "nuphos", ...UNIVERSAL_CATALOG_IDS] as const;
+export const AGENT_APP_NAMES = ["aeon", "openclaw", "agent-zero", "hermes", "openbot", "nuphos", "github-app", ...UNIVERSAL_CATALOG_IDS] as const;
 export type AgentAppName = (typeof AGENT_APP_NAMES)[number];
 /** What Hivra updates on the agent: its CLI or its hosted app. */
 export type AgentSoftwareName = AgentCliName | AgentAppName;
@@ -50,6 +50,7 @@ const SOFTWARE_VERSION: Readonly<Record<AgentSoftwareName, RegExp>> = {
   openbot: CLI_VERSION,
   // Nuphos runtime release (x.y.z).
   nuphos: CLI_VERSION,
+  "github-app": CATALOG_APP_VERSION,
   ...UNIVERSAL_SOFTWARE_VERSIONS,
 };
 
@@ -240,7 +241,7 @@ export function agentSoftwareSubject(row: {
   if (!(AGENT_SOFTWARE_TYPES as readonly unknown[]).includes(row.type)) return null;
   const type = row.type as AgentSoftwareType;
   const cli = type === "claude-code" || type === "codex" ? type : null;
-  const app = type === "aeon" || type === "openclaw" || type === "agent-zero" || type === "hermes" || type === "openbot" || type === "nuphos" || isCatalogAppId(type) ? type : null;
+  const app = type === "aeon" || type === "openclaw" || type === "agent-zero" || type === "hermes" || type === "openbot" || type === "nuphos" || type === "github-app" || isCatalogAppId(type) ? type : null;
   return {
     type,
     cli,
