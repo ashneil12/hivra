@@ -67,9 +67,11 @@ class Fixture:
             mock.patch.object(app, "run", self.run),
             mock.patch.object(app, "stream_from_file", self.stream_from_file),
             mock.patch.object(app, "stream_to_file", self.stream_to_file),
+            mock.patch.object(app, "_read_stream_bounded", self.read_stream_bounded),
         ]
         self.units_active: set[str] = set()
         self.snapshot_result: tuple[int, bytes, bool] = (0, b"", False)
+        self.read_stream_timeout = False
         self.streams_in: list[tuple[list[str], str]] = []
         for patch in patches:
             patch.start()
@@ -97,6 +99,21 @@ class Fixture:
         self.calls.append(list(argv))
         self.streams_in.append((list(argv), Path(path).read_text(errors="replace")))
 
+    def read_stream_bounded(self, argv, limit, timeout, writer):
+        self.calls.append(list(argv))
+        if self.read_stream_timeout:
+            return -9, 0, False, True
+        joined = " ".join(argv)
+        for needle, completed in self.responses:
+            if needle in joined:
+                data = completed.stdout or b""
+                if len(data) > limit:
+                    return -9, len(data), True, False
+                if data:
+                    writer(data)
+                return completed.returncode, len(data), False, False
+        return 0, 0, False, False
+
     def stream_to_file(self, argv, path, limit, timeout=300):
         self.calls.append(list(argv))
         code, data, exceeded = self.snapshot_result
@@ -104,7 +121,7 @@ class Fixture:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
-        return code, len(data), exceeded
+        return code, len(data), exceeded, False
 
     def commands(self) -> list[str]:
         return [" ".join(call) for call in self.calls]
@@ -218,11 +235,15 @@ class ProfileTests(unittest.TestCase):
         # The real streaming helper, with a child that emits more than the limit.
         target = Path(tempfile.mkdtemp()) / "out"
         self.addCleanup(lambda: target.unlink(missing_ok=True))
-        code, written, exceeded = Real.stream_to_file([sys.executable, "-c", "import sys\nwhile True: sys.stdout.buffer.write(b'x'*65536)"], target, 3 * (1 << 20))
+        code, written, exceeded, timed_out = Real.stream_to_file([sys.executable, "-c", "import sys\nwhile True: sys.stdout.buffer.write(b'x'*65536)"], target, 3 * (1 << 20))
         self.assertTrue(exceeded)
+        self.assertFalse(timed_out)
         self.assertLessEqual(written, 5 * (1 << 20))
-        code, written, exceeded = Real.stream_to_file([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'abc')"], target, 1 << 20)
-        self.assertEqual((code, written, exceeded, target.read_bytes()), (0, 3, False, b"abc"))
+        code, written, exceeded, timed_out = Real.stream_to_file([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'abc')"], target, 1 << 20)
+        self.assertEqual((code, written, exceeded, timed_out, target.read_bytes()), (0, 3, False, False, b"abc"))
+        code, written, exceeded, timed_out = Real.stream_to_file([sys.executable, "-c", "import time; time.sleep(5)"], target, 1 << 20, timeout=0.2)
+        self.assertFalse(exceeded)
+        self.assertTrue(timed_out)
         self.assertEqual(oct(target.stat().st_mode & 0o777), "0o600")
 
     def test_restore_never_overwrites_a_populated_profile(self):
@@ -334,6 +355,12 @@ class ClipboardTests(unittest.TestCase):
         fixture.responses.clear()
         fixture.respond("xclip -selection clipboard -out", Completed(returncode=1, stderr=b"Error: target STRING not available"))
         self.assertEqual(self.call(app.verb_clipboard_get), (0, {"ok": True, "text": ""}))
+        fixture.responses.clear()
+        fixture.respond("xclip -selection clipboard -out", Completed(stdout=b"x" * (app.CLIPBOARD_MAX_BYTES + 1)))
+        self.assertEqual(self.call(app.verb_clipboard_get), (4, {"ok": False, "error": "too_large"}))
+        fixture.responses.clear()
+        fixture.read_stream_timeout = True
+        self.assertEqual(self.call(app.verb_clipboard_get), (1, {"ok": False, "error": "clipboard_failed"}))
 
     def test_a_stopped_desktop_is_reported(self):
         fixture = Fixture(self)
