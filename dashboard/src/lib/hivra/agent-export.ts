@@ -191,7 +191,13 @@ export async function buildAgentExport(agent: ExportableAgent): Promise<AgentExp
   const name = agent.name ?? null;
   const type = agent.type ?? null;
   const rawBoxUrl = agent.chat_url || "";
-  const direct = readAgentProviderDirectAccess(agent);
+  const direct = readAgentProviderDirectAccess({
+    computer_substrate: agent.computer_substrate ?? null,
+    cf_hostname: agent.cf_hostname ?? null,
+    cf_tunnel_id: agent.cf_tunnel_id ?? null,
+    chat_url: agent.chat_url ?? null,
+    ip: agent.ip ?? null,
+  });
   const namedHostname =
     (typeof agent.cf_hostname === "string" && agent.cf_hostname ? agent.cf_hostname : null)
     ?? direct?.hostname
