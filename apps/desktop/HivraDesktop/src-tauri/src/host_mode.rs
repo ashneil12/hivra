@@ -1413,11 +1413,23 @@ impl HostModeManager {
         expected_gen: u64,
         hub_url: String,
         heartbeat_token: String,
+        settings: Option<HostSettings>,
+        name: Option<String>,
     ) -> Option<Arc<PollControl>> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let matches = state.active.as_ref().is_some_and(|a| a.session_gen == expected_gen);
         if !matches {
             return None;
+        }
+        if let Some(next_settings) = settings {
+            self.lan_discoverable.store(next_settings.lan_discoverable, Ordering::Release);
+            *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = next_settings;
+        }
+        if let Some(next_name) = name {
+            let trimmed = next_name.trim();
+            if !trimmed.is_empty() {
+                *self.name.lock().unwrap_or_else(|e| e.into_inner()) = trimmed.to_string();
+            }
         }
         state.paired_hub_url = Some(hub_url);
         state.heartbeat_token = Some(heartbeat_token);
@@ -1434,12 +1446,10 @@ impl HostModeManager {
         http: reqwest::Client,
     ) -> Result<HostModeStatus, String> {
         let was_already_active = self.state.lock().unwrap_or_else(|e| e.into_inner()).active.is_some();
-        self.lan_discoverable.store(req.settings.lan_discoverable, Ordering::Release);
-        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = req.settings.clone();
         let manager_for_enable = Arc::clone(self);
-        let enable_name = req.name.clone();
         let lid_closed = req.settings.lid_closed_awake;
-        let _ = tokio::task::spawn_blocking(move || manager_for_enable.enable(enable_name, lid_closed))
+        // Do not mutate live settings/lan_discoverable/name before the claim succeeds.
+        let _ = tokio::task::spawn_blocking(move || manager_for_enable.enable(None, lid_closed))
             .await
             .map_err(|e| format!("Host Mode enable worker failed: {e}"))??;
         let claimed_gen = match self.state.lock().unwrap_or_else(|e| e.into_inner()).active.as_ref() {
@@ -1448,12 +1458,25 @@ impl HostModeManager {
         };
 
         let node_id = self.node_id.clone();
-        let name = self.name.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let name = req
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.name.lock().unwrap_or_else(|e| e.into_inner()).clone());
         let capabilities = match try_collect_capabilities_fast(lid_closed) {
             Some(c) => c,
-            None => tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
-                .await
-                .map_err(|e| format!("Capability probe failed: {e}"))?,
+            None => match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
+                Ok(c) => c,
+                Err(e) => {
+                    if !was_already_active {
+                        let m = Arc::clone(self);
+                        let _ = tokio::task::spawn_blocking(move || m.disable_if_generation(claimed_gen)).await;
+                    }
+                    return Err(format!("Capability probe failed: {e}"));
+                }
+            },
         };
 
         #[derive(Serialize)]
@@ -1525,24 +1548,29 @@ impl HostModeManager {
             }
         };
 
-        if let Some(next_control) =
-            self.commit_pairing_for_generation(claimed_gen, req.hub_url.clone(), heartbeat_token.clone())
-        {
-            let hub_url = req.hub_url;
-            let poll_node_id = self.node_id.clone();
-            let poll_settings = Arc::clone(&self.settings);
-            tauri::async_runtime::spawn(async move {
-                run_remote_control_poll_loop(
-                    http,
-                    hub_url,
-                    heartbeat_token,
-                    poll_node_id,
-                    poll_settings,
-                    next_control,
-                )
-                .await;
-            });
-        }
+        let Some(next_control) = self.commit_pairing_for_generation(
+            claimed_gen,
+            req.hub_url.clone(),
+            heartbeat_token.clone(),
+            Some(req.settings.clone()),
+            req.name.clone(),
+        ) else {
+            return Err("Host Mode was disabled before pairing finished".to_string());
+        };
+        let hub_url = req.hub_url;
+        let poll_node_id = self.node_id.clone();
+        let poll_settings = Arc::clone(&self.settings);
+        tauri::async_runtime::spawn(async move {
+            run_remote_control_poll_loop(
+                http,
+                hub_url,
+                heartbeat_token,
+                poll_node_id,
+                poll_settings,
+                next_control,
+            )
+            .await;
+        });
 
         Ok(self.status())
     }
@@ -2185,16 +2213,33 @@ fn run_capture_command_bounded(bin: &std::path::Path, args: &[&str], timeout: Du
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn private_screen_capture_dir() -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
+fn private_screen_capture_dir() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(format!("hivra-screen-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    dir
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    for _ in 0..8 {
+        let dir = base.join(format!(
+            "hivra-screen-{}-{:016x}",
+            std::process::id(),
+            rand::thread_rng().gen::<u64>()
+        ));
+        if builder.create(&dir).is_ok() {
+            let meta = std::fs::symlink_metadata(&dir).ok()?;
+            extern "C" {
+                fn geteuid() -> u32;
+            }
+            if meta.is_dir() && (meta.permissions().mode() & 0o077) == 0 && meta.uid() == unsafe { geteuid() } {
+                return Some(dir);
+            }
+            let _ = std::fs::remove_dir(&dir);
+            return None;
+        }
+    }
+    None
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -2215,15 +2260,21 @@ fn try_capture_with_linux_tool(tool: LinuxCaptureTool) -> Option<Vec<u8>> {
         }
         LinuxCaptureTool::Scrot => {
             let bin = find_executable_in_path("scrot")?;
-            let dir = private_screen_capture_dir();
+            let dir = private_screen_capture_dir()?;
             let tmp = dir.join(format!("capture-{}.jpg", rand::thread_rng().gen::<u64>()));
             let tmp_str = tmp.to_string_lossy().into_owned();
-            let mut child = silent_command(bin)
+            let mut child = match silent_command(bin)
                 .args(["-q", "75", &tmp_str])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .ok()?;
+            {
+                Ok(child) => child,
+                Err(_) => {
+                    let _ = std::fs::remove_dir(&dir);
+                    return None;
+                }
+            };
             let deadline = Instant::now() + timeout;
             let ok = loop {
                 match child.try_wait() {
@@ -2241,6 +2292,7 @@ fn try_capture_with_linux_tool(tool: LinuxCaptureTool) -> Option<Vec<u8>> {
             };
             let bytes = if ok { std::fs::read(&tmp).ok() } else { None };
             let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_dir(&dir);
             bytes.filter(|data| !data.is_empty())
         }
     }
@@ -4169,7 +4221,7 @@ mod tests {
 
         // Stale claim commit from gen1 after disable() must NOT write credentials or start poll loop
         assert!(manager
-            .commit_pairing_for_generation(gen1, "https://hub.example".to_string(), "hvn_tok".to_string())
+            .commit_pairing_for_generation(gen1, "https://hub.example".to_string(), "hvn_tok".to_string(), None, None)
             .is_none());
         let st_after = manager.status();
         assert!(!st_after.enabled);

@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import dgram from "node:dgram";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, mkdtempSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -773,18 +773,28 @@ export async function startHostDaemon({
         : { path: String(rawPayload || "").trim() };
       const requestedPath = String(payload?.path || "").trim();
       if (!requestedPath) throw new Error("File path is required.");
-      const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
+      const wsRoot = resolveHostWorkspaceRoot(effectiveWorkspaceRoot());
       const broker = createCapabilityBroker({
         allowedRoots: wsRoot ? [wsRoot] : [],
+        requireAllowedRoots: hostSettings.agentIsolationMode === "docker-subnet",
       });
-      const candidatePath = wsRoot && !path.isAbsolute(requestedPath)
-        ? path.join(wsRoot, requestedPath)
-        : requestedPath;
+      const expandedRequested = requestedPath === "~"
+        ? os.homedir()
+        : (requestedPath.startsWith("~/") || requestedPath.startsWith("~\\"))
+          ? path.join(os.homedir(), requestedPath.slice(2))
+          : requestedPath;
+      const candidatePath = wsRoot && !path.isAbsolute(expandedRequested)
+        ? path.join(wsRoot, expandedRequested)
+        : expandedRequested;
       const brokerDecision = broker.checkPath(candidatePath);
       if (!brokerDecision.allowed) {
         throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
       const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
+      const resolvedDecision = broker.checkPath(resolvedPath);
+      if (!resolvedDecision.allowed) {
+        throw new Error(resolvedDecision.reason || "File access denied by host capability policy.");
+      }
       const st = statSync(resolvedPath);
       if (!st.isFile()) throw new Error("Target path is not a regular file.");
       if (st.size > MAX_HOST_FILE_BYTES) {
@@ -824,18 +834,28 @@ export async function startHostDaemon({
       if (buf.length > MAX_HOST_FILE_BYTES) {
         throw new Error(`File size (${buf.length} bytes) exceeds 256 KB transfer limit.`);
       }
-      const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
+      const wsRoot = resolveHostWorkspaceRoot(effectiveWorkspaceRoot());
       const broker = createCapabilityBroker({
         allowedRoots: wsRoot ? [wsRoot] : [],
+        requireAllowedRoots: hostSettings.agentIsolationMode === "docker-subnet",
       });
-      const candidatePath = wsRoot && !path.isAbsolute(requestedPath)
-        ? path.join(wsRoot, requestedPath)
-        : requestedPath;
+      const expandedRequested = requestedPath === "~"
+        ? os.homedir()
+        : (requestedPath.startsWith("~/") || requestedPath.startsWith("~\\"))
+          ? path.join(os.homedir(), requestedPath.slice(2))
+          : requestedPath;
+      const candidatePath = wsRoot && !path.isAbsolute(expandedRequested)
+        ? path.join(wsRoot, expandedRequested)
+        : expandedRequested;
       const brokerDecision = broker.checkPath(candidatePath);
       if (!brokerDecision.allowed) {
         throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
       const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
+      const resolvedDecision = broker.checkPath(resolvedPath);
+      if (!resolvedDecision.allowed) {
+        throw new Error(resolvedDecision.reason || "File access denied by host capability policy.");
+      }
       if (wsRoot) {
         const canonicalRoot = assertWithinWorkspace(wsRoot, "");
         if (resolvedPath === canonicalRoot) {
@@ -987,7 +1007,23 @@ export async function startHostDaemon({
 
   function captureScreenJpeg() {
     return new Promise((resolve) => {
+      let tmpDir = null;
+      const cleanupTmp = () => {
+        if (tmpDir) {
+          const dirToRemove = tmpDir;
+          tmpDir = null;
+          try { rmSync(dirToRemove, { recursive: true, force: true }); } catch {}
+        }
+      };
+      const ensureTmpPath = () => {
+        if (!tmpDir) {
+          tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-screen-"));
+          try { chmodSync(tmpDir, 0o700); } catch {}
+        }
+        return path.join(tmpDir, "capture.jpg");
+      };
       const completeBuffer = (data) => {
+        cleanupTmp();
         if (!data || data.length === 0) {
           resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture produced an empty image." });
           return;
@@ -1003,18 +1039,19 @@ export async function startHostDaemon({
           },
         });
       };
-      const tmpPath = path.join(os.tmpdir(), `hivra-screen-${randomUUID()}.jpg`);
+      const tmpPath = process.platform === "darwin" ? ensureTmpPath() : null;
       const finish = (err) => {
         if (err) {
-          try { rmSync(tmpPath, { force: true }); } catch {}
+          cleanupTmp();
           resolve({ status: "failed", exitCode: 1, stdout: "", stderr: err.message || "Screen capture failed." });
           return;
         }
         try {
-          const data = readFileSync(tmpPath);
-          rmSync(tmpPath, { force: true });
+          const data = readFileSync(ensureTmpPath());
+          cleanupTmp();
           completeBuffer(data);
         } catch (readErr) {
+          cleanupTmp();
           resolve({ status: "failed", exitCode: 1, stdout: "", stderr: readErr.message });
         }
       };
@@ -1037,15 +1074,17 @@ export async function startHostDaemon({
           })
           .catch(() => {
             const ps = buildWindowsScreenCaptureScript();
+            const winTmpPath = ensureTmpPath();
             execFile(
               "powershell",
               ["-NoProfile", "-NonInteractive", "-Command", ps],
-              { timeout: 15_000, windowsHide: true, env: { ...process.env, HIVRA_SCREEN_OUT: tmpPath } },
+              { timeout: 15_000, windowsHide: true, env: { ...process.env, HIVRA_SCREEN_OUT: winTmpPath } },
               (err) => finish(err),
             );
           });
       } else {
-        const baseCandidates = buildLinuxScreenCaptureCommands(tmpPath, process.env);
+        const LINUX_TMP_PLACEHOLDER = "__HIVRA_SCREEN_TMP__";
+        const baseCandidates = buildLinuxScreenCaptureCommands(LINUX_TMP_PLACEHOLDER, process.env);
         const candidates = cachedLinuxCaptureBin
           ? [
               ...baseCandidates.filter(([bin]) => bin === cachedLinuxCaptureBin),
@@ -1068,11 +1107,13 @@ export async function startHostDaemon({
             });
             return;
           }
-          try { rmSync(tmpPath, { force: true }); } catch {}
-          execFile(bin, args, { timeout: 15_000 }, (err) => {
+          const linuxTmpPath = ensureTmpPath();
+          const resolvedArgs = args.map((a) => (a === LINUX_TMP_PLACEHOLDER ? linuxTmpPath : a));
+          try { rmSync(linuxTmpPath, { force: true }); } catch {}
+          execFile(bin, resolvedArgs, { timeout: 15_000 }, (err) => {
             if (!err) {
               try {
-                if (statSync(tmpPath).size > 0) {
+                if (statSync(linuxTmpPath).size > 0) {
                   cachedLinuxCaptureBin = bin;
                   return finish(null);
                 }
@@ -1234,9 +1275,13 @@ export async function startHostDaemon({
           } else {
             try {
               const payload = JSON.parse(String(cmd.command || "{}"));
+              const syncWsRoot = resolveHostWorkspaceRoot(effectiveWorkspaceRoot());
+              if (hostSettings.agentIsolationMode === "docker-subnet" && !syncWsRoot) {
+                throw new Error("No allowed workspace root configured for docker-subnet sync.");
+              }
               const syncRes = applyProjectSync({
                 ...payload,
-                workspaceRoot: resolveHostWorkspaceRoot(hostSettings.workspaceRoot),
+                workspaceRoot: syncWsRoot,
               });
               result = {
                 status: syncRes.ok ? "completed" : "failed",

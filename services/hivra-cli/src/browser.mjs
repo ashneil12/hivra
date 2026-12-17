@@ -81,6 +81,16 @@ export async function runIsolatedBrowser({
     if (parsedSidecar.protocol !== "http:" && parsedSidecar.protocol !== "https:") {
       throw new Error(`Unsupported sidecarUrl protocol: ${parsedSidecar.protocol}`);
     }
+    if (effectiveCookies.length > 0) {
+      const isLoopback = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsedSidecar.hostname.toLowerCase());
+      const matchesEnv = envSidecar
+        ? (() => { try { return parsedSidecar.origin === new URL(envSidecar).origin; } catch { return false; } })()
+        : false;
+      const trustedOrigin = isLoopback || matchesEnv;
+      if (!trustedOrigin) {
+        throw new Error("Refusing to send browser cookies to an untrusted sidecarUrl origin (must match HIVRA_BROWSER_SIDECAR_URL or loopback).");
+      }
+    }
     const res = await runSidecarBrowserSteps({
       sidecarUrl: effectiveSidecar,
       sidecarToken: effectiveToken || undefined,

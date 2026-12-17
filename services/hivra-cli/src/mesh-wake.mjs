@@ -617,7 +617,10 @@ export class WakeManager {
       channel_name: channelName || null,
       channel_history: Array.isArray(channelHistory) ? channelHistory : null,
       channel_instructions: typeof channelInstructions === "string" && channelInstructions.trim() ? channelInstructions.trim() : null,
-      tier_override: typeof tierOverride === "string" && tierOverride.trim() ? tierOverride.trim() : null,
+      tier_override: (() => {
+        const t = typeof tierOverride === "string" ? tierOverride.trim().toLowerCase() : "";
+        return ["observe", "workspace-coop", "fleet-operator"].includes(t) ? t : null;
+      })(),
       silence_ms: silenceMs,
       max_ms: maxMs,
       sync: Boolean(sync),
@@ -1213,6 +1216,7 @@ export class WakeManager {
       channel_name: item.channel_name,
       channel_history: item.channel_history,
       channel_instructions: item.channel_instructions || null,
+      tier_override: item.tier_override || null,
       silence_ms: item.silence_ms,
       max_ms: item.max_ms,
       queued_at_ms: item.queued_at_ms,
@@ -1266,6 +1270,10 @@ export class WakeManager {
           channel_name: item.channel_name || null,
           channel_history: Array.isArray(item.channel_history) ? item.channel_history : null,
           channel_instructions: typeof item.channel_instructions === "string" ? item.channel_instructions : null,
+          tier_override: (() => {
+            const t = typeof item.tier_override === "string" ? item.tier_override.trim().toLowerCase() : "";
+            return ["observe", "workspace-coop", "fleet-operator"].includes(t) ? t : null;
+          })(),
           silence_ms: clampOrZero(item.silence_ms, DEFAULT_WAKE_SILENCE_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_SILENCE_MS),
           max_ms: clampOrZero(item.max_ms, DEFAULT_WAKE_MAX_DURATION_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_MAX_DURATION_MS),
           sync: false,

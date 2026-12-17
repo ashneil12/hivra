@@ -1785,13 +1785,15 @@ export function applyCloudBundleLocally({
     }
 
     if (rawPatch) {
-      const tmpPatch = path.join(os.tmpdir(), `hivra-move-${shortId}.patch`);
-      fs.writeFileSync(tmpPatch, rawPatch, { encoding: "utf8", mode: 0o600 });
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-move-"));
+      try { fs.chmodSync(tmpDir, 0o700); } catch {}
+      const tmpPatch = path.join(tmpDir, `move-${shortId}.patch`);
       try {
+        fs.writeFileSync(tmpPatch, rawPatch, { encoding: "utf8", mode: 0o600, flag: "wx" });
         gitExec(absCwd, ["apply", "--whitespace=nowarn", tmpPatch]);
       } finally {
         try {
-          fs.unlinkSync(tmpPatch);
+          fs.rmSync(tmpDir, { recursive: true, force: true });
         } catch {
           // Ignore cleanup error
         }

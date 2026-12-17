@@ -221,6 +221,18 @@ async function runBrowserDriverScenario({ scenario, plan, target, runId, artifac
     };
   }
 
+  if (sidecarUrl && scopedCookies.length > 0) {
+    const parsedSidecar = new URL(sidecarUrl);
+    const isLoopback = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsedSidecar.hostname.toLowerCase());
+    const matchesEnv = envSidecarUrl
+      ? (() => { try { return parsedSidecar.origin === new URL(envSidecarUrl).origin; } catch { return false; } })()
+      : false;
+    const trustedOrigin = isLoopback || matchesEnv;
+    if (!trustedOrigin) {
+      throw new Error("Refusing to send browser cookies to an untrusted sidecarUrl origin (must match HIVRA_BROWSER_SIDECAR_URL or loopback).");
+    }
+  }
+
   const sidecarIdentity = scenario.identity || `qa-${runId}-${scenario.id}`.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 64);
   const outcome = sidecarUrl
     ? await runSidecarBrowserSteps({

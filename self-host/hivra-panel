@@ -226,16 +226,45 @@ schedule() {
   if ! [[ "$minute" =~ ^([0-5]?[0-9])$ ]] || ! [[ "$hour" =~ ^([01]?[0-9]|2[0-3])$ ]] || ! [[ "$weekday" =~ ^(\*|[0-6])$ ]] || ! [[ "$keep" =~ ^[1-9][0-9]{0,2}$ ]]; then
     minute="17"; hour="3"; weekday="*"; keep="14"
   fi
-  if [[ "$DIR" == *%* || "$SELF_BIN" == *%* ]]; then
+  local real_dir real_bin
+  real_dir="$(cd -P "$DIR" 2>/dev/null && pwd)" || return 1
+  local bin_src="$SELF_BIN" bin_dir
+  while [ -L "$bin_src" ]; do
+    bin_dir="$(cd -P "$(dirname "$bin_src")" 2>/dev/null && pwd)" || return 1
+    bin_src="$(readlink "$bin_src")" || return 1
+    [[ "$bin_src" != /* ]] && bin_src="$bin_dir/$bin_src"
+  done
+  bin_dir="$(cd -P "$(dirname "$bin_src")" 2>/dev/null && pwd)" || return 1
+  real_bin="$bin_dir/$(basename "$bin_src")"
+  if [[ "$real_dir" != /* || "$real_bin" != /* || "$real_dir" == *%* || "$real_bin" == *%* || "$real_dir" == *$'\n'* || "$real_dir" == *$'\r'* || "$real_bin" == *$'\n'* || "$real_bin" == *$'\r'* || "$real_dir" == *[[:space:]] ]]; then
     return 1
   fi
-  local q_dir q_bin
-  printf -v q_dir '%q' "$DIR"
-  printf -v q_bin '%q' "$SELF_BIN"
+  if [ "$(id -u)" -eq 0 ]; then
+    local check_path cur uid mode
+    for check_path in "$real_bin" "$real_dir"; do
+      cur="$check_path"
+      while :; do
+        if [ ! -e "$cur" ] || [ -L "$cur" ]; then
+          printf 'hivra-panel: refusing root cron install: unsafe path %s\n' "$cur" >&2
+          return 1
+        fi
+        uid="$(stat -c '%u' "$cur" 2>/dev/null || stat -f '%u' "$cur")" || return 1
+        mode="$(stat -c '%a' "$cur" 2>/dev/null || stat -f '%Lp' "$cur")" || return 1
+        if [ "$uid" != "0" ] || [ $((8#$mode & 022)) -ne 0 ]; then
+          printf 'hivra-panel: refusing root cron install: %s must be root-owned and not group/world-writable\n' "$cur" >&2
+          return 1
+        fi
+        [ "$cur" = "/" ] && break
+        cur="$(dirname "$cur")"
+      done
+    done
+  fi
+  local q_bin
+  printf -v q_bin '%q' "$real_bin"
   cat > "$CRON.new" <<EOF
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
-HIVRA_DIR=$q_dir
+HIVRA_DIR=$real_dir
 HIVRA_BACKUP_KEEP=$keep
 $minute $hour * * $weekday root $q_bin nightly >> /var/log/hivra-panel-nightly.log 2>&1
 * * * * * root $q_bin updater >> /var/log/hivra-panel-update.log 2>&1

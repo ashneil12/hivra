@@ -108,6 +108,16 @@ export function createCapabilityBroker({
             return { allowed: false, resolvedPath: resolved, reason: `Access to sensitive path (${denied}) is blocked.` };
           }
         }
+        const segs = normalizedForward.split("/").filter(Boolean);
+        const hivraSegIdx = segs.indexOf(".hivra");
+        if (hivraSegIdx !== -1) {
+          const nextSeg = segs[hivraSegIdx + 1];
+          const hasNestedHivra = segs.indexOf(".hivra", hivraSegIdx + 2) !== -1;
+          const inWorkspaces = nextSeg === "workspaces" && !hasNestedHivra;
+          if (!inWorkspaces) {
+            return { allowed: false, resolvedPath: resolved, reason: "Access to sensitive path (/.hivra) is blocked." };
+          }
+        }
         if (denyEnvFiles && hasEnvSegment(resolved)) {
           return { allowed: false, resolvedPath: resolved, reason: "Direct access to .env files is blocked by capability policy." };
         }

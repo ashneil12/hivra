@@ -1475,52 +1475,68 @@ export async function callHubTool(
   const client = new HubClient({ cliDir, fetchImpl });
   const bridgeOpts = { homeDir, env };
 
-  const isMutatingOrExecTool = (toolName, toolArgs) => {
-    const alwaysMutating = new Set([
-      "hivra_pair_lan_host",
-      "hivra_exec_on_host",
-      "hivra_write_host_file",
-      "hivra_start_host_job",
-      "hivra_launch_computer",
-      "hivra_exec_on_computer",
-      "hivra_update_host_policy",
-      "hivra_bootstrap_host",
-      "hivra_connect_hetzner",
-      "hivra_move_cloud",
-      "hivra_move_local",
-      "hivra_qa_run",
-      "hivra_browser_run",
-      "hivra_cua_action",
-      "hivra_cua_run",
-      "hivra_memory_remember",
-      "hivra_memory_sync_cloud",
-      "hivra_peer_send",
-      "hivra_peer_reply",
-      "hivra_peer_share",
+  const isAllowedInObserveTier = (toolName, toolArgs) => {
+    const readOnlyTools = new Set([
+      "hivra_tool_search",
+      "hivra_status",
+      "hivra_guide",
+      "hivra_doctor",
+      "hivra_discover_lan_hosts",
+      "hivra_host_power_plan",
+      "hivra_host_isolation_plan",
+      "hivra_list_hosts",
+      "hivra_list_targets",
+      "hivra_list_computers",
+      "hivra_list_instances",
+      "hivra_list_host_services",
+      "hivra_read_host_file",
+      "hivra_capture_host_screen",
+      "hivra_session_list",
+      "hivra_session_read",
+      "hivra_attention_inbox",
+      "hivra_memory_brief",
+      "hivra_memory_recall",
+      "hivra_peer_list",
+      "hivra_peer_inbox",
+      "hivra_peer_receipt",
+      "hivra_peer_thread",
+      "hivra_peer_history",
+      "hivra_peer_conversations",
+      "hivra_peer_conversation_read",
+      "hivra_peer_sessions",
+      "hivra_move_status",
+      "hivra_qa_verify_receipt",
+      "hivra_cua_setup",
+      "hivra_cua_windows",
     ]);
-    if (alwaysMutating.has(toolName)) return true;
+    if (readOnlyTools.has(toolName)) return true;
     const act = String(toolArgs?.action || "").trim().toLowerCase();
-    if (toolName === "hivra_computer_lifecycle") return act !== "inspect";
-    if (toolName === "hivra_memory_backfill") return toolArgs?.dry_run === false;
-    if (toolName === "hivra_fleet_models") return act !== "list" && act !== "";
-    if (toolName === "hivra_host_jobs") return act === "kill";
-    if (toolName === "hivra_list_cli_keys") return Boolean(typeof toolArgs?.revokeId === "string" && toolArgs.revokeId.trim());
-    if (toolName === "hivra_manage_custom_services") return !["list", "probe", ""].includes(act);
-    if (toolName === "hivra_manage_project_sync") return !["list", "status", ""].includes(act);
-    if (toolName === "hivra_manage_preview_links") return !["list", "tailnet_status", ""].includes(act);
-    if (toolName === "hivra_manage_fleet_secrets") return act === "delete" || act === "set";
-    if (toolName === "hivra_dispatch_fleet_task") return !["list_services", "check_service"].includes(act);
-    if (toolName === "hivra_memory_gbrain") return ["install", "enable", "disable", "sync"].includes(act);
-    if (toolName === "hivra_qa_cookies") return act === "import" || act === "clear";
-    if (toolName === "hivra_peer_ask") return Boolean(toolArgs?.wake);
-    if (toolName === "hivra_peer_channel") return !["list", "read", ""].includes(act);
-    if (toolName === "hivra_peer_alias") return act !== "list" && act !== "";
-    if (toolName === "hivra_peer_wakes") return !["list", "status", ""].includes(act);
+    if (toolName === "hivra_peer_fetch_artifact") return !(typeof toolArgs?.output_path === "string" && toolArgs.output_path.trim());
+    if (toolName === "hivra_cua_see") return !(typeof toolArgs?.screenshotPath === "string" && toolArgs.screenshotPath.trim());
+    if (toolName === "hivra_computer_lifecycle") return act === "inspect";
+    if (toolName === "hivra_memory_backfill") return toolArgs?.dry_run !== false;
+    if (toolName === "hivra_fleet_models") return act === "" || act === "list";
+    if (toolName === "hivra_host_jobs") return ["", "list", "status", "logs", "wait"].includes(act);
+    if (toolName === "hivra_list_cli_keys") return !(typeof toolArgs?.revokeId === "string" && toolArgs.revokeId.trim());
+    if (toolName === "hivra_manage_custom_services") return ["", "list", "probe"].includes(act);
+    if (toolName === "hivra_manage_project_sync") return ["", "list", "status"].includes(act);
+    if (toolName === "hivra_manage_preview_links") return ["", "list", "tailnet_status"].includes(act);
+    if (toolName === "hivra_manage_fleet_secrets") return act === "" || act === "list";
+    if (toolName === "hivra_dispatch_fleet_task") return ["list_services", "check_service"].includes(act);
+    if (toolName === "hivra_memory_gbrain") return ["", "status", "doctor"].includes(act);
+    if (toolName === "hivra_qa_cookies") return act === "" || act === "list";
+    if (toolName === "hivra_peer_channel") return ["", "list", "read"].includes(act);
+    if (toolName === "hivra_peer_alias") return act === "" || act === "list";
+    if (toolName === "hivra_peer_wakes") return ["", "list", "status"].includes(act);
+    if (toolName === "hivra_contract") return ["", "status", "list", "read"].includes(act);
+    if (toolName === "hivra_verify_completion") return ["diff", "status"].includes(act);
+    if (toolName === "hivra_review_verdict") return ["", "list", "packet"].includes(act);
+    if (toolName === "hivra_failure_ledger") return ["", "rules", "list"].includes(act);
     return false;
   };
 
   try {
-    if (isMutatingOrExecTool(name, args)) {
+    if (!isAllowedInObserveTier(name, args)) {
       const policy = sessionBridge.readAgentPolicy(bridgeOpts);
       if (policy?.exists && policy.tier === "observe") {
         return toolResult(
