@@ -889,4 +889,39 @@ describe("Hivra guest surface authentication runtime", () => {
     expect(seen.filter((entry) => entry === "GET /ui/index")).toHaveLength(0);
     await close(a0);
   });
+
+  it("requires same-box HTTPS Referer for Aeon re-homing and protects reserved Hivra routes", async () => {
+    const seen: string[] = [];
+    const aeonUpstream = http.createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ aeon: true, url: req.url }));
+    });
+    const aeonUpPort = await listen(aeonUpstream);
+    try {
+      const aeonGateway = await evaluateGuest({
+        HIVRA_AGENT_KIND: "aeon",
+        AEON_DASHBOARD_PORT: String(aeonUpPort),
+      });
+      extraGateways.push(aeonGateway);
+      const port = (aeonGateway.address() as AddressInfo).port;
+
+      // Cross-origin Referer must NOT hijack /api/meta or /api/strategy to Aeon.
+      const metaForeign = await request("/api/meta", { port, headers: { Referer: "https://evil.example/aeon/" } });
+      expect(metaForeign.status).toBe(200);
+      expect(JSON.parse(metaForeign.body).agentKind).toBe("aeon");
+      expect((await request("/api/strategy", { port, headers: { Authorization: `Bearer ${FIXTURE_TOKEN}`, Referer: "https://evil.example/aeon/" } })).status).toBe(404);
+      expect(seen).toEqual([]);
+
+      // Same-box HTTPS Referer still re-homes /api/strategy, while keeping /api/meta on the gateway.
+      const metaSame = await request("/api/meta", { port, headers: { Referer: `${BOX_ORIGIN}/aeon/` } });
+      expect(metaSame.status).toBe(200);
+      expect(JSON.parse(metaSame.body).agentKind).toBe("aeon");
+      const strat = await request("/api/strategy", { port, headers: { Authorization: `Bearer ${FIXTURE_TOKEN}`, Referer: `${BOX_ORIGIN}/aeon/` } });
+      expect(strat.status).toBe(200);
+      expect(seen).toEqual(["GET /aeon/api/strategy"]);
+    } finally {
+      await close(aeonUpstream);
+    }
+  });
 });

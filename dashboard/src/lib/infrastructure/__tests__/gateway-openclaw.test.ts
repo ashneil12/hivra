@@ -195,4 +195,30 @@ describe("gateway OpenClaw Control UI", () => {
     expect(status).not.toBe(200);
     expect(app.http).toEqual([]);
   });
+
+  it("blocks cross-origin Referer re-homing, preserves reserved gateway paths, supports root WS on root-served OpenClaw, and hides /openclaw on other agents", async () => {
+    const app = await upstream();
+    const port = await boot("openclaw", { OPENCLAW_GATEWAY_PORT: String(app.port) });
+
+    // OC1: Foreign Referer must NOT re-home /api/meta or /assets/app.js.
+    expect(await request(port, "/api/meta", { Referer: "https://evil.example/openclaw/" })).toBe(200);
+    expect(await request(port, "/assets/app.js", { Referer: "https://evil.example/openclaw/" })).toBe(404);
+    expect(await request(port, "/assets/app.js", { Referer: "http://box.hivra.test/openclaw/" })).toBe(404);
+    // Same-box Referer must still keep reserved Hivra routes on the gateway.
+    expect(await request(port, "/api/meta", { Referer: "https://box.hivra.test/openclaw/" })).toBe(200);
+    expect(app.http).toEqual([]);
+
+    // OC2: Root-served OpenClaw (no basePath) accepts WS upgrades at / and /ws.
+    expect(await upgrade(port, "/", { ...FORWARDED, Origin: "https://box.hivra.test" })).toMatch(/^HTTP\/1\.1 101/);
+    expect(await upgrade(port, "/ws", { ...FORWARDED, Origin: "https://box.hivra.test" })).toMatch(/^HTTP\/1\.1 101/);
+    expect(app.ws.map((seen) => seen.url)).toEqual(["/", "/ws"]);
+    for (const seen of app.ws) {
+      for (const name of forwardedNames) expect(seen.headers[name]).toBeUndefined();
+    }
+
+    // S2: Non-OpenClaw box without OPENCLAW_GATEWAY_PORT does not mount /openclaw.
+    const other = await boot("hermes", {});
+    expect(await request(other, "/openclaw/")).toBe(404);
+    expect(await upgrade(other, "/openclaw/", { Origin: "https://box.hivra.test" })).toBe("closed");
+  });
 });

@@ -663,4 +663,75 @@ describe("gateway Hermes mount", () => {
     expect(seenConnections.slice(-2)).toEqual(["close", "close"]);
     expect((await request(port, "/api/surface-watchdog")).json.proxyEvents).toBeUndefined();
   });
+
+  it("hardens Hermes Desktop file downloads, traversal paths, update hold on sign-in, foreign Origin, post-restart webapp re-pin, and whitespace cookie stripping", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    const dashboard = await upstream({ type: "text/plain", body: "dashboard" });
+    const sessionHeader = "fixture-webapp-session";
+    const web = await upstream({ type: "text/html; charset=utf-8", body: "<!doctype html><title>Hermes</title>" }, false, sessionHeader);
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await settle(port, web);
+
+    fs.writeFileSync(path.join(home, ".hivra", "hermes-desktop-token"), DASHBOARD_TOKEN + "\n", { mode: 0o600 });
+    const desktopToken = (await request(port, "/api/hermes-desktop-connection")).json.token as string;
+
+    // H1: GET /hermes-desktop/api/files/download strips token from forwarded query and injects dashboard header; POST with query token is rejected.
+    const dlGet = await request(port, "/hermes-desktop/api/files/download?path=report.txt&token=" + desktopToken, {}, { auth: false });
+    expect(dlGet.status).toBe(200);
+    const seenDl = dashboard.http.find(e => e.url.startsWith("/api/files/download"));
+    expect(seenDl?.url).toBe("/api/files/download?path=report.txt");
+    expect(seenDl?.headers["x-hermes-session-token"]).toBe(DASHBOARD_TOKEN);
+    expect((await request(port, "/hermes-desktop/api/files/download?path=report.txt&token=" + desktopToken, {}, { auth: false, method: "POST" })).status).toBe(401);
+
+    // H2: Traversal paths under /hermes and /hermes-desktop are rejected.
+    expect((await request(port, "/hermes-desktop/api/../index.html", { "X-Hermes-Session-Token": desktopToken }, { auth: false })).status).toBe(404);
+    expect((await request(port, "/hermes/../api/meta")).status).toBe(404);
+
+    // H5: Cross-origin GET does not forge loopback Origin on /hermes.
+    const crossOriginBefore = web.http.length;
+    expect((await request(port, "/hermes/api/sessions", { Origin: "https://evil.example" })).status).toBe(200);
+    expect(web.http[crossOriginBefore].headers.origin).toBe("https://evil.example");
+
+    // S1: Whitespace-padded __Host-hivra_auth cookie fails cookie auth AND is stripped before upstream HTTP and WS.
+    const bootstrap = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const rawCookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
+    const paddedCookie = rawCookie.replace("=", " =");
+    expect((await request(port, "/hermes/api/sessions", { Cookie: paddedCookie }, { auth: false })).status).toBe(401);
+    const stripBefore = web.http.length;
+    expect((await request(port, "/hermes/api/sessions", { Cookie: paddedCookie + "; hermes_session=keep" })).status).toBe(200);
+    expect(web.http[stripBefore].headers.cookie).toBe("hermes_session=keep");
+    const wsTicket = (await request(port, "/hermes/api/webapp/socket-ticket?socket=gateway", { "X-Hermes-Session-Token": sessionHeader }, { method: "POST" })).json.ticket;
+    const wsBefore = web.ws.length;
+    expect(await upgrade(port, "/hermes/api/ws", {
+      Authorization: `Bearer ${TOKEN}`, Origin: "https://box.hivra.test",
+      "Sec-WebSocket-Protocol": `hermes-gateway-v1, hermes-gateway-ticket.${wsTicket}`,
+      Cookie: paddedCookie + "; hermes_session=keep", "Sec-WebSocket-Key": WS_NONCE, "Sec-WebSocket-Version": "13",
+    })).toMatch(/^HTTP\/1\.1 101/);
+    expect(web.ws[wsBefore].headers.cookie).toBe("hermes_session=keep");
+
+    // H3: After fallback to dashboard and webapp restart, pinned socket-ticket immediately re-pins /hermes/api/sessions to webapp.
+    await web.stop();
+    now += 6_000;
+    await settle(port, dashboard);
+    await web.start();
+    const ticket = await request(port, "/hermes/api/webapp/socket-ticket?socket=gateway", { "X-Hermes-Session-Token": sessionHeader }, { method: "POST" });
+    expect(ticket.status).toBe(200);
+    const dashCountBefore = dashboard.http.length;
+    const webCountBefore = web.http.length;
+    const afterRestart = await request(port, "/hermes/api/sessions", { "X-Hermes-Session-Token": sessionHeader });
+    expect(afterRestart.status).toBe(200);
+    expect(dashboard.http.length).toBe(dashCountBefore);
+    expect(web.http.slice(webCountBefore).some(e => e.url === "/api/sessions")).toBe(true);
+
+    // H4: /hermes-sign-in honors update lock and does not spawn hermes webapp.
+    const callsBefore = hermesCalls.length;
+    fs.writeFileSync(files().lock, "");
+    const locked = await request(port, "/hermes-sign-in", { Accept: "text/html" });
+    expect(locked.status).toBe(503);
+    expect(locked.headers["x-hivra-hermes-unavailable"]).toBe("update_lock");
+    expect(hermesCalls.length).toBe(callsBefore);
+  });
 });

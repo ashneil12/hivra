@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import release from "../../../provisioner-releases/2026.12.16.2.json";
+import release from "../../../provisioner-releases/2026.12.17.1.json";
 import type { FirstBootOperationScope } from "./first-boot-operations";
 import {
   parseProviderGuestClock,
@@ -14,7 +14,7 @@ import { providerGuestWorkerRecipe } from "./provider-guest-worker-recipes";
 export type ProviderGuestWorkerRecipe = ReturnType<typeof providerGuestWorkerRecipe>;
 export type ProviderGuestWorkerRecipeVersion = Parameters<typeof providerGuestWorkerRecipe>[0];
 
-export const CURRENT_PROVISIONER_VERSION = "2026.12.16.2" as const;
+export const CURRENT_PROVISIONER_VERSION = "2026.12.17.1" as const;
 export const CURRENT_PROVISIONER_RELEASE = release;
 
 export const sha256Hex = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -63,6 +63,7 @@ export const HISTORICAL_DESKTOP_WORKER_BUNDLES = [
   ["2026.12.12.1", "3238295a60fe8aba1f3f84109e7ed36a8ab1ff9761c97dfdc8ba0ef15bc2ca46"],
   ["2026.12.13.1", "459273afe0874c76ca4c6030e167b5aaf66a6df1d59c5b132abe323fef794ea6"],
   ["2026.12.16.1", "7ac25bf7fad3b1177d47c525afa8ee05485c9dce4461d4326ad771d7fe498de9"],
+  ["2026.12.16.2", "5567a074fb987b682f15eee7ce89f195e5f281193734fcf12d03da66f8009e07"],
   ["2026.09.24.4", "3bc4df89f60582b8f9505e3ab9ee6b5a4a751a2633b2d709a1f4b12549fd3b49"],
   ["2026.10.07.1", "bbebf7e4d12adbb75069b86f6eb9681d173066437d2b29ce49cff1250159a3d3"],
   ["2026.10.20.1", "a2fc56f1a4cf4a1d66f17654c441b70c27cc18960c3e48c570b7032976cdde2e"],

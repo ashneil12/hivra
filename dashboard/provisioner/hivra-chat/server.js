@@ -655,10 +655,41 @@ function persistAuthSessions() {
 function cookieVal(req, name) {
   const raw = String(req.headers["cookie"] || "");
   for (const part of raw.split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+    const trimmed = part.trim();
+    const i = trimmed.indexOf("=");
+    if (i > 0 && trimmed.slice(0, i) === name) return trimmed.slice(i + 1).trim();
   }
   return "";
+}
+function stripAuthCookieHeader(raw) {
+  return String(raw || "").split(";").map(part => part.trim()).filter(part => {
+    if (!part) return false;
+    const i = part.indexOf("=");
+    return (i >= 0 ? part.slice(0, i) : part).trim() !== AUTH_COOKIE;
+  }).join("; ");
+}
+function mountedAt(u, prefix) {
+  return u === prefix || u.startsWith(prefix + "/");
+}
+function safeDecodeURIComponent(value) {
+  try { return decodeURIComponent(value); } catch { return null; }
+}
+function sameBoxRefererPath(req) {
+  const referer = String(req.headers["referer"] || "");
+  const host = String(req.headers["host"] || "").trim().toLowerCase();
+  if (!referer || !host) return "";
+  try {
+    const parsed = new URL(referer);
+    if (parsed.protocol !== "https:" || parsed.host.toLowerCase() !== host) return "";
+    return parsed.pathname;
+  } catch {
+    return "";
+  }
+}
+const REHOME_RESERVED_PATHS = ["/healthz", "/auth/bootstrap", "/login", "/connect", "/desktop",
+  "/terminal", "/box-terminal", "/vnc", "/workspace", "/api/meta", "/api/surface-watchdog", "/api/signin-password"];
+function isRehomeReservedPath(u) {
+  return REHOME_RESERVED_PATHS.some(prefix => mountedAt(u, prefix));
 }
 function safeEq(a, b) {
   const ab = Buffer.from(String(a)), bb = Buffer.from(String(b));
@@ -742,7 +773,12 @@ const DEEPSEEK_BROKER = DEEPSEEK_CONFIG ? require("./deepseek-harness/native-bro
 // Optional full-computer desktop broker. It has its own short-lived,
 // owner-bound session authority; the long-lived Hivra management token is
 // deliberately not an alternate login path for /desktop.
-const REMOTE_DESKTOP_BROKER_PORT = Number(process.env.HIVRA_REMOTE_DESKTOP_BROKER_PORT || 8090);
+const REMOTE_DESKTOP_BROKER_PORT = process.env.HIVRA_REMOTE_DESKTOP_BROKER_PORT
+  ? (() => { const p = Number(process.env.HIVRA_REMOTE_DESKTOP_BROKER_PORT); return Number.isInteger(p) && p > 0 && p <= 65535 ? p : 0; })()
+  : (AGENT_KIND === "linux-desktop" ? 8090 : 0);
+const AEON_MOUNT_ENABLED = AGENT_KIND === "aeon" || Boolean(process.env.AEON_DASHBOARD_PORT);
+const OPENCLAW_MOUNT_ENABLED = AGENT_KIND === "openclaw" || Boolean(process.env.OPENCLAW_GATEWAY_PORT);
+const AGENT_ZERO_MOUNT_ENABLED = AGENT_KIND === "agent-zero" || Boolean(process.env.AGENT_ZERO_PORT);
 function denyHtml(req, res) {
   // Callers on credential endpoints pass only res — those keep the plain 401.
   if (!res) { res = req; req = null; }
@@ -754,6 +790,7 @@ function denyHtml(req, res) {
   const u = req && req.url ? req.url.split("?")[0] : "";
   const navigates = req && (req.method === "GET" || req.method === "HEAD")
     && AGENT_KIND !== "catalog-app"
+    && AGENT_KIND !== "deepseek-harness"
     && (/text\/html/i.test(String(req.headers.accept || "")) || String(req.headers["sec-fetch-mode"] || "") === "navigate");
   if (navigates && u !== "/login" && !u.startsWith("/connect/") && u !== "/auth/bootstrap") {
     res.writeHead(303, { Location: "/login?next=" + encodeURIComponent(req.url) });
@@ -2792,11 +2829,15 @@ function handleChatRuns(req, res, u, q) {
 // ---- reverse-proxy (one tunnel serves chat + both terminals + the noVNC view) ----
 // `strip` lets us mount a backend that serves at root (noVNC/websockify) under a
 // sub-path: we drop the prefix before forwarding (ttyd keeps its prefix via -b).
-function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders = null) {
+function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders = null, onStatus = null) {
   // A loopback port, or { socketPath } for a backend on an owner-only unix socket.
   const target = port && typeof port === "object" ? port : { port };
   let path = req.url;
-  if (strip) { path = req.url.slice(strip.length); if (!path.startsWith("/")) path = "/" + path; }
+  if (strip) {
+    path = req.url.slice(strip.length);
+    if (!path.startsWith("/")) path = "/" + path;
+    while (path.startsWith("//")) path = path.slice(1);
+  }
   const headers = Object.assign({}, req.headers);
   if (!preserveAuthority) headers.host = target.socketPath ? "localhost" : "127.0.0.1:" + target.port;
   // A mounted app that needs more than a path strip (Hermes) names the headers
@@ -2808,7 +2849,7 @@ function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders 
   const bearer = String(headers.authorization || "").match(/^Bearer\s+(.+)$/i);
   if (bearer && safeEq(bearer[1], API_TOKEN)) delete headers.authorization;
   if (typeof headers.cookie === "string") {
-    headers.cookie = headers.cookie.split(";").map(part => part.trim()).filter(part => part && part.split("=", 1)[0] !== AUTH_COOKIE).join("; ");
+    headers.cookie = stripAuthCookieHeader(headers.cookie);
     if (!headers.cookie) delete headers.cookie;
   }
   delete headers.connection;
@@ -2817,6 +2858,7 @@ function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders 
     ? { socketPath: target.socketPath, method: req.method, path, headers, agent: false }
     : { host: "127.0.0.1", port: target.port, method: req.method, path, headers, agent: false };
   const p = http.request(opts, (pr) => {
+    if (onStatus) { try { onStatus(pr.statusCode || 502); } catch {} }
     const h = Object.assign({}, pr.headers);
     delete h.connection;
     delete h["keep-alive"];
@@ -2839,6 +2881,8 @@ function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders 
     res.writeHead(pr.statusCode || 502, h);
     pr.pipe(res);
   });
+  req.on("aborted", () => p.destroy());
+  res.on("close", () => { if (!res.writableEnded) p.destroy(); });
   p.on("error", error => { try {
     // An agent app's own update mechanism (a built-in self-updater, a crash
     // restart) never writes the managed updater's lock, so it does not trip
@@ -3050,6 +3094,7 @@ function a0Proxy(req, res, retried, csrfContext, editorContext) {
   if (!authed(req) && !A0_CONNECTOR_REQS.has(req)) return denyHtml(req, res);
   if (!retried && isAgentAppPort(AGENT_ZERO_PORT) && agentAppHold(req, res)) return;
   let apath = req.url.slice("/agent-zero".length); if (!apath.startsWith("/")) apath = "/" + apath;
+  while (apath.startsWith("//")) apath = apath.slice(1);
   if (apath.split("?")[0] === "/desktop/resize" && req.method === "GET" && !bearerAuthed(req) && !sameBoxFetchSiteOrReferer(req)) {
     return denyHtml(res);
   }
@@ -3422,14 +3467,18 @@ function hermesUnavailable(req, reason, port) {
   }[reason];
   return `${detail} (${reason}) Try again shortly.`;
 }
-function hermesHeaders(origin, port, mount = HERMES_MOUNT) {
+function hermesHeaders(req, port, mount = HERMES_MOUNT, allowForeignOrigin = false) {
   const set = { "x-forwarded-prefix": mount };
   for (const name of HERMES_DROPPED_HEADERS) set[name] = null;
-  set.origin = origin ? "http://127.0.0.1:" + port : null;
+  if (req.headers.origin === undefined) {
+    set.origin = null;
+  } else if (allowForeignOrigin || sameBoxOrigin(req)) {
+    set.origin = "http://127.0.0.1:" + port;
+  }
   return set;
 }
 function hermesMounted(u) {
-  return AGENT_KIND === "hermes" && (u === HERMES_MOUNT || u.startsWith(HERMES_MOUNT + "/"));
+  return AGENT_KIND === "hermes" && isCanonicalPath(u) && mountedAt(u, HERMES_MOUNT);
 }
 function hermesEntry(destination) {
   return AGENT_KIND === "hermes" && (destination === HERMES_MOUNT || destination === HERMES_MOUNT + "/");
@@ -3442,12 +3491,15 @@ function hermesEntry(destination) {
 const HERMES_WEBAPP_RECHECK_MS = 5000;
 let hermesWebappServing = false;
 let hermesWebappCheckedAt = 0;
+let hermesWebappChecking = false;
 function checkHermesWebapp(done) {
   let settled = false;
   hermesWebappCheckedAt = Date.now();
+  hermesWebappChecking = true;
   const finish = (serving) => {
     if (settled) return;
     settled = true;
+    hermesWebappChecking = false;
     hermesWebappServing = serving;
     hermesWebappCheckedAt = Date.now();
     if (done) done(serving);
@@ -3462,11 +3514,17 @@ function checkHermesWebapp(done) {
   probe.end();
 }
 if (AGENT_KIND === "hermes" && !ATTACHED) checkHermesWebapp();
-function hermesPort(req, pathname) {
-  if ((req.method === "POST" && (pathname === HERMES_SOCKET_TICKET || pathname === HERMES_MOUNT + "/webapp/window-session"))
+function hermesPinnedWebappRoute(req, pathname) {
+  return (req.method === "POST" && (pathname === HERMES_SOCKET_TICKET || pathname === HERMES_MOUNT + "/webapp/window-session"))
     || (req.method === "GET" && pathname === HERMES_MOUNT + "/webapp/launch")
     || (pathname === HERMES_MOUNT + "/api/ws" && String(req.headers["sec-websocket-protocol"] || "").split(",")
-      .some(protocol => protocol.trim() === "hermes-gateway-v1"))) return HERMES_WEBAPP_PORT;
+      .some(protocol => protocol.trim() === "hermes-gateway-v1"));
+}
+function hermesPort(req, pathname) {
+  if (hermesPinnedWebappRoute(req, pathname)) {
+    if (!hermesWebappServing && !hermesWebappChecking) checkHermesWebapp();
+    return HERMES_WEBAPP_PORT;
+  }
   if (Date.now() - hermesWebappCheckedAt > HERMES_WEBAPP_RECHECK_MS) checkHermesWebapp();
   return hermesWebappServing ? HERMES_WEBAPP_PORT : HERMES_PORT;
 }
@@ -3479,6 +3537,7 @@ function hermesPort(req, pathname) {
 const HERMES_LAUNCH_FRAGMENT = /\/webapp\/launch#(ticket=[A-Za-z0-9_-]{43}(?:&[A-Za-z0-9_.~%=&+-]{0,512})?)(?:\s|$)/;
 function hermesSignIn(req, res) {
   if (!authed(req)) return denyHtml(req, res);
+  if (agentAppHold(req, res, "update_lock")) return;
   const go = (location) => {
     res.writeHead(303, { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
       "Content-Security-Policy": "default-src 'none'" });
@@ -3500,8 +3559,15 @@ function hermesSignIn(req, res) {
 function hermesProxy(req, res, pathname) {
   if (!authed(req)) return denyHtml(req, res);
   if (agentAppHold(req, res, "update_lock")) return;
+  const pinned = hermesPinnedWebappRoute(req, pathname);
   const port = hermesPort(req, pathname);
-  return proxyHttp(req, res, port, HERMES_MOUNT, false, hermesHeaders(Boolean(req.headers.origin), port));
+  const onStatus = pinned ? (status) => {
+    if (status >= 200 && status < 400) {
+      hermesWebappServing = true;
+      hermesWebappCheckedAt = Date.now();
+    }
+  } : null;
+  return proxyHttp(req, res, port, HERMES_MOUNT, false, hermesHeaders(req, port), onStatus);
 }
 
 // The installed Desktop client speaks the dashboard API on 9119. The browser
@@ -3525,7 +3591,7 @@ function hermesDesktopToken(dashboardToken) {
     .update("hermes-desktop:v1:" + dashboardToken).digest("hex");
 }
 function hermesDesktopMounted(pathname) {
-  return AGENT_KIND === "hermes" && pathname.startsWith(HERMES_DESKTOP_MOUNT + "/api/");
+  return AGENT_KIND === "hermes" && isCanonicalPath(pathname) && pathname.startsWith(HERMES_DESKTOP_MOUNT + "/api/");
 }
 function hermesDesktopAuthed(req, token, queryToken = "") {
   return Boolean(token && [req.headers["x-hermes-session-token"], queryToken].some(
@@ -3554,7 +3620,9 @@ function hermesDesktopProxy(req, res, pathname, query) {
   res.setHeader("Cache-Control", "no-store");
   const dashboardToken = hermesDashboardToken();
   if (!dashboardToken) return jsonRes(res, 404, { error: "Hermes Desktop is unavailable" });
-  const queryToken = pathname === HERMES_DESKTOP_MOUNT + "/api/files/download" ? query.get("token") : "";
+  const isFileDownload = (req.method === "GET" || req.method === "HEAD")
+    && pathname === HERMES_DESKTOP_MOUNT + "/api/files/download";
+  const queryToken = isFileDownload ? query.get("token") : "";
   if (!hermesDesktopAuthed(req, hermesDesktopToken(dashboardToken), queryToken)) {
     if (req.method === "GET" && pathname === HERMES_DESKTOP_MOUNT + "/api/status"
       && !req.headers["x-hermes-session-token"]) {
@@ -3565,7 +3633,12 @@ function hermesDesktopProxy(req, res, pathname, query) {
     return jsonRes(res, 401, { error: "unauthorized" });
   }
   if (agentAppHold(req, res)) return;
-  const headers = hermesHeaders(Boolean(req.headers.origin), HERMES_PORT, HERMES_DESKTOP_MOUNT);
+  if (isFileDownload && query.has("token")) {
+    query.delete("token");
+    const qs = query.toString();
+    req.url = pathname + (qs ? "?" + qs : "");
+  }
+  const headers = hermesHeaders(req, HERMES_PORT, HERMES_DESKTOP_MOUNT, true);
   return proxyHttp(req, res, HERMES_PORT, HERMES_DESKTOP_MOUNT, false, {
     ...headers, authorization: null, cookie: null,
     "x-hermes-session-token": dashboardToken,
@@ -3581,8 +3654,8 @@ const OPENBOT_KEY_RE = /^[A-Za-z0-9_.-]{8,512}$/;
 // is OpenBot's. None of them is an OpenBot route (its API lives under other
 // /api names and /api/auth), and /api/browser is OpenBot's here: an OpenBot
 // computer has no box browser stack.
-const OPENBOT_GATEWAY_PATHS = ["/healthz", "/auth/bootstrap", "/api/meta", "/api/llm", "/api/model", "/api/restrict",
-  "/api/sessions", "/api/mcp", "/api/file", "/api/files", "/api/upload", "/api/terminal", "/api/telegram", "/api/skills",
+const OPENBOT_GATEWAY_PATHS = ["/healthz", "/auth/bootstrap", "/api/meta", "/api/surface-watchdog", "/api/llm", "/api/model", "/api/restrict",
+  "/api/sessions", "/api/mcp", "/api/file", "/api/files", "/api/upload", "/api/import", "/api/terminal", "/api/telegram", "/api/skills",
   "/api/login", "/api/git", "/api/cookies", "/api/claude-app", "/api/chat", "/terminal", "/box-terminal", "/vnc",
   "/desktop", "/workspace", OPENBOT_ENTRY];
 function openbotGatewayPath(u) {
@@ -3608,10 +3681,8 @@ const OPENBOT_DROPPED_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-ho
 function openbotHeaders(req) {
   const set = {};
   for (const name of OPENBOT_DROPPED_HEADERS) set[name] = null;
-  if (req.headers.origin !== undefined) {
-    let own = false;
-    try { own = new URL(String(req.headers.origin)).host.toLowerCase() === String(req.headers.host || "").trim().toLowerCase(); } catch {}
-    if (own) set.origin = "http://127.0.0.1:" + OPENBOT_PORT;
+  if (req.headers.origin !== undefined && sameBoxOrigin(req)) {
+    set.origin = "http://127.0.0.1:" + OPENBOT_PORT;
   }
   return set;
 }
@@ -3777,10 +3848,8 @@ function catalogAppHeaders(req) {
   if (CATALOG_APP.proxyMode === "loopback-origin") {
     const set = {};
     for (const name of OPENBOT_DROPPED_HEADERS) set[name] = null;
-    if (req.headers.origin !== undefined) {
-      let own = false;
-      try { own = new URL(String(req.headers.origin)).host.toLowerCase() === String(req.headers.host || "").trim().toLowerCase(); } catch {}
-      if (own) set.origin = "http://127.0.0.1:" + CATALOG_APP.hostPort;
+    if (req.headers.origin !== undefined && sameBoxOrigin(req)) {
+      set.origin = "http://127.0.0.1:" + CATALOG_APP.hostPort;
     }
     return set;
   }
@@ -5228,10 +5297,9 @@ const server = http.createServer((req, res) => {
   // request whose Referer is the /aeon app gets the basePath restored and proxied to
   // the dashboard. Requests from the Hivra parent (different origin in the Referer)
   // still reach this server's own /api/* — only in-app traffic is re-homed.
-  if (AGENT_KIND === "aeon" && !u.startsWith("/aeon")) {
-    let refPath = "";
-    try { refPath = new URL(String(req.headers["referer"] || "")).pathname; } catch {}
-    if (refPath === "/aeon" || refPath.startsWith("/aeon/")) {
+  if (AGENT_KIND === "aeon" && isCanonicalPath(u) && !mountedAt(u, "/aeon") && !isRehomeReservedPath(u)) {
+    const refPath = sameBoxRefererPath(req);
+    if (mountedAt(refPath, "/aeon")) {
       req.url = "/aeon" + req.url;
       return gateProxy(req, res, AEON_PORT);
     }
@@ -5240,10 +5308,9 @@ const server = http.createServer((req, res) => {
   // assets/RPC (e.g. /assets/*, /api/*) land here instead of under /openclaw. Re-home
   // any in-app request (Referer is the /openclaw surface) back under /openclaw, where
   // the mount below strips the prefix before forwarding to the gateway.
-  if (AGENT_KIND === "openclaw" && !u.startsWith("/openclaw")) {
-    let refPath = "";
-    try { refPath = new URL(String(req.headers["referer"] || "")).pathname; } catch {}
-    if (refPath === "/openclaw" || refPath.startsWith("/openclaw/")) {
+  if (AGENT_KIND === "openclaw" && isCanonicalPath(u) && !mountedAt(u, "/openclaw") && !isRehomeReservedPath(u)) {
+    const refPath = sameBoxRefererPath(req);
+    if (mountedAt(refPath, "/openclaw")) {
       req.url = "/openclaw" + req.url;
       return gateProxy(req, res, OPENCLAW_PORT, openclawStrip());
     }
@@ -5271,8 +5338,7 @@ const server = http.createServer((req, res) => {
       req.url = "/agent-zero" + a0SocketIoUrl(req.url);
       return a0Proxy(req, res);
     }
-    let refPath = "";
-    try { refPath = new URL(String(req.headers["referer"] || "")).pathname; } catch {}
+    const refPath = sameBoxRefererPath(req);
     // Agent Zero's component loader creates blob modules. Their static imports
     // intentionally arrive without Referer; only these explicit static asset
     // namespaces and their exact shared /index.js entry may use that route,
@@ -5290,7 +5356,7 @@ const server = http.createServer((req, res) => {
       req.url = "/agent-zero" + req.url;
       return a0Proxy(req, res);
     }
-    if (refPath === "/agent-zero" || refPath.startsWith("/agent-zero/")) {
+    if (isCanonicalPath(u) && !isRehomeReservedPath(u) && mountedAt(refPath, "/agent-zero")) {
       if (!authed(req)) return denyHtml(req, res);
       // Other document-origin requests retain the existing mounted route;
       // only the explicit static namespaces above use canonical root URLs.
@@ -5351,7 +5417,11 @@ const server = http.createServer((req, res) => {
   // MCP server management (Manage tab).
   if (req.method === "GET" && u === "/api/mcp") return authed(req) ? handleMcpList(res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/mcp") return authed(req) ? readBody(req, (b) => handleMcpAdd(res, b)) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "DELETE" && u.startsWith("/api/mcp/")) return authed(req) ? handleMcpRemove(res, decodeURIComponent(u.slice("/api/mcp/".length))) : jsonRes(res, 401, { error: "unauthorized" });
+  if (req.method === "DELETE" && u.startsWith("/api/mcp/")) {
+    if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
+    const name = safeDecodeURIComponent(u.slice("/api/mcp/".length));
+    return name === null ? jsonRes(res, 400, { error: "invalid path encoding" }) : handleMcpRemove(res, name);
+  }
   if (req.method === "GET" && (u === "/" || u === "/index.html")) {
     if (COMPUTER_PROFILE) return jsonRes(res, 404, { error: "agent chat is unavailable for this computer" });
     const home = nativeBoxHome();
@@ -5379,19 +5449,25 @@ const server = http.createServer((req, res) => {
     }
   }
   if (req.method === "GET" && u === "/api/login/status") return authed(req) ? handleLoginStatus(res) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "POST" && u === "/api/login/start") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : (AGENT_KIND === "generic" || AGENT_KIND === "openclaw" || AGENT_KIND === "agent-zero" || AGENT_KIND === "hermes" || AGENT_KIND === "openbot" || AGENT_KIND === "catalog-app") ? jsonRes(res, 400, { error: "login not required for this agent" }) : AGENT_KIND === "aeon" ? jsonRes(res, 400, { error: "GitHub connect has no start step" }) : AGENT_KIND === "codex" ? handleLoginStartCodex(res) : handleLoginStart(res)) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "POST" && u === "/api/login/complete") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : (AGENT_KIND === "generic" || AGENT_KIND === "openclaw" || AGENT_KIND === "agent-zero" || AGENT_KIND === "hermes" || AGENT_KIND === "openbot" || AGENT_KIND === "catalog-app") ? jsonRes(res, 200, { ok: true }) : AGENT_KIND === "aeon" ? readBody(req, (b) => handleLoginCompleteAeon(res, b)) : AGENT_KIND === "codex" ? handleLoginCompleteCodex(res) : readBody(req, (b) => handleLoginComplete(res, b))) : jsonRes(res, 401, { error: "unauthorized" });
+  if (req.method === "POST" && u === "/api/login/start") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : (AGENT_KIND === "generic" || AGENT_KIND === "openclaw" || AGENT_KIND === "agent-zero" || AGENT_KIND === "hermes" || AGENT_KIND === "openbot" || AGENT_KIND === "nuphos" || AGENT_KIND === "catalog-app") ? jsonRes(res, 400, { error: "login not required for this agent" }) : AGENT_KIND === "aeon" ? jsonRes(res, 400, { error: "GitHub connect has no start step" }) : AGENT_KIND === "codex" ? handleLoginStartCodex(res) : handleLoginStart(res)) : jsonRes(res, 401, { error: "unauthorized" });
+  if (req.method === "POST" && u === "/api/login/complete") return authed(req) ? (COMPUTER_PROFILE ? jsonRes(res, 409, { error: "agent login is unavailable for this computer" }) : (AGENT_KIND === "generic" || AGENT_KIND === "openclaw" || AGENT_KIND === "agent-zero" || AGENT_KIND === "hermes" || AGENT_KIND === "openbot" || AGENT_KIND === "nuphos" || AGENT_KIND === "catalog-app") ? jsonRes(res, 200, { ok: true }) : AGENT_KIND === "aeon" ? readBody(req, (b) => handleLoginCompleteAeon(res, b)) : AGENT_KIND === "codex" ? handleLoginCompleteCodex(res) : readBody(req, (b) => handleLoginComplete(res, b))) : jsonRes(res, 401, { error: "unauthorized" });
   // Introspection endpoints (token-gated): chat history, file browser, skills.
   if (req.method === "GET" && (u === "/api/sessions" || u.startsWith("/api/sessions/"))) {
     if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
     if (COMPUTER_PROFILE) return jsonRes(res, 409, { error: "agent sessions are unavailable for this computer" });
-    return u === "/api/sessions" ? handleSessionsList(res) : handleSessionRead(res, decodeURIComponent(u.slice("/api/sessions/".length)));
+    if (u === "/api/sessions") return handleSessionsList(res);
+    const id = safeDecodeURIComponent(u.slice("/api/sessions/".length));
+    return id === null ? jsonRes(res, 400, { error: "invalid path encoding" }) : handleSessionRead(res, id);
   }
   if (req.method === "GET" && u === "/api/files") return authed(req) ? handleFilesList(res, q) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/file") return authed(req) ? handleFileRead(res, q) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/file") return authed(req) ? handleFileWrite(req, res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/skills") return authed(req) ? handleSkillsList(res) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "DELETE" && u.startsWith("/api/skills/")) return authed(req) ? handleSkillDelete(res, decodeURIComponent(u.slice("/api/skills/".length))) : jsonRes(res, 401, { error: "unauthorized" });
+  if (req.method === "DELETE" && u.startsWith("/api/skills/")) {
+    if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
+    const name = safeDecodeURIComponent(u.slice("/api/skills/".length));
+    return name === null ? jsonRes(res, 400, { error: "invalid path encoding" }) : handleSkillDelete(res, name);
+  }
   if (req.method === "GET" && u === "/api/telegram/status") return authed(req) ? handleTelegramStatus(res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/telegram/connect") return authed(req) ? readBody(req, (b) => { void handleTelegramConnect(res, b); }) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/telegram/disconnect") return authed(req) ? handleTelegramDisconnect(res) : jsonRes(res, 401, { error: "unauthorized" });
@@ -5410,24 +5486,24 @@ const server = http.createServer((req, res) => {
   // The dedicated remote-desktop broker performs its own one-time PKCE exchange,
   // continuous session introspection and input lifecycle fencing. Preserve the
   // public Host so that broker can bind the request to this exact computer.
-  if (u === "/desktop" || u.startsWith("/desktop/")) {
+  if (REMOTE_DESKTOP_BROKER_PORT && mountedAt(u, "/desktop")) {
     return proxyHttp(req, res, REMOTE_DESKTOP_BROKER_PORT, null, true);
   }
-  if (u === "/terminal" || u.startsWith("/terminal/")) return terminalGate(req, res, 7681);
-  if (u === "/box-terminal" || u.startsWith("/box-terminal/")) return terminalGate(req, res, 7682);
+  if (mountedAt(u, "/terminal")) return terminalGate(req, res, 7681);
+  if (mountedAt(u, "/box-terminal")) return terminalGate(req, res, 7682);
   // Live browser view: noVNC/websockify serves at root, so mount it under /vnc.
-  if (u === "/vnc" || u.startsWith("/vnc/")) return gateProxy(req, res, 6080, "/vnc");
+  if (mountedAt(u, "/vnc")) return gateProxy(req, res, 6080, "/vnc");
   // Aeon dashboard (Next.js). NO strip: Aeon is configured with basePath=/aeon
   // (set by the provisioner), so its own asset paths (/aeon/_next/...) route back
   // through this same gate. The dashboard has no auth of its own, so the gate is
   // the access boundary — same as the terminals.
-  if (u === "/aeon" || u.startsWith("/aeon/")) return gateProxy(req, res, AEON_PORT);
+  if (AEON_MOUNT_ENABLED && isCanonicalPath(u) && mountedAt(u, "/aeon")) return gateProxy(req, res, AEON_PORT);
   // OpenClaw gateway Control UI. With basePath=/openclaw in openclaw.json the path
   // goes through unchanged; an older computer serves at root, so the mount prefix is
   // peeled and root-absolute sub-resources are caught by the re-home block above.
   // Same gate-as-access-boundary model as Aeon.
-  if (u === "/openclaw" || u.startsWith("/openclaw/")) return gateProxy(req, res, OPENCLAW_PORT, openclawStrip());
-  if (u === "/agent-zero" || u.startsWith("/agent-zero/")) return a0Proxy(req, res);
+  if (OPENCLAW_MOUNT_ENABLED && isCanonicalPath(u) && mountedAt(u, "/openclaw")) return gateProxy(req, res, OPENCLAW_PORT, openclawStrip());
+  if (AGENT_ZERO_MOUNT_ENABLED && isCanonicalPath(u) && mountedAt(u, "/agent-zero")) return a0Proxy(req, res);
   // Hermes's own web UI (the official one, unmodified), prefix stripped.
   if (AGENT_KIND === "hermes" && req.method === "GET" && u === HERMES_SIGN_IN) return hermesSignIn(req, res);
   if (hermesMounted(u)) return hermesProxy(req, res, u);
@@ -5451,7 +5527,7 @@ server.on("upgrade", (req, socket, head) => {
   const nuphosAcp = AGENT_KIND === "nuphos" && u === NUPHOS_ACP;
   const a0VirtualDesktopUpgrade = a0VirtualDesktopSession(u);
   const a0SocketIoUpgrade = a0SocketIoPath(u);
-  const remoteDesktopUpgrade = !a0VirtualDesktopUpgrade && u.startsWith("/desktop/");
+  const remoteDesktopUpgrade = Boolean(REMOTE_DESKTOP_BROKER_PORT) && !a0VirtualDesktopUpgrade && mountedAt(u, "/desktop");
   const hermesDesktopUpgrade = hermesDesktopMounted(u);
   let hermesDesktopUpstreamUrl = null;
   if (hermesDesktopUpgrade && ["/api/ws", "/api/pty"].some(p => u === HERMES_DESKTOP_MOUNT + p)) {
@@ -5471,12 +5547,13 @@ server.on("upgrade", (req, socket, head) => {
   if (!remoteDesktopUpgrade && !nuphosAcp && !(hermesDesktopUpgrade ? hermesDesktopUpstreamUrl : authed(req))) { try { socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); } catch (e) {} socket.destroy(); return; }
   let port = null, strip = null;
   if (remoteDesktopUpgrade) port = REMOTE_DESKTOP_BROKER_PORT;
-  else if (u.startsWith("/terminal")) port = 7681;
-  else if (u.startsWith("/box-terminal")) port = 7682;
-  else if (u.startsWith("/vnc")) { port = 6080; strip = "/vnc"; }
-  else if (u.startsWith("/aeon")) port = AEON_PORT; // Next.js HMR ws (dev); no strip (basePath=/aeon)
-  else if (u.startsWith("/openclaw")) { port = OPENCLAW_PORT; strip = openclawStrip(); } // gateway WS control/RPC (at its basePath, or at root on an older computer)
-  else if (u.startsWith("/agent-zero")) { port = AGENT_ZERO_PORT; strip = "/agent-zero"; } // Agent Zero WS (served at root)
+  else if (mountedAt(u, "/terminal")) port = 7681;
+  else if (mountedAt(u, "/box-terminal")) port = 7682;
+  else if (mountedAt(u, "/vnc")) { port = 6080; strip = "/vnc"; }
+  else if (AEON_MOUNT_ENABLED && isCanonicalPath(u) && mountedAt(u, "/aeon")) port = AEON_PORT; // Next.js HMR ws (dev); no strip (basePath=/aeon)
+  else if (OPENCLAW_MOUNT_ENABLED && isCanonicalPath(u) && mountedAt(u, "/openclaw")) { port = OPENCLAW_PORT; strip = openclawStrip(); } // gateway WS control/RPC (at its basePath, or at root on an older computer)
+  else if (AGENT_KIND === "openclaw" && openclawStrip() === "/openclaw" && (u === "/" || u === "/ws")) port = OPENCLAW_PORT; // root-served OpenClaw WS
+  else if (AGENT_ZERO_MOUNT_ENABLED && isCanonicalPath(u) && mountedAt(u, "/agent-zero")) { port = AGENT_ZERO_PORT; strip = "/agent-zero"; } // Agent Zero WS (served at root)
   else if (a0VirtualDesktopUpgrade || a0SocketIoUpgrade) port = AGENT_ZERO_PORT;
   else if (hermesDesktopUpgrade) { port = HERMES_PORT; strip = HERMES_DESKTOP_MOUNT; }
   else if (hermesMounted(u)) { port = hermesPort(req, u); strip = HERMES_MOUNT; } // Hermes's WebSockets (served at root)
@@ -5510,7 +5587,11 @@ server.on("upgrade", (req, socket, head) => {
     socket.once("close", closed);
   }
   let fwdUrl = a0SocketIoUpgrade ? a0SocketIoUrl(req.url) : req.url;
-  if (strip) { fwdUrl = req.url.slice(strip.length); if (!fwdUrl.startsWith("/")) fwdUrl = "/" + fwdUrl; }
+  if (strip) {
+    fwdUrl = req.url.slice(strip.length);
+    if (!fwdUrl.startsWith("/")) fwdUrl = "/" + fwdUrl;
+    while (fwdUrl.startsWith("//")) fwdUrl = fwdUrl.slice(1);
+  }
   if (hermesDesktopUpstreamUrl) fwdUrl = hermesDesktopUpstreamUrl;
   // Agent Zero's WS also rides its form-login session (the browser never holds one —
   // we inject our managed cookie), so its live chat/canvas connect behind our gate.
@@ -5518,11 +5599,14 @@ server.on("upgrade", (req, socket, head) => {
   // Hermes accepts a WebSocket only from its own loopback Host and Origin (or
   // none) and reads its path prefix from X-Forwarded-Prefix.
   const hermesWs = hermesMounted(u) || hermesDesktopUpgrade;
-  const hermesSet = hermesWs ? hermesHeaders(Boolean(req.headers.origin), port, strip) : null;
+  const hermesSet = hermesWs ? hermesHeaders(req, port, strip, hermesDesktopUpgrade) : null;
   // OpenBot's live sockets present its own loopback Host and (from this origin) Origin.
   const openbotWs = AGENT_KIND === "openbot" && port === OPENBOT_PORT;
   const openbotSet = openbotWs ? openbotHeaders(req) : null;
   const nuphosWs = AGENT_KIND === "nuphos" && port === NUPHOS_PORT;
+  const nuphosSet = nuphosWs ? nuphosHeaders(req) : null;
+  const catalogAppWs = AGENT_KIND === "catalog-app" && CATALOG_APP && CATALOG_APP.hostPort && port === CATALOG_APP.hostPort;
+  const catalogAppSet = catalogAppWs ? catalogAppHeaders(req) : null;
   const openclawWs = openclawPort(port);
   // Terminals from the socket release listen on an owner-only unix socket; older
   // ones on the loopback port. Keep the positional connect for a port.
@@ -5551,7 +5635,8 @@ server.on("upgrade", (req, socket, head) => {
       if (hermesWs && (key === "host" || key in hermesSet)) continue;
       if (hermesDesktopUpgrade && (key === "cookie" || key === "authorization" || key === "x-hermes-session-token")) continue;
       if (openbotWs && (key === "host" || key in openbotSet)) continue;
-      if (nuphosWs && key in NUPHOS_SET_HEADERS) continue;
+      if (nuphosWs && key in nuphosSet) continue;
+      if (catalogAppWs && (key === "host" || key in catalogAppSet)) continue;
       if (openclawWs && key in OPENCLAW_SET_HEADERS) continue;
       if (key === "authorization") {
         const bearer = String(raw || "").match(/^Bearer\s+(.+)$/i);
@@ -5559,7 +5644,7 @@ server.on("upgrade", (req, socket, head) => {
       }
       let v = raw;
       if (key === "cookie") {
-        v = String(raw || "").split(";").map(part => part.trim()).filter(part => part && part.split("=", 1)[0] !== AUTH_COOKIE).join("; ");
+        v = stripAuthCookieHeader(raw);
         if (!v) continue;
       }
       hdr += k + ": " + v + "\r\n";
@@ -5573,7 +5658,11 @@ server.on("upgrade", (req, socket, head) => {
       for (const [name, value] of Object.entries(openbotSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
     }
     if (nuphosWs) {
-      for (const [name, value] of Object.entries(NUPHOS_SET_HEADERS)) if (value !== null) hdr += name + ": " + value + "\r\n";
+      for (const [name, value] of Object.entries(nuphosSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
+    }
+    if (catalogAppWs) {
+      hdr += "host: 127.0.0.1:" + port + "\r\n";
+      for (const [name, value] of Object.entries(catalogAppSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
     }
     const nativeCookie = a0Ws ? a0UpstreamCookie() : null;
     if (nativeCookie) hdr += "cookie: " + nativeCookie + "\r\n";
