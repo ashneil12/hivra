@@ -4488,6 +4488,29 @@ describe("GET /api/instances/[id]", () => {
     );
   });
 
+  it.each(["running", "provisioning"])("keeps a %s instance unchanged when Proxmox status is unavailable", async (status) => {
+    instanceRow.status = status;
+    instanceRow.host_id = null;
+    instanceRow.hetzner_server_id = null;
+    instanceRow.created_at = "2026-04-18T10:00:00.000Z";
+    instanceRow.config = {
+      infrastructure: {
+        provider: "proxmox", vmid: 201, privateIpv4: "10.250.20.77", gatewayHost: "atlas.example.com",
+      },
+    };
+    (getProxmoxInstanceStatus as jest.Mock).mockResolvedValueOnce({ status: "error" });
+
+    const response = await GET(new NextRequest("http://localhost/api/instances/inst-123"), {
+      params: Promise.resolve({ id: "inst-123" }),
+    });
+    expect(response.status).toBe(200);
+    expect(getProxmoxInstanceStatus).toHaveBeenCalled();
+    expect((await response.json()).data.status).toBe(status);
+    expect(instanceUpdateMock).not.toHaveBeenCalled();
+    expect(recoverProxmoxInstanceAcrossFleet).not.toHaveBeenCalled();
+    expect(fetchFirstReachableGatewayResponse).not.toHaveBeenCalled();
+  });
+
   it("preserves the Proxmox handle when a routed-host miss is not conclusive across the fleet", async () => {
     // Fixture Customer A / Fixture Customer B incident regression (2026-05-07): 15 instance rows had
     // proxmox_node="fixturelegacy" but VMIDs in fixturenodea's range, so every dashboard

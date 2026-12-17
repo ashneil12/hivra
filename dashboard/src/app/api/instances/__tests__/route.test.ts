@@ -779,6 +779,29 @@ describe("GET /api/instances", () => {
     ).toBe(false);
   });
 
+  it("keeps a running instance unchanged when Proxmox status is unavailable", async () => {
+    instanceRows = [{
+      id: "inst-123",
+      name: "Test",
+      status: "running",
+      provider: "openai",
+      gateway_url: "https://atlas.example.com",
+      api_server_key_encrypted: "gateway-secret",
+      config: { infrastructure: {
+        provider: "proxmox", vmid: 201, privateIpv4: "10.250.20.77", gatewayHost: "atlas.example.com",
+      } },
+    }];
+    (getProxmoxInstanceStatus as jest.Mock).mockResolvedValueOnce({ status: "error" });
+
+    const response = await GET(new NextRequest("http://localhost/api/instances"));
+    expect(response.status).toBe(200);
+    expect(getProxmoxInstanceStatus).toHaveBeenCalled();
+    expect((await response.json()).data[0].status).toBe("running");
+    expect(instancesUpdateMock).not.toHaveBeenCalled();
+    expect(recoverProxmoxInstanceAcrossFleet).not.toHaveBeenCalled();
+    expect(fetchFirstReachableGatewayResponse).not.toHaveBeenCalled();
+  });
+
   it("preserves a Proxmox handle when a routed-host miss is inconclusive across the fleet", async () => {
     // The Phase-2 cleanup trap destroyed the VM (failed bootstrap), so
     // `qm status` reports it missing. Before this fix the list reconcile
