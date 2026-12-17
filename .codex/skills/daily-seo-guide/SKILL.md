@@ -99,7 +99,7 @@ claim. Anything it can't verify is cut or reworded. If more than a couple of cla
 4. Promote: on Ash's Mac (Remote Control), check that the commits between the deployment serving hivra.cloud and the
    new main deployment change only blog files. If anything else is in between, do NOT promote: report it and stop.
    If only blog files changed, open the staged deployment URL, check the homepage is styled and the new guide renders,
-   then promote that deployment in Vercel. Never `vercel deploy --prod`, `--force`, redeploy or alias.
+   then deploy that exact `main` commit to OpenShip from private `ashneil12/hivra-cloud`. Legacy Vercel projects are paused/retired — never use `vercel` CLI commands.
 5. Confirm https://hivra.cloud/blog/<slug> serves the guide and is in https://hivra.cloud/sitemap.xml.
 
 ## 8. Log it
