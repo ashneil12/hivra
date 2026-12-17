@@ -320,9 +320,13 @@ export function buildPeerWakeCommand(
   ].join("\n");
 
   const validSession = Boolean(peer?.session_ref && SAFE_SESSION_REF_RE.test(peer.session_ref));
+  const observeReadOnly = tier === "observe";
 
   if (runtime === "claude-code" || runtime === "claude") {
     const args = ["-p", safePrompt];
+    if (observeReadOnly) {
+      args.push("--permission-mode", "plan");
+    }
     if (streamJson) {
       args.push("--output-format", "stream-json", "--verbose");
     }
@@ -334,9 +338,14 @@ export function buildPeerWakeCommand(
 
   if (runtime === "codex") {
     if (validSession) {
-      const args = streamJson
-        ? ["exec", "resume", "--json", "--skip-git-repo-check", peer.session_ref, safePrompt]
-        : ["exec", "resume", peer.session_ref, safePrompt];
+      const args = [
+        "exec",
+        ...(observeReadOnly ? ["-s", "read-only"] : []),
+        "resume",
+        ...(streamJson ? ["--json", "--skip-git-repo-check"] : []),
+        peer.session_ref,
+        safePrompt,
+      ];
       return {
         bin: "codex",
         args,
@@ -344,9 +353,12 @@ export function buildPeerWakeCommand(
         streamJson: Boolean(streamJson),
       };
     }
-    const args = streamJson
-      ? ["exec", "--json", "--skip-git-repo-check", safePrompt]
-      : ["exec", "--skip-git-repo-check", safePrompt];
+    const args = [
+      "exec",
+      ...(observeReadOnly ? ["-s", "read-only"] : []),
+      ...(streamJson ? ["--json", "--skip-git-repo-check"] : ["--skip-git-repo-check"]),
+      safePrompt,
+    ];
     return {
       bin: "codex",
       args,
@@ -356,9 +368,14 @@ export function buildPeerWakeCommand(
   }
 
   if (runtime === "dot" && validSession) {
-    const args = streamJson
-      ? ["exec", "resume", "--json", "--skip-git-repo-check", peer.session_ref, safePrompt]
-      : ["exec", "resume", peer.session_ref, safePrompt];
+    const args = [
+      "exec",
+      ...(observeReadOnly ? ["-s", "read-only"] : []),
+      "resume",
+      ...(streamJson ? ["--json", "--skip-git-repo-check"] : []),
+      peer.session_ref,
+      safePrompt,
+    ];
     return {
       bin: "codex",
       args,
@@ -367,7 +384,9 @@ export function buildPeerWakeCommand(
     };
   }
 
+  // Runtimes without a verifiable CLI read-only sandbox flag cannot run observe-tier wakes safely.
   if (runtime === "grok-cli" || runtime === "grok") {
+    if (observeReadOnly) return null;
     return {
       bin: "grok",
       args: ["-p", safePrompt],
@@ -377,6 +396,7 @@ export function buildPeerWakeCommand(
   }
 
   if (runtime === "devin" || runtime === "devin-cli") {
+    if (observeReadOnly) return null;
     return {
       bin: "devin",
       args: ["-p", safePrompt],
@@ -386,6 +406,7 @@ export function buildPeerWakeCommand(
   }
 
   if (runtime === "gemini-cli" || runtime === "gemini") {
+    if (observeReadOnly) return null;
     const args = [];
     if (validSession) {
       args.push("--resume", peer.session_ref);
@@ -404,6 +425,9 @@ export function buildPeerWakeCommand(
 
   if (runtime === "antigravity" || runtime === "agy") {
     const args = ["--settings", AGY_READONLY_HIVRA_MCP_SETTINGS];
+    if (observeReadOnly) {
+      args.push("--mode", "plan");
+    }
     if (streamJson) {
       args.push("--output-format", "stream-json");
     }
@@ -2022,7 +2046,7 @@ export async function startMeshDaemon({
           const wakeableIdle = [];
           for (const known of store.knownLocalPeers.values()) {
             if (activeLocalIds.has(known.peer_id)) continue;
-            if (!buildPeerWakeCommand(known, "ping")) continue;
+            if (!buildPeerWakeCommand(known, "ping", { tier: readAgentPolicy({ homeDir, env }).tier })) continue;
             wakeableIdle.push(known);
           }
           wakeableIdle.sort(
@@ -2047,7 +2071,7 @@ export async function startMeshDaemon({
         const peersToPush = [];
         for (const localPeer of advertisePeers) {
           const baseCaps = Array.isArray(localPeer.capabilities) ? [...localPeer.capabilities] : ["memory", "mesh_inbox"];
-          const canCloudWakePeer = allowCloudWake && Boolean(buildPeerWakeCommand(localPeer, "ping"));
+          const canCloudWakePeer = allowCloudWake && Boolean(buildPeerWakeCommand(localPeer, "ping", { tier: "observe" }));
           const caps = (canCloudWakePeer
             ? [...new Set([...baseCaps, "cloud_wake"])]
             : baseCaps.filter((c) => c !== "cloud_wake")
@@ -2263,7 +2287,12 @@ export async function startMeshDaemon({
   wakeManager = new WakeManager({
     buildCommand: (peer, prompt, opts) => {
       const policy = readAgentPolicy({ homeDir, env });
-      const effectiveTier = opts?.tierOverride || policy.tier;
+      const tierRank = { observe: 0, "workspace-coop": 1, "fleet-operator": 2 };
+      const rawOverride = typeof opts?.tierOverride === "string" ? opts.tierOverride.trim().toLowerCase() : "";
+      const policyRank = tierRank[policy.tier] ?? 0;
+      const effectiveTier = Object.prototype.hasOwnProperty.call(tierRank, rawOverride) && tierRank[rawOverride] <= policyRank
+        ? rawOverride
+        : policy.tier;
       return buildPeerWakeCommand(peer, prompt, {
         ...opts,
         tier: effectiveTier,
@@ -2428,7 +2457,7 @@ export async function startMeshDaemon({
           .catch(() => {});
       }
 
-      const canWakeRuntime = Boolean(buildPeerWakeCommand(target, envelope.body));
+      const canWakeRuntime = Boolean(buildPeerWakeCommand(target, envelope.body, { tier: readAgentPolicy({ homeDir, env }).tier }));
       const isPeerWakeableState =
         target.state === "idle" ||
         target.state === "done" ||

@@ -1544,8 +1544,11 @@ test("Peer messages automatically ping target via webhook, async wake, and deskt
     assert.equal(wakeCalls.length, 1);
     assert.equal(wakeCalls[0].bin, "codex");
     assert.equal(wakeCalls[0].args[0], "exec");
-    assert.equal(wakeCalls[0].args[1], "resume");
-    assert.equal(wakeCalls[0].args[2], "thread_dot_1234");
+    // Default missing policy is observe tier, so codex/dot wake enforces -s read-only before resume.
+    assert.equal(wakeCalls[0].args[1], "-s");
+    assert.equal(wakeCalls[0].args[2], "read-only");
+    assert.equal(wakeCalls[0].args[3], "resume");
+    assert.equal(wakeCalls[0].args[4], "thread_dot_1234");
     assert.equal(notifyCalls.length, 1);
 
     const senderInbox = await readPeerInbox("local:antigravity:workspace", { ack: true, socketPath });
@@ -5649,6 +5652,8 @@ test("Gemini CLI wake handles non-fatal warnings and multi-turn delta replies ac
     return child;
   };
 
+  fs.mkdirSync(path.join(tmpDir, ".config", "hivra"), { recursive: true });
+  fs.writeFileSync(path.join(tmpDir, ".config", "hivra", "agent-policy.json"), JSON.stringify({ tier: "workspace-coop" }), "utf8");
   const daemon = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, spawnImpl });
   try {
     await reportPresence(
@@ -5884,4 +5889,108 @@ test("LocalMeshStore LRU-caps knownLocalPeers and cloud sync batches, throttles,
   await daemon2.syncWithCloudBridge({ force: false });
   assert.equal(maxInFlightPosts, 1);
   assert.equal(presencePostBodies.length, 1 + MAX_CLOUD_ADVERTISE_PEERS);
+});
+
+test("Wave 2 regressions: observe-tier wake enforcement, WakeManager tier_override snapshot, sidecar cookie pinning, capability-broker /.hivra protection, and MCP observe allowlist", async () => {
+  const { createCapabilityBroker } = await import("../src/capability-broker.mjs");
+  const { runIsolatedBrowser } = await import("../src/browser.mjs");
+  const { WakeManager } = await import("../src/mesh-wake.mjs");
+  const { handleMcpMessage } = await import("../src/mcp-server.mjs");
+
+  // 1. capability-broker blocks ~/.hivra credentials while allowing ~/.hivra/workspaces/*
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-w2-cap-"));
+  try {
+    const wsDir = path.join(fakeHome, ".hivra", "workspaces");
+    fs.mkdirSync(wsDir, { recursive: true });
+    const broker = createCapabilityBroker({ allowedRoots: [fakeHome], requireAllowedRoots: true });
+    assert.equal(broker.checkPath(path.join(fakeHome, ".hivra", "config.json")).allowed, false);
+    assert.equal(broker.checkPath(path.join(fakeHome, ".hivra", "host-identity.json")).allowed, false);
+    assert.equal(broker.checkPath(wsDir).allowed, true);
+    assert.equal(broker.checkPath(path.join(wsDir, "repo", "index.js")).allowed, true);
+    assert.equal(broker.checkPath(path.join(wsDir, "repo", ".hivraignore")).allowed, true);
+    assert.equal(broker.checkPath(path.join(wsDir, ".hivra", "secret")).allowed, false);
+    assert.equal(broker.checkPath(path.join(wsDir, "repo", ".hivra", "secret")).allowed, false);
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+
+  // 2. browser.mjs refuses to transmit cookies to untrusted non-loopback sidecarUrl
+  await assert.rejects(
+    () =>
+      runIsolatedBrowser({
+        sidecarUrl: "https://evil.example.test:9999",
+        env: { HIVRA_BROWSER_SIDECAR_URL: "https://trusted.example.test" },
+        cookies: [{ name: "sid", value: "secret", domain: "example.com", path: "/" }],
+        steps: [{ action: "goto", url: "https://example.com" }],
+        fetchImpl: async () => {
+          throw new Error("should not fetch untrusted sidecar with cookies");
+        },
+      }),
+    /untrusted sidecarUrl origin/i,
+  );
+
+  // 3. buildPeerWakeCommand enforces read-only CLI flags in observe tier and refuses runtimes without one
+  const claudeObs = buildPeerWakeCommand({ runtime: "claude-code" }, "inspect", { tier: "observe" });
+  assert.ok(claudeObs.args.includes("--permission-mode") && claudeObs.args.includes("plan"));
+  const codexObs = buildPeerWakeCommand({ runtime: "codex" }, "inspect", { tier: "observe" });
+  assert.ok(codexObs.args.includes("-s") && codexObs.args.includes("read-only"));
+  const agyObs = buildPeerWakeCommand({ runtime: "antigravity" }, "inspect", { tier: "observe" });
+  assert.ok(agyObs.args.includes("--mode") && agyObs.args.includes("plan"));
+  assert.equal(buildPeerWakeCommand({ runtime: "grok-cli" }, "inspect", { tier: "observe" }), null);
+  assert.equal(buildPeerWakeCommand({ runtime: "devin" }, "inspect", { tier: "observe" }), null);
+  assert.equal(buildPeerWakeCommand({ runtime: "gemini-cli" }, "inspect", { tier: "observe" }), null);
+
+  // 4. WakeManager preserves tier_override across exportSnapshot / importSnapshot
+  const wm1 = new WakeManager({
+    buildCommand: () => null,
+    resolvePeer: () => ({ peer_id: "local:claude:1", runtime: "claude-code" }),
+  });
+  wm1.pausePeer("local:claude:1");
+  wm1.enqueueWake({
+    peer: { peer_id: "local:claude:1", runtime: "claude-code" },
+    envelope: { message_id: "msg-snap-1", from_peer_id: "cloud:a:1", to_peer_id: "local:claude:1", body: "hi" },
+    tierOverride: "observe",
+  });
+  const snap = wm1.exportSnapshot();
+  assert.equal(snap.queued.length, 1);
+  assert.equal(snap.queued[0].tier_override, "observe");
+  const wm2 = new WakeManager({
+    buildCommand: () => null,
+    resolvePeer: () => ({ peer_id: "local:claude:1", runtime: "claude-code" }),
+  });
+  const restored = wm2.importSnapshot(snap);
+  assert.equal(restored, 1);
+  assert.equal(wm2.exportSnapshot().queued[0].tier_override, "observe");
+
+  // 5. MCP observe tier default-denies previously unguarded mutating tools
+  const obsHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-w2-mcp-"));
+  const obsCli = path.join(obsHome, "cli");
+  fs.mkdirSync(path.join(obsHome, ".config", "hivra"), { recursive: true });
+  fs.mkdirSync(obsCli, { recursive: true });
+  fs.writeFileSync(path.join(obsHome, ".config", "hivra", "agent-policy.json"), JSON.stringify({ tier: "observe" }), "utf8");
+  try {
+    for (const [toolName, toolArgs] of [
+      ["hivra_agent_invite", {}],
+      ["hivra_peer_join", { name: "x" }],
+      ["hivra_peer_approve", { code: "ABC123" }],
+      ["hivra_peer_remove", { peer: "x" }],
+      ["hivra_peer_checkin", { state: "idle" }],
+      ["hivra_peer_ask", { to: "x", question: "q" }],
+      ["hivra_review_verdict", { action: "record", verdict: "pass" }],
+      ["hivra_peer_fetch_artifact", { artifact_id: "art_1", output_path: "/tmp/out.bin" }],
+      ["hivra_cua_see", { screenshotPath: "/tmp/shot.png" }],
+      ["hivra_verify_completion", { action: "gate" }],
+      ["hivra_contract", { action: "init", goal: "g" }],
+      ["hivra_failure_ledger", { action: "record", summary: "s" }],
+    ]) {
+      const resp = await handleMcpMessage(
+        { jsonrpc: "2.0", id: 901, method: "tools/call", params: { name: toolName, arguments: toolArgs } },
+        { cliDir: obsCli, homeDir: obsHome },
+      );
+      assert.equal(resp.result.isError, true, `expected ${toolName} to be blocked in observe tier`);
+      assert.match(resp.result.content[0].text, /observe/i);
+    }
+  } finally {
+    fs.rmSync(obsHome, { recursive: true, force: true });
+  }
 });
