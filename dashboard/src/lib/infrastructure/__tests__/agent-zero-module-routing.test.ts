@@ -200,6 +200,13 @@ describe("Agent Zero mounted module graph", () => {
           }
           return respond();
         }
+        if (nativeUrl.pathname.startsWith("/desktop/") && variant === "require-fresh-session") {
+          const hasFresh = String(req.headers.cookie || "").includes(`session_${csrfFixture.runtimeId}=${csrfFixture.session}`);
+          if (!hasFresh) {
+            res.writeHead(401, { "Content-Type": "text/plain" });
+            return res.end("Authentication required");
+          }
+        }
         if (nativeUrl.pathname === "/fixture/clear-all") {
           res.writeHead(200, { "Set-Cookie": [`session_${RUNTIME_ID}=; Max-Age=0; Path=/`, "session_fedcba9876543210=; Max-Age=0; Path=/", "native_aux=; Max-Age=0; Path=/"] });
           return res.end("cleared");
@@ -296,9 +303,11 @@ describe("Agent Zero mounted module graph", () => {
 
   const browserPath = "/desktop/session/browser-" + "a".repeat(32) + "/";
   const desktopPath = "/desktop/session/agent-zero-desktop/";
+  const officePath = "/desktop/session/office-doc-01/";
   it.each([
     ["built-in browser", browserPath],
     ["built-in desktop", desktopPath],
+    ["dynamic session token", officePath],
   ])("serves the %s Xpra iframe, assets and session info from their original root URLs", async (_label, sessionPath) => {
     const cookie = await sessionCookie();
     for (const [url, ref] of [
@@ -317,10 +326,104 @@ describe("Agent Zero mounted module graph", () => {
       "/desktop/handoff",
       "/desktop/api/exchange",
       "/desktop/sessions/test/",
-      "/desktop/session/browser-no-match/",
-      "/desktop/session/agent-zero-desktop-other/",
+      "/desktop/session/",
+      "/desktop/session/.hidden/",
+      "/desktop/session/bad%2ftoken/",
     ]) {
       expect(await request(url, { cookie })).toMatchObject({ status: 403, body: "desktop broker" });
+    }
+  });
+
+  it("re-authenticates once when VirtualDesktopGateway returns 401 for a stale backend session", async () => {
+    const cookie = await sessionCookie();
+    const prevSession = csrfFixture.session;
+    loginFixture = "ready";
+    try {
+      await request("/agent-zero/fixture/session", { cookie });
+      csrfFixture.session = "rotated-after-restart";
+      const before = dispatched.length;
+      expect(await request(desktopPath + "Info?fixture=require-fresh-session", { auth: false, cookie }))
+        .toMatchObject({ status: 200, location: undefined });
+      const paths = dispatched.slice(before).map(d => d.path);
+      expect(paths).toEqual([
+        desktopPath + "Info?fixture=require-fresh-session",
+        "/login",
+        desktopPath + "Info?fixture=require-fresh-session",
+      ]);
+      expect(dispatched.at(-1)?.cookie).toContain(`session_${RUNTIME_ID}=rotated-after-restart`);
+
+      csrfFixture.session = "rotated-for-resize";
+      const resizeBefore = dispatched.length;
+      expect(await request("/desktop/resize?token=agent-zero-desktop&width=1280&height=720&fixture=require-fresh-session", {
+        auth: false, cookie, headers: { "Sec-Fetch-Site": "same-origin" },
+      })).toMatchObject({ status: 200, location: undefined });
+      expect(dispatched.slice(resizeBefore).map(d => d.path)).toEqual([
+        "/desktop/resize?token=agent-zero-desktop&width=1280&height=720&fixture=require-fresh-session",
+        "/login",
+        "/desktop/resize?token=agent-zero-desktop&width=1280&height=720&fixture=require-fresh-session",
+      ]);
+    } finally {
+      csrfFixture.session = prevSession;
+      loginFixture = "absent";
+      await request("/agent-zero/fixture/clear-all");
+    }
+  });
+
+  it("authenticates cold Agent Zero WebSocket upgrades when no backend session is cached yet", async () => {
+    const cookie = await sessionCookie();
+    await request("/agent-zero/fixture/clear-all");
+    loginFixture = "ready";
+    const before = upgrades.length;
+    try {
+      const url = desktopPath + "?encoding=jpeg";
+      expect(await upgrade(url, { Cookie: cookie, Origin: ORIGIN, "Sec-WebSocket-Protocol": "binary" })).toBe(101);
+      expect(upgrades.slice(before)).toEqual([expect.objectContaining({
+        path: url,
+        headers: expect.objectContaining({ cookie: `session_${RUNTIME_ID}=${csrfFixture.session}` }),
+      })]);
+    } finally {
+      loginFixture = "absent";
+      await request("/agent-zero/fixture/clear-all");
+    }
+  });
+
+  it("returns plain 401 without a /login redirect loop on cross-site GET /desktop/resize at both root and mounted paths", async () => {
+    const cookie = await sessionCookie();
+    for (const url of [
+      "/desktop/resize?token=agent-zero-desktop&width=320&height=240",
+      "/agent-zero/desktop/resize?token=agent-zero-desktop&width=320&height=240",
+    ]) {
+      const res = await request(url, {
+        auth: false,
+        cookie,
+        headers: { Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" },
+      });
+      expect(res).toMatchObject({ status: 401, location: undefined });
+    }
+    expect(await request("/agent-zero/desktop/resize?token=agent-zero-desktop&width=1280&height=720", {
+      auth: false, cookie, headers: { "Sec-Fetch-Site": "same-origin" },
+    })).toMatchObject({ status: 200, location: undefined });
+  });
+
+  it("coalesces concurrent cold Agent Zero login calls across Xpra WebSocket upgrades and CSRF fetches", async () => {
+    const cookie = await sessionCookie();
+    await request("/agent-zero/fixture/clear-all");
+    loginFixture = "ready";
+    const before = dispatched.length;
+    try {
+      const [ws1, ws2, csrfRes] = await Promise.all([
+        upgrade(desktopPath + "?encoding=jpeg", { Cookie: cookie, Origin: ORIGIN, "Sec-WebSocket-Protocol": "binary" }),
+        upgrade(browserPath + "?encoding=jpeg", { Cookie: cookie, Origin: ORIGIN, "Sec-WebSocket-Protocol": "binary" }),
+        request("/agent-zero/api/csrf_token", { auth: false, cookie }),
+      ]);
+      expect(ws1).toBe(101);
+      expect(ws2).toBe(101);
+      expect(csrfRes.status).toBe(200);
+      const loginHits = dispatched.slice(before).filter(d => d.path === "/login");
+      expect(loginHits).toHaveLength(1);
+    } finally {
+      loginFixture = "absent";
+      await request("/agent-zero/fixture/clear-all");
     }
   });
 
@@ -451,13 +554,23 @@ describe("Agent Zero mounted module graph", () => {
     expect(dispatched.slice(before)).toEqual([expect.objectContaining({ method: "POST", path: "/settings_set", body: '{"fixture":true}' })]);
   });
 
-  it.each(["components", "plugins", "vendor", "js", "usr/plugins", "extensions/webui"])("routes authenticated %s imports from blob modules without a Referer", async namespace => {
+  it.each(["components", "plugins", "vendor", "js", "usr/plugins", "extensions/webui", "usr/extensions/webui"])("routes authenticated %s imports from blob modules without a Referer", async namespace => {
     expect(await request(`/${namespace}/fixture.js`)).toMatchObject({ status: 200, location: undefined });
     expect(await request(`/${namespace}/fixture.js`, { auth: false })).toMatchObject({ status: 401, location: undefined });
   });
 
-  it("keeps the rest of the persisted volume out of the no-Referer static route", async () => {
-    for (const url of ["/usr", "/usr/", "/usr/memory/fixture.txt", "/usr/projects/fixture.js"])
+  it("keeps the rest of the persisted volume and traversal paths out of the no-Referer static route", async () => {
+    for (const url of [
+      "/usr",
+      "/usr/",
+      "/usr/memory/fixture.txt",
+      "/usr/projects/fixture.js",
+      "/usr/extensions/python/fixture.py",
+      "/usr/extensions/webui/../../python/fixture.py",
+      "/usr/extensions/webui/%2e%2e/%2e%2e/memory/fixture.txt",
+      "/usr/extensions/webui/../../../api/csrf_token",
+      "/usr/extensions/webui/../../../desktop/resize?token=agent-zero-desktop&width=320&height=240",
+    ])
       expect(await request(url)).toMatchObject({ status: 404 });
   });
 

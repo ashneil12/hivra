@@ -2915,23 +2915,51 @@ function readA0Creds() {
   } catch {}
   return null;
 }
+let _a0LoginInFlight = null;
 function a0Login(cb, isCurrent) {
   const creds = readA0Creds();
   if (!creds) return cb(null);
-  let settled = false;
-  const finish = value => { if (!settled) { settled = true; cb(value); } };
-  const body = "username=" + encodeURIComponent(creds.login) + "&password=" + encodeURIComponent(creds.password) + "&next=" + encodeURIComponent("/");
-  const r = http.request({ host: "127.0.0.1", port: AGENT_ZERO_PORT, method: "POST", path: "/login",
-    headers: { "content-type": "application/x-www-form-urlencoded", "content-length": Buffer.byteLength(body) } }, (pr) => {
-    if (isCurrent) pr.once("error", () => {});
-    if (isCurrent && !isCurrent()) { pr.destroy(); return finish(null); }
-    retainA0Cookies(pr.headers["set-cookie"]);
-    if (isCurrent) pr.destroy(); else pr.resume();
-    finish(_a0Cookie);
-  });
-  r.on("error", () => finish(null));
-  r.write(body); r.end();
-  return r;
+  const waiter = { cb, isCurrent, settled: false };
+  const settleWaiter = (w, value) => {
+    if (w.settled) return;
+    w.settled = true;
+    w.cb(value);
+  };
+  if (!_a0LoginInFlight) {
+    const flight = { waiters: [], req: null, done: false };
+    _a0LoginInFlight = flight;
+    const finishAll = value => {
+      if (flight.done) return;
+      flight.done = true;
+      if (_a0LoginInFlight === flight) _a0LoginInFlight = null;
+      for (const w of flight.waiters) settleWaiter(w, value);
+    };
+    const body = "username=" + encodeURIComponent(creds.login) + "&password=" + encodeURIComponent(creds.password) + "&next=" + encodeURIComponent("/");
+    const r = http.request({ host: "127.0.0.1", port: AGENT_ZERO_PORT, method: "POST", path: "/login",
+      headers: { "content-type": "application/x-www-form-urlencoded", "content-length": Buffer.byteLength(body) } }, (pr) => {
+      pr.once("error", () => {});
+      const anyCurrent = flight.waiters.some(w => !w.settled && (!w.isCurrent || w.isCurrent()));
+      if (!anyCurrent) { pr.destroy(); return finishAll(null); }
+      retainA0Cookies(pr.headers["set-cookie"]);
+      pr.destroy();
+      finishAll(_a0Cookie);
+    });
+    r.on("error", () => finishAll(null));
+    r.write(body); r.end();
+    flight.req = r;
+  }
+  const flight = _a0LoginInFlight;
+  flight.waiters.push(waiter);
+  return {
+    destroy() {
+      waiter.settled = true;
+      if (!flight.done && flight.waiters.every(w => w.settled)) {
+        flight.done = true;
+        if (_a0LoginInFlight === flight) _a0LoginInFlight = null;
+        if (flight.req) flight.req.destroy();
+      }
+    },
+  };
 }
 // The A0 CLI (agent0ai/a0-connector) talks to the host's ROOT, not to a mount:
 // POST /api/plugins/_a0_connector/v1/*, GET /api/csrf_token, the file/upload
@@ -2943,17 +2971,22 @@ function a0Login(cb, isCurrent) {
 // a page on another site still cannot ride the cookie. The capability probe is
 // A0's own public discovery endpoint and needs no sign-in.
 const A0_CONNECTOR_REQS = new WeakSet();
-// Agent Zero gives Xpra a root-absolute path for both its assets and its
-// stream. Its built-in browser and desktop sessions (plus /desktop/resize and
-// /desktop/health) belong to A0, not Hivra's full-computer desktop broker.
-function a0VirtualDesktopSession(pathname) {
-  if (AGENT_KIND !== "agent-zero" || !pathname || pathname.includes("\\") || /%2e|%2f|%5c/i.test(pathname)) return false;
+// Agent Zero's VirtualDesktopGateway serves Xpra sessions under the singular
+// /desktop/session/<token> prefix (plus /desktop/resize and /desktop/health).
+// Hivra's full-computer remote-desktop broker uses /desktop/handoff,
+// /desktop/api/exchange, and the plural /desktop/sessions/<id>/ prefix.
+function isCanonicalPath(pathname) {
+  if (!pathname || pathname.includes("\\") || /%2e|%2f|%5c/i.test(pathname)) return false;
   try {
-    if (new URL(pathname, "http://hivra.invalid").pathname !== pathname) return false;
+    return new URL(pathname, "http://hivra.invalid").pathname === pathname;
   } catch {
     return false;
   }
-  return /^\/desktop\/session\/(?:agent-zero-desktop|browser-[a-f0-9]{32})(?:\/|$)/.test(pathname);
+}
+function a0VirtualDesktopSession(pathname) {
+  return AGENT_KIND === "agent-zero"
+    && isCanonicalPath(pathname)
+    && /^\/desktop\/session\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\/|$)/.test(pathname);
 }
 function sameBoxFetchSiteOrReferer(req) {
   if (sameBoxOrigin(req)) return true;
@@ -3017,6 +3050,9 @@ function a0Proxy(req, res, retried, csrfContext, editorContext) {
   if (!authed(req) && !A0_CONNECTOR_REQS.has(req)) return denyHtml(req, res);
   if (!retried && isAgentAppPort(AGENT_ZERO_PORT) && agentAppHold(req, res)) return;
   let apath = req.url.slice("/agent-zero".length); if (!apath.startsWith("/")) apath = "/" + apath;
+  if (apath.split("?")[0] === "/desktop/resize" && req.method === "GET" && !bearerAuthed(req) && !sameBoxFetchSiteOrReferer(req)) {
+    return denyHtml(res);
+  }
   // Newer Agent Zero serves a splash bootstrap at / that installs the real
   // document fetched from /ui/index. This gateway serves the pinned app
   // document itself at the mount root; a direct hit on the bootstrap path
@@ -3140,14 +3176,18 @@ function a0Proxy(req, res, retried, csrfContext, editorContext) {
         pr.destroy(); return rejectCsrf("session-changed");
       }
       const loc = String(pr.headers["location"] || "");
-      if (pr.statusCode === 302 && /\/login(\?|$)/.test(loc) && (req.method === "GET" || editorAsset)) {
+      const apathNoQuery = apath.split("?")[0];
+      const a0VirtualDesktop = a0VirtualDesktopSession(apathNoQuery) || a0VirtualDesktopControl(apathNoQuery, req.method);
+      const a0AuthRejected = (pr.statusCode === 302 && /\/login(\?|$)/.test(loc))
+        || (pr.statusCode === 401 && a0VirtualDesktop);
+      if (a0AuthRejected && (req.method === "GET" || req.method === "HEAD" || editorAsset)) {
         if (csrf || editor) pr.destroy(); else pr.resume();
         if (retried) {
           if (csrf) return rejectCsrf("upstream-login");
           if (editor) return editor.settle("upstream-login");
           console.warn("Agent Zero refused the managed runtime login");
           res.writeHead(502, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
-          return res.end("Agent Zero could not sign in to its runtime.");
+          return res.end(req.method === "HEAD" ? "" : "Agent Zero could not sign in to its runtime.");
         }
         _a0Cookie = null; _a0SessionName = null; _a0SessionRevision++; _a0Csrf = null;
         return loginThen(() => a0Proxy(req, res, true, csrf, editor));
@@ -3313,7 +3353,7 @@ function a0Proxy(req, res, retried, csrfContext, editorContext) {
     };
     issue(apath);
   };
-  if (_a0Cookie) doProxy(); else loginThen(doProxy);
+  if (_a0Cookie || retried) doProxy(); else loginThen(doProxy);
 }
 
 // Token-gate a proxied surface (Claude TUI / box shell / live browser). The
@@ -5219,7 +5259,7 @@ const server = http.createServer((req, res) => {
     }
     if (a0VirtualDesktopControl(u, req.method)) {
       if (u === "/desktop/resize" && req.method === "GET" && !bearerAuthed(req) && !sameBoxFetchSiteOrReferer(req)) {
-        return denyHtml(req, res);
+        return denyHtml(res);
       }
       req.url = "/agent-zero" + req.url;
       return a0Proxy(req, res);
@@ -5240,7 +5280,8 @@ const server = http.createServer((req, res) => {
     // (e.g. tailscale_manager) import their modules from the persisted
     // /usr/plugins/<plugin>/webui/ tree the same way.
     const nativeStatic = (req.method === "GET" || req.method === "HEAD")
-      && (u === "/index.js" || /^\/(components|plugins|vendor|js|usr\/plugins|extensions\/webui)\//.test(u));
+      && isCanonicalPath(u)
+      && (u === "/index.js" || /^\/(components|plugins|vendor|js|usr\/plugins|extensions\/webui|usr\/extensions\/webui)\//.test(u));
     if (nativeStatic) {
       // Native component/blob loaders resolve imports against location.origin.
       // Keep their URL identity at root, matching the two HTML entry scripts.
@@ -5492,7 +5533,16 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
   const terminalSocket = terminalUp && terminalUp.socketPath ? terminalUp.socketPath : null;
-  const onProxyConnect = () => {
+  const connectUpstream = () => {
+    if (socket.destroyed || socket.readableEnded) return;
+    const proxy = terminalSocket
+      ? net.connect({ path: terminalSocket }, () => onProxyConnect(proxy))
+      : net.connect(port, "127.0.0.1", () => onProxyConnect(proxy));
+    proxy.on("error", () => socket.destroy());
+    socket.on("error", () => proxy.destroy());
+  };
+  const onProxyConnect = (proxy) => {
+    if (socket.destroyed) { proxy.destroy(); return; }
     let hdr = req.method + " " + fwdUrl + " HTTP/1.1\r\n";
     for (const [k, raw] of Object.entries(req.headers)) {
       const key = k.toLowerCase();
@@ -5536,9 +5586,40 @@ server.on("upgrade", (req, socket, head) => {
     proxy.pipe(socket);
     socket.pipe(proxy);
   };
-  const proxy = terminalSocket ? net.connect({ path: terminalSocket }, onProxyConnect) : net.connect(port, "127.0.0.1", onProxyConnect);
-  proxy.on("error", () => socket.destroy());
-  socket.on("error", () => proxy.destroy());
+  if (a0VirtualDesktopUpgrade && !_a0Cookie) {
+    let settled = false, pending = null;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (pending) pending.destroy();
+      try { socket.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); } catch {}
+      socket.destroy();
+    }, 5000);
+    const onSocketClose = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeListener("end", onSocketClose);
+      socket.removeListener("close", onSocketClose);
+      socket.removeListener("error", onSocketClose);
+      if (pending) pending.destroy();
+      if (!socket.destroyed) socket.destroy();
+    };
+    socket.once("end", onSocketClose);
+    socket.once("close", onSocketClose);
+    socket.once("error", onSocketClose);
+    pending = a0Login(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeListener("end", onSocketClose);
+      socket.removeListener("close", onSocketClose);
+      socket.removeListener("error", onSocketClose);
+      connectUpstream();
+    }, () => !settled && !socket.destroyed && !socket.readableEnded);
+    return;
+  }
+  connectUpstream();
 });
 
 // Bind loopback only: cloudflared runs in-VM and connects to localhost, and the

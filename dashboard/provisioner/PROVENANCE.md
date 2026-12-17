@@ -124,3 +124,5 @@ Release `2026.12.12.1` disables pooled HTTP keep-alive reuse in `hivra-chat/serv
 Release `2026.12.13.1` partitions the managed Ubuntu desktop session cookie for cross-site embedding and restricts media requests to the guest origin.
 
 Release `2026.12.16.1` routes Agent Zero's built-in desktop Xpra session (`/desktop/session/agent-zero-desktop`) and virtual desktop control endpoints (`/desktop/resize`, `/desktop/health`) through the authenticated native Agent Zero gateway instead of Hivra's full-computer remote-desktop broker.
+
+Release `2026.12.16.2` generalizes Agent Zero's virtual desktop session routing to all canonical `/desktop/session/<token>` Xpra sessions, adds automatic one-time re-login when Agent Zero's `VirtualDesktopGateway` returns 401 for a stale session or when a virtual desktop WebSocket reconnects to a cold gateway, exposes `/usr/extensions/webui/` in `nativeStatic`, and returns a direct 401 without redirect loops on cross-site `GET /desktop/resize` navigations.
