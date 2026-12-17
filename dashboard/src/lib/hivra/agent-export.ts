@@ -45,6 +45,10 @@ export interface ExportableAgent {
   name?: string | null;
   type?: string | null;
   chat_url?: string | null;
+  cf_hostname?: string | null;
+  cf_tunnel_id?: string | null;
+  computer_substrate?: string | null;
+  ip?: string | null;
   api_token?: string | null;
 }
 
@@ -89,7 +93,7 @@ function boxBase(boxUrl: string): string {
 }
 
 function boxHeaders(token?: string | null): Record<string, string> {
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return token ? { ...HIVRA_BACKGROUND_HEADERS, Authorization: `Bearer ${token}` } : { ...HIVRA_BACKGROUND_HEADERS };
 }
 
 interface RawSession {
@@ -101,6 +105,10 @@ interface RawSession {
 // ---- box reads (best-effort; never throw) -----------------------------------
 
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
+import { validateHivraChatOrigin } from "@/lib/hivra/agent-host-result";
+import { readAgentProviderDirectAccess } from "@/lib/hivra/provider-direct-access";
+import { HIVRA_BACKGROUND_HEADERS } from "@/lib/hivra/background-read";
 const MAX_BOX_JSON_BYTES = 10 * 1024 * 1024;
 /** One box read: stops at its own timeout or when the export budget ends. */
 function boxReadSignal(budget: AbortSignal): AbortSignal {
@@ -130,7 +138,7 @@ async function fetchSessions(boxUrl: string, token: string | null | undefined, b
   try {
     const target = `${boxBase(boxUrl)}/api/sessions`;
     if (!checkOutboundUrlSafety(target).ok) return [];
-    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
+    const r = await ssrfSafeFetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
     const data = await readBoundedBoxJson<{ sessions?: RawSession[] }>(r);
     return Array.isArray(data?.sessions) ? data.sessions : [];
   } catch {
@@ -147,7 +155,7 @@ async function fetchSessionMessages(
   try {
     const target = `${boxBase(boxUrl)}/api/sessions/${encodeURIComponent(id)}`;
     if (!checkOutboundUrlSafety(target).ok) return [];
-    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
+    const r = await ssrfSafeFetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
     const data = await readBoundedBoxJson<{ messages?: ExportMessage[] }>(r);
     return Array.isArray(data?.messages) ? data.messages : [];
   } catch {
@@ -164,7 +172,7 @@ async function fetchFile(
   try {
     const target = `${boxBase(boxUrl)}/api/file?path=${encodeURIComponent(path)}`;
     if (!checkOutboundUrlSafety(target).ok) return null;
-    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
+    const r = await ssrfSafeFetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
     const data = await readBoundedBoxJson<{ content?: string }>(r);
     return typeof data?.content === "string" ? data.content : null;
   } catch {
@@ -182,10 +190,23 @@ export async function buildAgentExport(agent: ExportableAgent): Promise<AgentExp
   const exportedAt = new Date().toISOString();
   const name = agent.name ?? null;
   const type = agent.type ?? null;
-  const boxUrl = agent.chat_url || "";
+  const rawBoxUrl = agent.chat_url || "";
+  const direct = readAgentProviderDirectAccess({
+    computer_substrate: agent.computer_substrate ?? null,
+    cf_hostname: agent.cf_hostname ?? null,
+    cf_tunnel_id: agent.cf_tunnel_id ?? null,
+    chat_url: agent.chat_url ?? null,
+    ip: agent.ip ?? null,
+  });
+  const namedHostname =
+    (typeof agent.cf_hostname === "string" && agent.cf_hostname ? agent.cf_hostname : null)
+    ?? direct?.hostname
+    ?? null;
+  const validatedOrigin = rawBoxUrl ? validateHivraChatOrigin(rawBoxUrl, namedHostname) : null;
+  const boxUrl = validatedOrigin && checkOutboundUrlSafety(validatedOrigin).ok ? validatedOrigin : "";
   const token = agent.api_token ?? null;
 
-  // No box URL → there's nothing to read; return a well-formed empty export.
+  // No validated box URL → there's nothing to read; return a well-formed empty export.
   if (!boxUrl) {
     return {
       meta: {

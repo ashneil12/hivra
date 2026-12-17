@@ -43,7 +43,10 @@ ASSETS=(server.js llm-application.js guarded-files.cjs agent-zero-editor.cjs imp
 # its own service checks, so its owned updater replaces those instead of the
 # generic gateway below. It refuses a computer that is not exactly what Hivra
 # installed, and rolls back on any failure.
-if [ "$(cat "$KIND" 2>/dev/null || true)" = deepseek-harness ]; then
+# Privileged update branches (DeepSeek owned updater, root sudoers) must come
+# from root-owned service configuration, never bux-writable ~/.hivra/agent-kind.
+TRUSTED_KIND="$(awk -F= '/^Environment=.*HIVRA_AGENT_KIND=/{sub(/^.*HIVRA_AGENT_KIND=/, ""); print; exit}' /etc/systemd/system/bux-hivra-chat.service 2>/dev/null | tr -d '[:space:]"' || true)"
+if [ "$TRUSTED_KIND" = deepseek-harness ]; then
   [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "runtime archive digest is invalid" >&2; exit 1; }
   [ -d /var/lib/hivra ] || install -d -o root -g root -m 0711 /var/lib/hivra
   install -d -o root -g root -m 0700 /var/lib/hivra/runtime-update
@@ -84,9 +87,6 @@ ROOT_ARCHIVE="$WORK/runtime.tar.gz"
 BACKUP_ROOT=/var/lib/hivra/runtime-backups
 install -d -o root -g root -m 0700 "$BACKUP_ROOT"
 BACKUP="$(mktemp -d "${BACKUP_ROOT}/pending.XXXXXX")"
-TOKEN_HASH_BEFORE="$(sha256sum "$TOKEN" | awk '{print $1}')"
-TOKEN_INODE_BEFORE="$(stat -c '%d:%i:%u:%g:%a' "$TOKEN")"
-KIND_BEFORE="$(cat "$KIND")"
 COMMITTED=0
 
 cleanup() {
@@ -97,8 +97,13 @@ cleanup() {
 trap cleanup EXIT
 
 [ -d "$DEST" ] && [ ! -L "$DEST" ] || { echo "guest runtime destination is unsafe" >&2; exit 1; }
-[ -s "$TOKEN" ] && [ ! -L "$TOKEN" ] || { echo "box API token is missing or unsafe" >&2; exit 1; }
-[ -s "$KIND" ] && [ ! -L "$KIND" ] || { echo "agent identity is missing or unsafe" >&2; exit 1; }
+chown root:root "$DEST"
+chmod 0755 "$DEST"
+[ -f "$TOKEN" ] && [ -s "$TOKEN" ] && [ ! -L "$TOKEN" ] || { echo "box API token is missing or unsafe" >&2; exit 1; }
+[ -f "$KIND" ] && [ -s "$KIND" ] && [ ! -L "$KIND" ] || { echo "agent identity is missing or unsafe" >&2; exit 1; }
+TOKEN_HASH_BEFORE="$(sha256sum "$TOKEN" | awk '{print $1}')"
+TOKEN_INODE_BEFORE="$(stat -c '%d:%i:%u:%g:%a' "$TOKEN")"
+KIND_BEFORE="$(head -c 64 "$KIND" | tr -d '[:space:]')"
 [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "runtime archive digest is invalid" >&2; exit 1; }
 install -o root -g root -m 0600 "$ARCHIVE" "$ROOT_ARCHIVE"
 rm -f -- "$ARCHIVE"
@@ -137,7 +142,7 @@ for asset in local-browser-keeper.py hivra-surface-watchdog.py hivra-surface-wat
   [ -f "$WORK/$asset" ] && [ ! -L "$WORK/$asset" ] \
     || { echo "runtime update archive is incomplete or unsafe" >&2; exit 1; }
 done
-if [ "$KIND_BEFORE" = linux-desktop ]; then
+if [ "$TRUSTED_KIND" = linux-desktop ]; then
   for pair in "$CLAUDE_APP:hivra-claude-app" "$CLAUDE_APP_UNIT:hivra-claude-app.service" "$CLAUDE_APP_PIN:claude-desktop-pin.json" "$CLAUDE_APP_SUDOERS:hivra-claude-app.sudoers"; do
     target="${pair%%:*}"; name="${pair##*:}"
     if [ -f "$target" ] && [ ! -L "$target" ]; then install -o root -g root -m 0600 "$target" "$BACKUP/$name"
@@ -145,7 +150,7 @@ if [ "$KIND_BEFORE" = linux-desktop ]; then
   done
 fi
 # Linux computers keep their terminals in the shared Hivra workspace.
-if [ "$KIND_BEFORE" = linux-desktop ] || [ "$KIND_BEFORE" = linux-server ]; then
+if [ "$TRUSTED_KIND" = linux-desktop ] || [ "$TRUSTED_KIND" = linux-server ]; then
   sed -i 's#^WorkingDirectory=.*#WorkingDirectory=/home/bux/Hivra#' "$WORK/bux-ttyd-base-path.conf" "$WORK/bux-box-ttyd.service"
 fi
 if [ -f "$AGENT_TTYD_CONF" ] && [ ! -L "$AGENT_TTYD_CONF" ]; then install -o root -g root -m 0600 "$AGENT_TTYD_CONF" "$BACKUP/bux-ttyd-base-path.conf"
@@ -198,7 +203,7 @@ rollback() {
   for asset in "${ASSETS[@]}"; do
     rm -f -- "$DEST/$asset.next"
     if [ -f "$BACKUP/$asset" ]; then
-      install -o bux -g bux -m 0644 "$BACKUP/$asset" "$DEST/$asset"
+      install -T -o root -g root -m 0644 "$BACKUP/$asset" "$DEST/$asset"
     elif [ -f "$BACKUP/$asset.absent" ]; then
       rm -f -- "$DEST/$asset"
     fi
@@ -210,7 +215,7 @@ rollback() {
   elif [ -f "$BACKUP/hivra-tg-apply.absent" ]; then rm -f -- "$TG_APPLY"; fi
   if [ -f "$BACKUP/detached-runs.conf" ]; then install -o root -g root -m 0644 "$BACKUP/detached-runs.conf" "$DROPIN"
   elif [ -f "$BACKUP/detached-runs.conf.absent" ]; then rm -f -- "$DROPIN"; fi
-  if [ "$KIND_BEFORE" = linux-desktop ]; then
+  if [ "$TRUSTED_KIND" = linux-desktop ]; then
     for pair in "$CLAUDE_APP:hivra-claude-app:0755" "$CLAUDE_APP_UNIT:hivra-claude-app.service:0644" "$CLAUDE_APP_PIN:claude-desktop-pin.json:0644" "$CLAUDE_APP_SUDOERS:hivra-claude-app.sudoers:0440"; do
       target="${pair%%:*}"; rest="${pair#*:}"; name="${rest%%:*}"; mode="${rest##*:}"
       rm -f -- "$target.next"
@@ -234,7 +239,7 @@ rollback() {
 }
 
 for asset in "${ASSETS[@]}"; do
-  install -o bux -g bux -m 0644 "$WORK/$asset" "$DEST/$asset.next"
+  install -T -o root -g root -m 0644 "$WORK/$asset" "$DEST/$asset.next"
 done
 for asset in "${ASSETS[@]}"; do mv -f -- "$DEST/$asset.next" "$DEST/$asset"; done
 # ttyd starts the agent shell per connection, so the terminal needs no restart.
@@ -243,7 +248,7 @@ mv -f -- "$AGENT_SHELL.next" "$AGENT_SHELL"
 # The gateway runs this per Telegram connect, so no service needs a restart.
 install -o root -g root -m 0755 "$WORK/hivra-tg-apply" "$TG_APPLY.next"
 mv -f -- "$TG_APPLY.next" "$TG_APPLY"
-if [ "$KIND_BEFORE" = linux-desktop ]; then
+if [ "$TRUSTED_KIND" = linux-desktop ]; then
   install -d -o root -g root -m 0755 "$CLAUDE_APP_PIN_DIR"
   install -o root -g root -m 0755 "$WORK/hivra-claude-app.py" "$CLAUDE_APP.next"
   install -o root -g root -m 0644 "$WORK/hivra-claude-app.service" "$CLAUDE_APP_UNIT.next"
@@ -258,7 +263,7 @@ if [ "$KIND_BEFORE" = linux-desktop ]; then
   mv -f -- "$CLAUDE_APP.next" "$CLAUDE_APP"
   mv -f -- "$CLAUDE_APP_SUDOERS.next" "$CLAUDE_APP_SUDOERS"
 fi
-case "$KIND_BEFORE" in
+case "$TRUSTED_KIND" in
   claude|codex|generic)
     install -d -o root -g root -m 0755 "$DROPIN_DIR"
     printf '%s\n' '[Service]' 'KillMode=process' > "$DROPIN.next"
@@ -301,18 +306,54 @@ install -d -o root -g bux -m 0750 /var/lib/hivra/surface-watchdog
 # Proxied remote traffic also arrives on loopback, so the marker must carry
 # it. Created once; the gateway reads it lazily on every check.
 WATCHDOG_KEY=/home/bux/.hivra/surface-watchdog-key
-# bux owns ~/.hivra and could plant a symlink at any predictable sibling name,
-# so the key is staged inside a root-owned sibling directory (same filesystem,
-# so the publish rename stays atomic) rather than a ${WATCHDOG_KEY}.next path.
-if [ -L "$WATCHDOG_KEY" ] || [ ! -f "$WATCHDOG_KEY" ] || [ ! -s "$WATCHDOG_KEY" ]; then
-  install -d -o root -g root -m 0700 /home/bux/.hivra/.watchdog-key-stage
-  KEY_STAGE=$(mktemp /home/bux/.hivra/.watchdog-key-stage/key.XXXXXX)
-  head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$KEY_STAGE"
-  chown bux:bux "$KEY_STAGE"
-  chmod 600 "$KEY_STAGE"
-  mv -f -- "$KEY_STAGE" "$WATCHDOG_KEY"
-  rmdir /home/bux/.hivra/.watchdog-key-stage 2>/dev/null || true
-fi
+# bux owns ~/.hivra and could plant a symlink at any predictable path. Open
+# home -> .hivra with O_NOFOLLOW|O_DIRECTORY and publish via O_CREAT|O_EXCL.
+if ! python3 -I -B -c '
+import os, re, secrets, stat
+KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+dir_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC
+home = os.open("/home/bux", dir_flags)
+try:
+    hst = os.fstat(home)
+    hivra = os.open(".hivra", dir_flags, dir_fd=home)
+    try:
+        dst = os.fstat(hivra)
+        if dst.st_uid != hst.st_uid or (dst.st_mode & 0o002) or ((dst.st_mode & 0o020) and dst.st_gid != hst.st_gid):
+            raise SystemExit("unsafe ~/.hivra directory")
+        need = True
+        try:
+            kf = os.open("surface-watchdog-key", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=hivra)
+            try:
+                kst = os.fstat(kf)
+                if stat.S_ISDIR(kst.st_mode):
+                    raise SystemExit("surface-watchdog-key is a directory")
+                raw = os.read(kf, 129).decode("ascii", "ignore").strip() if stat.S_ISREG(kst.st_mode) else ""
+                if stat.S_ISREG(kst.st_mode) and kst.st_uid == hst.st_uid and KEY_RE.fullmatch(raw):
+                    need = False
+            finally:
+                os.close(kf)
+        except OSError:
+            pass
+        if need:
+            tmp = ".surface-watchdog-key-" + secrets.token_hex(8)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=hivra)
+            try:
+                os.fchown(fd, hst.st_uid, hst.st_gid)
+                os.write(fd, (secrets.token_hex(32) + "\n").encode("ascii"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            try:
+                os.replace(tmp, "surface-watchdog-key", src_dir_fd=hivra, dst_dir_fd=hivra)
+            except OSError:
+                try: os.unlink(tmp, dir_fd=hivra)
+                except OSError: pass
+                raise
+    finally:
+        os.close(hivra)
+finally:
+    os.close(home)
+'; then rollback; exit 1; fi
 
 if ! systemctl restart bux-hivra-chat.service; then rollback; exit 1; fi
 READY=0
@@ -328,7 +369,7 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 if [ "$READY" != 1 ]; then rollback; echo "updated runtime did not advertise secure surface authentication" >&2; exit 1; fi
-case "$KIND_BEFORE" in
+case "$TRUSTED_KIND" in
   claude|codex|generic)
     if [ "$(systemctl show -p KillMode --value bux-hivra-chat.service)" != process ]; then
       rollback; echo "chat gateway would still end in-flight runs on restart" >&2; exit 1
@@ -358,7 +399,8 @@ if [ "$RESTART_BOX_TTYD" = 1 ] && ! systemctl try-restart bux-box-ttyd.service; 
 # a check made around the gateway would pass while the gateway refused the
 # socket and Terminal stayed broken.
 AUTH_HEADER="$WORK/gateway-auth.header"
-printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN")" > "$AUTH_HEADER"
+if ! [ -f "$TOKEN" ] || [ -L "$TOKEN" ]; then rollback; echo "box API token is unsafe" >&2; exit 1; fi
+printf 'Authorization: Bearer %s\n' "$(head -c 256 "$TOKEN" | tr -d '[:space:]')" > "$AUTH_HEADER"
 TERMINALS=0
 for _ in $(seq 1 30); do
   META="$(curl -fsS --max-time 5 -H @"$AUTH_HEADER" "http://127.0.0.1:${CHAT_PORT}/api/meta" 2>/dev/null || true)"
@@ -380,9 +422,14 @@ done
 rm -f -- "$AUTH_HEADER"
 if [ "$TERMINALS" != 1 ]; then rollback; echo "terminals did not answer through the gateway on their owner-only sockets" >&2; exit 1; fi
 
+if ! [ -f "$TOKEN" ] || [ -L "$TOKEN" ] || ! [ -f "$KIND" ] || [ -L "$KIND" ]; then
+  rollback
+  echo "guest identity or API credential became unsafe during runtime update" >&2
+  exit 1
+fi
 TOKEN_HASH_AFTER="$(sha256sum "$TOKEN" | awk '{print $1}')"
 TOKEN_INODE_AFTER="$(stat -c '%d:%i:%u:%g:%a' "$TOKEN")"
-KIND_AFTER="$(cat "$KIND")"
+KIND_AFTER="$(head -c 64 "$KIND" | tr -d '[:space:]')"
 if [ "$TOKEN_HASH_BEFORE" != "$TOKEN_HASH_AFTER" ] \
   || [ "$TOKEN_INODE_BEFORE" != "$TOKEN_INODE_AFTER" ] \
   || [ "$KIND_BEFORE" != "$KIND_AFTER" ]; then
@@ -404,12 +451,12 @@ COMMITTED=1
 AGENT_CLI_HELPER=/usr/local/sbin/hivra-agent-cli-update
 agent_cli_report() {
   local name bin target version state
-  case "$KIND_BEFORE" in
+  case "$TRUSTED_KIND" in
     claude) name=claude-code; bin=/usr/bin/claude ;;
     codex) name=codex; bin=/home/bux/.npm-global/bin/codex ;;
     *) return 0 ;;
   esac
-  if [ "$KIND_BEFORE" = codex ]; then
+  if [ "$TRUSTED_KIND" = codex ]; then
     runuser -u bux -- env -i HOME=/home/bux PATH=/usr/bin:/bin python3 -I - <"$WORK/hivra-codex-config-pin.py" >/dev/null 2>&1 \
       || echo "the Codex startup update check could not be turned off" >&2
   fi
@@ -425,7 +472,7 @@ agent_cli_report() {
   else
     systemctl reset-failed hivra-agent-cli-update.service >/dev/null 2>&1 || true
     if systemd-run --unit=hivra-agent-cli-update --collect --no-block --quiet -p Nice=10 \
-      "$AGENT_CLI_HELPER" "$KIND_BEFORE" "$target" >/dev/null 2>&1; then
+      "$AGENT_CLI_HELPER" "$TRUSTED_KIND" "$target" >/dev/null 2>&1; then
       state=scheduled
     else
       state=failed
@@ -445,7 +492,7 @@ agent_cli_report || true
 AGENT_APP_HELPER=/usr/local/sbin/hivra-agent-app-update
 AGENT_APP_RECORD=/var/lib/hivra/agent-app.json
 agent_app_report() {
-  local name="$KIND_BEFORE" report_name="$KIND_BEFORE" target version state
+  local name="$TRUSTED_KIND" report_name="$TRUSTED_KIND" target version state
   case "$name" in aeon|openclaw|agent-zero|hermes|openbot|nuphos|catalog-app) ;; *) return 0 ;; esac
   target=latest
   install -o root -g root -m 0700 "$WORK/hivra-agent-app-update.sh" "$AGENT_APP_HELPER"
@@ -524,7 +571,7 @@ agent_app_report || true
 # as the agent user (a user service) with linger on. Idempotent; other agent
 # kinds are untouched; a failure here only warns and never fails the update.
 hermes_gateway_report() {
-  [ "$KIND_BEFORE" = hermes ] || return 0
+  [ "$TRUSTED_KIND" = hermes ] || return 0
   local uid i bin=/home/bux/.local/bin/hermes
   [ -x "$bin" ] || return 1
   uid="$(id -u bux)" || return 1
@@ -546,7 +593,7 @@ if ! hermes_gateway_report; then
 fi
 
 hermes_desktop_report() {
-  [ "$KIND_BEFORE" = hermes ] || return 0
+  [ "$TRUSTED_KIND" = hermes ] || return 0
   local token=/home/bux/.hivra/hermes-desktop-token
   local dropin=/etc/systemd/system/bux-hermes.service.d/30-hivra-desktop-token.conf
   local probe='import pathlib, sys, urllib.request
@@ -813,7 +860,7 @@ agent_browser_refresh() {
   printf 'HIVRA_AGENT_BROWSER state=%s\n' "$state"
 }
 agent_browser_refresh || true
-if [ "${KIND_BEFORE:-}" != claude ] && { systemctl list-unit-files 2>/dev/null | grep -q '^bux-browser-keeper\.service' || [ -e /etc/systemd/system/bux-browser-keeper.service ]; }; then
+if [ "${TRUSTED_KIND:-}" != claude ] && { systemctl list-unit-files 2>/dev/null | grep -q '^bux-browser-keeper\.service' || [ -e /etc/systemd/system/bux-browser-keeper.service ]; }; then
   systemctl disable --now bux-browser-keeper.service >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/bux-browser-keeper.service
 fi

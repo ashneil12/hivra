@@ -381,6 +381,15 @@ class WatchdogTest(unittest.TestCase):
                 status, _body, error = watchdog.http_get("http://127.0.0.1:%d/aeon/" % server.server_port, TOKEN)
                 self.assertIsNone(error)
                 self.assertNotIn("X-Hivra-Surface-Watchdog", seen[1])
+                secret_path = os.path.join(tmp, "root-secret")
+                with open(secret_path, "w") as handle:
+                    handle.write("a" * 64 + "\n")
+                link_path = os.path.join(tmp, "symlink-key")
+                os.symlink(secret_path, link_path)
+                watchdog.KEY_FILE = link_path
+                status, _body, error = watchdog.http_get("http://127.0.0.1:%d/aeon/" % server.server_port, TOKEN)
+                self.assertIsNone(error)
+                self.assertNotIn("X-Hivra-Surface-Watchdog", seen[2])
             finally:
                 watchdog.KEY_FILE = original
                 server.shutdown()

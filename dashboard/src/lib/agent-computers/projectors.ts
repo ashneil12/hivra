@@ -45,6 +45,7 @@ const HIVRA_CLI_TYPES = new Set([
   "agent-zero",
   "openbot",
   "nuphos",
+  "github-app",
   ...UNIVERSAL_CATALOG_IDS,
 ]);
 const HIVRA_DASHBOARD_TYPES = new Set(["aeon", "deepseek-harness"]);

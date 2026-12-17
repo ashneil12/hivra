@@ -924,4 +924,40 @@ describe("Hivra guest surface authentication runtime", () => {
       await close(aeonUpstream);
     }
   });
+
+  it("serializes concurrent POST /login bursts with 429 and rejects leading-dash MCP server names", async () => {
+    const fresh = await evaluateGuest();
+    extraGateways.push(fresh);
+    const port = (fresh.address() as AddressInfo).port;
+    const first = await request("/login", {
+      port,
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ username: "hivra", password: "wrong-password-1" }).toString(),
+    });
+    expect(first.status).toBe(401);
+    const [p1, p2] = await Promise.all([
+      request("/login", {
+        port,
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ username: "hivra", password: "wrong-password-2" }).toString(),
+      }),
+      request("/login", {
+        port,
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ username: "hivra", password: "wrong-password-3" }).toString(),
+      }),
+    ]);
+    expect([p1.status, p2.status].sort()).toEqual([401, 429]);
+
+    const badMcp = await request("/api/mcp", {
+      port,
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${FIXTURE_TOKEN}` },
+      body: JSON.stringify({ name: "-flag", command: "node", args: [] }),
+    });
+    expect(badMcp.status).toBe(400);
+  });
 });

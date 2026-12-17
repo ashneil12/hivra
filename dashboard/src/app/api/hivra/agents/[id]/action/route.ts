@@ -1,4 +1,3 @@
-import { buildVmidBoundGuestSshPrelude } from "@/lib/hivra/vmid-bound-guest-ssh";
 import { hibernationDiscardBody, lifecycleMutationPrelude, lifecycleVmAuthorityBody, verifiedStopVmBody, verifiedStopVmScript } from "@/lib/hivra/agent-power-scripts";
 // Hivra agent lifecycle: stop / start / restart / force_stop / force_restart /
 // update_runtime / resize / snapshot / restore / rename.
@@ -28,13 +27,15 @@ import type { ProviderAgentPowerStage } from "@/lib/hivra/provider-power-contrac
 
 import { supabaseAdmin } from "@/lib/supabase";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
+import { validateHivraChatOrigin } from "@/lib/hivra/agent-host-result";
+import { HIVRA_BACKGROUND_HEADERS } from "@/lib/hivra/background-read";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
 import { log } from "@/lib/logger";
 import {
   resolveProxmoxTargetConfiguration,
   runProxmoxHostScript,
-  buildAgentContainerCgroupScript,
 } from "@/lib/services/proxmox-instance-service";
 import { resizeFloor, getAgent, MAX_CPU, MAX_RAM } from "@/lib/hivra/agent-catalog";
 import { validateAgentResources } from "@/lib/hivra/resource-gate";
@@ -139,12 +140,19 @@ echo "${FORCE_STOPPED_RECEIPT} vmid=$VMID"`;
 // state). There is no DB column for this, so the authoritative resize gate has to
 // ask the box. Fail SAFE: if the box can't be reached (or no URL), assume browser
 // ON so the higher 2/4 floor is enforced and a resize can't brick the Chrome stack.
-async function probeBoxBrowserEnabled(chatUrl: string | null, token: string | null): Promise<boolean> {
+async function probeBoxBrowserEnabled(
+  chatUrl: string | null,
+  token: string | null,
+  cfHostname: string | null = null,
+): Promise<boolean> {
   if (!chatUrl) return true;
   try {
-    const target = `${chatUrl.replace(/\/$/, "")}/api/browser/status`;
-    if (!checkOutboundUrlSafety(target).ok) return true;
-    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(5_000) });
+    const origin = validateHivraChatOrigin(chatUrl, cfHostname);
+    if (!origin || !checkOutboundUrlSafety(origin).ok) return true;
+    const target = `${origin}/api/browser/status`;
+    const headers: Record<string, string> = { ...HIVRA_BACKGROUND_HEADERS };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const r = await ssrfSafeFetch(target, { cache: "no-store", redirect: "error", headers, signal: AbortSignal.timeout(5_000) });
     if (!r.ok) { await r.body?.cancel?.().catch(() => undefined); return true; }
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean };
     return Boolean(j.enabled);
@@ -489,7 +497,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         response.headers.set("Cache-Control", "no-store");
         return response;
       }
-      const refusal = providerRefusalFor(action);
+      const refusal = providerRefusalFor(action, (agent.type as string | null | undefined) ?? null);
       if (refusal) return apiError(refusal, 400);
       const limited = enforceAuthenticatedRouteRateLimit(req, { routeKey: "provider_agent_power", userId, limit: 30, windowMs: 5 * 60_000 });
       if (limited) return limited;
@@ -1143,6 +1151,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         (await probeBoxBrowserEnabled(
           (agent.chat_url as string | null) ?? null,
           (agent.api_token as string | null) ?? null,
+          (agent.cf_hostname as string | null) ?? null,
         ));
       const floor = resizeFloor(String(agent.type), browserOn, agent.computer_profile as string | null | undefined);
       const cpu = clampCpu(body.cpu, agent.cpu, floor.cpu, MAX_CPU);
@@ -1215,56 +1224,6 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         policy: capacityPolicy,
         allowReduction: reductionOnly,
       });
-      const usesVmEnvelopeOnly = agent.type === "linux-desktop" || agent.type === "agent-zero" || agent.type === "hermes";
-      const strictContainerCgroup = !usesVmEnvelopeOnly
-        ? Buffer.from(buildAgentContainerCgroupScript({
-            memoryMb: ramEnvelope.ceilingMb,
-            cpus: maximumCpu,
-            strict: true,
-          }), "utf8").toString("base64")
-        : null;
-      const previousContainerCgroup = strictContainerCgroup
-        ? Buffer.from(buildAgentContainerCgroupScript({
-            memoryMb: Math.max(Number(agent.ram_max) || Number(agent.ram), Number(agent.ram)) * 1024,
-            cpus: Math.max(Number(agent.cpu_max) || Number(agent.cpu), Number(agent.cpu)),
-            strict: true,
-          }), "utf8").toString("base64")
-        : null;
-      const cgroupSshPrelude = strictContainerCgroup
-        ? buildVmidBoundGuestSshPrelude({
-            sshUser: env.PROXMOX_VM_SSH_USER || "hermes",
-            connectTimeoutSeconds: 5,
-            callerOwnsExitTrap: true,
-          })
-        : "";
-      const containerCgroupEnforcement = strictContainerCgroup ? `
-CGROUP_SCRIPT_B64=${shellQuote(strictContainerCgroup)}
-PREVIOUS_CGROUP_SCRIPT_B64=${shellQuote(previousContainerCgroup ?? "")}
-VMID=${shellQuote(String(vmid))}
-GUEST_IP=${shellQuote(`${subnetPrefix}.${octet}`)}
-VM_KEY=${shellQuote(executionContext.paths.vmSshKeyPath ?? "")}
-apply_guest_cgroup() {
-  local script_b64="$1"
-  [ -r "$VM_KEY" ] || { echo "guest SSH key is unavailable for container ceiling enforcement" >&2; return 1; }
-  local qga_up=0
-  for _ in $(seq 1 24); do
-    if timeout 5 qm guest cmd "$VMID" ping </dev/null >/dev/null 2>&1; then qga_up=1; break; fi
-    sleep 5
-  done
-  [ "$qga_up" = "1" ] || { echo "guest agent unavailable for VMID-bound container ceiling enforcement" >&2; return 1; }
-  (
-    trap 'cleanup_hivra_guest_ssh_identity' EXIT HUP INT TERM
-    ${cgroupSshPrelude}
-    for _ in $(seq 1 24); do
-      if printf '%s' "$script_b64" | base64 -d | "\${GUEST_SSH[@]}" "sudo bash -s"; then
-        exit 0
-      fi
-      sleep 5
-    done
-    exit 1
-  )
-}
-` : "";
       const r = await runProxmoxHostScript(
         `${lifecyclePrelude}
 HOST_CPU="$(nproc)"
@@ -1289,33 +1248,24 @@ OLD_CPUUNITS="$(printf '%s\\n' "$OLD_CONFIG" | awk '$1=="cpuunits:" {print $2; e
 ${serializedAdmission}
 ${verifiedStopVmBody(vmid, 40)}
 sleep 2
-${containerCgroupEnforcement}
 restore_previous_size() {
   qm set ${vmid} --cores "$OLD_CORES" --cpulimit "$OLD_CPULIMIT" --memory "$OLD_MEMORY" --balloon "$OLD_BALLOON" --cpuunits "$OLD_CPUUNITS"
 }
 restore_previous_size_and_restart() {
-  local restore_container="\${1:-0}"
   ${verifiedStopVmBody(vmid, 40)}
   restore_previous_size || return 1
   qm start ${vmid} 8>&- >/dev/null || return 1
-  ${strictContainerCgroup ? '[ "$restore_container" = 0 ] || apply_guest_cgroup "$PREVIOUS_CGROUP_SCRIPT_B64" || return 1' : ""}
 }
 if ! qm set ${vmid} --cores ${cores} --cpulimit ${maximumCpu} --memory ${ramEnvelope.ceilingMb} --balloon ${ramEnvelope.baselineMb} --cpuunits ${cpuunits}; then
-  restore_previous_size_and_restart 0 || { echo "resize failed and prior config could not be restored" >&2; exit 1; }
+  restore_previous_size_and_restart || { echo "resize failed and prior config could not be restored" >&2; exit 1; }
   echo "HIVRA_RESIZE_ROLLED_BACK"
   exit 1
 fi
 if ! qm start ${vmid} 8>&- >/dev/null; then
-  restore_previous_size_and_restart 0 || { echo "new size failed to start and prior config could not be restored" >&2; exit 1; }
+  restore_previous_size_and_restart || { echo "new size failed to start and prior config could not be restored" >&2; exit 1; }
   echo "HIVRA_RESIZE_ROLLED_BACK"
   exit 1
 fi
-${strictContainerCgroup ? `if ! apply_guest_cgroup "$CGROUP_SCRIPT_B64"; then
-  echo "agent container ceiling could not be enforced" >&2
-  restore_previous_size_and_restart 1 || { echo "container ceiling failed and prior config could not be restored" >&2; exit 1; }
-  echo "HIVRA_RESIZE_ROLLED_BACK"
-  exit 1
-fi` : ""}
 ${startKickoff(operationId)}`,
         env,
       );

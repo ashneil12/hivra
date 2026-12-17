@@ -44,6 +44,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import selectors
 import json
 import os
 import re
@@ -167,28 +168,56 @@ def stream_from_file(argv, path: Path, timeout=600) -> None:
         raise RuntimeError(f"{argv[0]} failed ({result.returncode}): {result.stderr.decode('utf-8', 'replace')[:300]}")
 
 
-def stream_to_file(argv, path: Path, limit: int, timeout=300):
-    """Run argv writing its stdout to path, stopping at ``limit`` bytes. Returns
-    (exit code, bytes written, exceeded)."""
+def _read_stream_bounded(argv, limit: int, timeout: float, writer):
     written = 0
     exceeded = False
+    timed_out = False
     process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + timeout
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        assert process.stdout is not None
+    sel = selectors.DefaultSelector()
+    assert process.stdout is not None
+    pipe_fd = process.stdout.fileno()
+    os.set_blocking(pipe_fd, False)
+    sel.register(pipe_fd, selectors.EVENT_READ)
+    try:
         while True:
-            chunk = process.stdout.read(STREAM_CHUNK)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                process.kill()
+                break
+            events = sel.select(timeout=min(remaining, 1.0))
+            if not events:
+                continue
+            try:
+                chunk = os.read(pipe_fd, STREAM_CHUNK)
+            except BlockingIOError:
+                continue
             if not chunk:
                 break
             written += len(chunk)
-            if written > limit or time.monotonic() > deadline:
+            if written > limit:
                 exceeded = True
                 process.kill()
                 break
-            handle.write(chunk)
-    process.wait()
-    return process.returncode, written, exceeded
+            writer(chunk)
+    finally:
+        sel.close()
+        process.stdout.close()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    return process.returncode, written, exceeded, timed_out
+
+
+def stream_to_file(argv, path: Path, limit: int, timeout=300):
+    """Run argv writing its stdout to path, stopping at ``limit`` bytes. Returns
+    (exit code, bytes written, exceeded, timed_out)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        return _read_stream_bounded(argv, limit, timeout, handle.write)
 
 
 @contextlib.contextmanager
@@ -346,12 +375,13 @@ def snapshot_archive(target: Path, paths, excludes, limit: int) -> bool:
     temporary = target.with_name(target.name + ".tmp")
     command = [DOCKER, "exec", "-u", DESKTOP_USER, CONTAINER, "tar", "-C", HOME, "-czf", "-"] \
         + [f"--exclude={item}" for item in excludes] + present
-    code, written, exceeded = stream_to_file(command, temporary, limit)
+    code, written, exceeded, timed_out = stream_to_file(command, temporary, limit)
     # tar exits 1 when a file changed while it was read (a live profile): the
     # archive is still the best available copy, never a reason to drop state.
-    if exceeded or code not in (0, 1) or written == 0:
+    if exceeded or timed_out or code not in (0, 1) or written == 0:
         temporary.unlink(missing_ok=True)
-        log(f"{target.name} snapshot skipped: " + ("larger than the cap" if exceeded else "tar failed"))
+        reason = "larger than the cap" if exceeded else ("timed out" if timed_out else "tar failed")
+        log(f"{target.name} snapshot skipped: {reason}")
         return False
     os.replace(temporary, target)
     return True
@@ -685,12 +715,17 @@ def verb_clipboard_get() -> int:
     if refusal:
         print(json.dumps({"ok": False, "error": refusal}))
         return 3
-    result = in_container(["xclip", "-selection", "clipboard", "-out"], check=False, timeout=10)
-    # xclip exits non-zero when nothing owns the clipboard: that is an empty clipboard.
-    data = result.stdout if result.returncode == 0 else b""
-    if len(data) > CLIPBOARD_MAX_BYTES:
+    argv = [DOCKER, "exec", "-u", DESKTOP_USER, "-e", f"DISPLAY={DISPLAY}", CONTAINER, "xclip", "-selection", "clipboard", "-out"]
+    buf = bytearray()
+    rc, _written, exceeded, timed_out = _read_stream_bounded(argv, CLIPBOARD_MAX_BYTES, 10, buf.extend)
+    if exceeded:
         print(json.dumps({"ok": False, "error": "too_large"}))
         return 4
+    if timed_out:
+        print(json.dumps({"ok": False, "error": "clipboard_failed"}))
+        return 1
+    # xclip exits non-zero when nothing owns the clipboard: that is an empty clipboard.
+    data = bytes(buf) if rc == 0 else b""
     print(json.dumps({"ok": True, "text": data.decode("utf-8", "replace")}))
     return 0
 

@@ -103,7 +103,7 @@ describe("Hermes guest install", () => {
   it("gives existing Hermes computers the gateway from the guest runtime update, for Hermes only and without failing the update", () => {
     const update = fs.readFileSync(path.join(PROVISIONER, "hivra-guest-runtime-update.sh"), "utf8");
     const fn = update.slice(update.indexOf("hermes_gateway_report() {"), update.indexOf("hermes_gateway_report\n") > 0 ? undefined : update.indexOf("if ! hermes_gateway_report"));
-    expect(fn).toContain('[ "$KIND_BEFORE" = hermes ] || return 0');
+    expect(fn).toContain('[ "$TRUSTED_KIND" = hermes ] || return 0');
     expect(fn).toContain("loginctl enable-linger bux");
     expect(fn).toContain('systemctl start "user@${uid}.service"');
     expect(fn).toContain("runuser -u bux -- env -i");

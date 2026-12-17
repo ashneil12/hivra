@@ -310,6 +310,7 @@ const KNOWN_HIVRA_CLI_RUNTIMES = new Set([
   "openbot",
   "nuphos",
   "deepseek-harness",
+  "github-app",
   ...UNIVERSAL_CATALOG_IDS,
 ]);
 const KNOWN_HIVRA_DASHBOARD_RUNTIMES = new Set(["aeon"]);

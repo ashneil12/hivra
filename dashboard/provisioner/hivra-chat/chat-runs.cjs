@@ -347,7 +347,11 @@ function createChatRunStore(options) {
     }
     const dir = path.join(root, runId);
     try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (error) {
-      if (error && error.code === "EEXIST") return { record: reconcile(readRecord(runId)), created: false };
+      if (error && error.code === "EEXIST") {
+        const existing = readRecord(runId);
+        if (existing) return { record: reconcile(existing), created: false };
+        throw new ChatRunError("run_starting", 409, "This run is already starting.");
+      }
       throw error;
     }
     const meta = {

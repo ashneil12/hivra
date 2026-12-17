@@ -45,6 +45,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       name: (agent.name as string | null) ?? null,
       type: (agent.type as string | null) ?? null,
       chat_url: (agent.chat_url as string | null) ?? null,
+      cf_hostname: (agent.cf_hostname as string | null) ?? null,
+      cf_tunnel_id: (agent.cf_tunnel_id as string | null) ?? null,
+      computer_substrate: (agent.computer_substrate as string | null) ?? null,
+      ip: (agent.ip as string | null) ?? null,
       api_token: (agent.api_token as string | null) ?? null,
     });
 

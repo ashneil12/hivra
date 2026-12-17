@@ -45,6 +45,7 @@ const CLOSURE_OVERRIDES = new Map<string, string>([
   ["2026.12.13.1", "de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91"],
   ["2026.12.16.1", "de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91"],
   ["2026.12.16.2", "de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91"],
+  ["2026.12.17.1", "de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91"],
 ]);
 const closureSha256 = computeWorkerClosureSha256([
   "deepseek-harness/bux-hivra-chat.service",

@@ -21,6 +21,7 @@ const agent = {
   name: "Scout",
   type: "claude-code",
   chat_url: BOX,
+  cf_hostname: "box.example.com",
   api_token: TOKEN,
 };
 
@@ -190,6 +191,49 @@ describe("buildAgentExport", () => {
     // One sessions list, ten message reads, two memory files.
     expect(signals).toHaveLength(13);
     expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
+  });
+
+  it("refuses unpinned or mismatched box URLs without calling fetch", async () => {
+    global.fetch = jest.fn(async () => {
+      throw new Error("should not be called");
+    }) as unknown as typeof fetch;
+
+    const mismatched = await buildAgentExport({
+      ...agent,
+      chat_url: "https://evil.example.com",
+      cf_hostname: "box.example.com",
+    });
+    const unpinned = await buildAgentExport({
+      ...agent,
+      chat_url: "https://box.example.com",
+      cf_hostname: null,
+    });
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(mismatched.sessions).toEqual([]);
+    expect(unpinned.sessions).toEqual([]);
+  });
+
+  it("allows direct-https provider VM exports pinned by IP-derived sslip hostname", async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/sessions")) return jsonResponse({ sessions: [] });
+      if (url.includes("USER.md")) return jsonResponse({ content: "# direct-user" });
+      if (url.includes("MEMORY.md")) return jsonResponse({ content: null });
+      throw new Error(`unexpected url ${url}`);
+    }) as unknown as typeof fetch;
+
+    const out = await buildAgentExport({
+      id: "agent-direct",
+      name: "Direct",
+      type: "codex",
+      computer_substrate: "provider-vm",
+      ip: "203.0.113.42",
+      cf_hostname: null,
+      cf_tunnel_id: null,
+      chat_url: "https://203-0-113-42.sslip.io",
+      api_token: TOKEN,
+    });
+    expect(out.memory.userMd).toBe("# direct-user");
   });
 });
 

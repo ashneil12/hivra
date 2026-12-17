@@ -94,6 +94,10 @@ describe("agentSoftwareSubject", () => {
     expect(codex).toEqual({ type: "codex", cli: "codex", app: null, software: "codex", gatewayKind: "codex" });
     expect(agentSoftwareSubject({ type: "aeon", computer_substrate: "proxmox-kvm" })).toEqual({ type: "aeon", cli: null, app: "aeon", software: "aeon", gatewayKind: "aeon" });
     expect(agentSoftwareSubject({ type: "openbot" })).toEqual({ type: "openbot", cli: null, app: "openbot", software: "openbot", gatewayKind: "openbot" });
+    expect(agentSoftwareSubject({ type: "github-app" })).toEqual({ type: "github-app", cli: null, app: "github-app", software: "github-app", gatewayKind: "catalog-app" });
+    expect(isAgentSoftwareVersion("github-app", "1.2.3")).toBe(true);
+    expect(parseAgentAppReport("HIVRA_AGENT_APP name=github-app version=latest target=latest state=scheduled"))
+      .toEqual({ name: "github-app", version: "latest", target: "latest", state: "scheduled" });
   });
   it.each(["claude-code", "codex", "aeon", "openclaw", "agent-zero", "openbot", "nuphos", "hermes"])("covers a My cloud %s agent", (type) => {
     expect(agentSoftwareSubject({ type, computer_substrate: "provider-vm" })).toMatchObject({ type });
