@@ -293,4 +293,17 @@ describe("gateway Nuphos runtime at the box root", () => {
     expect(await upgrade(port, "/acp", {})).not.toContain("101");
     expect(app.ws).toEqual([]);
   });
+
+  it("forwards sanitized x-forwarded-host on Nuphos WebSockets and marks CLI login as not required", async () => {
+    const { app, port } = await nuphos();
+    expect(await upgrade(port, "/_openab/console/live", {
+      Authorization: `Bearer ${TOKEN}`, "X-Forwarded-Host": "evil.example", "X-Forwarded-For": "203.0.113.9",
+    })).toContain("101");
+    const seen = app.ws.at(-1)!;
+    expect(seen.headers["x-forwarded-host"]).toBe("box.hivra.test");
+    expect(seen.headers["x-forwarded-proto"]).toBe("https");
+    expect(seen.headers["x-forwarded-for"]).toBeUndefined();
+    expect((await request(port, "/api/login/start", {}, { method: "POST" })).status).toBe(400);
+    expect((await request(port, "/api/login/complete", {}, { method: "POST" })).json).toEqual({ ok: true });
+  });
 });

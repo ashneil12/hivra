@@ -392,6 +392,7 @@ describe("Agent Zero mounted module graph", () => {
     for (const url of [
       "/desktop/resize?token=agent-zero-desktop&width=320&height=240",
       "/agent-zero/desktop/resize?token=agent-zero-desktop&width=320&height=240",
+      "/agent-zero//desktop/resize?token=agent-zero-desktop&width=320&height=240",
     ]) {
       const res = await request(url, {
         auth: false,

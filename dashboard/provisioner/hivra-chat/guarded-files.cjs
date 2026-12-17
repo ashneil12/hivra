@@ -8,8 +8,10 @@ const SECRET_RE = /(\.credentials\.(?:json|ya?ml)|(?:^|\/)[^/]*\.env(?:\.|$)|aut
 function protectedPath(filename) {
   return SECRET_RE.test(filename) || /(?:^|\/)\.dsh(?:\/|$)/.test(filename)
     || /(?:^|\/)\.hivra\/deepseek(?:\/|$)/.test(filename)
-    // The gateway's saved surface sign-ins (and its temp files while saving).
-    || /(?:^|\/)\.hivra\/\.?surface-sessions\./.test(filename);
+    // The gateway's saved surface sign-ins (and its temp files while saving),
+    // plus gateway credential stores (OpenBot key, sign-in password, connect grants).
+    || /(?:^|\/)\.hivra\/\.?surface-sessions\./.test(filename)
+    || /(?:^|\/)\.hivra\/\.?(?:openbot-intelligence-key|signin-password|connect-grants|surface-watchdog-key|agent-zero-login|agent-zero-runtime-login)(?:\.|$)/.test(filename);
 }
 function denied() { return Object.assign(new Error('file access denied'), { code: 'HIVRA_FILE_DENIED' }); }
 

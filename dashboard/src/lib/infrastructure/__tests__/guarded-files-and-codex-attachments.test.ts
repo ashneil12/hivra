@@ -19,6 +19,21 @@ describe("guarded-files *.env protection (P1-7)", () => {
     expect(secretRe.test("/home/bux/project/custom.env.production")).toBe(true);
     expect(secretRe.test("/home/bux/project/environment.md")).toBe(false);
   });
+
+  it("blocks gateway secret stores (.hivra/openbot-intelligence-key, signin-password, connect-grants.json)", () => {
+    const guarded = require("../../../../provisioner/hivra-chat/guarded-files.cjs") as {
+      protectedPath: (filename: string) => boolean;
+    };
+    expect(guarded.protectedPath("/home/bux/.hivra/openbot-intelligence-key")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/.hivra/.openbot-intelligence-key.tmp")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/.hivra/signin-password")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/.hivra/connect-grants.json")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/.hivra/.connect-grants.0123456789abcdef.tmp")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/.hivra/surface-watchdog-key")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/.hivra/agent-zero-login")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/.hivra/agent-zero-runtime-login.json")).toBe(true);
+    expect(guarded.protectedPath("/home/bux/workspace/notes.md")).toBe(false);
+  });
 });
 
 describe("hivra-chat Codex attachment partitioning (P1-16)", () => {

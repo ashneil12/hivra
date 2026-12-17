@@ -2,6 +2,7 @@
 import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
@@ -19,6 +20,7 @@ const SERVER_PATH = path.join(process.cwd(), "provisioner/hivra-chat/server.js")
 const SERVER_SOURCE = fs.readFileSync(SERVER_PATH, "utf8");
 
 type Hit = { method: string; url: string; body: string };
+type WsHit = { url: string; headers: http.IncomingHttpHeaders };
 
 async function freeCatalogPort(): Promise<number> {
   for (let port = 4999; port >= 3200; port--) {
@@ -38,6 +40,8 @@ describe("catalog-app gateway /login routing", () => {
   let upstream: http.Server;
   let upstreamPort: number;
   let hits: Hit[];
+  let wsHits: WsHit[];
+  let sseAborted = false;
   const closers: Array<() => Promise<void>> = [];
 
   beforeEach(async () => {
@@ -46,7 +50,15 @@ describe("catalog-app gateway /login routing", () => {
     fs.writeFileSync(path.join(home, ".hivra", "api-token"), TOKEN);
     upstreamPort = await freeCatalogPort();
     hits = [];
+    wsHits = [];
+    sseAborted = false;
     upstream = http.createServer((req, res) => {
+      if (req.url === "/events/stream") {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        res.write("data: hello\n\n");
+        res.on("close", () => { sseAborted = true; });
+        return;
+      }
       let body = "";
       req.on("data", (c) => { body += c; });
       req.on("end", () => {
@@ -55,9 +67,20 @@ describe("catalog-app gateway /login routing", () => {
         res.end(JSON.stringify({ upstream: true, path: req.url }));
       });
     });
+    const upstreamSockets = new Set<net.Socket>();
+    upstream.on("connection", (socket) => { upstreamSockets.add(socket); socket.once("close", () => upstreamSockets.delete(socket)); });
+    upstream.on("upgrade", (req, socket) => {
+      upstreamSockets.add(socket as net.Socket);
+      socket.once("close", () => upstreamSockets.delete(socket as net.Socket));
+      wsHits.push({ url: req.url || "", headers: req.headers });
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+    });
     upstream.listen(upstreamPort, "127.0.0.1");
     await once(upstream, "listening");
-    closers.push(async () => { if (upstream.listening) await new Promise<void>((r) => upstream.close(() => r())); });
+    closers.push(async () => {
+      for (const socket of upstreamSockets) socket.destroy();
+      if (upstream.listening) { upstream.closeAllConnections?.(); await new Promise<void>((r) => upstream.close(() => r())); }
+    });
     metaFile = path.join(home, "catalog-app.json");
     fs.writeFileSync(metaFile, JSON.stringify({
       appId: "testapp", name: "TestApp", kind: "docker-web",
@@ -72,10 +95,12 @@ describe("catalog-app gateway /login routing", () => {
   function boot(): Promise<number> {
     let server: http.Server | undefined;
     const realRequire = createRequire(SERVER_PATH);
+    const gwSockets = new Set<net.Socket>();
     const fakeHttp = {
       ...http,
       createServer: (handler: http.RequestListener) => {
         server = http.createServer(handler);
+        server.on("connection", (socket) => { gwSockets.add(socket); socket.once("close", () => gwSockets.delete(socket)); });
         return server;
       },
     };
@@ -92,7 +117,10 @@ describe("catalog-app gateway /login routing", () => {
     }, { filename: SERVER_PATH });
     if (!server) throw new Error("gateway did not create its HTTP server");
     const created = server;
-    closers.push(async () => { if (created.listening) { created.closeAllConnections?.(); await new Promise<void>((r) => created.close(() => r())); } });
+    closers.push(async () => {
+      for (const socket of gwSockets) socket.destroy();
+      if (created.listening) { created.closeAllConnections?.(); await new Promise<void>((r) => created.close(() => r())); }
+    });
     return created.listening ? Promise.resolve((created.address() as AddressInfo).port)
       : once(created, "listening").then(() => (created.address() as AddressInfo).port);
   }
@@ -203,5 +231,80 @@ describe("catalog-app gateway /login routing", () => {
       { method: "GET", url: "/api/status" },
       { method: "POST", url: "/api/retry" },
     ]);
+  });
+
+  it("hardens WebSocket headers, prefix boundaries, /desktop gating, watchdog/import reservations, malformed encoding, and SSE aborts", async () => {
+    const upgrade = async (port: number, pathname: string, extraHeaders: Record<string, string> = {}) => {
+      const socket = net.connect(port, "127.0.0.1");
+      await once(socket, "connect");
+      const lines = Object.entries({
+        Host: "box.hivra.test", Upgrade: "websocket", Connection: "Upgrade",
+        Authorization: `Bearer ${TOKEN}`, Origin: "https://box.hivra.test", ...extraHeaders,
+      }).map(([k, v]) => `${k}: ${v}`);
+      socket.write(`GET ${pathname} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n`);
+      const reply = await new Promise<string>((resolve) => {
+        socket.once("data", (chunk) => resolve(String(chunk)));
+        socket.once("close", () => resolve("closed"));
+        socket.once("error", () => resolve("closed"));
+      });
+      socket.destroy();
+      return reply;
+    };
+
+    const port = await boot();
+    hits = [];
+    wsHits = [];
+
+    // #1: Non-desktop catalog-app does not expose /desktop to unauthenticated port 8090.
+    expect((await request(port, "GET", "/desktop/handoff", undefined, false)).status).toBe(404);
+    expect(await upgrade(port, "/desktop/sessions/1/ws", { Authorization: "" })).toMatch(/^HTTP\/1\.1 401/);
+    expect(await upgrade(port, "/desktop/sessions/1/ws")).toBe("closed");
+
+    // #2 & #3: Catalog-app WS preserves /terminals and /vnc-stream prefixes and sends sanitized standard headers.
+    expect(await upgrade(port, "/terminals/1/ws", { "X-Forwarded-Host": "evil.example", "X-Forwarded-For": "203.0.113.9" })).toMatch(/^HTTP\/1\.1 101/);
+    expect(await upgrade(port, "/vnc-stream")).toMatch(/^HTTP\/1\.1 101/);
+    expect(wsHits.map(w => w.url)).toEqual(["/terminals/1/ws", "/vnc-stream"]);
+    expect(wsHits[0].headers.host).toBe(`127.0.0.1:${upstreamPort}`);
+    expect(wsHits[0].headers["x-forwarded-host"]).toBe("box.hivra.test");
+    expect(wsHits[0].headers["x-forwarded-proto"]).toBe("https");
+    expect(wsHits[0].headers["x-forwarded-for"]).toBeUndefined();
+
+    // #5a: /api/surface-watchdog and /api/import/status stay on the gateway.
+    expect((await request(port, "GET", "/api/surface-watchdog")).status).toBe(404);
+    expect((await request(port, "GET", "/api/import/status")).status).toBe(200);
+    expect(hits).toEqual([]);
+
+    // #7: Malformed percent-encoding returns 400 instead of crashing the gateway.
+    expect((await request(port, "DELETE", "/api/mcp/%E0%A4%A")).status).toBe(400);
+    expect((await request(port, "GET", "/api/sessions/%E0%A4%A")).status).toBe(400);
+    expect((await request(port, "DELETE", "/api/skills/%E0%A4%A")).status).toBe(400);
+
+    // #6.3: Closing an SSE client aborts the upstream request instead of leaking it.
+    await new Promise<void>((resolve, reject) => {
+      const req = http.request({
+        hostname: "127.0.0.1", port, path: "/events/stream", method: "GET", agent: false,
+        headers: { Host: "box.hivra.test", Authorization: `Bearer ${TOKEN}` },
+      }, (res) => {
+        res.once("data", () => { req.destroy(); resolve(); });
+      });
+      req.once("error", () => resolve());
+      req.end();
+    });
+    for (let i = 0; i < 40 && !sseAborted; i++) await new Promise(r => setTimeout(r, 25));
+    expect(sseAborted).toBe(true);
+
+    // #2 loopback-origin mode: rewrites only https same-box Origin (never http://) on WS.
+    fs.writeFileSync(metaFile, JSON.stringify({
+      appId: "testapp", name: "TestApp", kind: "docker-web",
+      hostPort: upstreamPort, healthPath: "/", proxyMode: "loopback-origin",
+    }));
+    const lbPort = await boot();
+    wsHits = [];
+    expect(await upgrade(lbPort, "/live/ws", { Origin: "https://box.hivra.test", "X-Forwarded-Host": "evil.example" })).toMatch(/^HTTP\/1\.1 101/);
+    expect(await upgrade(lbPort, "/live/ws", { Origin: "http://box.hivra.test" })).toMatch(/^HTTP\/1\.1 101/);
+    expect(wsHits[0].headers.host).toBe(`127.0.0.1:${upstreamPort}`);
+    expect(wsHits[0].headers.origin).toBe(`http://127.0.0.1:${upstreamPort}`);
+    expect(wsHits[0].headers["x-forwarded-host"]).toBeUndefined();
+    expect(wsHits[1].headers.origin).toBe("http://box.hivra.test");
   });
 });
