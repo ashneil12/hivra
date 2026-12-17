@@ -1342,7 +1342,15 @@ fi
 export function buildProxmoxStatusBatchScript(): string {
   return `#!/usr/bin/env bash
 set -euo pipefail
-qm list 2>/dev/null | awk 'NR>1 { print $1 " " $3 }'
+export LC_ALL=C
+qm list | awk '
+  NR == 1 {
+    if ($1 != "VMID" || $2 != "NAME" || $3 != "STATUS") exit 1
+    next
+  }
+  { print $1 " " $3 }
+  END { if (!NR) exit 1 }
+'
 `;
 }
 export function buildProxmoxMetricsScript(

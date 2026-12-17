@@ -4490,7 +4490,7 @@ describe("GET /api/instances/[id]", () => {
 
   it.each(["running", "provisioning"])("keeps a %s instance unchanged when Proxmox status is unavailable", async (status) => {
     instanceRow.status = status;
-    instanceRow.host_id = null;
+    instanceRow.host_id = "host-456";
     instanceRow.hetzner_server_id = null;
     instanceRow.created_at = "2026-04-18T10:00:00.000Z";
     instanceRow.config = {
@@ -4505,7 +4505,7 @@ describe("GET /api/instances/[id]", () => {
     });
     expect(response.status).toBe(200);
     expect(getProxmoxInstanceStatus).toHaveBeenCalled();
-    expect((await response.json()).data.status).toBe(status);
+    expect((await response.json()).data).toMatchObject({ status, public_ipv4: "10.250.20.77" });
     expect(instanceUpdateMock).not.toHaveBeenCalled();
     expect(recoverProxmoxInstanceAcrossFleet).not.toHaveBeenCalled();
     expect(fetchFirstReachableGatewayResponse).not.toHaveBeenCalled();

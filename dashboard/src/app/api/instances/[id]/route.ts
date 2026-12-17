@@ -1152,6 +1152,7 @@ export async function GET(
       // Instead, probe the gateway health endpoint to detect when the new container is ready.
       const redeployGateway = status === "redeploying" ? gatewayUrl : null;
       const target = redeployGateway ? null : proxmoxInfrastructure;
+      if (target) publicIpv4 = target.privateIpv4;
       const proxmoxHostConfig = target
         ? getProxmoxHostRoutingConfigFromInfrastructure(target, { host_id: instance!.host_id ?? null })
         : null;
@@ -1219,7 +1220,6 @@ export async function GET(
         // path: take liveness from `qm status`, then probe the right
         // backend health endpoint to flip provisioning → running.
         let nextStatus = status;
-        publicIpv4 = target.privateIpv4;
         if (!gatewayUrl) {
           // Recovery for a row that lost its gateway_url. Derive it from the
           // subdomain + the host's gateway domain — NEVER from the stored

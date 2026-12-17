@@ -13,6 +13,7 @@ import {
   buildProxmoxPowerScript,
   buildProxmoxProvisionScript,
   buildProxmoxResizeScript,
+  buildProxmoxStatusBatchScript,
   buildProxmoxStatusScript,
   buildProxmoxTemplateAuditScript,
   buildProxmoxTemplatePruneScript,
@@ -2305,6 +2306,22 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     const script = buildProxmoxStatusScript(201);
     expect(script).toContain("qm status '201'");
     expect(script).toContain("STATUS");
+  });
+
+  it("requires a valid qm list header before parsing VM rows", () => {
+    const { spawnSync } = jest.requireActual<typeof import("child_process")>("child_process");
+    const probe = (listing: string) => spawnSync("bash", ["-s"], {
+      input: `qm() { echo "$LISTING"; }\n${buildProxmoxStatusBatchScript()}`,
+      encoding: "utf8",
+      env: { NODE_ENV: "test", PATH: process.env.PATH, LISTING: listing },
+    });
+    const row = "201 example running";
+    expect(probe(` VMID NAME STATUS MEM(MB)\n${row}`).stdout).toBe("201 running\n");
+    for (const listing of ["", `ERROR\n${row}`, `VMID STATUS NAME\n${row}`]) {
+      const result = probe(listing);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe("");
+    }
   });
 
   it("accepts only known runtime states from a successful qm status", () => {
