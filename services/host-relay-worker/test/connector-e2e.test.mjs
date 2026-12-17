@@ -119,3 +119,11 @@ async function exercise(t, master, bindings) {
   assert.equal(revoked.status, 200);
   assert.equal(await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve('still running'), 10_000))]), 3);
 }
+
+test('after handover the successor reaches an unchanged Python connector and revokes it', options, (t) => {
+  const successor = 'a'.repeat(64);
+  return exercise(t, successor, {
+    HOST_RELAY_SECRET: SECRET,
+    HOST_RELAY_HANDOVER: JSON.stringify({ version: 1, successor, devices: [{ id: HOST, generation: 1 }] }),
+  });
+});

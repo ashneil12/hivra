@@ -68,6 +68,45 @@ restore affected connector configurations using valid generations before
 removing the rotation settings. Revocations persist across the rollback.
 Keep both secrets out of logs, configuration files and source control.
 
+## Changing the dashboard while keeping enrolled devices
+
+For a planned handover between trusted dashboards, you can retire the old
+dashboard before every device owner is available. This option is off by
+default. Avoid it if the original key may be compromised. Its holder could
+still impersonate a listed device.
+
+Set the **Worker secret** `HOST_RELAY_HANDOVER` to a JSON object with exactly
+three fields and at most 4,096 characters. Keep the entire object out of source control and logs.
+
+| Field | Required value |
+| --- | --- |
+| `version` | The number `1` |
+| `successor` | The incoming dashboard secret, 64 lowercase hexadecimal characters, different from `HOST_RELAY_SECRET` |
+| `devices` | An array of 1 to 16 objects containing only `id` and `generation`. Each ID must be a unique lowercase connection UUID. Each generation must be an integer from 1 through 1,000,000,000. |
+
+1. Check both home connectors and local bridge computers. Resolve pending
+   enrollments and include only active devices still using the original key.
+   Recheck each connection ID and generation against the issuing dashboard.
+2. Stage the code and secret together on an inactive version. Keep
+   `HOST_RELAY_SECRET` at its original value. Verify the roster again immediately
+   before activation. Drain existing sessions and switch issuer and dashboard
+   together. Activating early would lock the outgoing dashboard out.
+3. Verify that the incoming dashboard can read status and open a fresh stream
+   to each reconnected device. Check that the old dashboard's admin and client
+   credentials are refused. Existing connections alone cannot prove this.
+4. Re-enroll devices under the new issuer when their owners are available.
+   Revoke retired generations. Once every device has moved, atomically set
+   `HOST_RELAY_SECRET` to the successor and remove the handover and rotation
+   bindings in a single reviewed version.
+
+While handover is active the Worker ignores rotation settings. Only the
+successor authorizes dashboard requests and tickets. Only the original key
+can verify the listed device and generation pairs on agent and stream
+requests. Other pairs use the successor. Minimum generations and replay
+protection still apply. An invalid handover binding disables authentication.
+Removing that binding by itself can restore the old dashboard's authority.
+Review new enrollments and revocations before reverting a version.
+
 ## Local verification
 
 Node.js 22 or newer and Python 3.8 or newer. From this directory:
