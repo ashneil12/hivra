@@ -1317,13 +1317,20 @@ export function buildProxmoxStatusScript(vmid: number): string {
   assertValidProxmoxVmid(vmid);
   return `#!/usr/bin/env bash
 set -euo pipefail
-if ! qm status ${shQuote(vmid)} >/dev/null 2>&1; then
+export LC_ALL=C
+if result="$(qm status ${shQuote(vmid)} 2>&1)"; then
+  [[ "$result" =~ ^status:[[:blank:]]+(running|stopped|paused|starting|prelaunch)$ ]] || exit 1
+  echo "STATUS \${BASH_REMATCH[1]}"
+else
+  missing="^Configuration file 'nodes/[A-Za-z0-9_.-]+/qemu-server/${vmid}[.]conf' does not exist$"
+  [[ "$result" =~ $missing ]] || exit 1
+  qm list | awk '
+    NR == 1 { valid = ($1 == "VMID" && $2 == "NAME" && $3 == "STATUS"); next }
+    $1 !~ /^[0-9]+$/ || NF < 3 || $1 == ${vmid} { valid = 0 }
+    END { exit !valid }
+  '
   echo "STATUS missing"
-  exit 0
 fi
-status_line="$(qm status ${shQuote(vmid)} 2>/dev/null || true)"
-status_value="$(echo "$status_line" | awk '{print $2}')"
-echo "STATUS \${status_value:-unknown}"
 `;
 }
 // Batched variant. One `qm list` SSH call per host gives us the status of
@@ -1331,9 +1338,7 @@ echo "STATUS \${status_value:-unknown}"
 // per VM) made the dashboard's instance-list endpoint pay N × SSH-RTT.
 //
 // `qm list` columns are: VMID, NAME, STATUS, MEM(MB), BOOTDISK(GB), PID
-// We only need columns 1 and 3. VMIDs absent from the table are reported
-// as `{ status: "stopped", vmMissing: true }` to match the single-vmid
-// helper's semantics.
+// Only the direct status check can confirm a missing VM.
 export function buildProxmoxStatusBatchScript(): string {
   return `#!/usr/bin/env bash
 set -euo pipefail

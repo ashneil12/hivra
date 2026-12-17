@@ -2307,6 +2307,21 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     expect(script).toContain("STATUS");
   });
 
+  it("accepts only known runtime states from a successful qm status", () => {
+    const { spawnSync } = jest.requireActual<typeof import("child_process")>("child_process");
+    const probe = (state: string) => spawnSync("bash", ["-s"], {
+      input: `qm() { echo "status: $STATE"; }\n${buildProxmoxStatusScript(201)}`,
+      encoding: "utf8",
+      env: { NODE_ENV: "test", PATH: process.env.PATH, STATE: state },
+    });
+    for (const state of ["running", "stopped", "paused", "starting", "prelaunch"]) {
+      expect(probe(state).stdout).toBe(`STATUS ${state}\n`);
+    }
+    for (const state of ["missing", "MISSING", "unknown"]) {
+      expect(probe(state).status).not.toBe(0);
+    }
+  });
+
   it("requires a VM-specific config miss and a successful cross-check before reporting absence", () => {
     const { spawnSync } = jest.requireActual<typeof import("child_process")>("child_process");
     const probe = (error: string, listing = "VMID NAME STATUS") =>
@@ -2318,7 +2333,7 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
         }
         ${buildProxmoxStatusScript(201)}`,
         encoding: "utf8",
-        env: { PATH: process.env.PATH, QM_ERROR: error, LISTING: listing },
+        env: { NODE_ENV: "test", PATH: process.env.PATH, QM_ERROR: error, LISTING: listing },
       });
     const missing = "Configuration file 'nodes/fixture/qemu-server/201.conf' does not exist";
     expect(probe(missing).stdout).toBe("STATUS missing\n");

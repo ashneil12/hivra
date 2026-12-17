@@ -1380,23 +1380,23 @@ export async function getProxmoxInstanceStatus(
   deps: ProxmoxHostAwareDeps = {}
 ): Promise<ProxmoxInstanceStatus> {
   const vmid = typeof target === "number" ? target : target.vmid;
-  const env = deps.hostConfig
-    ? resolveProxmoxHostEnv(deps.hostConfig, deps.env ?? process.env)
-    : resolveProxmoxOperationEnv(
-        deps.env ?? process.env,
-        typeof target === "number" ? null : target
-      );
-  if (!isProxmoxProvisioningConfigured(env)) {
-    return { status: "error" };
-  }
-
-  const runner = deps.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
   try {
+    const env = deps.hostConfig
+      ? resolveProxmoxHostEnv(deps.hostConfig, deps.env ?? process.env)
+      : resolveProxmoxOperationEnv(
+          deps.env ?? process.env,
+          typeof target === "number" ? null : target
+        );
+    if (!isProxmoxProvisioningConfigured(env)) {
+      return { status: "error" };
+    }
+
+    const runner = deps.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
     const result = await runner(buildProxmoxStatusScript(vmid));
     if (!result.ok) {
       return { status: "error" };
     }
-    const match = result.stdout.match(/^STATUS\s+(\S+)/m);
+    const match = result.stdout.trim().match(/^STATUS ([a-zA-Z]+)$/);
     if (!match) {
       return { status: "error" };
     }
@@ -1418,45 +1418,30 @@ export async function getProxmoxInstanceStatusBatch(
   }
 ): Promise<Map<number, ProxmoxInstanceStatus>> {
   const result = new Map<number, ProxmoxInstanceStatus>();
-  if (vmids.length === 0) return result;
+  for (const vmid of vmids) result.set(vmid, { status: "error" });
+  if (!result.size) return result;
 
-  const env = resolveProxmoxHostEnv(deps.hostConfig, deps.env ?? process.env);
-  if (!isProxmoxProvisioningConfigured(env)) {
-    for (const vmid of vmids) result.set(vmid, { status: "error" });
-    return result;
-  }
-
-  const runner = deps.runHostScript ?? ((hostScript: string) => runProxmoxHostScript(hostScript, env));
   let listing: { ok: boolean; stdout: string };
   try {
+    const env = resolveProxmoxHostEnv(deps.hostConfig, deps.env ?? process.env);
+    if (!isProxmoxProvisioningConfigured(env)) return result;
+    const runner = deps.runHostScript ?? ((script: string) => runProxmoxHostScript(script, env));
     listing = await runner(buildProxmoxStatusBatchScript());
   } catch {
-    for (const vmid of vmids) result.set(vmid, { status: "error" });
     return result;
   }
-
-  if (!listing.ok) {
-    for (const vmid of vmids) result.set(vmid, { status: "error" });
-    return result;
-  }
+  if (!listing.ok) return result;
 
   const observed = new Map<number, string>();
-  for (const line of listing.stdout.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const [vmidRaw, statusRaw] = trimmed.split(/\s+/, 2);
-    const vmid = Number(vmidRaw);
-    if (!Number.isInteger(vmid) || !statusRaw) continue;
-    observed.set(vmid, statusRaw);
+  for (const line of listing.stdout.trim().split("\n")) {
+    const match = line.trim().match(/^([1-9][0-9]*)[ \t]+([a-zA-Z]+)$/);
+    if (!match) return result;
+    const vmid = Number(match[1]);
+    if (!Number.isSafeInteger(vmid) || observed.has(vmid)) return result;
+    observed.set(vmid, match[2]);
   }
-
-  for (const vmid of vmids) {
-    const value = observed.get(vmid);
-    if (value === undefined) {
-      result.set(vmid, { status: "stopped", vmMissing: true });
-      continue;
-    }
-    result.set(vmid, { status: mapProxmoxStatus(value) });
+  for (const [vmid, value] of observed) {
+    if (result.has(vmid)) result.set(vmid, { status: mapProxmoxStatus(value) });
   }
   return result;
 }
