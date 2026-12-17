@@ -28,9 +28,9 @@ describe("commandPanelCapabilities", () => {
     expect(caps.actions.find((a) => a.id === "size")?.target).toMatchObject({ kind: "manage", section: "resources" });
   });
 
-  it("gives Agent Zero no Browser tile (it ships its own inside) and keeps Model", () => {
+  it("gives Agent Zero no Browser tile (it ships its own inside) and no Model tile (post-launch model updates are Codex/Claude/Hermes only)", () => {
     const list = ids("agent-zero")!;
-    expect(list).toEqual(["update", "restart", "terminal", "files", "model", "size"]);
+    expect(list).toEqual(["update", "restart", "terminal", "files", "size"]);
   });
 
   it("names Aeon's hosted dashboard, and offers no Model because Aeon has none to change here", () => {
