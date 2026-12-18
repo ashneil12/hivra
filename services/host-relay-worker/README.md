@@ -27,8 +27,8 @@ see [the managed hosting status](../../docs/STATUS.md) for what has shipped.
 | `POST /v1/hosts/<connectionId>/revoke` | Hivra's control plane | `Authorization: Bearer <admin token>`; body `{ "minGeneration": n }` |
 | `GET /health` | anyone | none; reports whether the secret is configured |
 
-All credentials derive from one secret, `HOST_RELAY_SECRET`, shared with the
-matching Vercel project's production environment:
+By default, the relay and its control plane share `HOST_RELAY_SECRET`.
+Each uses the same derivation rules.
 
 - connector secret = HMAC(secret, `connector|<connectionId>|<generation>`), so
   the relay stores nothing per machine;
@@ -39,6 +39,34 @@ Revocation raises the connection's minimum generation, tells the connector
 arriving while the machine is offline gets `503 {"error":"host_offline"}`
 before any upgrade; more than 8 concurrent sessions get `429`; a machine that
 does not join within 10 s closes the client with 4504.
+
+## Planned secret rotation
+
+Rotation is off by default. Use it only for a planned change between trusted
+keys. During the overlap **both keys grant full relay authority**, including
+bridge requests and revocation. For a compromised key, cut off its access and
+review active sessions immediately. An overlap would preserve that access.
+
+1. Keep the primary secret in place. Set the Worker secret
+   `HOST_RELAY_ROTATION_SECRET` to 32 fresh random bytes encoded as 64 lowercase
+   hex characters. Set `HOST_RELAY_ROTATION_START` and `HOST_RELAY_ROTATION_END`
+   to ten-digit Unix timestamps in seconds. The start is inclusive, the end
+   exclusive, and the window can last at most seven days. Missing, invalid or
+   inactive rotation settings leave the primary alone in effect.
+2. During the window, configure the incoming dashboard with the new key as its
+   `HOST_RELAY_SECRET`. Verify it can reach an existing connector. Ticket replay
+   protection and the minimum connector generation apply across both keys.
+3. Coordinate each connector's re-enrolment under the new key. Verify a fresh
+   connection and a new stream for each machine. Existing sockets can remain
+   open across a deadline, so a health response or an open socket is insufficient.
+4. Before expiry, after all clients are verified, promote the new key to the
+   Worker's primary binding and remove the rotation settings. Expiry disables
+   the incoming key for new authentication. It never promotes it automatically.
+
+For rollback during the window, return the dashboard to the original key and
+restore affected connector configurations using valid generations before
+removing the rotation settings. Revocations persist across the rollback.
+Keep both secrets out of logs, configuration files and source control.
 
 ## Local verification
 
