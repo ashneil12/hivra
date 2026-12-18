@@ -15,6 +15,10 @@ import { DurableObject } from "cloudflare:workers";
 export interface Env {
   HOST_RELAY: DurableObjectNamespace<HostRelay>;
   HOST_RELAY_SECRET?: string;
+  HOST_RELAY_ROTATION_SECRET?: string;
+  HOST_RELAY_ROTATION_START?: string;
+  HOST_RELAY_ROTATION_END?: string;
+  HOST_RELAY_HANDOVER?: string;
 }
 
 const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -42,8 +46,48 @@ function json(status: number, body: Record<string, unknown>): Response {
   });
 }
 
-function configured(env: Env): env is Env & { HOST_RELAY_SECRET: string } {
-  return typeof env.HOST_RELAY_SECRET === "string" && env.HOST_RELAY_SECRET.length >= MIN_SECRET_LENGTH;
+type Issuers = { primary: string; secondary: string | null };
+type RelayPolicy = {
+  mode: "standard" | "handover";
+  dashboard: Issuers;
+  connector: (id: string, generation: number) => Issuers;
+};
+
+function exactObject(value: unknown, fields: string[]): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    && Object.keys(value).length === fields.length && fields.every((field) => Object.hasOwn(value, field));
+}
+
+function relayPolicy(env: Env): RelayPolicy | null {
+  const original = env.HOST_RELAY_SECRET;
+  if (typeof original !== "string" || original.length < MIN_SECRET_LENGTH) return null;
+  const raw = env.HOST_RELAY_HANDOVER;
+  if (raw === undefined) {
+    const dashboard = { primary: original, secondary: rotationSecret(env) };
+    return { mode: "standard", dashboard, connector: () => dashboard };
+  }
+  if (typeof raw !== "string" || raw.length > 4096) return null;
+  let config: unknown;
+  try {
+    config = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!exactObject(config, ["version", "successor", "devices"]) || config.version !== 1) return null;
+  const { successor, devices } = config;
+  if (typeof successor !== "string" || !/^[a-f0-9]{64}$/.test(successor) || successor === original) return null;
+  if (!Array.isArray(devices) || devices.length < 1 || devices.length > 16) return null;
+  const pins = new Map<string, number>();
+  for (const device of devices) {
+    if (!exactObject(device, ["id", "generation"])) return null;
+    const { id, generation } = device;
+    if (typeof id !== "string" || !CONNECTION_ID.test(id) || pins.has(id)) return null;
+    if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1 || generation > MAX_GENERATION) return null;
+    pins.set(id, generation);
+  }
+  const dashboard = { primary: successor, secondary: null };
+  const retired = { primary: original, secondary: null };
+  return { mode: "handover", dashboard, connector: (id, generation) => pins.get(id) === generation ? retired : dashboard };
 }
 
 async function hmac(key: string, message: string): Promise<Uint8Array> {
@@ -80,6 +124,17 @@ function sameString(left: string, right: string): boolean {
   return diff === 0;
 }
 
+// Keep the original binding authoritative until operators explicitly promote
+// the replacement. An incomplete rollout must never disable existing clients.
+function rotationSecret(env: Env): string | null {
+  const { HOST_RELAY_ROTATION_SECRET: key, HOST_RELAY_ROTATION_START: start, HOST_RELAY_ROTATION_END: end } = env;
+  if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key) || key === env.HOST_RELAY_SECRET) return null;
+  if (typeof start !== "string" || typeof end !== "string" || !/^\d{10}$/.test(start) || !/^\d{10}$/.test(end)) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (now < Number(start) || now >= Number(end) || Number(end) - Number(start) > 7 * 86400) return null;
+  return key;
+}
+
 /** The secret a connector holds; derived, so the relay stores nothing per host. */
 async function connectorSecret(master: string, connectionId: string, generation: number): Promise<string> {
   return hex(await hmac(master, `connector|${connectionId}|${generation}`));
@@ -106,6 +161,7 @@ function isUpgrade(request: Request): boolean {
 }
 
 type StreamEntry = {
+  generation: number;
   client: WebSocket;
   stream: WebSocket | null;
   pending: Array<string | ArrayBuffer>;
@@ -166,22 +222,41 @@ export class HostRelay extends DurableObject<Env> {
     return open[open.length - 1];
   }
 
+  private agentGeneration(agent: WebSocket): number {
+    return Number(this.ctx.getTags(agent).find((tag) => tag.startsWith("gen:"))?.slice(4));
+  }
+
   async fetch(request: Request): Promise<Response> {
-    if (!configured(this.env)) return json(503, { error: "not_configured" });
+    const policy = relayPolicy(this.env);
+    if (!policy) return json(503, { error: "not_configured" });
     const url = new URL(request.url);
     const match = ROUTE.exec(url.pathname);
     if (!match || !CONNECTION_ID.test(match[1])) return json(404, { error: "not_found" });
     const connectionId = match[1];
     const route = match[2];
-    const master = this.env.HOST_RELAY_SECRET;
+    const { dashboard } = policy;
 
-    if (route === "revoke") return this.revoke(request, master);
-    if (route === "status") return this.status(request, master);
-    if (route === "exec") return this.execute(request, master);
+    if (route === "revoke") return this.revoke(request, dashboard);
+    if (route === "status") return this.status(request, dashboard);
+    if (route === "exec") return this.execute(request, dashboard);
     if (!isUpgrade(request)) return json(426, { error: "websocket_required" });
-    if (route === "agent") return this.acceptAgent(request, master, connectionId);
-    if (route === "client") return this.acceptClient(request, master, connectionId);
-    return this.acceptStream(request, master, connectionId, match[3]);
+    if (route === "agent") return this.acceptAgent(request, policy, connectionId);
+    if (route === "client") return this.acceptClient(request, dashboard, connectionId);
+    return this.acceptStream(request, policy, connectionId, match[3]);
+  }
+
+  // Check both signatures before selecting a result. All successful requests
+  // still use the same revocation floor, ticket ledger and session limits.
+  private async authenticates(issuers: Issuers, supplied: string, derive: (key: string) => Promise<string>): Promise<boolean> {
+    const { primary: key, secondary: next } = issuers;
+    const primary = sameString(supplied, await derive(key));
+    if (!next) return primary;
+    const secondary = sameString(supplied, await derive(next));
+    return primary || secondary;
+  }
+
+  private authorizedAdmin(request: Request, dashboard: Issuers): Promise<boolean> {
+    return this.authenticates(dashboard, request.headers.get("authorization") ?? "", async (key) => `Bearer ${await adminToken(key)}`);
   }
 
   private cachedMinGeneration: number | null = null;
@@ -193,7 +268,7 @@ export class HostRelay extends DurableObject<Env> {
     return stored;
   }
 
-  private async verifyConnector(request: Request, master: string, kind: "agent" | "stream", connectionId: string, streamId: string): Promise<number | null> {
+  private async verifyConnector(request: Request, policy: RelayPolicy, kind: "agent" | "stream", connectionId: string, streamId: string): Promise<number | null> {
     const generation = Number(request.headers.get("x-hivra-generation"));
     const timestamp = Number(request.headers.get("x-hivra-timestamp"));
     const signature = request.headers.get("x-hivra-signature") ?? "";
@@ -201,14 +276,14 @@ export class HostRelay extends DurableObject<Env> {
     if (!Number.isSafeInteger(timestamp) || Math.abs(Date.now() / 1000 - timestamp) > CLOCK_SKEW_SECONDS) return null;
     if (!/^[0-9a-f]{64}$/.test(signature)) return null;
     if (generation < await this.minGeneration()) return null;
-    const expected = await connectorSignature(await connectorSecret(master, connectionId, generation), kind, connectionId, streamId, timestamp);
-    return sameString(expected, signature) ? generation : null;
+    const valid = await this.authenticates(policy.connector(connectionId, generation), signature, async (key) =>
+      connectorSignature(await connectorSecret(key, connectionId, generation), kind, connectionId, streamId, timestamp));
+    return valid ? generation : null;
   }
 
-  private async revoke(request: Request, master: string): Promise<Response> {
+  private async revoke(request: Request, dashboard: Issuers): Promise<Response> {
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
-    const authorization = request.headers.get("authorization") ?? "";
-    if (!sameString(authorization, `Bearer ${await adminToken(master)}`)) return json(401, { error: "unauthorized" });
+    if (!(await this.authorizedAdmin(request, dashboard))) return json(401, { error: "unauthorized" });
     let minGeneration: unknown;
     try {
       const parsed = await request.json();
@@ -234,8 +309,7 @@ export class HostRelay extends DurableObject<Env> {
       return updated;
     });
     for (const socket of this.ctx.getWebSockets("agent")) {
-      const tag = this.ctx.getTags(socket).find((value) => value.startsWith("gen:"));
-      const gen = Number(tag?.slice(4));
+      const gen = this.agentGeneration(socket);
       if (!Number.isFinite(gen) || gen < next) {
         if (this.exec && this.exec.socketId === socketId(socket)) {
           this.exec.settle(null);
@@ -251,13 +325,13 @@ export class HostRelay extends DurableObject<Env> {
   }
 
   /** Whether the machine's connector is connected now, for Hivra's control plane. */
-  private async status(request: Request, master: string): Promise<Response> {
+  private async status(request: Request, dashboard: Issuers): Promise<Response> {
     if (request.method !== "GET") return json(405, { error: "method_not_allowed" });
-    if (!sameString(request.headers.get("authorization") ?? "", `Bearer ${await adminToken(master)}`)) {
+    if (!(await this.authorizedAdmin(request, dashboard))) {
       return json(401, { error: "unauthorized" });
     }
     const agent = this.liveAgent();
-    const generation = agent ? Number(this.ctx.getTags(agent).find((tag) => tag.startsWith("gen:"))?.slice(4)) : null;
+    const generation = agent ? this.agentGeneration(agent) : null;
     return json(200, {
       online: Boolean(agent),
       generation: Number.isSafeInteger(generation) ? generation : null,
@@ -271,9 +345,9 @@ export class HostRelay extends DurableObject<Env> {
    * wait for its answer. The relay never reads or runs the command; the bridge
    * on the machine verifies the ticket and refuses anything not approved.
    */
-  private async execute(request: Request, master: string): Promise<Response> {
+  private async execute(request: Request, dashboard: Issuers): Promise<Response> {
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
-    if (!sameString(request.headers.get("authorization") ?? "", `Bearer ${await adminToken(master)}`)) {
+    if (!(await this.authorizedAdmin(request, dashboard))) {
       return json(401, { error: "unauthorized" });
     }
     const text = await request.text();
@@ -318,8 +392,8 @@ export class HostRelay extends DurableObject<Env> {
     return json(200, reply);
   }
 
-  private async acceptAgent(request: Request, master: string, connectionId: string): Promise<Response> {
-    const generation = await this.verifyConnector(request, master, "agent", connectionId, "");
+  private async acceptAgent(request: Request, policy: RelayPolicy, connectionId: string): Promise<Response> {
+    const generation = await this.verifyConnector(request, policy, "agent", connectionId, "");
     if (generation === null) return json(401, { error: "unauthorized" });
     if (generation < await this.minGeneration()) return json(401, { error: "unauthorized" });
     // One control socket per machine: a reconnect replaces the old one and clears any orphaned exec.
@@ -335,11 +409,11 @@ export class HostRelay extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  private async acceptClient(request: Request, master: string, connectionId: string): Promise<Response> {
+  private async acceptClient(request: Request, dashboard: Issuers, connectionId: string): Promise<Response> {
     const ticket = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(request.headers.get("authorization") ?? "");
     if (!ticket) return json(401, { error: "unauthorized" });
-    const expected = base64url(await hmac(await ticketKey(master), ticket[1]));
-    if (!sameString(expected, ticket[2])) return json(401, { error: "unauthorized" });
+    const valid = await this.authenticates(dashboard, ticket[2], async (key) => base64url(await hmac(await ticketKey(key), ticket[1])));
+    if (!valid) return json(401, { error: "unauthorized" });
     let payload: { aud?: unknown; exp?: unknown; jti?: unknown };
     try {
       payload = JSON.parse(fromBase64url(ticket[1]) ?? "") as typeof payload;
@@ -378,7 +452,9 @@ export class HostRelay extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const client = pair[1];
     client.accept();
-    const entry: StreamEntry = { client, stream: null, pending: [], pendingBytes: 0, timer: null };
+    const entry: StreamEntry = {
+      generation: this.agentGeneration(agent), client, stream: null, pending: [], pendingBytes: 0, timer: null,
+    };
     this.streams.set(streamId, entry);
     entry.timer = setTimeout(() => this.closeEntry(streamId, 4504, "host did not answer"), STREAM_ATTACH_TIMEOUT_MS);
     client.addEventListener("message", (event) => this.forward(streamId, "client", event.data as string | ArrayBuffer));
@@ -393,12 +469,18 @@ export class HostRelay extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  private async acceptStream(request: Request, master: string, connectionId: string, streamId: string): Promise<Response> {
-    const generation = await this.verifyConnector(request, master, "stream", connectionId, streamId);
+  private async acceptStream(request: Request, policy: RelayPolicy, connectionId: string, streamId: string): Promise<Response> {
+    const generation = await this.verifyConnector(request, policy, "stream", connectionId, streamId);
     if (generation === null) return json(401, { error: "unauthorized" });
     if (generation < await this.minGeneration()) return json(401, { error: "unauthorized" });
     const entry = this.streams.get(streamId);
     if (!entry) return json(404, { error: "unknown_stream" });
+    if (policy.mode === "handover") {
+      const agent = this.liveAgent();
+      if (!agent || generation !== entry.generation || generation !== this.agentGeneration(agent)) {
+        return json(401, { error: "unauthorized" });
+      }
+    }
     if (entry.stream) return json(409, { error: "stream_attached" });
     const pair = new WebSocketPair();
     const stream = pair[1];
@@ -521,8 +603,9 @@ export class HostRelay extends DurableObject<Env> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/health") return json(200, { ok: true, configured: configured(env) });
-    if (!configured(env)) return json(503, { error: "not_configured" });
+    const policy = relayPolicy(env);
+    if (url.pathname === "/health") return json(200, { ok: true, configured: policy !== null });
+    if (!policy) return json(503, { error: "not_configured" });
     const match = ROUTE.exec(url.pathname);
     if (!match || !CONNECTION_ID.test(match[1])) return json(404, { error: "not_found" });
     const stub = env.HOST_RELAY.get(env.HOST_RELAY.idFromName(match[1]));

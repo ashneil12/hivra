@@ -20,9 +20,9 @@ const b64url = (buffer) => Buffer.from(buffer).toString('base64url');
 const connectorSecret = (id, generation) => hmacHex(SECRET, `connector|${id}|${generation}`);
 const now = () => Math.floor(Date.now() / 1000);
 
-function ticket(aud, { exp = now() + 60, jti = b64url(randomBytes(18)) } = {}) {
+function ticket(aud, { master = SECRET, exp = now() + 60, jti = b64url(randomBytes(18)) } = {}) {
   const body = b64url(JSON.stringify({ aud, exp, jti }));
-  const key = hmacHex(SECRET, 'client-ticket|v1');
+  const key = hmacHex(master, 'client-ticket|v1');
   return `${body}.${createHmac('sha256', key).update(body).digest('base64url')}`;
 }
 
@@ -159,4 +159,175 @@ test("local bridge: JSON null body returns 400 instead of 500", async (t) => {
     body: "null",
   });
   assert.equal(res.status, 400);
+});
+
+const incoming = randomBytes(32).toString('hex');
+const rotation = (start, end) => ({
+  HOST_RELAY_SECRET: SECRET,
+  HOST_RELAY_ROTATION_SECRET: incoming,
+  HOST_RELAY_ROTATION_START: String(start),
+  HOST_RELAY_ROTATION_END: String(end),
+});
+const hostUrl = BASE + '/v1/hosts/' + HOST_A;
+const adminHeaders = (key) => ({ authorization: 'Bearer ' + hmacHex(key, 'admin|v1') });
+const clientHeaders = (master, jti) => ({
+  authorization: 'Bearer ' + ticket(HOST_A, { master, jti }), upgrade: 'websocket',
+});
+
+test('during rotation the incoming dashboard reaches an existing connector and shares replay and revocation state', async (t) => {
+  const mf = await relay(t, rotation(now() - 10, now() + 300));
+  const control = await agent(mf);
+  for (const key of [SECRET, incoming]) {
+    const res = await mf.dispatchFetch(hostUrl + '/status', { headers: adminHeaders(key) });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).generation, 1);
+  }
+  const jti = b64url(randomBytes(18));
+  const client = open(await mf.dispatchFetch(hostUrl + '/client', { headers: clientHeaders(incoming, jti) }));
+  const request = JSON.parse(await control.next());
+  const stream = open(await mf.dispatchFetch(hostUrl + '/stream/' + request.stream, {
+    headers: connectorHeaders('stream', HOST_A, { stream: request.stream }),
+  }));
+  stream.socket.send('reply');
+  assert.equal(await client.next(), 'reply');
+  client.socket.send('request');
+  assert.equal(await stream.next(), 'request');
+  assert.equal((await mf.dispatchFetch(hostUrl + '/client', { headers: clientHeaders(SECRET, jti) })).status, 401);
+
+  const revoked = await mf.dispatchFetch(hostUrl + '/revoke', {
+    method: 'POST', headers: adminHeaders(incoming), body: JSON.stringify({ minGeneration: 2 }),
+  });
+  assert.equal(revoked.status, 200);
+  assert.deepEqual(JSON.parse(await control.next('revocation notice')), { type: 'closing', reason: 'revoked' });
+  const status = await mf.dispatchFetch(hostUrl + '/status', { headers: adminHeaders(SECRET) });
+  assert.deepEqual(await status.json(), { online: false, generation: null, minGeneration: 2, sessions: 0 });
+  for (const key of [SECRET, incoming]) {
+    const secret = hmacHex(key, 'connector|' + HOST_A + '|1');
+    const denied = await mf.dispatchFetch(hostUrl + '/agent', { headers: connectorHeaders('agent', HOST_A, { secret }) });
+    assert.equal(denied.status, 401);
+  }
+  const secret = hmacHex(incoming, 'connector|' + HOST_A + '|2');
+  const next = await agent(mf, HOST_A, { generation: 2, secret });
+  const prior = open(await mf.dispatchFetch(hostUrl + '/client', { headers: clientHeaders(SECRET) }));
+  const { stream: streamId } = JSON.parse(await next.next());
+  const nextStream = open(await mf.dispatchFetch(hostUrl + '/stream/' + streamId, {
+    headers: connectorHeaders('stream', HOST_A, { stream: streamId, generation: 2, secret }),
+  }));
+  prior.socket.send('rollback');
+  assert.equal(await nextStream.next(), 'rollback');
+});
+
+test('missing, malformed, expired, future and excessive rotation windows preserve primary-only access', async (t) => {
+  const at = now();
+  for (const bindings of [
+    { HOST_RELAY_SECRET: SECRET, HOST_RELAY_ROTATION_SECRET: incoming },
+    rotation(at - 60, at - 1), rotation(at + 60, at + 600), rotation(at, at + 8 * 86400),
+    rotation(at - 10, at - 11), rotation('invalid', at + 60),
+    { ...rotation(at - 60, at + 60), HOST_RELAY_ROTATION_SECRET: 'short' },
+  ]) {
+    const mf = await relay(t, bindings);
+    await agent(mf);
+    assert.equal((await mf.dispatchFetch(hostUrl + '/status', { headers: adminHeaders(SECRET) })).status, 200);
+    assert.equal((await mf.dispatchFetch(hostUrl + '/status', { headers: adminHeaders(incoming) })).status, 401);
+    assert.equal((await mf.dispatchFetch(hostUrl + '/client', { headers: clientHeaders(incoming) })).status, 401);
+  }
+});
+
+test('rotation alone cannot enable an unconfigured relay', async (t) => {
+  const mf = await relay(t, { ...rotation(now() - 10, now() + 60), HOST_RELAY_SECRET: '' });
+  assert.equal((await mf.dispatchFetch(hostUrl + '/status', { headers: adminHeaders(incoming) })).status, 503);
+});
+
+const successor = 'a'.repeat(64);
+const pinned = { id: HOST_A, generation: 1 };
+const handover = { version: 1, successor, devices: [pinned] };
+const hostB = '22222222-2222-4222-8222-222222222222';
+const optionsFor = (key, generation = 1, id = HOST_A) => ({
+  generation, secret: hmacHex(key, 'connector|' + id + '|' + generation),
+});
+
+test('handover retires dashboard and ticket authority even during an active rotation', async (t) => {
+  const mf = await relay(t, {
+    ...rotation(now() - 10, now() + 300),
+    HOST_RELAY_HANDOVER: JSON.stringify(handover),
+  });
+  const control = await agent(mf);
+  for (const key of [SECRET, incoming]) {
+    const headers = adminHeaders(key);
+    assert.equal((await mf.dispatchFetch(hostUrl + '/status', { headers })).status, 401);
+    assert.equal((await mf.dispatchFetch(hostUrl + '/exec', { headers, method: 'POST', body: 'null' })).status, 401);
+    assert.equal((await mf.dispatchFetch(hostUrl + '/revoke', {
+      headers, method: 'POST', body: JSON.stringify({ minGeneration: 2 }),
+    })).status, 401);
+    assert.equal((await mf.dispatchFetch(hostUrl + '/client', { headers: clientHeaders(key) })).status, 401);
+  }
+  const headers = adminHeaders(successor);
+  assert.equal((await mf.dispatchFetch(hostUrl + '/status', { headers })).status, 200);
+  assert.equal((await mf.dispatchFetch(hostUrl + '/exec', { headers, method: 'POST', body: 'null' })).status, 400);
+  const jti = b64url(randomBytes(18));
+  const client = open(await mf.dispatchFetch(hostUrl + '/client', { headers: clientHeaders(successor, jti) }));
+  assert.equal((await mf.dispatchFetch(hostUrl + '/client', { headers: clientHeaders(successor, jti) })).status, 401);
+  const { stream } = JSON.parse(await control.next());
+  const join = (options) => mf.dispatchFetch(hostUrl + '/stream/' + stream, {
+    headers: connectorHeaders('stream', HOST_A, { stream, ...options }),
+  });
+  for (const options of [optionsFor(incoming), optionsFor(successor), optionsFor(SECRET, 2), optionsFor(successor, 2), { timestamp: now() - 180 }]) {
+    assert.equal((await join(options)).status, 401);
+  }
+  const tunnel = open(await join(optionsFor(SECRET)));
+  client.socket.send('request');
+  assert.equal(await tunnel.next(), 'request');
+  tunnel.socket.send('reply');
+  assert.equal(await client.next(), 'reply');
+
+  const revoked = await mf.dispatchFetch(hostUrl + '/revoke', {
+    method: 'POST', headers, body: JSON.stringify({ minGeneration: 2 }),
+  });
+  assert.equal(revoked.status, 200);
+  assert.deepEqual(JSON.parse(await control.next()), { type: 'closing', reason: 'revoked' });
+  assert.equal((await join(optionsFor(SECRET))).status, 401);
+  assert.equal((await mf.dispatchFetch(hostUrl + '/agent', { headers: connectorHeaders('agent', HOST_A) })).status, 401);
+  await agent(mf, HOST_A, optionsFor(successor, 2));
+});
+
+test('handover limits each retired device key to one connection and generation', async (t) => {
+  const mf = await relay(t, {
+    HOST_RELAY_SECRET: SECRET,
+    HOST_RELAY_HANDOVER: JSON.stringify({ ...handover, devices: [pinned, { id: hostB, generation: 3 }] }),
+  });
+  const other = '33333333-3333-4333-8333-333333333333';
+  for (const [id, key, generation] of [
+    [HOST_A, successor, 1], [HOST_A, SECRET, 2], [hostB, SECRET, 1],
+    [hostB, successor, 3], [other, SECRET, 1],
+  ]) {
+    const denied = await mf.dispatchFetch(BASE + '/v1/hosts/' + id + '/agent', {
+      headers: connectorHeaders('agent', id, optionsFor(key, generation, id)),
+    });
+    assert.equal(denied.status, 401);
+  }
+  await agent(mf);
+  await agent(mf, hostB, { generation: 3 });
+  await agent(mf, other, optionsFor(successor, 1, other));
+});
+
+test('an invalid handover disables the relay instead of restoring either dashboard', { timeout: 60_000 }, async (t) => {
+  const original = 'b'.repeat(64);
+  for (const invalid of [
+    '', '{', 'null', '[]', ' '.repeat(4096) + JSON.stringify(handover), { ...handover, version: 2 }, { ...handover, extra: true },
+    { ...handover, successor: 'X'.repeat(64) }, { ...handover, successor: original },
+    { ...handover, devices: [] }, { ...handover, devices: [pinned, { ...pinned, generation: 2 }] },
+    { ...handover, devices: Array.from({ length: 17 }, (_, i) => ({ ...pinned, id: i.toString(16).padStart(8, '0') + HOST_A.slice(8) })) },
+    ...[null, { ...pinned, extra: 1 }, { ...pinned, id: 'invalid' }, ...[0, 1.1, '1', 1_000_000_001].map((generation) => ({ ...pinned, generation }))]
+      .map((device) => ({ ...handover, devices: [device] })),
+  ]) {
+    const mf = await relay(t, {
+      ...rotation(now() - 10, now() + 300),
+      HOST_RELAY_SECRET: original,
+      HOST_RELAY_HANDOVER: typeof invalid === 'string' ? invalid : JSON.stringify(invalid),
+    });
+    assert.equal((await (await mf.dispatchFetch(BASE + '/health')).json()).configured, false);
+    for (const key of [original, incoming, successor]) {
+      assert.equal((await mf.dispatchFetch(hostUrl + '/status', { headers: adminHeaders(key) })).status, 503);
+    }
+  }
 });
