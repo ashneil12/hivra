@@ -232,6 +232,16 @@ export async function GET(request: NextRequest) {
             : await getProxmoxInstanceStatus(proxmoxInfrastructure!, {
                 hostConfig: getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, { host_id: inst.host_id ?? null }),
               });
+          if (ps.status === "error") {
+            log.warn("Proxmox status unavailable during list sync", {
+              source: "instances",
+              route: "/api/instances",
+              method: "GET",
+              instanceId: inst.id,
+              failureType: "proxmox_status_unavailable",
+            });
+            return inst;
+          }
           if (ps.vmMissing) {
             // `qm status` reports the VMID is gone — the VM was destroyed by
             // Phase 2's cleanup trap on a failed bootstrap (or a host purge).
@@ -287,7 +297,7 @@ export async function GET(request: NextRequest) {
               proxmoxVmid: proxmoxInfrastructure!.vmid,
               fleetRecoveryStatus: recovery.status,
             });
-          } else if (ps.status === "stopped" || ps.status === "error") {
+          } else if (ps.status === "stopped") {
             nextStatus = ps.status;
           } else {
             // 2. VM is running per Proxmox; probe the right HTTP endpoint per

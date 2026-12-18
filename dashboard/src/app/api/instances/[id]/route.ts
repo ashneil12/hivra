@@ -1150,7 +1150,15 @@ export async function GET(
       // the whole time — only the Docker container is being replaced. Syncing from
       // Hetzner would immediately overwrite 'redeploying' back to 'running'.
       // Instead, probe the gateway health endpoint to detect when the new container is ready.
-      if (status === "redeploying" && gatewayUrl) {
+      const redeployGateway = status === "redeploying" ? gatewayUrl : null;
+      const target = redeployGateway ? null : proxmoxInfrastructure;
+      if (target) publicIpv4 = target.privateIpv4;
+      const proxmoxHostConfig = target
+        ? getProxmoxHostRoutingConfigFromInfrastructure(target, { host_id: instance!.host_id ?? null })
+        : null;
+      const ps = target ? await getProxmoxInstanceStatus(target, { hostConfig: proxmoxHostConfig }) : null;
+
+      if (redeployGateway) {
         try {
           // Same chat-lane rule as fresh provisions (buildReadinessProbeOptions):
           // after a redeploy the official-dashboard shell answers '/health'
@@ -1168,7 +1176,7 @@ export async function GET(
             backend: instance!.backend,
             apiServerKey: redeployKey,
           });
-          const healthUrl = `${gatewayUrl.replace(/\/$/, "")}${redeployProbe.pathname}`;
+          const healthUrl = `${redeployGateway.replace(/\/$/, "")}${redeployProbe.pathname}`;
           const hr = await fetch(healthUrl, {
             headers: redeployProbe.headers,
             redirect: "error",
@@ -1196,7 +1204,15 @@ export async function GET(
         } catch {
           // Gateway not yet ready — keep status as redeploying
         }
-      } else if (proxmoxInfrastructure) {
+      } else if (ps?.status === "error") {
+        log.warn("Proxmox status unavailable during instance sync", {
+          source: "instances",
+          route: "/api/instances/[id]",
+          method: "GET",
+          instanceId: id,
+          failureType: "proxmox_status_unavailable",
+        });
+      } else if (target && ps) {
         // Proxmox-backed instances have no hetzner_server_id, so the Hetzner
         // sync branch below would skip them entirely — leaving the chat
         // workspace stuck on "Provisioning server" forever even after the
@@ -1204,8 +1220,6 @@ export async function GET(
         // path: take liveness from `qm status`, then probe the right
         // backend health endpoint to flip provisioning → running.
         let nextStatus = status;
-        publicIpv4 = proxmoxInfrastructure.privateIpv4;
-        const proxmoxHostConfig = getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure, { host_id: instance!.host_id ?? null });
         if (!gatewayUrl) {
           // Recovery for a row that lost its gateway_url. Derive it from the
           // subdomain + the host's gateway domain — NEVER from the stored
@@ -1222,10 +1236,7 @@ export async function GET(
           });
         }
 
-        const ps = await getProxmoxInstanceStatus(proxmoxInfrastructure, {
-          hostConfig: proxmoxHostConfig,
-        });
-        if (ps.status === "stopped" || ps.status === "error") {
+        if (ps.status === "stopped") {
           nextStatus = ps.status;
         } else if (
           ["provisioning", "running"].includes(status) &&

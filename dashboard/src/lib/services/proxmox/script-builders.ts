@@ -26,6 +26,10 @@ import {
   buildHermesVmidBoundGuestSshPrelude,
   buildPinnedGuestSshReadinessWait,
 } from "@/lib/proxmox/hermes-guest-ssh";
+import { assertValidProxmoxVmid, shQuote } from "./script-arguments";
+
+export { assertValidProxmoxVmid, shQuote };
+export { buildProxmoxStatusBatchScript, buildProxmoxStatusScript } from "./status-scripts";
 
 /**
  * Pure host-side bash/Python script generators for Proxmox guests.
@@ -58,21 +62,7 @@ export function resolveProxmoxBalloonFloorMb(
   return raw;
 }
 export const DEFAULT_PROXMOX_VM_DISK_GB = 30;
-export function shQuote(value: string | number): string {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
-/**
- * SEC-03 build-time VMID gate. Every builder that splices a VMID into `qm`
- * arguments or the `/run/hermes-vm-claims/<vmid>.claim` path asserts here
- * first: a non-integer or sub-100 VMID is a bug or a hostile DB/env read and
- * must fail at script-build time rather than reach a host, where it could
- * address the wrong guest or escape its quoting. Proxmox VMIDs start at 100.
- */
-export function assertValidProxmoxVmid(vmid: number): void {
-  if (!Number.isSafeInteger(vmid) || vmid < 100) {
-    throw new Error(`Invalid Proxmox VMID: ${String(vmid)}`);
-  }
-}
+
 /**
  * SEC-03 build-time hostname gate for builders that turn a gateway host into
  * a `rm`-able site path (`<caddySitesDir>/<host>.caddy`). shQuote keeps the
@@ -1311,33 +1301,6 @@ if ! grep -qx "template: 1" "$tmp_config"; then
 fi
 
 echo "HERMES_PROXMOX_TEMPLATE_READY $TEMPLATE_ID"
-`;
-}
-export function buildProxmoxStatusScript(vmid: number): string {
-  assertValidProxmoxVmid(vmid);
-  return `#!/usr/bin/env bash
-set -euo pipefail
-if ! qm status ${shQuote(vmid)} >/dev/null 2>&1; then
-  echo "STATUS missing"
-  exit 0
-fi
-status_line="$(qm status ${shQuote(vmid)} 2>/dev/null || true)"
-status_value="$(echo "$status_line" | awk '{print $2}')"
-echo "STATUS \${status_value:-unknown}"
-`;
-}
-// Batched variant. One `qm list` SSH call per host gives us the status of
-// every VM on that host; the previous shape (one `qm status <vmid>` SSH
-// per VM) made the dashboard's instance-list endpoint pay N × SSH-RTT.
-//
-// `qm list` columns are: VMID, NAME, STATUS, MEM(MB), BOOTDISK(GB), PID
-// We only need columns 1 and 3. VMIDs absent from the table are reported
-// as `{ status: "stopped", vmMissing: true }` to match the single-vmid
-// helper's semantics.
-export function buildProxmoxStatusBatchScript(): string {
-  return `#!/usr/bin/env bash
-set -euo pipefail
-qm list 2>/dev/null | awk 'NR>1 { print $1 " " $3 }'
 `;
 }
 export function buildProxmoxMetricsScript(
