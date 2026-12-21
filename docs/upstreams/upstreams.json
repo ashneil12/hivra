@@ -39,10 +39,10 @@
       "use": "Hermes computers install from the official installer; owners update with `hermes update`. Hivra serves its Desktop Webapp and dashboard.",
       "pin": null,
       "watch": "tags",
-      "tagPattern": "^v0\\.\\d+\\.\\d+$",
+      "tagPattern": "^v\\d{1,2}\\.\\d+\\.\\d+$",
       "checked": {
         "head": "f1167776fcf1cdfcdae928ce0a59c3e0e0b52dd6",
-        "latest": "v0.23.6"
+        "latest": "v1.0.8"
       }
     },
     {
