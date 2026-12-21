@@ -46,55 +46,62 @@ Use one of these two paths:
 
 The dashboard now detects the invalid live-key-on-localhost setup and shows this guidance instead of leaving the Clerk widget stuck half-loaded.
 
-Useful checks:
+Useful checks and verification suites:
 
 ```bash
-npm test -- --runInBand
+# Standalone self-host build (matches self-host/Dockerfile) & artifact check
+HIVRA_AUTH_MODE=local HIVRA_STANDALONE_BUILD=1 npm run build -- --webpack
+npm run verify:public-artifact
+
+# Core verification, lint, typecheck, and Jest CI
 npm run lint
-npm run build
+npm run typecheck
+npm run test:ci
+npm run verify:formal
+
+# Self-host stack recovery & exported-source checks
+npm run test:self-host-recovery
+npm run test:self-host-public-source
+
+# Tree hygiene & test-wiring guards (from repository root)
+node ../scripts/release/public-tree-hygiene.mjs
+node scripts/check-test-wiring.cjs
 ```
 
-The typecheck command gives the installed TypeScript compiler an explicit 4 GiB
-old-space budget. Clean checks of the full source/test tree exceeded the Linux
+The `typecheck` command gives the installed TypeScript compiler an explicit 6 GiB
+(`--max-old-space-size=6144`) old-space budget. Clean checks of the full source/test tree exceeded the Linux
 CI runtime's automatic 2 GiB limit; this keeps the same no-emit checks enabled.
 Total process memory can be higher. Run control-plane builds with sufficient available memory; this
 build-time budget is separate from an individual deployed agent's allocation.
 
 ## Verified Environment Variables
 
-These are read directly in the current codebase:
+### Self-Host Control Plane (`HIVRA_AUTH_MODE=local`)
 
-- Supabase: `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. The app reaches the database only with the service role key, from the server. `NEXT_PUBLIC_SUPABASE_ANON_KEY` is not read by application code; only the self-host status probe in `scripts/hivra-self-host.mjs` uses it.
-- Stripe: `STRIPE_SECRET_KEY`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`
-- Credit top-ups: production card credit purchases require both `CREDIT_TOPUPS_ENABLED=true` and `NEXT_PUBLIC_CREDIT_TOPUPS_ENABLED=true`.
-- Free-tier abuse checks: `FINGERPRINT_SECRET_KEY`, `NEXT_PUBLIC_FINGERPRINT_PUBLIC_KEY`
+These are the core environment variables for running the standalone open-source self-host stack (`self-host/`):
+
+- Auth mode & standalone build: `HIVRA_AUTH_MODE=local`, `HIVRA_STANDALONE_BUILD=1` (build-time)
+- Database (PostgreSQL + PostgREST / Supabase-compatible): `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. The app reaches the database only with the service role key, from the server. `NEXT_PUBLIC_SUPABASE_ANON_KEY` is not read by application code; only the self-host status probe in `scripts/hivra-self-host.mjs` uses it.
+- Operator encryption keys: generated outside the repository by `self-host/install.sh` (see [`Operator-owned encryption keys`](../docs/self-host/OPERATOR-KEYS.md)).
+- Voice transcription fallback (optional, server-only): `VOICE_TRANSCRIPTION_OPENAI_API_KEY`. When set in your deployment environment (`.env` or container env), `/api/openai/transcriptions` can use it as a backend fallback for authenticated voice requests, including chats that use a non-OpenAI model provider, so the secret stays on the server and is never exposed to the browser.
+
+### Optional Compute Provider & Managed-Hosting Variables
+
+Managed hosting (`hivra.cloud` and `canary.hermesos.cloud`) runs from private `ashneil12/hivra-cloud` on self-hosted OpenShip. Self-hosters connecting their own Proxmox/Hetzner infrastructure or optional services may also configure the relevant provider variables below:
+
 - Hetzner API: `HETZNER_API_TOKEN`, `HETZNER_SSH_KEY_ID`
 - Hetzner SSH auth: `HETZNER_SSH_PRIVATE_KEY_B64` or `HETZNER_SSH_KEY_PATH`
 - Cold-storage backups: `HERMES_COLD_STORAGE_HOST` and `HERMES_COLD_STORAGE_USER` name the Storage Box the backup routes write to. They have no default in source. The routes also need `HETZNER_SSH_PRIVATE_KEY_B64` (see [docs/cold-storage.md](docs/cold-storage.md)).
-- Proxmox rollout:
+- Proxmox compute:
   - `HERMES_INFRA_PROVIDER=proxmox` sends new Hermes agents to Proxmox.
-  - `HERMES_PROXMOX_DISABLED_USER_IDS` is an emergency comma- or space-separated list of Clerk user IDs to keep on the Hetzner path.
   - Proxmox host settings: `PROXMOX_PUBLIC_IP`, `PROXMOX_SSH_HOST`, `PROXMOX_SSH_KEY_PATH` or `PROXMOX_SSH_PRIVATE_KEY_B64`, `PROXMOX_TEMPLATE_ID`, `PROXMOX_PRIVATE_SUBNET_PREFIX`, `PROXMOX_PRIVATE_GATEWAY`, `PROXMOX_VM_SSH_KEY_PATH`, `PROXMOX_CADDY_SITES_DIR`
-  - Proxmox pilot sizing: `PROXMOX_VM_CORES=1`, `PROXMOX_VM_MEMORY_MB=2048`
-- Voice transcription fallback: `VOICE_TRANSCRIPTION_OPENAI_API_KEY`
-- Bankr partner API:
-  - `BANKR_PARTNER_KEY=...`
-  - `BANKR_API_BASE_URL=https://api.bankr.bot` (optional)
-- Managed Venice inference:
-  - `VENICE_API_KEY` is required for server-side proxy calls to Venice. It must stay server-only.
-  - `MANAGED_VENICE_SETTLEMENT_SECRET` protects the server-side token quote settlement route. If omitted, settlement falls back to `BILLING_SETTLEMENT_SECRET` or `CRON_SECRET`.
-  - `MANAGED_VENICE_PROXY_KEY_PEPPER` is required server-side to hash managed Venice proxy keys before storage.
-  - `CRON_SECRET` protects the subsidy observability endpoint at `/api/ops/managed-venice/subsidy`.
-  - `$HERMESOS` deposit quotes fail closed unless the DEXScreener price has a fresh independent cross-check before launch.
+  - Proxmox sizing: `PROXMOX_VM_CORES=1`, `PROXMOX_VM_MEMORY_MB=2048`
 - SSH host verification:
   - Per host: `HETZNER_SSH_HOST_FINGERPRINT_<IP_WITH_UNDERSCORES>`
   - Bulk map: `HETZNER_SSH_HOST_FINGERPRINTS` with entries like `203.0.113.10=SHA256:...`
   - Temporary escape hatch only: `ALLOW_INSECURE_HETZNER_SSH=true`
 - Legacy gateway TLS escape hatch only: `ALLOW_INSECURE_GATEWAY_TLS=true`
-
-Other features also rely on provider- and platform-specific env vars, but the list above is the core set I verified directly from the active dashboard code.
-
-`VOICE_TRANSCRIPTION_OPENAI_API_KEY` is optional and server-only. When set in Vercel, `/api/openai/transcriptions` can use it as a backend fallback for authenticated voice requests, including chats that use a non-OpenAI model provider, so the secret stays on the server and is never exposed to the browser.
+- Managed SaaS billing/inference/abuse variables (Clerk, Stripe, Fingerprint, Managed Venice) apply only to managed deployments in private `ashneil12/hivra-cloud` and are not required for self-hosting.
 
 ## Current Architecture Notes
 

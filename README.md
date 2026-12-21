@@ -14,7 +14,7 @@ Hivra is building an open, self-hostable cloud-computing layer for AI agents: on
 
 This is the public source repository for Hivra. Hivra-owned source is licensed under Apache-2.0. The initial source release passed an independent export review, secret scanning, and an exact exported-source installation and recovery rehearsal. Separately distributed runtime images and desktop installers require their own release checks.
 
-Managed-hosting feature and fix pull requests target `canary` (auto-deploying Canary); `main` receives accepted releases promoted explicitly to production. Hosted credentials stay outside this repository. See the [managed release process](docs/release/MANAGED-HOSTING-RELEASES.md).
+Open-source feature and fix pull requests target `canary`; `main` receives accepted open-source releases (which build `ghcr.io/ashneil12/hivra`). Merging does **not** auto-deploy managed hosting: managed hosting (`hivra.cloud` and `canary.hermesos.cloud`) runs from private `ashneil12/hivra-cloud` on self-hosted OpenShip with explicit, manually triggered deployments. Hosted credentials stay outside this repository. See the [managed release process](docs/release/MANAGED-HOSTING-RELEASES.md).
 
 Today the codebase contains:
 
@@ -96,7 +96,7 @@ Projects are optional. A user can select an agent and begin a conversation direc
 - `dashboard/` — Next.js control plane, API routes, Supabase migrations, provisioner scripts, tests, and deployment configuration.
 - `self-host/` — 1-command Docker Compose self-host stack (`install.sh`, Caddy, PostgreSQL 17, PostgREST, and migration bootstrap).
 - `services/` — `@hivra/cli` (PKCE login, Host Mode daemon, stdio MCP server) and Cloudflare Workers (`lite-agent-worker`, `memory-worker`).
-- `apps/` — native desktop clients (`apps/macos/HivraMac` and `apps/desktop/HivraDesktop`).
+- `apps/` — open-source native Windows & Linux desktop client (`apps/desktop/HivraDesktop`).
 - `skills/` — public user and coding-agent skills (`hivra-hub`, `hivra-self-host`).
 - `docs/` — current specifications, architecture, security, operational plans, and historical technical documents.
 - `scripts/` — repository-owned operational and verification scripts.
@@ -104,12 +104,31 @@ Projects are optional. A user can select an agent and begin a conversation direc
 
 ## Development
 
-Dashboard development commands are documented in [`dashboard/README.md`](dashboard/README.md). At minimum:
+Dashboard development, self-host build, and verification commands are documented in [`dashboard/README.md`](dashboard/README.md). Common commands from the repository root and `dashboard/`:
 
 ```bash
+# Local dev server (Node 22.22+ LTS, npm 10+)
 cd dashboard
-npm install
+npm ci
 npm run dev
+
+# Standalone self-host build (matches self-host/Dockerfile) & artifact check
+HIVRA_AUTH_MODE=local HIVRA_STANDALONE_BUILD=1 npm run build -- --webpack
+npm run verify:public-artifact
+
+# Core dashboard & formal verification suites
+npm run lint
+npm run typecheck
+npm run test:ci
+npm run verify:formal
+
+# Component suites (from repository root)
+node --test services/hivra-cli/test/cli.test.mjs
+cd apps/desktop/HivraDesktop/src-tauri && cargo test
+
+# Tree hygiene & test-wiring guards (from repository root)
+node scripts/release/public-tree-hygiene.mjs
+node dashboard/scripts/check-test-wiring.cjs
 ```
 
 Use the risk-based verification rules in [`AGENTS.md`](AGENTS.md) before committing changes.

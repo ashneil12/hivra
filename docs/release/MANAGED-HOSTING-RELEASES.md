@@ -1,116 +1,88 @@
 # Managed hosting releases
 
-Hivra uses one public repository and separate decisions for accepting code,
-testing it, and serving it to managed customers. Optional self-hosting capability
-remains public; managed operators choose the configurations they support.
+Hivra operates a **two-repository open-core split** with separate decisions for
+accepting open-source core code, testing managed hosting on Canary, and serving
+managed customers in production:
 
-## Branches and deployment controls
+- **Public open-source core (`ashneil12/hivra`, Apache-2.0):** Standalone
+  self-hostable control plane, `self-host/` Docker Compose stack, `@hivra/cli`
+  and MCP server, `services/host-connector/`, `dashboard/provisioner/`, and
+  `apps/desktop/HivraDesktop/`. Merging here builds open-source release
+  artifacts (`ghcr.io/ashneil12/hivra` from `main`) and never deploys managed
+  hosting directly.
+- **Private managed control plane (`ashneil12/hivra-cloud`, private):** Owns
+  managed hosting (`hivra.cloud` and `canary.hermesos.cloud`), commercial
+  marketing/billing/ops routes, and managed fleet scripts. Open-source core
+  updates sync one-way from `ashneil12/hivra` into `ashneil12/hivra-cloud`.
 
-| Source | Vercel project | Effect |
-| --- | --- | --- |
-| `main` | `hermesos` | Builds a staged production candidate; does not move the live domains |
-| `canary` | `hermesos-canary` | Automatically updates the Canary service |
-| Contributor PR / other branch | Neither hosting project | Automatic preview deployments disabled |
+## Hosting topology and deployment controls
 
-Both branches require a pull request, current-tree safety, resolved conversations,
-and prohibit force pushes and deletion, including for administrators. This is a
-solo-maintainer repository: a second person's approval is not enforced. Only grant
-write/admin access to people trusted to approve changes. CODEOWNERS identifies the
-maintainer; it is not itself a second-review enforcement mechanism.
+Managed hosting runs on **self-hosted OpenShip** behind **Cloudflare Tunnel**.
+Legacy Vercel projects were paused and permanently retired on 2026-12-17. Never
+use Vercel CLI commands (`vercel deploy`, `vercel promote`, etc.) from either
+repository.
 
-Vercel production has **Auto-assign Custom Production Domains disabled**. The
-project still builds accepted main code with production build configuration, so
-review build scripts and dependency installation before merging. A staged build
-can access configured services; lack of a public alias is not a sandbox.
+| Repository & branch | Managed deployment effect |
+| --- | --- |
+| `ashneil12/hivra` (`canary` / `main`) | Open-source core & self-host container builds only; no managed hosting deploy |
+| `ashneil12/hivra-cloud` (`canary`) | Explicit OpenShip Canary deployment (`canary.hermesos.cloud`); `autoDeploy` is `false` |
+| `ashneil12/hivra-cloud` (`main`) | Explicit owner-approved OpenShip Production release train (`hivra.cloud`) with digest-pinned rollback anchor; `autoDeploy` is `false` |
+| Contributor PR / other branch | No managed hosting deployment |
 
-Both hosting projects retain Git Fork Protection and Vercel authentication on
-generated deployment URLs. Automatic preview deployment is disabled on these
-credential-bearing projects. Do not authorize arbitrary fork code to run there.
-Use local/disposable environments without managed credentials for contributor
-previews. Creating such a preview service requires its own scoped setup.
+Protected branches require pull requests, current-tree safety checks, and green
+CI, and prohibit force pushes and deletion. Merging to GitHub never triggers an
+automatic managed deployment; an authorized operator explicitly builds and
+deploys a reviewed commit digest to OpenShip and verifies live edge health
+(`cf-ray` present, zero `x-vercel-id`, bounded clock skew, and authenticated
+smoke checks).
 
-## Test on Canary before accepting a contribution
+## Test on Canary before promoting to production
 
-Canary is a separate deployment fed by the `canary` branch in this repository.
-A branch is a saved line of work, not a separate GitHub repository. Existing work
-in an older private repository or local checkout is not copied here automatically.
-The older private repositories are retired, read-only history and deploy nothing;
-a change made there reaches Canary only after it is ported here by PR.
+Canary (`canary.hermesos.cloud`) is an isolated managed environment fed from
+`ashneil12/hivra-cloud`'s `canary` branch with separate database, credentials,
+and compute capacity.
 
-Canary changes only through the Vercel Git integration building a merge into
-`canary`. The `hermesos-canary` deployment policy accepts production deployments
-only from Git `ashneil12/hivra`; CLI production uploads are refused. Never
-CLI-deploy, redeploy, promote, roll back, force-rebuild, or re-alias Canary, from
-any checkout. If the Canary domain serves an unexpected revision, identify which
-deployment holds it, its source (Git or CLI) and its commit, and report it. A
-mismatch means a change is missing from or unmerged into `canary`, not a stale
-cache. To undo a Canary change, revert it by PR into `canary`.
+- Keep experiments on feature branches and sync reviewed open-source core
+  commits one-way from `ashneil12/hivra` into `ashneil12/hivra-cloud`.
+- Do not merge private managed-hosting code or history back into public
+  `ashneil12/hivra`; `scripts/release/public-tree-hygiene.mjs` enforces a
+  fail-closed `private-managed-only-path` fence in CI.
+- Deploying code does not apply database migrations automatically. Before
+  deploying code that requires a schema change (or enabling a flag that needs
+  one), verify the target environment's migration ledger and actual object
+  definitions against the exact reviewed revision, including prerequisites
+  already on `canary`. A same-name ledger entry at a different timestamp is not
+  proof of equivalence.
 
-Project environment changes do not update a running deployment. When testing a
-Canary feature flag, finish saving its settings before the Git build starts.
-Verify the alias serves that build and check the flag through the authenticated
-workflow; a Ready deployment that started before the settings changed does not
-prove the flag took effect. Removing the settings also takes effect on a new
-Git build, so give temporary enrollment an expiry where the feature supports it.
+## Release one exact revision to managed production
 
-Keep experiments on feature branches. After reviewing a contributor's proposed
-code and build scripts, a maintainer can apply the selected commits to a branch
-based on `canary` and open a PR into `canary`. This allows testing before accepting
-the original contribution into `main`. Record the original PR and exact tested
-commits, and resolve conflicts explicitly. Do not merge an entire private history
-into this public repository; transfer reviewed patches only.
+1. Review, verify, and merge open-source core changes in `ashneil12/hivra`
+   (syncing downstream to `ashneil12/hivra-cloud`) and managed-hosting changes
+   into `ashneil12/hivra-cloud`'s `canary` branch.
+2. Deploy that exact `canary` commit to OpenShip Canary, verify edge health,
+   run automated UI and signed-in Canary checks, and record its commit SHA,
+   database migration requirements, feature flags, and rollback image digest.
+3. Obtain explicit owner approval for the production release train (except
+   verified security/CVE hotfixes branched cleanly off `origin/main` under the
+   zero-friction security auto-promote policy).
+4. Merge the approved train into `ashneil12/hivra-cloud` `main`, record the
+   currently serving OpenShip production image digest as the rollback anchor,
+   and deploy that exact `main` commit to OpenShip Production.
+5. Verify live edge headers, clock skew, and the affected authenticated user
+   workflow on `hivra.cloud`. If it regresses, run the
+   [rollback decision](#rollback-decision) checks before rolling back to the
+   recorded image digest.
 
-The managed Canary has credentials and real integrations: review code before
-running it there. Unreviewed contributions belong in a disposable environment.
-Once testing is satisfactory, open or complete the PR into `main`, verify that the
-production candidate contains the tested changes, and use the separate promotion
-steps below. Neither merging into Canary nor accepting into main releases to live.
-Do not overwrite Canary experiments with a blanket reset to main.
-
-The Git build does not apply Supabase migrations. Before merging code that
-needs a schema change on deploy (or enabling a flag that needs one), verify the
-Canary database against the exact reviewed revision. Check the ledger and
-actual object definitions for all migrations the change needs, including
-prerequisites already on `canary`. Record the version and result in the release
-record. If a migration is missing, have an authorized operator apply that
-reviewed file and recheck both schema and ledger before enabling the dependent
-code. A same-name ledger entry at a different timestamp is not proof of
-equivalence, and the drift cron is not a release gate.
-
-## Release one exact revision
-
-1. Review and merge an accepted contribution into `main`. CI is read-only and
-   external contributor runs require approval. Inspect changed workflows and
-   dependency scripts before approving a run.
-2. Open a PR selecting the intended main revision into `canary`. Test the resulting
-   Canary revision and affected workflows. Record its commit, results, database
-   migration requirements, managed settings, costs, and rollback deployment.
-3. Select the production candidate whose source tree matches the verified revision.
-   If main advanced, do not promote its newest deployment automatically. If no
-   candidate exists for the chosen revision, the owner may build one explicitly
-   with `vercel deploy --prod --skip-domain`, only from a clean checkout of public
-   `ashneil12/hivra` at that exact commit, linked to project `hermesos` (never
-   `hermesos-canary`, a retired private repository, or a feature worktree). That
-   build must not move any domain; it only stages a candidate for step 4. Canary is
-   never CLI-deployed. Keep credentials out of GitHub PRs, logs, and source control.
-4. Review the exact candidate and approve production separately. In Vercel select
-   the `hermesos` deployment and **Promote**. A trusted operator may instead use
-   `vercel promote <verified-deployment-id>`. This action changes live traffic;
-   merging a PR, passing CI, or preparing a candidate does not authorize it.
-5. Confirm the custom domain points to that deployment, then verify the affected
-   authenticated user workflow and preservation of existing state. If it regresses,
-   use the [rollback decision](#rollback-decision) before switching traffic back.
-
-When a change in the candidate fixes a problem a customer reported, the Promote
-packet must name it as customer-waiting. Do not tell the customer it is fixed
-until `hivra.cloud` serves a deployment containing the fix — and, where the fix
-touches a box runtime or provisioner component, until the customer's own box
-reports the matching version.
+When a change fixes a problem a customer reported, do not tell the customer it
+is fixed until `hivra.cloud` serves a revision containing the fix — and, where
+the fix touches a box runtime or provisioner component, until the customer's own
+box reports the matching version.
 
 A source/tree match is necessary but insufficient: production environment values
 can differ from Canary. Check changed configuration and migration compatibility.
-Keep the previous deployment available. Vercel rollback does not undo database
-migrations or external side effects; those require a separately reviewed plan.
+Keep the previous container image digest available. An OpenShip image rollback
+restores application code in seconds, not database migrations or external side
+effects; those require a separately reviewed plan.
 
 ## Rollback decision
 
@@ -242,20 +214,8 @@ system exists or that every current integration has been audited.
 
 ## Check for configuration drift
 
-An authenticated maintainer can run this read-only audit:
-
-```sh
-node scripts/release/check-managed-hosting-controls.mjs --live
-```
-
-It checks the named GitHub/Vercel controls and fails if required settings are
-missing or weakened. It does not deploy, inspect secret values, certify application
-security, or replace revision-bound release verification. The live configuration
-is stored in GitHub/Vercel; committing this document alone does not enforce it.
-Repository settings that this audit does not read, such as Dependabot and code
-scanning, are listed in [the repository settings checklist](REPO-SETTINGS-CHECKLIST.md).
-
-Current broader dashboard CI failures remain tracked in issue #3; provider release
-identity and staged desktop activation remain in issue #2. A passing current-tree
-safety check does not certify those outstanding behaviors. Do not label a release
-fully verified while relevant checks fail.
+Repository settings that automated checks do not read, such as Dependabot and
+code scanning, are listed in
+[the repository settings checklist](REPO-SETTINGS-CHECKLIST.md). Managed
+OpenShip container status, active digests, NTP bounds, and Cloudflare edge
+headers are audited from private `ashneil12/hivra-cloud`.
