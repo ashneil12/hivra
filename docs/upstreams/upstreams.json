@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "about": "Every outside repository Hivra installs, takes code from, or was inspired by. Checked weekly with scripts/upstreams/check-upstreams.mjs; see docs/upstreams/README.md.",
-  "lastFullCheck": "2026-12-14",
+  "lastFullCheck": "2026-12-21",
   "repos": [
     {
       "id": "monocode",
@@ -41,7 +41,7 @@
       "watch": "tags",
       "tagPattern": "^v0\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "6af15028fb0d250d4133574e5c58c68c551653fb",
+        "head": "f1167776fcf1cdfcdae928ce0a59c3e0e0b52dd6",
         "latest": "v0.23.6"
       }
     },
@@ -55,8 +55,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d{4}\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "2c6fa0a8c54d2ccc36cb1b1cf50b8e329935538c",
-        "latest": "v2026.12.11"
+        "head": "34f6893a50539c1af293b924d57fc473921504b1",
+        "latest": "v2026.12.16"
       }
     },
     {
@@ -83,8 +83,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "2c55fe5e315d38e9e8c85c6858621949471dbddf",
-        "latest": "v2.1.346"
+        "head": "1f121d9cf2ba4c044b5376c8e062e8bc9fa6ac74",
+        "latest": "v2.1.353"
       }
     },
     {
@@ -97,8 +97,8 @@
       "watch": "tags",
       "tagPattern": "^rust-v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "8b7448bd1489ccff187abb4d59a35809f9fd020d",
-        "latest": "rust-v0.177.4"
+        "head": "c97bbfb31ff9580524d3d2f6441fe7e51f94825f",
+        "latest": "rust-v0.179.0"
       }
     },
     {
@@ -111,8 +111,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "68d3521878fa72e787ed77d694d88e4f957fe773",
-        "latest": "v1.2.22"
+        "head": "32234bbf7dee2ea042cbfab9edc2e728e6171da1",
+        "latest": "v1.3.1"
       }
     },
     {
@@ -125,8 +125,8 @@
       "watch": "tags",
       "tagPattern": "^runtime-v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "330238837d020aff2a3e77e0c04038f57502830d",
-        "latest": "runtime-v0.1.107"
+        "head": "632fae85a6bc6131c7501265d108f49f0af02f29",
+        "latest": "runtime-v0.1.114"
       }
     },
     {
@@ -138,7 +138,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "837751bbd6c5f7776b38d7aa218841d38546f367",
+        "head": "8597ffa56dffa2b10af0da401fd2f0d9cb95f60e",
         "latest": null
       }
     },
@@ -153,7 +153,7 @@
       "watch": "tags",
       "tagPattern": "^dsh-v",
       "checked": {
-        "head": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+        "head": "9e7a0955611d0ce6ad198b8b750cbb90ee1d120b",
         "latest": "dsh-v0.2.2-rc.2"
       }
     },
@@ -167,7 +167,7 @@
       "pinFile": "docs/release/RUNTIME-DISTRIBUTION.md",
       "watch": "head",
       "checked": {
-        "head": "5414efb66c52207190a30f359cfc2a3b98f5c9f6",
+        "head": "c67eddfb38e2d5f843f463de9636fb3cc36de739",
         "latest": "desktop-v0.5.28"
       }
     },
@@ -180,7 +180,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "012c88253c5889f8eaa1318c07ed44d386f63cc1",
+        "head": "53bd33f02af410907147a257536efb5e953b6ff5",
         "latest": null
       }
     },
@@ -208,7 +208,7 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "b86ab5402bac1f644c64ee6c7e90f286b5c7da5a",
+        "head": "88171d0507e8d63e6f3069ac84e434e41f6bf23d",
         "latest": "v4.6.1"
       }
     },
@@ -221,7 +221,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "8942f190496a2205f2f38536d3c7feb6ca427f96",
+        "head": "0d484f257a6421a6ab468bc8237e699d3397cb03",
         "latest": null
       }
     },
@@ -235,7 +235,7 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "4caafbdffc1a924806e8760c3060feb862309f5c",
+        "head": "2148de7e5231bc8879d0acfa5d1387047041486c",
         "latest": "v0.16.0"
       }
     },
@@ -249,7 +249,7 @@
       "pinFile": "dashboard/provisioner/remote-desktop/install-omarchy-web.py",
       "watch": "head",
       "checked": {
-        "head": "d60b9c8966f7569b587ea3f2f2312f57c50cd81d",
+        "head": "f68820ced672f90247deb4a1a40624b5fae2551b",
         "latest": null
       }
     },
@@ -263,8 +263,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d{4}\\.",
       "checked": {
-        "head": "0ed8e057611873a73e74a2e8653c4405a074b518",
-        "latest": "v2026.1214.917"
+        "head": "2ad5224a79f5c89a9ca064d0c4a75efe81474338",
+        "latest": "v2026.1221.45642"
       }
     },
     {
@@ -276,7 +276,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "d40afdf01ab77d716c5e7e7dc1b5620067123dd1",
+        "head": "70c9b83569e0bdeefa17566312a64d8194273cd2",
         "latest": null
       }
     },
@@ -302,8 +302,8 @@
       "pin": null,
       "watch": "tags",
       "checked": {
-        "head": "64d38bd2457a813a7c8db1f2f7d0a0cd87bdecb1",
-        "latest": "v2.14.59"
+        "head": "90606af73c0848bc7d86e011a2e305c83961e0b3",
+        "latest": "v2.14.64"
       }
     },
     {
@@ -316,7 +316,7 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "7d2cbf992b4cb716a722d496c075b6f3ae22db41",
+        "head": "18dde85a6112974339886466ca9eb9ae9c0597d7",
         "latest": "v0.167.0"
       }
     },
@@ -329,7 +329,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "2c3200b48e4eb7b4f681a356135a1d7bde965027",
+        "head": "5df2c8e485166c4d5b254afb0378d127da1774ee",
         "latest": null
       }
     },
@@ -342,7 +342,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "23a54b7255f336d06decb47ab63ab627d53c240e",
+        "head": "ef2971307024d851fea9bf75d84133d041bb1b5d",
         "latest": null
       }
     },
@@ -355,7 +355,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "03194305889a8c5f935427456a2673f0453ef190",
+        "head": "bb91d56d8c5b7dec6e9a3be810dc672548a4ae97",
         "latest": null
       }
     },
@@ -394,7 +394,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "5afa81505367c77b94b498f08c35fd7182df7682",
+        "head": "10da57180cebd3fee40b9760d6902c72b7d814c8",
         "latest": null
       }
     },
@@ -407,20 +407,20 @@
       "pin": null,
       "watch": "tags",
       "checked": {
-        "head": "6cfd016aa671d049c7ae35a0354f09b68168050c",
-        "latest": "schema-v1.38.0"
+        "head": "0514d64fa228df0b9def0446829d49046fc2e0f4",
+        "latest": "schema-v1.39.0"
       }
     },
     {
       "id": "spawnbox",
       "repo": "TulipFarm/spawnbox",
       "role": "inspiration",
-      "licence": "Apache-2.0",
+      "licence": "MIT",
       "use": "Sleep/wake research (docs/plans/mono-sleep-wake.md).",
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "5f764d102f23937d98e6ed2692d312f150b9b9ee",
+        "head": "a2ae4be5b27643141cc3774fe49a407c8893a600",
         "latest": null
       }
     },
@@ -433,7 +433,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "251fe2677cfb11b9e04b310766555443a7c447b1",
+        "head": "6a1ae7c539e9280124dd001422422a39f1132a7a",
         "latest": null
       }
     },
@@ -446,7 +446,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "41b343d84f057247c24f256541f9ed9610f2c0ad",
+        "head": "8b1ebe1a77bbf5b2e8d4f48511b2c46caf711d70",
         "latest": null
       }
     },
@@ -460,8 +460,8 @@
       "watch": "tags",
       "tagPattern": "^v\\d+\\.\\d+\\.\\d+$",
       "checked": {
-        "head": "9b58cc993068cdf84ca0b1263badfdb3a022c575",
-        "latest": "v1.18.0"
+        "head": "102366d22f68a2005a5b48159d8199935070743f",
+        "latest": "v1.19.0"
       }
     },
     {
@@ -473,7 +473,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "bc119b0df49d489dc8e94c2c50b60fcfc1039a64",
+        "head": "55fa800150e1c2a54cd06935164f49b210ece63f",
         "latest": null
       }
     },
@@ -486,7 +486,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "1b97a5f791ff71fa74dad871ace233e447eaa32f",
+        "head": "a342f8304c384660f21dd2720a59647df52696f1",
         "latest": null
       }
     },
@@ -499,7 +499,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "91cdd499c6c032fadab8606ab3000681e19e6ab1",
+        "head": "03f39307b23d6d096908b7c1e2de26a81a081be0",
         "latest": null
       }
     },
@@ -525,7 +525,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "08afaa6e5f05d90b0cb1af8a9958d0ef09189fbc",
+        "head": "91cb14f74aa5e3d3eb0c79ca33ec2ab0cac8ed8f",
         "latest": null
       }
     },
@@ -538,7 +538,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "6e61577fe83dbc741a7984fbe1ecbdd39267bdc2",
+        "head": "cc74ff64877c561b1ac6b1f0e8f1cc13c0b1c674",
         "latest": null
       }
     },
@@ -564,7 +564,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "7e617922ddb7ffad82b7d272f94967b4dc08b437",
+        "head": "25b313634d75f39bb014eab39c68049bb888a43d",
         "latest": null
       }
     },
@@ -577,7 +577,7 @@
       "pin": null,
       "watch": "head",
       "checked": {
-        "head": "20679f12663dcb034a2b6fcaca2605d48fa1db85",
+        "head": "2acdb45229e989dcc6c40e8dae6872ed2f51d5cd",
         "latest": null
       }
     }

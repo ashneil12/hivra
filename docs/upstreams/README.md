@@ -55,6 +55,39 @@ are now in `upstreams.json` as `inspiration`, so the weekly check watches them.
 | muster, Muxflow (MIT) | Watched | Phone alerts when an agent needs you and pasting screenshots into remote sessions. Hivra's Needs-you inbox covers the first; the second is a chat attachment idea. |
 | safeagents (Apache-2.0) | Watched | A tool-call checking proxy owners could install themselves. Not wired in. |
 
+## Check of 2026-12-21
+
+Covers 15 to 21 December. No move to a non-commercial or source-available
+licence: every flagged repository still carries an open licence (read from each
+repository's licence file). One change: TulipFarm/spawnbox moved from
+Apache-2.0 to MIT on 20 December, which is also permissive, so `upstreams.json`
+now records MIT. It is inspiration only; no code was taken.
+
+| Repository | Hivra uses | What moved | Decision |
+| --- | --- | --- | --- |
+| hardbeat920/monocode | ported chat UI | nothing | Upstream main is still at 09d0443, the commit merged on 12 November; nothing to merge into MonoCode Hub. |
+| NousResearch/hermes-agent | latest (installer) | v1.0.4 to v1.0.8 (19 Dec) | Nothing to bump: new launches get it and owners get it with `hermes update`. Roll-up patches (v1.0.8 alone is 416 PRs; curated notes come with v1.1.0): approval rules and a preapproved-only chat mode, shared projects across agents, faster streaming and session search, and a Webapp fix for loading the workspace on nested gateway URLs, which is the shape of Hivra's /hermes path. The open item from last week stands: the Feishu plugin on a fresh 1.0 computer still needs a live test. |
+| anthropics/claude-code | newest at launch; gVisor terminal image 2.1.332 | 2.1.353 | Nothing to do for launches. Checked one change against Hivra: with `ANTHROPIC_AUTH_TOKEN` and a custom `ANTHROPIC_BASE_URL`, Claude Code no longer sends `x-api-key`. Hivra's managed Claude Code settings use exactly that pair, but the managed Anthropic route already accepts the Bearer header, so managed Claude Code keeps working. Bump the gVisor terminal image to 2.1.353 with the next provisioner release. |
+| openai/codex | newest at launch | 0.179.0 | Nothing to bump. Retrying a sandboxed command without the sandbox now needs its own approval, and read-only sandboxes stay read-only through symlinks; both only tighten what restricted agents can do. |
+| openclaw/openclaw | newest at launch | 2026.12.16 | Nothing to do. Installer and Gateway update fixes, Gateway memory sized to the container's limit on new Linux installs, and a dashboard origin fix for Docker port mapping. Nothing Hivra sets (`gateway.controlUi.basePath`, model defaults) changes. |
+| CopilotKit/openbot | latest image | v1.3.1 | Keep `latest`. 1.3.0 adds two additive migrations built without locking, keeps model reasoning in object storage only where one is set up (Hivra sets none, so nothing changes), and caches the Intelligence check across crash restarts. 1.3.1 moves the server image to Node 24.24.0 with security fixes. |
+| nuphos/nuphos | latest image | runtime 0.1.114, backend 0.198.1 | Fine as is. Fixes a working local Claude agent being shown as signed out; desktop now requires Claude Code 2.1.326 or newer, which new launches already exceed. |
+| browser-use/bux | f17c1b3 | no new commits since 740a356 | Unchanged: bump the pin to 740a356 with the next provisioner release. |
+| aaronjmars/aeon | newest commit | more commits | Leave (Ash no longer runs Aeon; customers still can). |
+| deepseek-ai/deepseek-harness | 0.1.2-alpha.2 | main moved | Leave. Still no stable 0.2. |
+| block/buzz, block/buzz-app | desktop 0.5.20 | ongoing work | Leave; the move to buzz-app is still open. |
+| hyprwm/aquamarine | 0.14.0 + Hivra patch | main moved | Keep the patch; rebase still waits on a cursor test. |
+| omacom/omarchy, omarchy-iso | latest | main moved | Nothing for Hivra computers. The 4.6 bootloader still wants a fresh desktop computer test. |
+| selkies-project/selkies | image digest | main moved | Leave the pinned digest. |
+| LizardByte/Sunshine | latest | v2026.1221.45642 | Leave. GitHub marks it a pre-release (the checker cannot tell from the tag alone). Same web UI rewrite and Linux portal capture fallback as before. |
+| coreyhaines31/marketingskills | attribution only | v2.14.64 | Nothing to do; no longer shipped. |
+| BankrBot/skills | copied skill text | more commits | Hold. Still no root licence. |
+| Inspiration projects | designs only | various (Firecracker v1.19.0, gVisor, substrate, e2b runtime, Rakazo, Rowboat, ACP schema 1.39.0) | Nothing to merge. honcho stays AGPL-3.0, ideas only; langfuse keeps its MIT core. |
+
+Nothing was taken into the product this week. The pin bumps (gVisor Claude
+terminal image to 2.1.353, bux to 740a356) sit under `dashboard/provisioner/`
+and wait for the next provisioner release.
+
 ## Check of 2026-12-14
 
 Covers 8 to 14 December. No licence changes: every flagged repository still
