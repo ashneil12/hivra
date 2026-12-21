@@ -35,6 +35,9 @@ function gitRefExists(repoRoot, ref) {
 function resolveBaseRef(repoRoot, explicitBase) {
   const requested = explicitBase || process.env.HIVRA_PREFLIGHT_BASE || null;
   if (requested) {
+    if (requested.startsWith("-")) {
+      throw new Error(`Invalid preflight --base ref: "${requested}" must not start with "-".`);
+    }
     if (!gitRefExists(repoRoot, requested)) {
       throw new Error(`Invalid preflight --base ref: "${requested}" does not exist in git.`);
     }
@@ -60,7 +63,8 @@ function hasCommitsSince(repoRoot, baseRef) {
 }
 
 function hasBinary(bin) {
-  const res = spawnSync("which", [bin], { stdio: "ignore" });
+  const lookup = process.platform === "win32" ? "where" : "which";
+  const res = spawnSync(lookup, [bin], { stdio: "ignore" });
   return res.status === 0;
 }
 
@@ -82,7 +86,7 @@ function parseArgs(argv) {
       i += 1;
     } else if (arg.startsWith("--base=")) {
       const val = arg.slice("--base=".length);
-      if (!val) {
+      if (!val || val.startsWith("-")) {
         throw new Error("Missing value for --base=<git-ref>.");
       }
       opts.base = val;
@@ -92,6 +96,8 @@ function parseArgs(argv) {
       opts.allowMissingGitleaks = true;
     } else if (arg === "--skip-heavy") {
       opts.skipHeavy = true;
+    } else if (arg.startsWith("-")) {
+      throw new Error(`Unknown preflight flag: "${arg}".`);
     }
   }
   return opts;
@@ -227,6 +233,18 @@ function buildPreflightPlan(options = {}) {
         optional: false,
       });
     }
+    const stagedArgs = ["protect", "--staged", "--config", gitleaksConfig];
+    if (fs.existsSync(gitleaksIgnore)) {
+      stagedArgs.push("--gitleaks-ignore-path", gitleaksIgnore);
+    }
+    stagedArgs.push("--redact=100");
+    steps.push({
+      name: "gitleaks:staged",
+      cmd: "gitleaks",
+      args: stagedArgs,
+      cwd: repoRoot,
+      optional: false,
+    });
     const worktreeArgs = ["protect", "--config", gitleaksConfig];
     if (fs.existsSync(gitleaksIgnore)) {
       worktreeArgs.push("--gitleaks-ignore-path", gitleaksIgnore);
@@ -294,7 +312,11 @@ function runPreflight(argv = process.argv.slice(2)) {
 
     if (res.error || res.status !== 0) {
       failed += 1;
-      const reason = res.error ? res.error.message : `exit ${res.status}`;
+      const reason = res.error
+        ? res.error.message
+        : res.signal
+          ? `signal ${res.signal}`
+          : `exit ${res.status}`;
       results.push({ name: step.name, status: "FAIL", elapsedMs, reason });
       console.error(`[FAIL] ${step.name} (${(elapsedMs / 1000).toFixed(1)}s) — ${reason}\n`);
       if (opts.failFast) break;

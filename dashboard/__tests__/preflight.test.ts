@@ -10,6 +10,8 @@ describe("unified npm run preflight runner (public repo parity)", () => {
       allowMissingGitleaks: false,
       skipHeavy: true,
     });
+    expect(() => parseArgs(["--base=-bad"])).toThrow(/Missing value for --base/);
+    expect(() => parseArgs(["--unknown-flag"])).toThrow(/Unknown preflight flag/);
   });
 
   it("includes every public-repo L1/L2/L3 preflight step in order", () => {
@@ -30,6 +32,7 @@ describe("unified npm run preflight runner (public repo parity)", () => {
         "token-geo-surfaces",
         "user-copy-vocabulary",
         "verify:formal",
+        "gitleaks:staged",
         "gitleaks:working-tree",
         "lint",
         "typecheck",
@@ -45,6 +48,7 @@ describe("unified npm run preflight runner (public repo parity)", () => {
     expect(nonOptional).toContain("check-supabase-migration-hygiene");
     expect(nonOptional).toContain("token-geo-surfaces");
     expect(nonOptional).toContain("verify:formal");
+    expect(nonOptional).toContain("gitleaks:staged");
     expect(nonOptional).toContain("gitleaks:working-tree");
     expect(nonOptional).toContain("lint");
     expect(nonOptional).toContain("typecheck");
