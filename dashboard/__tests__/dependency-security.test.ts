@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -36,6 +37,7 @@ describe("dependency security", () => {
     ["cross-spawn", "7.1.0"],
     ["handlebars", "4.7.10"],
     ["ws", "8.23.0"],
+    ["parse5", "8.1.1"],
     ["postcss", "8.5.23"],
     ["nanoid", "3.3.18"],
     ["fflate", "0.4.9"],
@@ -173,5 +175,28 @@ describe("dependency security", () => {
     expect(
       undiciCopies.filter((copy) => compareSemver(copy.version, "7.28.0") < 0)
     ).toEqual([]);
+  });
+
+  it("handles consecutive low surrogates in parse5 without crashing (GHSA-wp8c-jm64-5g84 / CVE-2026-133245)", () => {
+    const script = [
+      'import * as parse5 from "parse5";',
+      'const payloads = ["<div>\\uDC00\\uDC00</div>", "<a\\uDC00\\uDC00>", "<div \\uDC00\\uDC00>", "<!DOCTYPE \\uDC00\\uDC00>"];',
+      'for (const p of payloads) { parse5.parse(p); parse5.parseFragment(p); }',
+      'const errors = [];',
+      'parse5.parse("<div>\\uDC00\\uDC00</div>", { onParseError: (e) => errors.push(e.code) });',
+      'if (errors.filter((c) => c === "surrogate-in-input-stream").length !== 2) throw new Error(`expected 2 surrogate errors, got ${JSON.stringify(errors)}`);',
+      'process.stdout.write("ok");',
+    ].join(" ");
+    const out = execFileSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      {
+        cwd: join(__dirname, ".."),
+        encoding: "utf8",
+        env: { ...process.env, NODE_OPTIONS: "" },
+        timeout: 10_000,
+      }
+    );
+    expect(out).toBe("ok");
   });
 });
