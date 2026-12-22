@@ -266,6 +266,345 @@ c.close()`,
     expect(compare().status).toBe(1);
   });
 
+  it("allows additive upstream built-in toolset entries in platform_toolsets and known_builtin_toolsets while catching removals", () => {
+    const cfg = join(dir, "state", "config.yaml");
+    writeFileSync(
+      cfg,
+      [
+        "_config_version: 39",
+        "model:",
+        "  default: m1",
+        "platform_toolsets:",
+        "  cli:",
+        "    - clarify",
+        "    - kanban",
+        "    - session_search",
+        "    - todo",
+        "known_builtin_toolsets:",
+        "  cli:",
+        "    - browser",
+        "    - clarify",
+        "    - todo",
+        "",
+      ].join("\n"),
+    );
+    manifest("before.json");
+
+    // Upstream v0.23.5 schema migration appends newly introduced built-in toolset "connections".
+    writeFileSync(
+      cfg,
+      [
+        "_config_version: 54",
+        "model:",
+        "  default: m1",
+        "platform_toolsets:",
+        "  cli:",
+        "    - clarify",
+        "    - connections",
+        "    - kanban",
+        "    - session_search",
+        "    - todo",
+        "known_builtin_toolsets:",
+        "  cli:",
+        "    - browser",
+        "    - clarify",
+        "    - connections",
+        "    - todo",
+        "",
+      ].join("\n"),
+    );
+    manifest("after.json");
+    expect(compare().status).toBe(0);
+
+    // Removing an existing user toolset must still fail verification.
+    writeFileSync(
+      cfg,
+      [
+        "_config_version: 54",
+        "model:",
+        "  default: m1",
+        "platform_toolsets:",
+        "  cli:",
+        "    - clarify",
+        "    - connections",
+        "    - session_search",
+        "    - todo",
+        "known_builtin_toolsets:",
+        "  cli:",
+        "    - browser",
+        "    - clarify",
+        "    - connections",
+        "    - todo",
+        "",
+      ].join("\n"),
+    );
+    manifest("after.json");
+    const removed = compare();
+    expect(removed.status).toBe(1);
+    expect(removed.stdout).toContain("config setting changed: /platform_toolsets/cli");
+
+    // Changing the list to a scalar and deleting known_builtin_toolsets must both be flagged explicitly.
+    writeFileSync(cfg, "_config_version: 54\nmodel:\n  default: m1\nplatform_toolsets:\n  cli: none\n");
+    manifest("after.json");
+    const scalarRes = compare();
+    expect(scalarRes.status).toBe(1);
+    expect(scalarRes.stdout).toContain("config setting gone: /known_builtin_toolsets/cli");
+    expect(scalarRes.stdout).toContain("config setting changed: /platform_toolsets/cli");
+
+    // Expanding an explicitly empty allowlist ([]) or adding blank strings must fail verification.
+    writeFileSync(cfg, "_config_version: 39\nmodel:\n  default: m1\nplatform_toolsets:\n  telegram: []\n");
+    manifest("before.json");
+    writeFileSync(cfg, "_config_version: 54\nmodel:\n  default: m1\nplatform_toolsets:\n  telegram:\n    - terminal\n");
+    manifest("after.json");
+    const emptyExpandRes = compare();
+    expect(emptyExpandRes.status).toBe(1);
+    expect(emptyExpandRes.stdout).toContain("config setting changed: /platform_toolsets/telegram");
+
+    writeFileSync(cfg, "_config_version: 39\nmodel:\n  default: m1\nplatform_toolsets:\n  cli:\n    - clarify\n");
+    manifest("before.json");
+    writeFileSync(cfg, '_config_version: 54\nmodel:\n  default: m1\nplatform_toolsets:\n  cli:\n    - clarify\n    - "   "\n');
+    manifest("after.json");
+    const blankRes = compare();
+    expect(blankRes.status).toBe(1);
+    expect(blankRes.stdout).toContain("config setting changed: /platform_toolsets/cli");
+  });
+
+  it("emits catastrophic data-loss diffs ahead of file/config diffs and never echoes raw config secrets in fallback mode", () => {
+    manifest("before.json");
+    const state = join(dir, "state");
+    // Corrupt both a file/config and drop the database simultaneously.
+    writeFileSync(join(state, "memories/MEMORY.md"), "corrupted\n");
+    writeFileSync(join(state, "config.yaml"), "model:\n  default: m2\nterminal:\n  cwd: /workspace\n");
+    rmSync(join(state, "state.db"));
+    manifest("after.json");
+    const r = compare();
+    expect(r.status).toBe(1);
+    const lines = r.stdout.trim().split("\n");
+    // First line must be the DB loss, never masked by changed file or config diff.
+    expect(lines[0]).toBe("missing database: state.db");
+
+    // In fallback line-comparison mode (when YAML parsing fails), secret values,
+    // URLs, list items, and inline credentials must never be echoed.
+    // Built at run time so no token-shaped literal sits in the repository source.
+    const inlineVal = ["super", "secret", "inline", "value", "9988"].join("-");
+    const anthropicShape = ["sk", "ant", "api03", "TESTVALUE" + "0".repeat(12)].join("-");
+    const githubShape = ["ghp", "1234567890" + "a".repeat(26)].join("_");
+    const openaiShape = ["sk", "1234567890" + "b".repeat(22)].join("-");
+    const telegramShape = [String(123_456_789), "AAH_test_bot_token_" + "z".repeat(16)].join(":");
+    const rawBefore = join(dir, "raw-before.json");
+    const rawAfter = join(dir, "raw-after.json");
+    writeFileSync(
+      rawBefore,
+      JSON.stringify({
+        files: {},
+        dbs: {},
+        workspace: {},
+        env_keys: [],
+        auth_keys: [],
+        cron_jobs: [],
+        config_lines: [
+          `  api_key: ${inlineVal}`,
+          `  - "Bearer ${anthropicShape} https://api.anthropic.com"`,
+          `  Authenticate using token=${githubShape} against https://git.internal`,
+          `  - OPENAI_API_KEY=${openaiShape} # https://openai.com`,
+          `  - ${telegramShape}`,
+          `  ${anthropicShape}: prod key`,
+          `  ${githubShape}: note`,
+          `  - ${openaiShape}:`,
+          "  123456789: admin",
+        ],
+        config_leaves: null,
+        bundled_managed: [],
+      }),
+    );
+    writeFileSync(
+      rawAfter,
+      JSON.stringify({
+        files: {},
+        dbs: {},
+        workspace: {},
+        env_keys: [],
+        auth_keys: [],
+        cron_jobs: [],
+        config_lines: [],
+        config_leaves: null,
+        bundled_managed: [],
+      }),
+    );
+    const fallbackRes = spawnSync("python3", [tool, "compare", rawBefore, rawAfter], { encoding: "utf8" });
+    expect(fallbackRes.status).toBe(1);
+    expect(fallbackRes.stdout).toContain("config line gone: api_key: <redacted>");
+    expect(fallbackRes.stdout).toContain("config line gone: <redacted>");
+    for (const secret of [inlineVal, anthropicShape, githubShape, openaiShape, telegramShape, "123456789"]) {
+      expect(fallbackRes.stdout).not.toContain(secret);
+    }
+
+    // PyYAML-independent unit tests on synthetic config_leaves:
+    // 1. Deleted config keys emit `config setting gone:` ahead of `config setting changed:`.
+    // 2. Top-level /known_builtin_toolsets additive superset passes, while whitespace keys/items fail.
+    const leavesBefore = join(dir, "leaves-before.json");
+    const leavesAfter = join(dir, "leaves-after.json");
+    const baseManifest = (configLeaves: Record<string, string>) => ({
+      files: {},
+      dbs: {},
+      workspace: {},
+      env_keys: [],
+      auth_keys: [],
+      cron_jobs: [],
+      config_lines: [],
+      config_leaves: configLeaves,
+      bundled_managed: [],
+    });
+    writeFileSync(
+      leavesBefore,
+      JSON.stringify(
+        baseManifest({
+          "/model/default": '"m1"',
+          "/mcp_servers/gh/command": '"/usr/bin/gh"',
+          "/known_builtin_toolsets": '["browser","clarify"]',
+        }),
+      ),
+    );
+    writeFileSync(
+      leavesAfter,
+      JSON.stringify(
+        baseManifest({
+          "/model/default": '"m2"',
+          "/known_builtin_toolsets": '["browser","clarify","connections"]',
+        }),
+      ),
+    );
+    const goneFirst = spawnSync("python3", [tool, "compare", leavesBefore, leavesAfter], { encoding: "utf8" });
+    expect(goneFirst.status).toBe(1);
+    expect(goneFirst.stdout.trim().split("\n")).toEqual([
+      "config setting gone: /mcp_servers/gh/command",
+      "config setting changed: /model/default",
+    ]);
+
+    // PyYAML-independent matrix of fail-closed additive-toolset rejections:
+    // whitespace/control/zero-width/trailing-newline tokens, nested/top-level paths,
+    // non-exempt list keys, duplicate-inflated replacements, non-string elements,
+    // and malformed JSON must all fail closed without tracebacks.
+    writeFileSync(
+      leavesBefore,
+      JSON.stringify(
+        baseManifest({
+          "/platform_toolsets/ ": '["clarify"]',
+          "/platform_toolsets/cli": '["clarify"]',
+          "/platform_toolsets/cli\n": '["clarify"]',
+          "/platform_toolsets/\u0000": '["clarify"]',
+          "/platform_toolsets/zw": '["clarify"]',
+          "/platform_toolsets/nul": '["clarify"]',
+          "/platform_toolsets/cli/sub": '["clarify"]',
+          "/known_builtin_toolsets/cli/sub": '["clarify"]',
+          "/platform_toolsets": '["clarify"]',
+          "/plugins": '["alpha"]',
+          "/platform_toolsets/dup": '["clarify","kanban"]',
+          "/platform_toolsets/non_str": '["clarify"]',
+          "/platform_toolsets/bad_json": "{not-json",
+        }),
+      ),
+    );
+    writeFileSync(
+      leavesAfter,
+      JSON.stringify(
+        baseManifest({
+          "/platform_toolsets/ ": '["clarify","connections"]',
+          "/platform_toolsets/cli": '["clarify"," connections "]',
+          "/platform_toolsets/cli\n": '["clarify","connections"]',
+          "/platform_toolsets/\u0000": '["clarify","connections"]',
+          "/platform_toolsets/zw": '["clarify","connections\u200b"]',
+          "/platform_toolsets/nul": '["clarify","connections\u0000"]',
+          "/platform_toolsets/cli/sub": '["clarify","connections"]',
+          "/known_builtin_toolsets/cli/sub": '["clarify","connections"]',
+          "/platform_toolsets": '["clarify","connections"]',
+          "/plugins": '["alpha","beta"]',
+          "/platform_toolsets/dup": '["clarify","clarify","connections"]',
+          "/platform_toolsets/non_str": '["clarify",123,true,null]',
+          "/platform_toolsets/bad_json": '["clarify","connections"]',
+        }),
+      ),
+    );
+    const matrixRes = spawnSync("python3", [tool, "compare", leavesBefore, leavesAfter], { encoding: "utf8" });
+    expect(matrixRes.status).toBe(1);
+    expect(matrixRes.stderr).toBe("");
+    for (const expectedKey of [
+      "/platform_toolsets/ ",
+      "/platform_toolsets/cli",
+      "/platform_toolsets/cli\n",
+      "/platform_toolsets/\u0000",
+      "/platform_toolsets/zw",
+      "/platform_toolsets/nul",
+      "/platform_toolsets/cli/sub",
+      "/known_builtin_toolsets/cli/sub",
+      "/platform_toolsets",
+      "/plugins",
+      "/platform_toolsets/dup",
+      "/platform_toolsets/non_str",
+      "/platform_toolsets/bad_json",
+    ]) {
+      expect(matrixRes.stdout).toContain(`config setting changed: ${expectedKey}`);
+    }
+
+    // Truncating config.yaml to empty or {} must fail closed (never emit config setting changed).
+    writeFileSync(join(state, "config.yaml"), "model:\n  default: m1\n");
+    manifest("before.json");
+    writeFileSync(join(state, "config.yaml"), "");
+    manifest("after.json");
+    const wiped = compare();
+    expect(wiped.status).toBe(1);
+    expect(wiped.stdout).not.toContain("config setting changed:");
+    expect(wiped.stdout).toContain("config line gone:");
+
+    writeFileSync(join(state, "config.yaml"), "{}\n");
+    manifest("after.json");
+    const emptyDict = compare();
+    expect(emptyDict.status).toBe(1);
+    expect(emptyDict.stdout).not.toContain("config setting changed:");
+    expect(emptyDict.stdout).toContain("config line gone:");
+    if (JSON.parse(readFileSync(join(dir, "before.json"), "utf8")).config_leaves !== null) {
+      expect(emptyDict.stdout).toContain("config invalid: config.yaml");
+    }
+
+    // Corrupted/unparseable config.yaml after an append (all prior lines intact,
+    // after.config_leaves=null) must still fail closed with `config invalid: config.yaml`.
+    writeFileSync(
+      leavesBefore,
+      JSON.stringify({
+        ...baseManifest({ "/model/default": '"m1"' }),
+        config_lines: ["model:", "  default: m1"],
+      }),
+    );
+    writeFileSync(
+      leavesAfter,
+      JSON.stringify({
+        ...baseManifest({}),
+        config_leaves: null,
+        config_lines: ["model:", "  default: m1", "broken: [unclosed"],
+      }),
+    );
+    const corruptedRes = spawnSync("python3", [tool, "compare", leavesBefore, leavesAfter], { encoding: "utf8" });
+    expect(corruptedRes.status).toBe(1);
+    expect(corruptedRes.stdout).toContain("config invalid: config.yaml");
+
+    // YAML 1.1 mixed-key lists-of-mappings (e.g. unquoted on:/null:/numeric keys)
+    // must parse cleanly without TypeError, and cyclic anchors must fall back cleanly
+    // without RecursionError.
+    writeFileSync(
+      join(state, "config.yaml"),
+      "model:\n  default: m1\nrules:\n  - on: true\n    1: a\n    null: b\n    name: foo\n",
+    );
+    manifest("before.json");
+    manifest("after.json");
+    expect(compare().status).toBe(0);
+
+    writeFileSync(join(state, "config.yaml"), "a: &loop\n  b: *loop\n");
+    manifest("after.json");
+    const cyclicRes = compare();
+    expect(cyclicRes.status).toBe(1);
+    expect(cyclicRes.stderr).toBe("");
+  });
+
   it("allows auth.json token refreshes and config.yaml.bak rotation while catching lost auth providers", () => {
     const state = join(dir, "state");
     const authPath = join(state, "auth.json");
