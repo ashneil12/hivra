@@ -2,12 +2,13 @@ name: PR Governance Labels
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
   pull_request_review:
     types: [submitted, dismissed]
 
 permissions:
   contents: read
+  issues: read
   pull-requests: write
 
 jobs:
@@ -22,7 +23,7 @@ jobs:
             .github/MAINTAINER_PATHS
             .github/TRUSTED
             .github/scripts/pr-ready.cjs
-      - name: Evaluate PR governance labels
+      - name: Evaluate PR governance labels and auto-close guard
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
@@ -38,10 +39,56 @@ jobs:
           if (!pr) process.exit(0);
 
           const repo = process.env.GITHUB_REPOSITORY;
-          const ghJson = (endpoint) =>
-            JSON.parse(
-              execFileSync("gh", ["api", "--paginate", endpoint], { encoding: "utf8" }) || "[]"
-            );
+          const ghJsonArray = (endpoint) => {
+            const raw =
+              execFileSync("gh", ["api", "--paginate", "--slurp", endpoint], {
+                encoding: "utf8",
+                maxBuffer: 64 * 1024 * 1024,
+              }) || "[]";
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed.flat() : [];
+          };
+
+          const lookupTarget = (num) => {
+            try {
+              const raw = execFileSync("gh", ["api", `repos/${repo}/issues/${num}`], {
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+              });
+              const item = JSON.parse(raw);
+              if (item && item.pull_request) {
+                return {
+                  kind: "pull_request",
+                  state: item.state || "unknown",
+                  title: item.title || "",
+                };
+              }
+              return {
+                kind: "issue",
+                state: item && item.state ? item.state : "unknown",
+                title: item && item.title ? item.title : "",
+              };
+            } catch (err) {
+              const detail = String((err && err.stderr) || (err && err.message) || err || "").trim();
+              if (detail.includes("HTTP 404") || detail.includes("Not Found")) {
+                return { kind: "not_found" };
+              }
+              return { kind: "error", message: detail.split("\n")[0] || "gh api error" };
+            }
+          };
+
+          const commitsRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/commits?per_page=100`);
+          const guardResult = prReady.evaluateAutoCloseGuard({
+            prTitle: pr.title || "",
+            prBody: pr.body || "",
+            commits: commitsRes,
+            repository: repo,
+            lookupTarget,
+          });
+          if (!guardResult.ok) {
+            console.error(prReady.formatAutoCloseGuardFailure(guardResult));
+            process.exit(1);
+          }
 
           const maintainerPaths = prReady.parseListFile(fs.readFileSync(".github/MAINTAINER_PATHS", "utf8"));
           const trustedUsers = new Set(
@@ -50,8 +97,8 @@ jobs:
               .map((l) => l.replace(/^github:/i, "").toLowerCase())
           );
 
-          const filesRes = ghJson(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
-          const reviewsRes = ghJson(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100`);
+          const filesRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+          const reviewsRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100`);
 
           const desired = prReady.decidePrLabels({
             author: pr.user?.login || "",
