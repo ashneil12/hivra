@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 jest.mock("../authorize", () => ({
   authorizeNetworkRequest: jest.fn(),
@@ -19,6 +20,7 @@ import {
   createMeshArtifact,
   enqueueMeshMessage,
   getMeshArtifact,
+  listMeshArtifacts,
   listMeshHistory,
   listMeshPresence,
   MESH_DEFAULT_TTL_SECONDS,
@@ -359,5 +361,153 @@ describe("mesh-store", () => {
     });
     const fetched = await getMeshArtifact(artDb, { orgId: ORG_ID, artifactId: "art_video001" });
     expect(fetched?.artifactId).toBe("art_video001");
+  });
+
+  it("omits p_owner_principal_id when null/undefined, forwards valid UUID when scoped, and sanitizes limit", async () => {
+    const listDb = makeMockDb({ rpcData: [] });
+
+    await listMeshArtifacts(listDb, {
+      orgId: ORG_ID,
+      threadId: "t-team",
+      limit: 20,
+      ownerPrincipalId: P1,
+    });
+    expect(listDb.rpc as jest.Mock).toHaveBeenLastCalledWith("hivra_mesh_list_artifacts", {
+      p_org_id: ORG_ID,
+      p_thread_id: "t-team",
+      p_limit: 20,
+      p_owner_principal_id: P1,
+    });
+
+    await listMeshArtifacts(listDb, {
+      orgId: ORG_ID,
+      limit: 500,
+    });
+    expect(listDb.rpc as jest.Mock).toHaveBeenLastCalledWith("hivra_mesh_list_artifacts", {
+      p_org_id: ORG_ID,
+      p_thread_id: null,
+      p_limit: 100,
+    });
+
+    await listMeshArtifacts(listDb, {
+      orgId: ORG_ID,
+      limit: Number.NaN,
+      ownerPrincipalId: null,
+    });
+    expect(listDb.rpc as jest.Mock).toHaveBeenLastCalledWith("hivra_mesh_list_artifacts", {
+      p_org_id: ORG_ID,
+      p_thread_id: null,
+      p_limit: 50,
+    });
+
+    await listMeshArtifacts(listDb, { orgId: ORG_ID, limit: 12.9 });
+    expect(listDb.rpc as jest.Mock).toHaveBeenLastCalledWith("hivra_mesh_list_artifacts", {
+      p_org_id: ORG_ID,
+      p_thread_id: null,
+      p_limit: 12,
+    });
+
+    await listMeshArtifacts(listDb, { orgId: ORG_ID, limit: 0 });
+    expect(listDb.rpc as jest.Mock).toHaveBeenLastCalledWith("hivra_mesh_list_artifacts", {
+      p_org_id: ORG_ID,
+      p_thread_id: null,
+      p_limit: 1,
+    });
+
+    await listMeshArtifacts(listDb, { orgId: ORG_ID, limit: -5 });
+    expect(listDb.rpc as jest.Mock).toHaveBeenLastCalledWith("hivra_mesh_list_artifacts", {
+      p_org_id: ORG_ID,
+      p_thread_id: null,
+      p_limit: 1,
+    });
+  });
+
+  it("rejects empty, whitespace, or malformed ownerPrincipalId fail-closed without calling RPC", async () => {
+    const listDb = makeMockDb({ rpcData: [] });
+    for (const badOwner of ["", "   ", "not-a-uuid"]) {
+      await expect(
+        listMeshArtifacts(listDb, { orgId: ORG_ID, ownerPrincipalId: badOwner }),
+      ).rejects.toMatchObject({ status: 422, code: "HN422" });
+    }
+    expect(listDb.rpc as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  it("falls back to legacy 3-arg RPC on PGRST202/42883 during rolling deploy and filters rows fail-closed by owner", async () => {
+    const fallbackRows = [
+      {
+        org_id: ORG_ID,
+        artifact_id: "art_own001",
+        owner_principal_id: P1.toUpperCase(),
+        from_peer_id: "local:a",
+        thread_id: "t-team",
+        name: "mine.txt",
+        kind: "file",
+        content_type: "text/plain",
+        size_bytes: 10,
+        sha256: null,
+        storage_backend: "inline",
+        storage_key: null,
+        inline_content: null,
+        status: "ready",
+        created_at: "2026-12-22T00:00:00Z",
+        expires_at: null,
+      },
+      {
+        org_id: ORG_ID,
+        artifact_id: "art_oth002",
+        owner_principal_id: P2,
+        from_peer_id: "local:b",
+        thread_id: "t-team",
+        name: "secret.txt",
+        kind: "file",
+        content_type: "text/plain",
+        size_bytes: 10,
+        sha256: null,
+        storage_backend: "inline",
+        storage_key: null,
+        inline_content: null,
+        status: "ready",
+        created_at: "2026-12-22T00:01:00Z",
+        expires_at: null,
+      },
+    ];
+
+    for (const missingCode of ["PGRST202", "42883"]) {
+      const rpc = jest
+        .fn()
+        .mockResolvedValueOnce({ data: null, error: { code: missingCode, message: "function not found" } })
+        .mockResolvedValueOnce({ data: fallbackRows, error: null });
+      const db = { rpc } as unknown as SupabaseClient;
+
+      const records = await listMeshArtifacts(db, {
+        orgId: ORG_ID,
+        threadId: "t-team",
+        limit: 10,
+        ownerPrincipalId: P1,
+      });
+
+      expect(rpc).toHaveBeenNthCalledWith(1, "hivra_mesh_list_artifacts", {
+        p_org_id: ORG_ID,
+        p_thread_id: "t-team",
+        p_limit: 10,
+        p_owner_principal_id: P1,
+      });
+      expect(rpc).toHaveBeenNthCalledWith(2, "hivra_mesh_list_artifacts", {
+        p_org_id: ORG_ID,
+        p_thread_id: "t-team",
+        p_limit: 10,
+      });
+      expect(records.map((r) => r.artifactId)).toEqual(["art_own001"]);
+    }
+
+    // Non-signature errors must fail closed without falling back.
+    const errRpc = jest
+      .fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "57014", message: "statement timeout" } });
+    const errDb = { rpc: errRpc } as unknown as SupabaseClient;
+    await expect(
+      listMeshArtifacts(errDb, { orgId: ORG_ID, ownerPrincipalId: P1 }),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(errRpc).toHaveBeenCalledTimes(1);
   });
 });

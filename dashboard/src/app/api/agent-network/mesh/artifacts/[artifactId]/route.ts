@@ -4,6 +4,7 @@ export const revalidate = 0;
 
 import { NextResponse, type NextRequest } from "next/server";
 
+import { authorizeNetworkRequest } from "@/lib/agent-network/authorize";
 import { extractBearerBrainToken, verifyBrainAccessToken } from "@/lib/agent-network/brain-token";
 import { createMeshArtifactDownloadUrl } from "@/lib/agent-network/mesh-artifact-storage";
 import { authorizeMeshAction, getMeshArtifact } from "@/lib/agent-network/mesh-store";
@@ -35,7 +36,8 @@ export async function GET(
 
   const { orgId, principalId } = verified.claims;
   try {
-    const decision = await authorizeMeshAction(supabaseAdmin, createSupabaseAuthzStore(supabaseAdmin), {
+    const authzStore = createSupabaseAuthzStore(supabaseAdmin);
+    const decision = await authorizeMeshAction(supabaseAdmin, authzStore, {
       orgId,
       principalId,
       action: "presence",
@@ -51,6 +53,24 @@ export async function GET(
     });
     if (!artifact) {
       return jsonNoStore({ error: "Artifact not found or expired", code: "artifact_not_found" }, 404);
+    }
+
+    if (decision.orgKind !== "personal") {
+      const ownerId = artifact.ownerPrincipalId?.toLowerCase();
+      if (!ownerId) {
+        return jsonNoStore({ error: "Artifact not found or expired", code: "artifact_not_found" }, 404);
+      }
+      if (ownerId !== principalId.toLowerCase()) {
+        const shareDecision = await authorizeNetworkRequest(authzStore, {
+          orgId,
+          principalId: ownerId,
+          action: "a2a.send",
+          peerPrincipalId: principalId,
+        });
+        if (!shareDecision.allow) {
+          return jsonNoStore({ error: "Artifact not found or expired", code: "artifact_not_found" }, 404);
+        }
+      }
     }
 
     if (artifact.storageBackend === "inline") {

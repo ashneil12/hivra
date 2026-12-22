@@ -6,7 +6,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { lookupMeshJoinRequestByCode } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 function jsonNoStore(body: unknown, status: number): NextResponse {
@@ -21,6 +21,9 @@ export async function GET(
 ) {
   const resolved = await resolveHubUserId(req);
   if (!resolved) return jsonNoStore({ error: "Unauthorized" }, 401);
+  if (!hasCliScope(resolved, "hosts:read")) {
+    return jsonNoStore({ error: "Token lacks hosts:read scope" }, 403);
+  }
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
 
   const { code } = await context.params;
