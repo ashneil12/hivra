@@ -52,13 +52,14 @@ jest.mock("@/lib/supabase", () => ({
   },
 }));
 
-import { POST as createMove } from "../route";
+import { GET as listMoves, POST as createMove } from "../route";
 import { GET as getMove, PATCH as patchMove } from "../[moveId]/route";
 import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import {
   createSessionMove,
   encryptMoveBundle,
   getSessionMoveRow,
+  listSessionMoves,
   updateSessionMoveState,
 } from "@/lib/agent-network/move-store";
 
@@ -331,5 +332,92 @@ describe("/api/agent-network/moves/* routes", () => {
       { params: Promise.resolve({ moveId: MOVE_ID }) },
     );
     expect(dbErrRes.status).toBe(500);
+  });
+
+  it("matches mixed-case principal & computer UUIDs in GET /moves and principalOwnsOrTargetsMove while isolating other principals", async () => {
+    const { extractBearerBrainToken, verifyBrainAccessToken } = jest.requireMock(
+      "@/lib/agent-network/brain-token",
+    ) as { extractBearerBrainToken: jest.Mock; verifyBrainAccessToken: jest.Mock };
+    const MIXED_CALLER_P = "00000000-0000-4000-8000-0000000000Ab";
+    const OTHER_P = "00000000-0000-4000-8000-0000000000cd";
+    const MIXED_TARGET_COMPUTER = "00000000-0000-4000-8000-0000000000Ef";
+
+    extractBearerBrainToken.mockReturnValue("hvra_brain_v1.fake.sig");
+    verifyBrainAccessToken.mockReturnValue({
+      ok: true,
+      claims: { orgId: ORG_ID, principalId: MIXED_CALLER_P, userId: "user_1" },
+    });
+
+    (listSessionMoves as jest.Mock).mockResolvedValueOnce([
+      { moveId: "mv_own_lower", initiatedByPrincipalId: MIXED_CALLER_P.toLowerCase(), state: "ready" },
+      { moveId: "mv_other", initiatedByPrincipalId: OTHER_P, state: "ready" },
+      { moveId: "mv_null", initiatedByPrincipalId: null, state: "ready" },
+    ]);
+
+    const listRes = await listMoves(
+      new NextRequest("https://hivra.cloud/api/agent-network/moves?limit=10", {
+        headers: { authorization: "Bearer hvra_brain_v1.fake.sig" },
+      }),
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = await listRes.json();
+    expect(listJson.moves.map((m: { moveId: string }) => m.moveId)).toEqual(["mv_own_lower"]);
+
+    // Mixed-case initiating principal match on GET /moves/[moveId] succeeds without canonical DB queries.
+    const enc = encryptMoveBundle("mixed-case-bundle");
+    const baseMoveRow = {
+      org_id: ORG_ID,
+      move_id: MOVE_ID,
+      user_id: "user_1",
+      direction: "local_to_cloud",
+      mode: "transfer",
+      runtime: "claude-code",
+      target_computer_id: MIXED_TARGET_COMPUTER.toLowerCase(),
+      workspace_strategy: "git_patch_bundle",
+      session_strategy: "native_resume",
+      manifest: {},
+      state: "preparing",
+      encrypted_bundle: enc.encrypted,
+      bundle_sha256: enc.sha256,
+      bundle_expires_at: "2099-01-01T00:00:00Z",
+      bundle_purged_at: null,
+      resume_command: null,
+      error_message: null,
+      created_at: "2026-12-04T19:00:00Z",
+      updated_at: "2026-12-04T19:00:00Z",
+    };
+
+    recordedQueries.length = 0;
+    (getSessionMoveRow as jest.Mock).mockResolvedValueOnce({
+      ...baseMoveRow,
+      initiated_by_principal_id: MIXED_CALLER_P.toLowerCase(),
+    });
+    const ownGetRes = await getMove(
+      new NextRequest(`https://hivra.cloud/api/agent-network/moves/${MOVE_ID}?includeBundle=1`, {
+        headers: { authorization: "Bearer hvra_brain_v1.fake.sig" },
+      }),
+      { params: Promise.resolve({ moveId: MOVE_ID }) },
+    );
+    expect(ownGetRes.status).toBe(200);
+    expect((await ownGetRes.json()).bundle).toBe("mixed-case-bundle");
+    expect(recordedQueries).toEqual([]);
+
+    // Mixed-case canonical computer_id binding match on GET /moves/[moveId] succeeds for non-initiating target principal.
+    (getSessionMoveRow as jest.Mock).mockResolvedValueOnce({
+      ...baseMoveRow,
+      initiated_by_principal_id: OTHER_P,
+    });
+    mockMaybeSingle
+      .mockResolvedValueOnce({ data: { agent_identity_id: "00000000-0000-4000-8000-0000000000bb", owner_user_id: "user_1" }, error: null })
+      .mockResolvedValueOnce({ data: { computer_id: MIXED_TARGET_COMPUTER.toUpperCase() }, error: null });
+
+    const targetGetRes = await getMove(
+      new NextRequest(`https://hivra.cloud/api/agent-network/moves/${MOVE_ID}?includeBundle=1`, {
+        headers: { authorization: "Bearer hvra_brain_v1.fake.sig" },
+      }),
+      { params: Promise.resolve({ moveId: MOVE_ID }) },
+    );
+    expect(targetGetRes.status).toBe(200);
+    expect((await targetGetRes.json()).bundle).toBe("mixed-case-bundle");
   });
 });

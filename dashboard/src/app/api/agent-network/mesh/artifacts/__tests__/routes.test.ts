@@ -156,6 +156,12 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
       new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts"),
     );
     expect(listRes.status).toBe(200);
+    expect(listMeshArtifacts).toHaveBeenCalledWith(expect.anything(), {
+      orgId: ORG_ID,
+      threadId: null,
+      limit: 50,
+      ownerPrincipalId: null,
+    });
     const listJson = await listRes.json();
     expect(listJson.artifacts).toHaveLength(1);
   });
@@ -195,13 +201,21 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
     const P2 = "00000000-0000-4000-8000-000000000022";
     (authorizeMeshAction as jest.Mock).mockResolvedValue({ allow: true, reason: "ok", orgKind: "team" });
 
-    // List only returns caller's own artifacts in team orgs.
+    // List passes ownerPrincipalId into SQL in team orgs and keeps defense-in-depth filtering.
     (listMeshArtifacts as jest.Mock).mockResolvedValue([
       { artifactId: "art_own001", ownerPrincipalId: P1, name: "mine.txt" },
       { artifactId: "art_oth002", ownerPrincipalId: P2, name: "secret.txt" },
     ]);
-    const listRes = await listArtifactsRoute(new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts"));
+    const listRes = await listArtifactsRoute(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts?thread=t-team&limit=10"),
+    );
     expect(listRes.status).toBe(200);
+    expect(listMeshArtifacts).toHaveBeenCalledWith(expect.anything(), {
+      orgId: ORG_ID,
+      threadId: "t-team",
+      limit: 10,
+      ownerPrincipalId: P1,
+    });
     const listJson = await listRes.json();
     expect(listJson.artifacts.map((a: { artifactId: string }) => a.artifactId)).toEqual(["art_own001"]);
 
@@ -294,5 +308,28 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
     );
     expect(collideRes.status).toBe(409);
     expect(createMeshArtifactUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with ownerPrincipalId scoping when decision.orgKind is missing or non-personal", async () => {
+    const P2 = "00000000-0000-4000-8000-000000000022";
+    for (const orgKind of [undefined, "enterprise"]) {
+      (authorizeMeshAction as jest.Mock).mockResolvedValueOnce({ allow: true, reason: "ok", orgKind });
+      (listMeshArtifacts as jest.Mock).mockResolvedValueOnce([
+        { artifactId: "art_own001", ownerPrincipalId: P1, name: "mine.txt" },
+        { artifactId: "art_oth002", ownerPrincipalId: P2, name: "secret.txt" },
+      ]);
+      const res = await listArtifactsRoute(
+        new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts"),
+      );
+      expect(res.status).toBe(200);
+      expect(listMeshArtifacts).toHaveBeenLastCalledWith(expect.anything(), {
+        orgId: ORG_ID,
+        threadId: null,
+        limit: 50,
+        ownerPrincipalId: P1,
+      });
+      const json = await res.json();
+      expect(json.artifacts.map((a: { artifactId: string }) => a.artifactId)).toEqual(["art_own001"]);
+    }
   });
 });

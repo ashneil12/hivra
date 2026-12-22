@@ -65,7 +65,13 @@ export async function GET(req: NextRequest) {
     const threadId = req.nextUrl.searchParams.get("thread")?.trim() || null;
     const rawLimit = req.nextUrl.searchParams.get("limit");
     const limit = rawLimit ? Math.max(1, Math.min(Number.parseInt(rawLimit, 10) || 50, 100)) : 50;
-    const rawArtifacts = await listMeshArtifacts(supabaseAdmin, { orgId, threadId, limit });
+    const ownerPrincipalId = decision.orgKind === "personal" ? null : principalId;
+    const rawArtifacts = await listMeshArtifacts(supabaseAdmin, {
+      orgId,
+      threadId,
+      limit,
+      ownerPrincipalId,
+    });
     const artifacts =
       decision.orgKind === "personal"
         ? rawArtifacts
