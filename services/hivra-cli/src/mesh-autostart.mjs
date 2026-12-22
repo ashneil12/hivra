@@ -5,10 +5,45 @@ import path from "node:path";
 
 import { DEFAULT_CLI_ENTRY_PATH } from "./cli-installer.mjs";
 
+const HOMEBREW_PREFIXES = ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"];
+
 function assertSafeServicePath(value, label) {
   const str = String(value || "");
   if (!str || /[\r\n\0]/.test(str)) {
     throw new Error(`Invalid ${label}: must not be empty or contain control characters.`);
+  }
+  return str;
+}
+
+export function normalizeHomebrewNodePath(nodePath, existsSync = fs.existsSync) {
+  const str = String(nodePath || "");
+  for (const prefix of HOMEBREW_PREFIXES) {
+    const cellarPrefix = `${prefix}/Cellar/`;
+    if (!str.startsWith(cellarPrefix)) continue;
+    const parts = str.slice(cellarPrefix.length).split("/");
+    if (parts.length !== 4) return str;
+    const [formula, version, binDir, binName] = parts;
+    if (
+      !formula ||
+      !version ||
+      formula === "." ||
+      formula === ".." ||
+      version === "." ||
+      version === ".." ||
+      binDir !== "bin" ||
+      binName !== "node"
+    ) {
+      return str;
+    }
+    const stableOptPath = `${prefix}/opt/${formula}/bin/node`;
+    try {
+      if (typeof existsSync === "function" && existsSync(stableOptPath)) {
+        return stableOptPath;
+      }
+    } catch {
+      // Fall back to original nodePath if probing the opt symlink fails.
+    }
+    return str;
   }
   return str;
 }
@@ -40,9 +75,10 @@ export function resolveMeshAutostartConfig({
   platform = process.platform,
   nodePath = process.execPath,
   cliEntryPath = DEFAULT_CLI_ENTRY_PATH,
+  existsSync = fs.existsSync,
 } = {}) {
   const safeHome = assertSafeServicePath(homeDir, "homeDir");
-  const safeNode = assertSafeServicePath(nodePath, "nodePath");
+  const safeNode = normalizeHomebrewNodePath(assertSafeServicePath(nodePath, "nodePath"), existsSync);
   const entry = assertSafeServicePath(path.resolve(cliEntryPath), "cliEntryPath");
   const logDir = path.join(safeHome, ".local", "state", "hivra");
   const logFile = path.join(logDir, "mesh.log");
@@ -139,8 +175,9 @@ export function enableMeshAutostart({
   dryRun = false,
   skipSystemCtl = false,
   execImpl = execFileSync,
+  existsSync = fs.existsSync,
 } = {}) {
-  const cfg = resolveMeshAutostartConfig({ homeDir, platform, nodePath, cliEntryPath });
+  const cfg = resolveMeshAutostartConfig({ homeDir, platform, nodePath, cliEntryPath, existsSync });
   let serviceLoaded = false;
 
   if (!dryRun) {
