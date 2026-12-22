@@ -628,4 +628,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261217020000", name: "provider_release_admission_2026_12_17_1" },
   { version: "20261217170000", name: "provider_release_admission_2026_12_17_2" },
   { version: "20261222030000", name: "mesh_list_artifacts_owner_filter" },
+  { version: "20261222190000", name: "redteam_surface2_search_path_and_revokes" },
 ];
