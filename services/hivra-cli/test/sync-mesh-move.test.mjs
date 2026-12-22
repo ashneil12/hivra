@@ -4934,3 +4934,86 @@ test("LocalMeshStore permanent expires_at=null survives prune while invalid date
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("mesh-autostart normalizes versioned Homebrew Cellar node paths to stable opt symlinks across Apple Silicon, Intel, and Linuxbrew", async () => {
+  const { resolveMeshAutostartConfig } = await import("../src/mesh-autostart.mjs");
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-brew-autostart-"));
+  const cliEntry = path.join(tmpHome, ".hivra", "cli-runtime", "bin", "hivra.mjs");
+
+  try {
+    // 1. Apple Silicon Homebrew node@22 -> /opt/homebrew/opt/node@22/bin/node (plist ProgramArguments + PATH)
+    const armCfg = resolveMeshAutostartConfig({
+      homeDir: tmpHome,
+      platform: "darwin",
+      nodePath: "/opt/homebrew/Cellar/node@22/22.24.0/bin/node",
+      cliEntryPath: cliEntry,
+      existsSync: (p) => p === "/opt/homebrew/opt/node@22/bin/node",
+    });
+    assert.equal(armCfg.kind, "launchd");
+    assert.ok(armCfg.content.includes("<string>/opt/homebrew/opt/node@22/bin/node</string>"));
+    assert.ok(armCfg.content.includes(":/opt/homebrew/opt/node@22/bin:"));
+    assert.equal(armCfg.content.includes("Cellar"), false);
+
+    // 2. Intel macOS Homebrew node -> /usr/local/opt/node/bin/node (plist ProgramArguments + PATH)
+    const intelCfg = resolveMeshAutostartConfig({
+      homeDir: tmpHome,
+      platform: "darwin",
+      nodePath: "/usr/local/Cellar/node/22.14.0/bin/node",
+      cliEntryPath: cliEntry,
+      existsSync: (p) => p === "/usr/local/opt/node/bin/node",
+    });
+    assert.ok(intelCfg.content.includes("<string>/usr/local/opt/node/bin/node</string>"));
+    assert.ok(intelCfg.content.includes(":/usr/local/opt/node/bin:"));
+    assert.equal(intelCfg.content.includes("Cellar"), false);
+
+    // 3. Linuxbrew node@22 -> /home/linuxbrew/.linuxbrew/opt/node@22/bin/node (systemd ExecStart)
+    const linuxCfg = resolveMeshAutostartConfig({
+      homeDir: tmpHome,
+      platform: "linux",
+      nodePath: "/home/linuxbrew/.linuxbrew/Cellar/node@22/22.24.0/bin/node",
+      cliEntryPath: cliEntry,
+      existsSync: (p) => p === "/home/linuxbrew/.linuxbrew/opt/node@22/bin/node",
+    });
+    assert.equal(linuxCfg.kind, "systemd-user");
+    assert.ok(linuxCfg.content.includes('ExecStart="/home/linuxbrew/.linuxbrew/opt/node@22/bin/node" '));
+    assert.equal(linuxCfg.content.includes("Cellar"), false);
+
+    // 4. Fallback when opt symlink does not exist: keeps original Cellar path
+    const fallbackCfg = resolveMeshAutostartConfig({
+      homeDir: tmpHome,
+      platform: "darwin",
+      nodePath: "/opt/homebrew/Cellar/node@22/22.24.0/bin/node",
+      cliEntryPath: cliEntry,
+      existsSync: () => false,
+    });
+    assert.ok(fallbackCfg.content.includes("<string>/opt/homebrew/Cellar/node@22/22.24.0/bin/node</string>"));
+    assert.ok(fallbackCfg.content.includes(":/opt/homebrew/Cellar/node@22/22.24.0/bin:"));
+
+    // 5. enableMeshAutostart forwards existsSync and writes plist with zero Cellar refs
+    const en = enableMeshAutostart({
+      homeDir: tmpHome,
+      platform: "darwin",
+      nodePath: "/opt/homebrew/Cellar/node@22/22.24.0/bin/node",
+      cliEntryPath: cliEntry,
+      skipSystemCtl: true,
+      existsSync: (p) => p === "/opt/homebrew/opt/node@22/bin/node",
+    });
+    assert.equal(en.ok, true);
+    const written = fs.readFileSync(en.filePath, "utf8");
+    assert.ok(written.includes("<string>/opt/homebrew/opt/node@22/bin/node</string>"));
+    assert.ok(written.includes(":/opt/homebrew/opt/node@22/bin:"));
+    assert.equal(written.includes("Cellar"), false);
+
+    // 6. Malformed/traversal or non-Cellar paths are not rewritten
+    const traversalCfg = resolveMeshAutostartConfig({
+      homeDir: tmpHome,
+      platform: "darwin",
+      nodePath: "/opt/homebrew/Cellar/../22.24.0/bin/node",
+      cliEntryPath: cliEntry,
+      existsSync: () => true,
+    });
+    assert.ok(traversalCfg.content.includes("<string>/opt/homebrew/Cellar/../22.24.0/bin/node</string>"));
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
