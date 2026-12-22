@@ -15,7 +15,7 @@ function failure(error: unknown) {
     error.code === "not_found" ? 404 : error.code === "plan_required" ? 402
       : error.code === "conflict" || error.code === "not_ready" ? 409 : 503,
     undefined, { code: error.code });
-  return apiError("The gVisor computer operation could not be confirmed.", 500);
+  return apiError("The sandbox operation could not be confirmed.", 500);
 }
 
 async function handleGET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {

@@ -99,6 +99,24 @@ const eslintConfig = defineConfig([
   },
   {
     files: [
+      "**/src/app/api/**/*.ts",
+      "**/src/app/api/**/*.tsx",
+      "**/src/lib/v1/**/*.ts",
+    ],
+    ignores: [
+      "**/src/app/api/cron/**",
+      "**/src/app/api/admin/**",
+      "**/src/app/api/internal/**",
+      "**/__tests__/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+    ],
+    rules: {
+      "hivra/no-public-serializer-leaks": "error",
+    },
+  },
+  {
+    files: [
       "**/__tests__/**/*.ts",
       "**/__tests__/**/*.tsx",
       "**/*.test.ts",

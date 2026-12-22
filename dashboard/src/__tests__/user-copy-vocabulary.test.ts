@@ -32,6 +32,10 @@ export const BANNED_TERMS: Array<{ term: string; instead: string; pattern: RegEx
   { term: "escape hatch", instead: "plain description of the action", pattern: /\bescape hatch\b/gi },
   { term: "balloon floor", instead: "\"Guaranteed\" / \"Can burst to\"", pattern: /\bballoon floor\b/gi },
   { term: "Available alpha", instead: "\"Preview\"", pattern: /\bavailable alpha\b/gi },
+  { term: "gVisor", instead: "\"isolated cloud sandbox\"", pattern: /\bgvisor\b/gi },
+  { term: "runsc", instead: "\"isolated cloud sandbox\"", pattern: /\brunsc\b/gi },
+  { term: "Web Craft Studio", instead: "\"Hivra Design\"", pattern: /\bweb\s+craft\s+studio\b/gi },
+  { term: "8B-12B", instead: "approved model/plan copy", pattern: /\b8b\s*[-–—]\s*12b\b/gi },
 ];
 
 /** Attributes whose string values people read. */
