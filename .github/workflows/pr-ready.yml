@@ -1,14 +1,15 @@
 name: PR Governance Labels
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
   pull_request_review:
     types: [submitted, dismissed]
 
 permissions:
   contents: read
-  pull-requests: write
+  issues: read
+  pull-requests: read
 
 jobs:
   label:
@@ -22,7 +23,7 @@ jobs:
             .github/MAINTAINER_PATHS
             .github/TRUSTED
             .github/scripts/pr-ready.cjs
-      - name: Evaluate PR governance labels
+      - name: Evaluate PR governance labels and auto-close guard
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
@@ -36,12 +37,68 @@ jobs:
           const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
           const pr = event.pull_request;
           if (!pr) process.exit(0);
+          if (!Number.isInteger(pr.number) || pr.number <= 0) {
+            console.error(`Invalid pull_request.number in event payload: ${String(pr.number)}`);
+            process.exit(1);
+          }
 
           const repo = process.env.GITHUB_REPOSITORY;
-          const ghJson = (endpoint) =>
-            JSON.parse(
-              execFileSync("gh", ["api", "--paginate", endpoint], { encoding: "utf8" }) || "[]"
-            );
+          const ghJsonArray = (endpoint) => {
+            const raw =
+              execFileSync("gh", ["api", "--paginate", "--slurp", endpoint], {
+                encoding: "utf8",
+                maxBuffer: 64 * 1024 * 1024,
+                timeout: 30_000,
+              }) || "[]";
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed.flat() : [];
+          };
+
+          const lookupTarget = (num) => {
+            if (!Number.isInteger(num) || num <= 0) {
+              return { kind: "error", message: "invalid issue number" };
+            }
+            try {
+              const raw = execFileSync("gh", ["api", `repos/${repo}/issues/${num}`], {
+                encoding: "utf8",
+                stdio: ["ignore", "pipe", "pipe"],
+                timeout: 30_000,
+                maxBuffer: 4 * 1024 * 1024,
+              });
+              const item = JSON.parse(raw);
+              if (item && item.pull_request) {
+                return {
+                  kind: "pull_request",
+                  state: item.state || "unknown",
+                  title: item.title || "",
+                };
+              }
+              return {
+                kind: "issue",
+                state: item && item.state ? item.state : "unknown",
+                title: item && item.title ? item.title : "",
+              };
+            } catch (err) {
+              const detail = String((err && err.stderr) || (err && err.message) || err || "").trim();
+              if (detail.includes("HTTP 404") || detail.includes("Not Found")) {
+                return { kind: "not_found" };
+              }
+              return { kind: "error", message: detail.split("\n")[0] || "gh api error" };
+            }
+          };
+
+          const commitsRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/commits?per_page=100`);
+          const guardResult = prReady.evaluateAutoCloseGuard({
+            prTitle: pr.title || "",
+            prBody: pr.body || "",
+            commits: commitsRes,
+            repository: repo,
+            lookupTarget,
+          });
+          if (!guardResult.ok) {
+            console.error(prReady.formatAutoCloseGuardFailure(guardResult));
+            process.exit(1);
+          }
 
           const maintainerPaths = prReady.parseListFile(fs.readFileSync(".github/MAINTAINER_PATHS", "utf8"));
           const trustedUsers = new Set(
@@ -50,8 +107,8 @@ jobs:
               .map((l) => l.replace(/^github:/i, "").toLowerCase())
           );
 
-          const filesRes = ghJson(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
-          const reviewsRes = ghJson(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100`);
+          const filesRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+          const reviewsRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100`);
 
           const desired = prReady.decidePrLabels({
             author: pr.user?.login || "",
