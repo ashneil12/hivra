@@ -107,8 +107,24 @@ function stripMarkdownNoise(rawText) {
   let atLineStart = true;
   let inFenceChar = "";
   let inFenceLen = 0;
-  let noHtmlCommentClose = false;
-  let noInlineHtmlCommentCloseUntil = 0;
+  // Forward-only caches (-2 = uninitialized, -1 = none remaining) so repeated unclosed
+  // HTML comments and blank-line lookups stay strictly O(n) across the entire input.
+  let nextHtmlCommentClose = -2;
+  let nextBlankLine = -2;
+  const findNextHtmlCommentClose = (from) => {
+    if (nextHtmlCommentClose === -1) return -1;
+    if (nextHtmlCommentClose === -2 || nextHtmlCommentClose < from) {
+      nextHtmlCommentClose = text.indexOf("-->", from);
+    }
+    return nextHtmlCommentClose;
+  };
+  const findNextBlankLine = (from) => {
+    if (nextBlankLine === -1) return -1;
+    if (nextBlankLine === -2 || nextBlankLine < from) {
+      nextBlankLine = text.indexOf("\n\n", from);
+    }
+    return nextBlankLine;
+  };
   // Tracks failed inline-code searches per backtick length so unmatched backticks stay O(n).
   const noClosingTickUntil = new Map();
 
@@ -167,18 +183,15 @@ function stripMarkdownNoise(rawText) {
             atLineStart = false;
             continue;
           }
-          if (!noHtmlCommentClose) {
-            const endIdx = text.indexOf("-->", start + 4);
-            if (endIdx !== -1) {
-              for (let k = start + 4; k < endIdx; k += 1) {
-                if (text[k] === "\n") out.push("\n");
-              }
-              out.push(" _ ");
-              i = endIdx + 3;
-              atLineStart = false;
-              continue;
+          const endIdx = findNextHtmlCommentClose(start + 4);
+          if (endIdx !== -1) {
+            for (let k = start + 4; k < endIdx; k += 1) {
+              if (text[k] === "\n") out.push("\n");
             }
-            noHtmlCommentClose = true;
+            out.push(" _ ");
+            i = endIdx + 3;
+            atLineStart = false;
+            continue;
           }
         }
         if (ch === "`" || ch === "~") {
@@ -222,11 +235,11 @@ function stripMarkdownNoise(rawText) {
       }
       // Inline <!-- is paragraph-scoped in CommonMark/GFM and cannot cross blank lines (\n\n).
       const searchStart = i + 4;
-      if (!noHtmlCommentClose && searchStart >= noInlineHtmlCommentCloseUntil) {
-        const blankLineIdx = text.indexOf("\n\n", searchStart);
+      const endIdx = findNextHtmlCommentClose(searchStart);
+      if (endIdx !== -1) {
+        const blankLineIdx = findNextBlankLine(searchStart);
         const searchLimit = blankLineIdx === -1 ? len : blankLineIdx;
-        const endIdx = text.indexOf("-->", searchStart);
-        if (endIdx !== -1 && endIdx < searchLimit) {
+        if (endIdx < searchLimit) {
           for (let k = searchStart; k < endIdx; k += 1) {
             if (text[k] === "\n") out.push("\n");
           }
@@ -234,11 +247,6 @@ function stripMarkdownNoise(rawText) {
           i = endIdx + 3;
           atLineStart = false;
           continue;
-        }
-        if (endIdx === -1) {
-          noHtmlCommentClose = true;
-        } else {
-          noInlineHtmlCommentCloseUntil = searchLimit;
         }
       }
     }
@@ -254,7 +262,7 @@ function stripMarkdownNoise(rawText) {
 
       if (searchStart >= failedUntil) {
         // Inline code spans do not cross blank lines (\n\n).
-        const blankLineIdx = text.indexOf("\n\n", searchStart);
+        const blankLineIdx = findNextBlankLine(searchStart);
         const searchLimit = blankLineIdx === -1 ? len : blankLineIdx;
         let j = searchStart;
         while (j < searchLimit) {
@@ -547,7 +555,8 @@ function evaluateAutoCloseGuard({
 
     if (target.kind === "pull_request") {
       const prState = target.state ? `${target.state} ` : "";
-      const titleSuffix = target.title ? ` ("${target.title}")` : "";
+      const safeTitle = target.title ? String(target.title).replace(/[\r\n]+/g, " ").trim() : "";
+      const titleSuffix = safeTitle ? ` ("${safeTitle}")` : "";
       violations.push({
         ...candidate,
         reason: "target_is_pull_request",

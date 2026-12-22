@@ -1,7 +1,7 @@
 name: PR Governance Labels
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
   pull_request_review:
     types: [submitted, dismissed]
@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
   issues: read
-  pull-requests: write
+  pull-requests: read
 
 jobs:
   label:
@@ -37,6 +37,10 @@ jobs:
           const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
           const pr = event.pull_request;
           if (!pr) process.exit(0);
+          if (!Number.isInteger(pr.number) || pr.number <= 0) {
+            console.error(`Invalid pull_request.number in event payload: ${String(pr.number)}`);
+            process.exit(1);
+          }
 
           const repo = process.env.GITHUB_REPOSITORY;
           const ghJsonArray = (endpoint) => {
@@ -44,16 +48,22 @@ jobs:
               execFileSync("gh", ["api", "--paginate", "--slurp", endpoint], {
                 encoding: "utf8",
                 maxBuffer: 64 * 1024 * 1024,
+                timeout: 30_000,
               }) || "[]";
             const parsed = JSON.parse(raw);
             return Array.isArray(parsed) ? parsed.flat() : [];
           };
 
           const lookupTarget = (num) => {
+            if (!Number.isInteger(num) || num <= 0) {
+              return { kind: "error", message: "invalid issue number" };
+            }
             try {
               const raw = execFileSync("gh", ["api", `repos/${repo}/issues/${num}`], {
                 encoding: "utf8",
                 stdio: ["ignore", "pipe", "pipe"],
+                timeout: 30_000,
+                maxBuffer: 4 * 1024 * 1024,
               });
               const item = JSON.parse(raw);
               if (item && item.pull_request) {

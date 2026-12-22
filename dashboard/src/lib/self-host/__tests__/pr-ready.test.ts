@@ -155,6 +155,24 @@ describe(".github/scripts/pr-ready.cjs", () => {
 
       expect(matches.map((m) => m.number)).toEqual([204]);
       expect(elapsedMs).toBeLessThan(250);
+
+      // Paragraph-scoped inline HTML comments before a trailing --> must stay O(n).
+      const hostileParagraphComments = "a <!--\n\n".repeat(15_000) + "closed #205\n-->";
+      const start2 = Date.now();
+      const matches2 = prReady.findAutoCloseReferences(hostileParagraphComments);
+      const elapsedMs2 = Date.now() - start2;
+
+      expect(matches2.map((m) => m.number)).toEqual([205]);
+      expect(elapsedMs2).toBeLessThan(250);
+
+      // Same-paragraph repeated inline <!-- before \n\n--> must also stay O(n).
+      const hostileSameParagraph = "a <!-- ".repeat(15_000) + "closed #206\n\n-->";
+      const start3 = Date.now();
+      const matches3 = prReady.findAutoCloseReferences(hostileSameParagraph);
+      const elapsedMs3 = Date.now() - start3;
+
+      expect(matches3.map((m) => m.number)).toEqual([206]);
+      expect(elapsedMs3).toBeLessThan(250);
     });
   });
 
@@ -208,6 +226,18 @@ describe(".github/scripts/pr-ready.cjs", () => {
       const formatted = prReady.formatAutoCloseGuardFailure(res);
       expect(formatted).toContain("agentes task #204");
       expect(formatted).toContain("open GitHub Pull Request");
+    });
+
+    it("sanitizes CR/LF characters from target PR titles in violation output", () => {
+      const res = prReady.evaluateAutoCloseGuard({
+        prBody: "closed #204",
+        repository: "ashneil12/hivra",
+        lookupTarget: () => ({ kind: "pull_request", state: "open", title: "Line 1\r\nLine 2\nLine 3" }),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.violations[0].detail).toContain('("Line 1 Line 2 Line 3")');
+      expect(res.violations[0].detail).not.toMatch(/[\r\n]/);
     });
 
     it("fails when a closing keyword targets a non-existent GitHub issue (unprefixed agentes task ID)", () => {
