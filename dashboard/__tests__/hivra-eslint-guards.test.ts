@@ -118,4 +118,154 @@ describe("hivra custom ESLint guards catch real past mistakes", () => {
     );
     expect(cleanMsgs).toHaveLength(0);
   });
+
+  it("catches forbidden internal terms in public API JSON serializers", () => {
+    const gvisorMsgs = lintCode(
+      'export async function GET() { return NextResponse.json({ isolation: "gvisor" }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(gvisorMsgs).toHaveLength(1);
+    expect(gvisorMsgs[0].message).toContain("gvisor");
+    expect(gvisorMsgs[0].message).toContain("isolated cloud sandbox");
+
+    const runscMsgs = lintCode(
+      'export async function GET() { return Response.json({ driver: "runsc" }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(runscMsgs).toHaveLength(1);
+    expect(runscMsgs[0].message).toContain("runsc");
+
+    const wcsMsgs = lintCode(
+      'export const card = { product: "Web Craft Studio" };',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/catalog/route.ts"
+    );
+    expect(wcsMsgs).toHaveLength(1);
+    expect(wcsMsgs[0].message).toContain("Hivra Design");
+
+    const paramBandMsgs = lintCode(
+      'export async function GET() { return NextResponse.json({ tier: "8B-12B" }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/catalog/route.ts"
+    );
+    expect(paramBandMsgs).toHaveLength(1);
+    expect(paramBandMsgs[0].message).toContain("8B-12B");
+
+    const okComparisonAndLog = lintCode(
+      'export function check(a: { computer_substrate: string }) { if (a.computer_substrate === "gvisor") { log.info("gvisor ready"); return NextResponse.json({ isolation: "isolated_sandbox", product: "Hivra Design" }); } }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(okComparisonAndLog).toHaveLength(0);
+
+    const shorthandMsgs = lintCode(
+      'export async function GET() { const isolation = "gvisor"; return NextResponse.json({ isolation }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(shorthandMsgs).toHaveLength(1);
+
+    const newResponseMsgs = lintCode(
+      'export async function GET() { return new Response(JSON.stringify({ backend: "runsc" })); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(newResponseMsgs).toHaveLength(1);
+
+    const okDbInsert = lintCode(
+      'export async function POST(db: any) { await db.from("sandboxes").insert({ runtime: "gvisor" }); return NextResponse.json({ ok: true }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(okDbInsert).toHaveLength(0);
+
+    const okFunctionBoundary = lintCode(
+      'export const cfg = { name: () => { const internal = "gvisor"; return launch(internal); } };',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(okFunctionBoundary).toHaveLength(0);
+
+    const okMemberAccessAndShadowing = lintCode(
+      'function internal(db: any) { const mode = "gvisor"; return db.from("x").insert({ mode }); } export async function GET(req: any, mode: string) { const isolation = "gvisor"; await req.db.eq("i", isolation); return NextResponse.json({ label: req.isolation, mode }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(okMemberAccessAndShadowing).toHaveLength(0);
+
+    const interpolatedTemplateVarMsgs = lintCode(
+      'export async function GET(host: string) { const msg = `Powered by gVisor on ${host}`; return NextResponse.json({ message: msg }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/lib/v1/sandboxes-create.ts"
+    );
+    expect(interpolatedTemplateVarMsgs).toHaveLength(1);
+
+    const objectVarMsgs = lintCode(
+      'export async function GET() { const payload = { backend: "runsc" }; return NextResponse.json(payload); }',
+      "hivra/no-public-serializer-leaks",
+      "src/lib/v1/sandboxes-create.ts"
+    );
+    expect(objectVarMsgs).toHaveLength(1);
+
+    const ternaryAsConstMsgs = lintCode(
+      'export async function GET(isSandbox: boolean) { const isolation = isSandbox ? ("gvisor" as const) : ("kvm" as const); return NextResponse.json({ isolation }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(ternaryAsConstMsgs).toHaveLength(1);
+    expect(ternaryAsConstMsgs[0].message).toContain("gvisor");
+
+    const tsSatisfiesAndNonNullMsgs = lintCode(
+      'export async function GET() { const raw = ("runsc" satisfies string)!; return NextResponse.json({ backend: raw }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(tsSatisfiesAndNonNullMsgs).toHaveLength(1);
+    expect(tsSatisfiesAndNonNullMsgs[0].message).toContain("runsc");
+
+    const aliasedObjectMsgs = lintCode(
+      'export async function GET() { const b = "runsc"; const p = { backend: b }; return NextResponse.json(p); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(aliasedObjectMsgs).toHaveLength(1);
+
+    const spreadObjectMsgs = lintCode(
+      'export async function GET() { const base = { backend: "runsc" }; const p = { ...base, ok: true }; return NextResponse.json(p); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(spreadObjectMsgs).toHaveLength(1);
+
+    const logicalAndArrayMsgs = lintCode(
+      'export async function GET(fallback?: string) { const mode = fallback ?? "gvisor"; const list = [mode]; return NextResponse.json({ modes: list }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(logicalAndArrayMsgs).toHaveLength(1);
+
+    const templateExprAliasMsgs = lintCode(
+      'export async function GET() { const b = "runsc"; const note = `sandbox=${b}`; return NextResponse.json({ note }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(templateExprAliasMsgs).toHaveLength(1);
+
+    const tsTypeAssertionMsgs = lintCode(
+      'export async function GET() { const label = <const>"Web Craft Studio"; return NextResponse.json({ label }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/catalog/route.ts"
+    );
+    expect(tsTypeAssertionMsgs).toHaveLength(1);
+    expect(tsTypeAssertionMsgs[0].message).toContain("Hivra Design");
+
+    const okInternalHelperCall = lintCode(
+      'export async function POST() { await launchRemote({ runtime: "gvisor" }); return NextResponse.json({ ok: true }); }',
+      "hivra/no-public-serializer-leaks",
+      "src/app/api/v1/sandboxes/route.ts"
+    );
+    expect(okInternalHelperCall).toHaveLength(0);
+  });
 });

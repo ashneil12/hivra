@@ -75,7 +75,7 @@ async function handlePOST(request: NextRequest, context: { params: Promise<{ id:
     if (error instanceof GvisorTargetError) return apiError(error.message,
       error.code === "database_failed" ? 500 : error.code === "remote_failed" ? 502 : 409, undefined,
       { code: error.code, stage: "readiness-check" });
-    return apiError("The gVisor host preparation failed.", 500);
+    return apiError("The sandbox host preparation failed.", 500);
   }
 }
 

@@ -9,6 +9,58 @@ const LOCAL_MAC_PATH_RE = /\/Users\/([^/\s"'\`]+)/g;
 const LOCAL_PRIVATE_TMP_RE = new RegExp("\\/" + "private\\/" + "tmp(?:\\/|\\b)");
 const LIVE_FLEET_HOST_RE = /(?<![A-Za-z0-9])pve\d+(?![A-Za-z0-9])/i;
 
+const FORBIDDEN_PUBLIC_SERIALIZER_TERMS = [
+  {
+    term: "gvisor",
+    pattern: /\bgvisor\b/i,
+    instead: 'public product language ("isolated cloud sandbox" / "sandbox")',
+  },
+  {
+    term: "runsc",
+    pattern: /\brunsc\b/i,
+    instead: 'public product language ("isolated cloud sandbox" / "sandbox")',
+  },
+  {
+    term: "Web Craft Studio",
+    pattern: /\bweb\s+craft\s+studio\b/i,
+    instead: '"Hivra Design"',
+  },
+  {
+    term: "8B-12B",
+    pattern: /\b8b\s*[-–—]\s*12b\b/i,
+    instead: 'approved model/plan copy (never expose internal parameter-band jargon)',
+  },
+];
+
+const PUBLIC_SERIALIZER_CALL_RE = /^(?:json|jsonOk|jsonError|apiSuccess|apiError|ok|fail)$/;
+const PUBLIC_SERIALIZER_OBJECT_KEYS = new Set([
+  "isolation",
+  "substrate",
+  "runtime",
+  "driver",
+  "engine",
+  "label",
+  "title",
+  "description",
+  "message",
+  "error",
+  "summary",
+  "subtitle",
+  "badge",
+  "plan",
+  "tier",
+  "product",
+  "model",
+  "modelSize",
+  "displayName",
+  "name",
+  "copy",
+  "hint",
+  "detail",
+  "details",
+  "reason",
+]);
+
 function getMemberName(node) {
   if (!node) return "";
   if (node.type === "Identifier") return node.name;
@@ -197,6 +249,298 @@ const noUnhygienicTestFixtures = {
   },
 };
 
+function getPropertyKeyName(node) {
+  if (!node) return "";
+  if (node.type === "Identifier") return node.name;
+  if (node.type === "Literal" && typeof node.value === "string") return node.value;
+  return "";
+}
+
+const DB_OR_INTERNAL_CALL_RE = /^(?:insert|update|upsert|delete|eq|neq|in|match|filter|from|rpc|select|order|limit|single|maybeSingle)$/;
+
+function isFunctionBoundary(node) {
+  return (
+    node.type === "FunctionDeclaration" ||
+    node.type === "FunctionExpression" ||
+    node.type === "ArrowFunctionExpression"
+  );
+}
+
+function isInComparisonOrInternalContext(node) {
+  let cur = node;
+  while (cur && cur.parent) {
+    const p = cur.parent;
+    if (isFunctionBoundary(p)) return false;
+    if (
+      p.type === "BinaryExpression" &&
+      ["===", "!==", "==", "!="].includes(p.operator)
+    ) {
+      return true;
+    }
+    if (p.type === "SwitchCase" && p.test === cur) return true;
+    if (p.type === "ImportDeclaration" || p.type === "ExportAllDeclaration") return true;
+    if (p.type === "TSLiteralType" || p.type === "TSTypeReference") return true;
+    if (p.type === "CallExpression") {
+      if (
+        p.callee.type === "MemberExpression" &&
+        ["log", "console", "logger"].includes(getMemberName(p.callee.object))
+      ) {
+        return true;
+      }
+      const methodName =
+        p.callee.type === "MemberExpression"
+          ? getMemberName(p.callee.property)
+          : p.callee.type === "Identifier"
+            ? p.callee.name
+            : "";
+      if (DB_OR_INTERNAL_CALL_RE.test(methodName)) {
+        return true;
+      }
+    }
+    cur = p;
+  }
+  return false;
+}
+
+function isSerializerCallOrNew(node) {
+  if (node.type === "CallExpression") {
+    const calleeName =
+      node.callee.type === "Identifier"
+        ? node.callee.name
+        : node.callee.type === "MemberExpression"
+          ? getMemberName(node.callee.property)
+          : "";
+    if (PUBLIC_SERIALIZER_CALL_RE.test(calleeName)) {
+      if (node.callee.type === "MemberExpression" && calleeName === "json") {
+        const objName = getMemberName(node.callee.object);
+        return objName === "NextResponse" || objName === "Response";
+      }
+      return node.callee.type === "Identifier";
+    }
+  }
+  if (node.type === "NewExpression") {
+    const ctorName = getMemberName(node.callee);
+    return ctorName === "Response" || ctorName === "NextResponse";
+  }
+  return false;
+}
+
+function isInsidePublicSerializer(node) {
+  let matchedPublicKey = false;
+  let insideNonSerializerCall = false;
+  let cur = node;
+  while (cur && cur.parent) {
+    const p = cur.parent;
+    if (isFunctionBoundary(p)) break;
+    if (isSerializerCallOrNew(p)) return true;
+    if (p.type === "CallExpression") {
+      insideNonSerializerCall = true;
+    }
+    if (!insideNonSerializerCall && p.type === "Property" && p.value === cur) {
+      const keyName = getPropertyKeyName(p.key);
+      if (PUBLIC_SERIALIZER_OBJECT_KEYS.has(keyName)) {
+        matchedPublicKey = true;
+      }
+    }
+    cur = p;
+  }
+  return matchedPublicKey && !insideNonSerializerCall;
+}
+
+const noPublicSerializerLeaks = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Disallow internal runtime/codename terms (gvisor, runsc, Web Craft Studio, 8B-12B) in public API JSON serializers",
+    },
+    schema: [],
+  },
+  create(context) {
+    const scopeStack = [new Map()];
+
+    function currentScope() {
+      return scopeStack[scopeStack.length - 1];
+    }
+
+    function pushScope(params) {
+      const scope = new Map();
+      if (Array.isArray(params)) {
+        for (const param of params) {
+          if (param?.type === "Identifier") scope.set(param.name, null);
+        }
+      }
+      scopeStack.push(scope);
+    }
+
+    function popScope() {
+      if (scopeStack.length > 1) scopeStack.pop();
+    }
+
+    function lookupForbidden(name) {
+      for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
+        if (scopeStack[i].has(name)) {
+          return scopeStack[i].get(name);
+        }
+      }
+      return null;
+    }
+
+    function matchForbiddenTerm(text) {
+      if (!text || text.startsWith("/api/")) return null;
+      for (const entry of FORBIDDEN_PUBLIC_SERIALIZER_TERMS) {
+        if (entry.pattern.test(text)) return entry;
+      }
+      return null;
+    }
+
+    function extractForbiddenFromExpr(expr) {
+      if (!expr) return null;
+      const direct = getStringValue(expr);
+      if (direct !== null) return matchForbiddenTerm(direct);
+      if (
+        expr.type === "TSAsExpression" ||
+        expr.type === "TSSatisfiesExpression" ||
+        expr.type === "TSTypeAssertion" ||
+        expr.type === "TSNonNullExpression"
+      ) {
+        return extractForbiddenFromExpr(expr.expression);
+      }
+      if (expr.type === "Identifier") {
+        return lookupForbidden(expr.name);
+      }
+      if (expr.type === "ConditionalExpression") {
+        return (
+          extractForbiddenFromExpr(expr.consequent) ||
+          extractForbiddenFromExpr(expr.alternate)
+        );
+      }
+      if (expr.type === "LogicalExpression") {
+        return (
+          extractForbiddenFromExpr(expr.left) ||
+          extractForbiddenFromExpr(expr.right)
+        );
+      }
+      if (expr.type === "BinaryExpression" && expr.operator === "+") {
+        return (
+          extractForbiddenFromExpr(expr.left) ||
+          extractForbiddenFromExpr(expr.right)
+        );
+      }
+      if (expr.type === "TemplateLiteral") {
+        for (const q of expr.quasis || []) {
+          const hit = matchForbiddenTerm(q.value?.cooked ?? "");
+          if (hit) return hit;
+        }
+        for (const sub of expr.expressions || []) {
+          const hit = extractForbiddenFromExpr(sub);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (expr.type === "SpreadElement") {
+        return extractForbiddenFromExpr(expr.argument);
+      }
+      if (expr.type === "ArrayExpression") {
+        for (const el of expr.elements || []) {
+          const hit = extractForbiddenFromExpr(el);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (expr.type === "ObjectExpression") {
+        for (const prop of expr.properties || []) {
+          if (prop.type === "Property" && prop.value) {
+            const hit = extractForbiddenFromExpr(prop.value);
+            if (hit) return hit;
+          } else if (prop.type === "SpreadElement" && prop.argument) {
+            const hit = extractForbiddenFromExpr(prop.argument);
+            if (hit) return hit;
+          }
+        }
+        return null;
+      }
+      return null;
+    }
+
+    function reportTerm(node, entry) {
+      context.report({
+        node,
+        message:
+          'Forbidden internal term "' +
+          entry.term +
+          '" in public API response serializer. Replace with ' +
+          entry.instead +
+          ".",
+      });
+    }
+
+    function inspect(node, text) {
+      const entry = matchForbiddenTerm(text);
+      if (!entry) return;
+      if (isInComparisonOrInternalContext(node)) return;
+      if (!isInsidePublicSerializer(node)) return;
+      reportTerm(node, entry);
+    }
+
+    return {
+      BlockStatement() {
+        pushScope();
+      },
+      "BlockStatement:exit": popScope,
+      FunctionDeclaration(node) {
+        pushScope(node.params);
+      },
+      "FunctionDeclaration:exit": popScope,
+      FunctionExpression(node) {
+        pushScope(node.params);
+      },
+      "FunctionExpression:exit": popScope,
+      ArrowFunctionExpression(node) {
+        pushScope(node.params);
+      },
+      "ArrowFunctionExpression:exit": popScope,
+      VariableDeclarator(node) {
+        if (node.id?.type !== "Identifier") return;
+        const entry = extractForbiddenFromExpr(node.init);
+        currentScope().set(node.id.name, entry);
+      },
+      AssignmentExpression(node) {
+        if (node.left?.type !== "Identifier") return;
+        const entry = extractForbiddenFromExpr(node.right);
+        for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
+          if (scopeStack[i].has(node.left.name)) {
+            scopeStack[i].set(node.left.name, entry);
+            return;
+          }
+        }
+      },
+      Identifier(node) {
+        const entry = lookupForbidden(node.name);
+        if (!entry) return;
+        const parent = node.parent;
+        if (
+          !parent ||
+          (parent.type === "VariableDeclarator" && parent.id === node) ||
+          (parent.type === "Property" && parent.key === node) ||
+          (parent.type === "MemberExpression" && parent.property === node && !parent.computed)
+        ) {
+          return;
+        }
+        if (isInComparisonOrInternalContext(node)) return;
+        if (!isInsidePublicSerializer(node)) return;
+        reportTerm(node, entry);
+      },
+      Literal(node) {
+        if (typeof node.value === "string") inspect(node, node.value);
+      },
+      TemplateElement(node) {
+        inspect(node, node.value?.cooked ?? "");
+      },
+    };
+  },
+};
+
 const hivraGuardsPlugin = {
   rules: {
     "no-polynomial-trim-regex": noPolynomialTrimRegex,
@@ -204,6 +548,7 @@ const hivraGuardsPlugin = {
     "no-url-substring-host-check": noUrlSubstringHostCheck,
     "no-bypassed-payer-guard": noBypassedPayerGuard,
     "no-unhygienic-test-fixtures": noUnhygienicTestFixtures,
+    "no-public-serializer-leaks": noPublicSerializerLeaks,
   },
 };
 

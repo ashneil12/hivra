@@ -28,7 +28,7 @@ async function handlePOST(request: NextRequest, context: { params: Promise<{ id:
     if (error instanceof GvisorComputerError) return apiError(error.message,
       error.code === "not_found" ? 404 : error.code === "plan_required" ? 402
         : error.code === "conflict" ? 409 : 503, undefined, { code: error.code });
-    return apiError("The gVisor command could not be confirmed.", 500);
+    return apiError("The sandbox command could not be confirmed.", 500);
   }
 }
 

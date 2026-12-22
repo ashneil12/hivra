@@ -304,7 +304,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if (!Number.isFinite(cpu) || cpu < 0.5 || cpu > 32 || Math.round(cpu * 2) !== cpu * 2
           || !Number.isInteger(ramGb) || ramGb < 1 || ramGb > 128
           || maximumCpu !== cpu || maximumRam !== ramGb) {
-          return apiError("gVisor computers reserve their full CPU and memory limit; reserved and maximum values must match.", 400);
+          return apiError("Isolated sandboxes reserve their full CPU and memory limit; reserved and maximum values must match.", 400);
         }
       }
       try {

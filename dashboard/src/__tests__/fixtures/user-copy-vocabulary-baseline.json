@@ -1,6 +1,6 @@
 {
   "app/dashboard/agent/[id]/page.tsx": {
-    "runtime": 5
+    "runtime": 3
   },
   "app/dashboard/instances/[id]/console/tabs/ConfigurationDangerZone.tsx": {
     "instance": 5
@@ -24,10 +24,6 @@
     "instance": 2,
     "runtime": 1
   },
-  "app/dashboard/ops/page.tsx": {
-    "instance": 2,
-    "runtime": 3
-  },
   "app/dashboard/vault/page.tsx": {
     "instance": 1,
     "runtime": 1
@@ -38,6 +34,9 @@
   },
   "app/providers/OpsTelemetryProvider.tsx": {
     "runtime": 1
+  },
+  "app/sandboxes/page.tsx": {
+    "gVisor": 3
   },
   "app/terms/page.tsx": {
     "instance": 1
@@ -70,7 +69,8 @@
     "instance": 1
   },
   "components/dashboard/welcome/DeploymentDestinationControl.tsx": {
-    "self-managed": 2
+    "self-managed": 2,
+    "gVisor": 1
   },
   "components/explorer/FileExplorer.tsx": {
     "instance": 3
@@ -78,11 +78,9 @@
   "components/hivra/BuzzConnectionsPage.tsx": {
     "runtime": 2
   },
-  "components/hivra/HivraChat.tsx": {
-    "the box": 1
-  },
-  "components/hivra/HivraGit.tsx": {
-    "the box": 1
+  "components/hivra/GvisorComputerManage.tsx": {
+    "gVisor": 5,
+    "runsc": 1
   },
   "components/hivra/HivraGitHubConnect.tsx": {
     "the box": 1
@@ -92,16 +90,10 @@
     "runtime": 15
   },
   "components/hivra/HivraSkills.tsx": {
-    "the box": 3
+    "the box": 2
   },
   "components/hivra/HivraTelegram.tsx": {
     "the box": 1
-  },
-  "components/hivra/PoolMeter.tsx": {
-    "the box": 1
-  },
-  "components/hivra/RuntimeSurfaceFrame.tsx": {
-    "runtime": 3
   },
   "components/hivra/SkillInstallPicker.tsx": {
     "the box": 1
@@ -110,7 +102,8 @@
     "the box": 2
   },
   "components/infrastructure/InfrastructureConnectionWizard.tsx": {
-    "runtime": 1
+    "runtime": 1,
+    "gVisor": 3
   },
   "components/infrastructure/InfrastructureConnectionsPage.tsx": {
     "Canary": 3,
@@ -118,7 +111,11 @@
     "escape hatch": 1
   },
   "components/infrastructure/InfrastructureEntryChooser.tsx": {
-    "instance": 1
+    "instance": 1,
+    "gVisor": 1
+  },
+  "components/infrastructure/InfrastructurePrepareDialog.tsx": {
+    "gVisor": 1
   },
   "components/instances/AgentSwitcher.tsx": {
     "instance": 3
@@ -136,11 +133,11 @@
   "components/instances/InstanceTelegramConnect.tsx": {
     "instance": 3
   },
-  "components/landing/FullTokenomicsSection.tsx": {
-    "runtime": 1
-  },
   "components/launch/LaunchJourney.tsx": {
     "runtime": 1
+  },
+  "components/pools/PoolControlPanel.tsx": {
+    "gVisor": 1
   },
   "components/scheduled-tasks/TaskModal.tsx": {
     "instance": 1
@@ -153,18 +150,5 @@
   },
   "components/webui/WebuiIframe.tsx": {
     "instance": 3
-  },
-  "components/workspace/CanaryTestGuide.tsx": {
-    "Canary": 7,
-    "runtime": 1
-  },
-  "components/workspace/WorkspaceStateNotice.tsx": {
-    "runtime": 1
-  },
-  "components/workspace/workspace-conversation-adapters.tsx": {
-    "runtime": 1
-  },
-  "components/workspace/workspace-surface-adapters.tsx": {
-    "runtime": 1
   }
 }
