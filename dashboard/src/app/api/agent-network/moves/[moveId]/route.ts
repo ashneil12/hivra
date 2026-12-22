@@ -89,16 +89,51 @@ async function principalOwnsOrTargetsMove(
   principalId: string,
   row: { initiated_by_principal_id: string | null; target_computer_id: string },
 ): Promise<boolean> {
-  if (row.initiated_by_principal_id === principalId) return true;
+  if (row.initiated_by_principal_id?.toLowerCase() === principalId.toLowerCase()) {
+    return true;
+  }
+  // Never trust self-reported hivra_mesh_presence.computer_id: any joined principal
+  // can overwrite its own presence row with an arbitrary computer_id. Only authorize
+  // a non-initiating principal when server-authoritative canonical binding proves
+  // this principal's agent identity is actively bound to target_computer_id.
+  if (!UUID_PATTERN.test(row.target_computer_id)) return false;
   if (!supabaseAdmin || typeof supabaseAdmin.from !== "function") return false;
-  const { data, error: presenceError } = await supabaseAdmin
-    .from("hivra_mesh_presence")
-    .select("computer_id")
+  const { data: principalRow, error: principalError } = await supabaseAdmin
+    .from("hivra_principals")
+    .select("agent_identity_id, owner_user_id")
     .eq("org_id", orgId)
-    .eq("principal_id", principalId)
+    .eq("id", principalId)
+    .eq("state", "joined")
     .maybeSingle();
-  if (presenceError) throw new Error("Failed to verify move ownership");
-  return Boolean(data?.computer_id && data.computer_id === row.target_computer_id);
+  if (principalError) throw new Error("Failed to verify move ownership");
+  if (!principalRow?.agent_identity_id || !principalRow?.owner_user_id) return false;
+
+  const { data: bindingRow, error: bindingError } = await supabaseAdmin
+    .from("hivra_canonical_primary_bindings")
+    .select("computer_id")
+    .eq("agent_identity_id", principalRow.agent_identity_id)
+    .eq("user_id", principalRow.owner_user_id)
+    .eq("status", "active")
+    .maybeSingle();
+  if (bindingError) throw new Error("Failed to verify move ownership");
+  if (!bindingRow?.computer_id) return false;
+
+  const canonicalComputerId = String(bindingRow.computer_id);
+  if (canonicalComputerId.toLowerCase() === row.target_computer_id.toLowerCase()) {
+    return true;
+  }
+
+  // CLI move flows record hivra_agents.id (source_id) as target_computer_id,
+  // which maps to the active canonical computer via hivra_canonical_source_mappings.
+  const { data: sourceMappingRow, error: sourceMappingError } = await supabaseAdmin
+    .from("hivra_canonical_source_mappings")
+    .select("source_id")
+    .eq("computer_id", canonicalComputerId)
+    .eq("user_id", principalRow.owner_user_id)
+    .eq("source_id", row.target_computer_id)
+    .maybeSingle();
+  if (sourceMappingError) throw new Error("Failed to verify move ownership");
+  return Boolean(sourceMappingRow?.source_id);
 }
 
 export async function GET(

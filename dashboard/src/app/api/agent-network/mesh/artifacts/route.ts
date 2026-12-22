@@ -14,6 +14,7 @@ import {
 import {
   authorizeMeshAction,
   createMeshArtifact,
+  getMeshArtifact,
   isBlockedArtifactFilename,
   listMeshArtifacts,
   MESH_DEFAULT_TTL_SECONDS,
@@ -78,7 +79,19 @@ export async function GET(req: NextRequest) {
     const threadId = req.nextUrl.searchParams.get("thread")?.trim() || null;
     const rawLimit = req.nextUrl.searchParams.get("limit");
     const limit = rawLimit ? Math.max(1, Math.min(Number.parseInt(rawLimit, 10) || 50, 100)) : 50;
-    const artifacts = await listMeshArtifacts(supabaseAdmin, { orgId, threadId, limit });
+    const ownerPrincipalId = decision.orgKind === "personal" ? null : principalId;
+    const rawArtifacts = await listMeshArtifacts(supabaseAdmin, {
+      orgId,
+      threadId,
+      limit,
+      ownerPrincipalId,
+    });
+    const artifacts =
+      decision.orgKind === "personal"
+        ? rawArtifacts
+        : rawArtifacts.filter(
+            (a) => a.ownerPrincipalId?.toLowerCase() === principalId.toLowerCase(),
+          );
     return jsonNoStore({ ok: true, artifacts }, 200);
   } catch (err) {
     if (err instanceof AgentNetworkError) return jsonNoStore({ error: err.message }, err.status);
@@ -193,6 +206,17 @@ export async function POST(req: NextRequest) {
     const sha256 = typeof body.sha256 === "string" && /^[a-fA-F0-9]{64}$/.test(body.sha256.trim())
       ? body.sha256.trim().toLowerCase()
       : null;
+
+    if (ARTIFACT_ID_RE.test(requestedId)) {
+      const existing = await getMeshArtifact(supabaseAdmin, {
+        orgId,
+        artifactId,
+        includeInlineContent: false,
+      });
+      if (existing && existing.ownerPrincipalId?.toLowerCase() !== principalId.toLowerCase()) {
+        return jsonNoStore({ error: "artifact_id already owned by another principal" }, 409);
+      }
+    }
 
     const storageKey = buildMeshArtifactStorageKey(orgId, artifactId, cleanName);
     const upload = await createMeshArtifactUploadUrl(supabaseAdmin, {

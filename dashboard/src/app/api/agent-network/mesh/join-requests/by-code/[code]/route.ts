@@ -8,7 +8,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { lookupMeshJoinRequestByCode } from "@/lib/agent-network/mesh-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
-import { resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -29,6 +29,9 @@ export async function GET(
 ) {
   const resolved = await resolveHubUserId(req);
   if (!resolved) return jsonNoStore({ error: "Unauthorized" }, 401);
+  if (!hasCliScope(resolved, "hosts:read")) {
+    return jsonNoStore({ error: "Token lacks hosts:read scope" }, 403);
+  }
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
   const rl = enforceRateLimit(`mesh_join_by_code:${resolved.userId}`, MESH_JOIN_BY_CODE_RATE_LIMIT);
   if (!rl.success) {

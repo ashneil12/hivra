@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
 
+import { log } from "@/lib/logger";
+
 import { authorizeNetworkRequest, type AuthzStore } from "./authorize";
 import { detectSensitiveMemoryContent } from "./brain-markdown";
 import { AgentNetworkError, appendAudit } from "./store";
@@ -669,17 +671,70 @@ export async function getMeshArtifact(
   return mapArtifactRow(row, Boolean(input.includeInlineContent));
 }
 
+const MESH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function listMeshArtifacts(
   db: SupabaseClient,
-  input: { orgId: string; threadId?: string | null; limit?: number },
+  input: {
+    orgId: string;
+    threadId?: string | null;
+    limit?: number;
+    ownerPrincipalId?: string | null;
+  },
 ): Promise<MeshArtifactRecord[]> {
-  const { data, error } = await db.rpc("hivra_mesh_list_artifacts", {
+  const limit =
+    typeof input.limit === "number" && Number.isFinite(input.limit)
+      ? Math.max(1, Math.min(Math.trunc(input.limit), 100))
+      : 50;
+
+  let ownerPrincipalId: string | null = null;
+  if (input.ownerPrincipalId !== undefined && input.ownerPrincipalId !== null) {
+    const trimmed = typeof input.ownerPrincipalId === "string" ? input.ownerPrincipalId.trim() : "";
+    if (!MESH_UUID_RE.test(trimmed)) {
+      throw new AgentNetworkError("Invalid ownerPrincipalId", 422, "HN422");
+    }
+    ownerPrincipalId = trimmed;
+  }
+
+  const baseArgs = {
     p_org_id: input.orgId,
     p_thread_id: input.threadId ?? null,
-    p_limit: Math.max(1, Math.min(input.limit ?? 50, 100)),
-  });
-  if (error) throwRpcFailure("list mesh artifacts", error);
-  const rows = Array.isArray(data) ? (data as MeshArtifactRow[]) : [];
+    p_limit: limit,
+  };
+
+  let data: unknown;
+  if (ownerPrincipalId === null) {
+    const res = await db.rpc("hivra_mesh_list_artifacts", baseArgs);
+    if (res.error) throwRpcFailure("list mesh artifacts", res.error);
+    data = res.data;
+  } else {
+    const res = await db.rpc("hivra_mesh_list_artifacts", {
+      ...baseArgs,
+      p_owner_principal_id: ownerPrincipalId,
+    });
+    if (res.error && (res.error.code === "PGRST202" || res.error.code === "42883")) {
+      log.warn("mesh.list_artifacts.legacy_3arg_fallback", {
+        source: "mesh-store",
+        orgId: input.orgId,
+        code: res.error.code,
+      });
+      const fallback = await db.rpc("hivra_mesh_list_artifacts", baseArgs);
+      if (fallback.error) throwRpcFailure("list mesh artifacts", fallback.error);
+      data = fallback.data;
+    } else if (res.error) {
+      throwRpcFailure("list mesh artifacts", res.error);
+    } else {
+      data = res.data;
+    }
+  }
+
+  const rawRows = Array.isArray(data) ? (data as MeshArtifactRow[]) : [];
+  const rows =
+    ownerPrincipalId === null
+      ? rawRows
+      : rawRows.filter(
+          (row) => row.owner_principal_id?.toLowerCase() === ownerPrincipalId.toLowerCase(),
+        );
   return rows.map((row) => mapArtifactRow(row, false));
 }
 

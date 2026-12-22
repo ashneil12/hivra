@@ -7,11 +7,14 @@ jest.mock("@/lib/rate-limit", () => ({
 jest.mock("@/lib/authenticated-rate-limit", () => ({
   enforceAuthenticatedRouteRateLimit: jest.fn(() => null),
 }));
-jest.mock("@/lib/infrastructure/cli-auth", () => ({
-  resolveHubUserId: jest.fn(),
-  hasCliScope: jest.fn(() => true),
-  isDirectCliTokenRequest: jest.fn(() => true),
-}));
+jest.mock("@/lib/infrastructure/cli-auth", () => {
+  const actual = jest.requireActual("@/lib/infrastructure/cli-auth");
+  return {
+    ...actual,
+    resolveHubUserId: jest.fn(),
+    isDirectCliTokenRequest: jest.fn(() => true),
+  };
+});
 jest.mock("@/app/api/infrastructure/connections/request-security", () => ({
   isSameOriginMutationRequest: jest.fn(() => true),
 }));
@@ -122,7 +125,11 @@ describe("/api/agent-network/mesh/join-requests & /peers/remove routes", () => {
     expect(startJson.approve_url).toContain("/dashboard/mesh-join?code=K7M2-9P4Q");
     expect(startJson.poll_token).toHaveLength(64);
 
-    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_1", scopes: ["hosts:write"] });
+    (resolveHubUserId as jest.Mock).mockResolvedValue({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:read", "hosts:write"],
+    });
     (lookupMeshJoinRequestByCode as jest.Mock).mockResolvedValue({
       requestId: REQ_ID,
       userCode: "K7M2-9P4Q",
@@ -232,5 +239,52 @@ describe("/api/agent-network/mesh/join-requests & /peers/remove routes", () => {
       }),
     );
     expect(teamRes.status).toBe(403);
+  });
+
+  it("rejects by-code lookup when CLI token lacks hosts:read scope (real hasCliScope)", async () => {
+    (resolveHubUserId as jest.Mock).mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:read"],
+    });
+
+    const res = await lookupByCode(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/join-requests/by-code/K7M2-9P4Q"),
+      { params: Promise.resolve({ code: "K7M2-9P4Q" }) },
+    );
+    expect(res.status).toBe(403);
+    expect(lookupMeshJoinRequestByCode).not.toHaveBeenCalled();
+  });
+
+  it("blocks a CLI token from silently re-opting an opted-out user into Shared Memory during join approval", async () => {
+    (resolveHubUserId as jest.Mock).mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:write"],
+    });
+    (lookupMeshJoinRequestByCode as jest.Mock).mockResolvedValueOnce({
+      requestId: REQ_ID,
+      userCode: "K7M2-9P4Q",
+      name: "Post Writer",
+      runtime: "grok-bot",
+      alias: "post-writer",
+      location: "cloud",
+      status: "pending",
+      createdAt: "2026-12-09T23:30:00Z",
+      expiresAt: "2026-12-09T23:40:00Z",
+    });
+    (getOrgBrainConfig as jest.Mock).mockResolvedValueOnce({
+      sharedMemoryOptedInAt: "2026-12-01T00:00:00Z",
+      sharedMemoryOptedOutAt: "2026-12-10T00:00:00Z",
+    });
+
+    const res = await approveJoin(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/join-requests/approve", {
+        method: "POST",
+        body: JSON.stringify({ user_code: "K7M2-9P4Q", decision: "approve" }),
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(registerExternalBrainClient).not.toHaveBeenCalled();
   });
 });
