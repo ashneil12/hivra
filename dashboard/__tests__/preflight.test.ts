@@ -124,6 +124,7 @@ describe("unified npm run preflight runner (public repo parity)", () => {
         "public-tree-hygiene",
         "guard:slop-ratchet",
         "guard:feature-map",
+        "guard:workflow-hygiene",
         "guard:hot-surfaces",
         "db:types:check",
         "check-test-wiring",
@@ -145,6 +146,7 @@ describe("unified npm run preflight runner (public repo parity)", () => {
     expect(nonOptional).toContain("public-tree-hygiene");
     expect(nonOptional).toContain("guard:slop-ratchet");
     expect(nonOptional).toContain("guard:feature-map");
+    expect(nonOptional).toContain("guard:workflow-hygiene");
     expect(nonOptional).toContain("guard:hot-surfaces");
     expect(nonOptional).toContain("check-test-wiring");
     expect(nonOptional).toContain("check-supabase-migration-hygiene");
