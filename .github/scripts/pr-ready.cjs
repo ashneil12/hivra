@@ -93,6 +93,103 @@ function isWordChar(ch) {
   );
 }
 
+function isEscaped(text, pos) {
+  let backslashes = 0;
+  let k = pos - 1;
+  while (k >= 0 && text[k] === "\\") {
+    backslashes += 1;
+    k -= 1;
+  }
+  return (backslashes & 1) === 1;
+}
+
+function matchFenceOpener(text, lineStart, lineEnd) {
+  let spaces = 0;
+  while (spaces < 4 && lineStart + spaces < lineEnd && text[lineStart + spaces] === " ") {
+    spaces += 1;
+  }
+  if (spaces > 3 || lineStart + spaces >= lineEnd) return null;
+  const ch = text[lineStart + spaces];
+  if (ch !== "`" && ch !== "~") return null;
+  let count = 0;
+  let p = lineStart + spaces;
+  while (p < lineEnd && text[p] === ch) {
+    count += 1;
+    p += 1;
+  }
+  if (count < 3) return null;
+  // CommonMark: backtick fence info strings cannot contain backticks.
+  if (ch === "`") {
+    for (let k = p; k < lineEnd; k += 1) {
+      if (text[k] === "`") return null;
+    }
+  }
+  return { char: ch, len: count };
+}
+
+function isParagraphInterruptingLine(text, lineStart, lineEnd) {
+  let spaces = 0;
+  while (spaces < 4 && lineStart + spaces < lineEnd && text[lineStart + spaces] === " ") {
+    spaces += 1;
+  }
+  if (spaces > 3 || lineStart + spaces >= lineEnd) return false;
+  const start = lineStart + spaces;
+  const ch = text[start];
+
+  // Fenced code opener (``` / ~~~)
+  if (matchFenceOpener(text, lineStart, lineEnd)) return true;
+
+  // Block-level HTML comment (<!--)
+  if (ch === "<" && text.startsWith("<!--", start)) return true;
+
+  // Blockquote (>)
+  if (ch === ">") return true;
+
+  // ATX heading (#{1,6} followed by horizontal space or EOL)
+  if (ch === "#") {
+    let hashes = 0;
+    while (start + hashes < lineEnd && hashes < 7 && text[start + hashes] === "#") {
+      hashes += 1;
+    }
+    if (hashes >= 1 && hashes <= 6 && (start + hashes === lineEnd || isHorizontalSpace(text[start + hashes]))) {
+      return true;
+    }
+  }
+
+  // Thematic break (3+ of '-', '_', or '*' with optional spaces/tabs)
+  if (ch === "-" || ch === "_" || ch === "*") {
+    let count = 0;
+    let validBreak = true;
+    for (let k = start; k < lineEnd; k += 1) {
+      if (text[k] === ch) {
+        count += 1;
+      } else if (!isHorizontalSpace(text[k])) {
+        validBreak = false;
+        break;
+      }
+    }
+    if (validBreak && count >= 3) return true;
+  }
+
+  // Unordered list item (- / * / + followed by horizontal space)
+  if ((ch === "-" || ch === "*" || ch === "+") && start + 1 < lineEnd && isHorizontalSpace(text[start + 1])) {
+    return true;
+  }
+
+  // Ordered list item (1-9 digits + '.' or ')' + horizontal space)
+  if (isDigit(ch)) {
+    let p = start;
+    while (p < lineEnd && p - start < 9 && isDigit(text[p])) {
+      p += 1;
+    }
+    if (p < lineEnd && (text[p] === "." || text[p] === ")") && p + 1 < lineEnd && isHorizontalSpace(text[p + 1])) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Linear-time Markdown noise stripper (no backtracking regexes).
  * Strips fenced code blocks (``` / ~~~), HTML comments (<!-- ... -->),
@@ -108,9 +205,9 @@ function stripMarkdownNoise(rawText) {
   let inFenceChar = "";
   let inFenceLen = 0;
   // Forward-only caches (-2 = uninitialized, -1 = none remaining) so repeated unclosed
-  // HTML comments and blank-line lookups stay strictly O(n) across the entire input.
+  // HTML comments and paragraph-end lookups stay strictly O(n) across the entire input.
   let nextHtmlCommentClose = -2;
-  let nextBlankLine = -2;
+  let nextParagraphEnd = -2;
   const findNextHtmlCommentClose = (from) => {
     if (nextHtmlCommentClose === -1) return -1;
     if (nextHtmlCommentClose === -2 || nextHtmlCommentClose < from) {
@@ -118,12 +215,37 @@ function stripMarkdownNoise(rawText) {
     }
     return nextHtmlCommentClose;
   };
-  const findNextBlankLine = (from) => {
-    if (nextBlankLine === -1) return -1;
-    if (nextBlankLine === -2 || nextBlankLine < from) {
-      nextBlankLine = text.indexOf("\n\n", from);
+  // Finds the earliest paragraph terminator at or after `from`:
+  // - a blank line (\n[ \t]*(?:\n|$)), or
+  // - a valid CommonMark fenced code opener line (\n + 0-3 spaces + >=3 ` or ~).
+  const findNextParagraphEnd = (from) => {
+    if (nextParagraphEnd === -1) return -1;
+    if (nextParagraphEnd !== -2 && nextParagraphEnd >= from) {
+      return nextParagraphEnd;
     }
-    return nextBlankLine;
+    let pos = from;
+    while (pos < len) {
+      const nl = text.indexOf("\n", pos);
+      if (nl === -1) {
+        nextParagraphEnd = -1;
+        return -1;
+      }
+      const lineStart = nl + 1;
+      let lineEnd = text.indexOf("\n", lineStart);
+      if (lineEnd === -1) lineEnd = len;
+
+      let p = lineStart;
+      while (p < lineEnd && isHorizontalSpace(text[p])) {
+        p += 1;
+      }
+      if (p === lineEnd || isParagraphInterruptingLine(text, lineStart, lineEnd)) {
+        nextParagraphEnd = nl;
+        return nl;
+      }
+      pos = lineEnd;
+    }
+    nextParagraphEnd = -1;
+    return -1;
   };
   // Tracks failed inline-code searches per backtick length so unmatched backticks stay O(n).
   const noClosingTickUntil = new Map();
@@ -194,32 +316,21 @@ function stripMarkdownNoise(rawText) {
             continue;
           }
         }
-        if (ch === "`" || ch === "~") {
-          let count = 0;
-          let p = i + spaces;
-          while (p < len && text[p] === ch) {
-            count += 1;
-            p += 1;
-          }
-          if (count >= 3) {
-            let eol = text.indexOf("\n", p);
-            if (eol === -1) eol = len;
-            const infoString = text.slice(p, eol);
-            // CommonMark: backtick fence info strings cannot contain backticks.
-            if (ch === "~" || infoString.indexOf("`") === -1) {
-              inFenceChar = ch;
-              inFenceLen = count;
-              out.push("\n");
-              i = eol < len ? eol + 1 : len;
-              atLineStart = true;
-              continue;
-            }
-          }
+        let lineEnd = text.indexOf("\n", i);
+        if (lineEnd === -1) lineEnd = len;
+        const fence = matchFenceOpener(text, i, lineEnd);
+        if (fence) {
+          inFenceChar = fence.char;
+          inFenceLen = fence.len;
+          out.push("\n");
+          i = lineEnd < len ? lineEnd + 1 : len;
+          atLineStart = true;
+          continue;
         }
       }
     }
 
-    if (text.startsWith("<!--", i)) {
+    if (text.startsWith("<!--", i) && !isEscaped(text, i)) {
       // HTML5 short comments close immediately and must not swallow the rest of the body.
       if (text.startsWith("<!-->", i)) {
         out.push(" _ ");
@@ -233,12 +344,12 @@ function stripMarkdownNoise(rawText) {
         atLineStart = false;
         continue;
       }
-      // Inline <!-- is paragraph-scoped in CommonMark/GFM and cannot cross blank lines (\n\n).
+      // Inline <!-- is paragraph-scoped in CommonMark/GFM and cannot cross blank lines or fence openers.
       const searchStart = i + 4;
       const endIdx = findNextHtmlCommentClose(searchStart);
       if (endIdx !== -1) {
-        const blankLineIdx = findNextBlankLine(searchStart);
-        const searchLimit = blankLineIdx === -1 ? len : blankLineIdx;
+        const paragraphEndIdx = findNextParagraphEnd(searchStart);
+        const searchLimit = paragraphEndIdx === -1 ? len : paragraphEndIdx;
         if (endIdx < searchLimit) {
           for (let k = searchStart; k < endIdx; k += 1) {
             if (text[k] === "\n") out.push("\n");
@@ -252,6 +363,12 @@ function stripMarkdownNoise(rawText) {
     }
 
     if (text[i] === "`") {
+      if (isEscaped(text, i)) {
+        out.push("`");
+        i += 1;
+        atLineStart = false;
+        continue;
+      }
       let tickLen = 0;
       while (i + tickLen < len && text[i + tickLen] === "`") {
         tickLen += 1;
@@ -261,9 +378,9 @@ function stripMarkdownNoise(rawText) {
       let closePos = -1;
 
       if (searchStart >= failedUntil) {
-        // Inline code spans do not cross blank lines (\n\n).
-        const blankLineIdx = findNextBlankLine(searchStart);
-        const searchLimit = blankLineIdx === -1 ? len : blankLineIdx;
+        // Inline code spans do not cross blank lines or CommonMark fence openers.
+        const paragraphEndIdx = findNextParagraphEnd(searchStart);
+        const searchLimit = paragraphEndIdx === -1 ? len : paragraphEndIdx;
         let j = searchStart;
         while (j < searchLimit) {
           if (text[j] === "`") {
@@ -582,7 +699,8 @@ function evaluateAutoCloseGuard({
         detail: `${candidate.source} contains bare GitHub auto-close keyword "${candidate.raw}" without GitHub Issue verification. If this refers to an agentes.chat task, write "agentes task #${candidate.number}" instead.`,
       });
     } else {
-      const errText = target.message ? ` (${target.message})` : "";
+      const safeMessage = target.message ? String(target.message).replace(/[\r\n]+/g, " ").trim() : "";
+      const errText = safeMessage ? ` (${safeMessage})` : "";
       violations.push({
         ...candidate,
         reason: "lookup_error",

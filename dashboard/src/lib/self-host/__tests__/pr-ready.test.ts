@@ -126,6 +126,100 @@ describe(".github/scripts/pr-ready.cjs", () => {
       expect(matches.map((m) => m.number)).toEqual([999, 1001, 1002, 1003, 1004]);
     });
 
+    it("bounds inline code spans and HTML comments at fenced code openers and whitespace-only blank lines", () => {
+      const strayTickBeforeFence = [
+        "Note with stray ` backtick",
+        "```js",
+        "const s = `template`;",
+        "```",
+        "Fixes #204",
+      ].join("\n");
+      expect(prReady.findAutoCloseReferences(strayTickBeforeFence).map((m) => m.number)).toEqual([204]);
+
+      const strayCommentBeforeFence = [
+        "Note with stray <!-- comment",
+        "```mermaid",
+        "A --> B",
+        "```",
+        "Fixes #205",
+      ].join("\n");
+      expect(prReady.findAutoCloseReferences(strayCommentBeforeFence).map((m) => m.number)).toEqual([205]);
+
+      const whitespaceBlankLine = [
+        "Note with stray <!-- comment",
+        "   ",
+        "Fixes #206",
+        "\t  ",
+        "```mermaid",
+        "A --> B",
+        "```",
+      ].join("\n");
+      expect(prReady.findAutoCloseReferences(whitespaceBlankLine).map((m) => m.number)).toEqual([206]);
+
+      const strayTickBeforeTildeFence = [
+        "Note with stray ` backtick",
+        "~~~text",
+        "const s = `template`;",
+        "~~~",
+        "Closes #207",
+      ].join("\n");
+      expect(prReady.findAutoCloseReferences(strayTickBeforeTildeFence).map((m) => m.number)).toEqual([207]);
+
+      // CommonMark §4.8 paragraph-interrupting block constructs also terminate inline spans/comments.
+      expect(
+        prReady
+          .findAutoCloseReferences("Note with stray ` backtick\n## Summary\nFixes #208\nSee `foo`")
+          .map((m) => m.number),
+      ).toEqual([208]);
+      expect(
+        prReady
+          .findAutoCloseReferences("Note with stray ` backtick\n> Fixes #209\n> See `foo`")
+          .map((m) => m.number),
+      ).toEqual([209]);
+      expect(
+        prReady
+          .findAutoCloseReferences("Note with stray ` backtick\n- Fixes #210\n- See `foo`")
+          .map((m) => m.number),
+      ).toEqual([210]);
+      expect(
+        prReady
+          .findAutoCloseReferences("Note with stray ` backtick\n<!-- note -->\nFixes #211\nSee `foo`")
+          .map((m) => m.number),
+      ).toEqual([211]);
+      expect(
+        prReady
+          .findAutoCloseReferences("Note with stray <!--\n## Summary\nFixes #212\nA --> B")
+          .map((m) => m.number),
+      ).toEqual([212]);
+    });
+
+    it("respects Markdown backslash escape parity for backticks and inline HTML comments", () => {
+      // Odd backslashes escape the delimiter so live closing keywords are not swallowed.
+      const escapedTick = [
+        "Mention \\` (escaped backtick) in prose.",
+        "Fixes #204",
+        "Then real inline code `foo` here.",
+      ].join("\n");
+      expect(prReady.findAutoCloseReferences(escapedTick).map((m) => m.number)).toEqual([204]);
+
+      const escapedComment = [
+        "Literal \\<!-- comment start",
+        "Fixes #205",
+        "and literal --> end",
+      ].join("\n");
+      expect(prReady.findAutoCloseReferences(escapedComment).map((m) => m.number)).toEqual([205]);
+
+      const tripleBackslash = "Literal \\\\\\` does not open span\nCloses #206\nReal `code` here.";
+      expect(prReady.findAutoCloseReferences(tripleBackslash).map((m) => m.number)).toEqual([206]);
+
+      // Even backslashes leave the delimiter unescaped so code spans / comments still strip.
+      const evenBackslashes = [
+        "Windows path C:\\\\`fixes #207` stays stripped.",
+        "And C:\\\\<!-- closes #208 --> stays stripped.",
+      ].join("\n");
+      expect(prReady.findAutoCloseReferences(evenBackslashes)).toEqual([]);
+    });
+
     it("matches same-repo owner/repo#N and http/https GitHub URLs while skipping other repos and huge numbers", () => {
       const body = [
         "fixes ashneil12/hivra#204",
@@ -293,6 +387,15 @@ describe(".github/scripts/pr-ready.cjs", () => {
       expect(apiErrRes.violations[0].reason).toBe("lookup_error");
       expect(apiErrRes.violations[0].detail).toContain("HTTP 403 Forbidden");
       expect(apiErrRes.violations[0].detail).toContain("agentes task #287");
+
+      const multilineErrRes = prReady.evaluateAutoCloseGuard({
+        prBody: "fixes #288",
+        repository: "ashneil12/hivra",
+        lookupTarget: () => ({ kind: "error", message: "HTTP 502\r\nBad Gateway\nRetry later" }),
+      });
+      expect(multilineErrRes.ok).toBe(false);
+      expect(multilineErrRes.violations[0].detail).toContain("(HTTP 502 Bad Gateway Retry later)");
+      expect(multilineErrRes.violations[0].detail).not.toMatch(/[\r\n]/);
 
       const unverifiedRes = prReady.evaluateAutoCloseGuard({
         prBody: "closed #204",
