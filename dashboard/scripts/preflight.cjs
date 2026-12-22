@@ -1,0 +1,460 @@
+#!/usr/bin/env node
+"use strict";
+
+/**
+ * Unified local & CI preflight runner (`npm run preflight` from `dashboard/`).
+ *
+ * Runs every mechanical L1/L2/L3 guard, diff-scoped secret scan, lint, and
+ * typecheck sequentially before a pull request reaches code review or CI.
+ */
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const DASHBOARD_DIR = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(DASHBOARD_DIR, "..");
+
+const USAGE_TEXT = [
+  "Usage: npm run preflight -- [options]",
+  "",
+  "Options:",
+  "  --base <git-ref>          Base commit/ref for diff-scoped checks (default: origin/canary, origin/main, canary, main, or HEAD)",
+  "  --fail-fast               Stop immediately after the first failing step",
+  "  --allow-missing-gitleaks  Skip gitleaks steps when the gitleaks binary is not installed",
+  "  --skip-heavy              Skip lint and typecheck steps",
+  "  -h, --help                Show this help message",
+].join("\n");
+
+/**
+ * @param {Record<string, string | undefined>} [baseEnv]
+ */
+function sanitizedGitEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_PREFIX;
+  delete env.GIT_INDEX_FILE;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_OBJECT_DIRECTORY;
+  delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+  return env;
+}
+
+function resolveCommitSha(repoRoot, ref) {
+  const res = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+    cwd: repoRoot,
+    env: sanitizedGitEnv(),
+    encoding: "utf8",
+  });
+  if (res.status !== 0) return null;
+  const sha = (res.stdout || "").trim();
+  return /^[0-9a-f]{40,64}$/i.test(sha) ? sha : null;
+}
+
+function gitRefExists(repoRoot, ref) {
+  return resolveCommitSha(repoRoot, ref) !== null;
+}
+
+/**
+ * @param {string} repoRoot
+ * @param {string | null} [explicitBase]
+ * @param {Record<string, string | undefined>} [env]
+ */
+function resolveBaseRef(repoRoot, explicitBase, env = process.env) {
+  const requested = explicitBase || env.HIVRA_PREFLIGHT_BASE || null;
+  if (requested) {
+    if (requested.startsWith("-")) {
+      throw new Error(`Invalid preflight --base ref: "${requested}" must not start with "-".`);
+    }
+    if (!gitRefExists(repoRoot, requested)) {
+      throw new Error(
+        `Invalid preflight --base ref: "${requested}" does not resolve to a git commit.`
+      );
+    }
+    return requested;
+  }
+  for (const candidate of ["origin/canary", "origin/main", "canary", "main"]) {
+    if (gitRefExists(repoRoot, candidate)) return candidate;
+  }
+  return "HEAD";
+}
+
+function hasCommitsSince(repoRoot, baseRef) {
+  const res = spawnSync("git", ["rev-list", "--count", `${baseRef}..HEAD`], {
+    cwd: repoRoot,
+    env: sanitizedGitEnv(),
+    encoding: "utf8",
+  });
+  if (res.status !== 0) {
+    throw new Error(`Failed to compute commit count for ${baseRef}..HEAD (exit ${res.status}).`);
+  }
+  const count = Number.parseInt((res.stdout || "").trim(), 10);
+  return Number.isFinite(count) && count > 0;
+}
+
+function hasBinary(bin) {
+  const lookup = process.platform === "win32" ? "where" : "which";
+  const res = spawnSync(lookup, [bin], { stdio: "ignore" });
+  return res.status === 0;
+}
+
+/**
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [platform]
+ */
+function resolveNpmRunner(env = process.env, platform = process.platform) {
+  const npmExecPath = env.npm_execpath;
+  if (npmExecPath && /\.(c|m)?js$/i.test(npmExecPath) && fs.existsSync(npmExecPath)) {
+    return { cmd: process.execPath, prefixArgs: [npmExecPath], shell: false };
+  }
+  if (platform === "win32") {
+    return { cmd: "npm.cmd", prefixArgs: [], shell: true };
+  }
+  return { cmd: "npm", prefixArgs: [], shell: false };
+}
+
+function resolveJestRunner(dashboardDir, platform = process.platform) {
+  try {
+    const jestBin = require.resolve("jest/bin/jest", { paths: [dashboardDir] });
+    return { cmd: process.execPath, prefixArgs: [jestBin], shell: false };
+  } catch {
+    if (platform === "win32") {
+      return { cmd: "npx.cmd", prefixArgs: ["--no-install", "jest"], shell: true };
+    }
+    return { cmd: "npx", prefixArgs: ["--no-install", "jest"], shell: false };
+  }
+}
+
+/**
+ * @param {string[]} argv
+ * @param {Record<string, string | undefined>} [env]
+ */
+function parseArgs(argv, env = process.env) {
+  const opts = {
+    base: null,
+    failFast: false,
+    allowMissingGitleaks: env.HIVRA_PREFLIGHT_ALLOW_MISSING_GITLEAKS === "1",
+    skipHeavy: false,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      opts.help = true;
+    } else if (arg === "--base") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error("Missing value for --base <git-ref>.");
+      }
+      opts.base = next;
+      i += 1;
+    } else if (arg.startsWith("--base=")) {
+      const val = arg.slice("--base=".length);
+      if (!val || val.startsWith("-")) {
+        throw new Error("Missing value for --base=<git-ref>.");
+      }
+      opts.base = val;
+    } else if (arg === "--fail-fast") {
+      opts.failFast = true;
+    } else if (arg === "--allow-missing-gitleaks") {
+      opts.allowMissingGitleaks = true;
+    } else if (arg === "--skip-heavy") {
+      opts.skipHeavy = true;
+    } else if (arg.startsWith("-")) {
+      throw new Error(`Unknown preflight flag: "${arg}".`);
+    } else {
+      throw new Error(
+        `Unexpected positional argument: "${arg}". Use --base <git-ref> to set the base ref.`
+      );
+    }
+  }
+  return opts;
+}
+
+function buildPreflightPlan(options = {}) {
+  const dashboardDir = options.dashboardDir || DASHBOARD_DIR;
+  const repoRoot = options.repoRoot || REPO_ROOT;
+  const env = options.env || process.env;
+  const platform = options.platform || process.platform;
+  const pkgPath = path.join(dashboardDir, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  const scripts = pkg.scripts || {};
+  const baseRef = resolveBaseRef(repoRoot, options.base || null, env);
+  const baseSha = resolveCommitSha(repoRoot, baseRef) || baseRef;
+
+  const npmRunner = resolveNpmRunner(env, platform);
+  const jestRunner = resolveJestRunner(dashboardDir, platform);
+  const npmStep = (name, npmArgs, extra = {}) => ({
+    name,
+    cmd: npmRunner.cmd,
+    args: [...npmRunner.prefixArgs, ...npmArgs],
+    cwd: dashboardDir,
+    shell: npmRunner.shell,
+    optional: false,
+    skipReason: undefined,
+    ...extra,
+  });
+
+  const safeNpmBaseRef = npmRunner.shell ? baseSha : baseRef;
+
+  /**
+   * @type {Array<{
+   *   name: string;
+   *   cmd?: string;
+   *   args?: string[];
+   *   cwd?: string;
+   *   shell?: boolean;
+   *   optional: boolean;
+   *   skipReason?: string;
+   * }>}
+   */
+  const steps = [
+    {
+      name: "public-tree-hygiene",
+      cmd: process.execPath,
+      args: [path.join(repoRoot, "scripts", "release", "public-tree-hygiene.mjs")],
+      cwd: dashboardDir,
+      shell: false,
+      optional: !fs.existsSync(path.join(repoRoot, "scripts", "release", "public-tree-hygiene.mjs")),
+    },
+    npmStep("guard:slop-ratchet", ["run", "guard:slop-ratchet"], {
+      optional: !scripts["guard:slop-ratchet"],
+    }),
+    npmStep("guard:feature-map", ["run", "guard:feature-map"], {
+      optional: !scripts["guard:feature-map"],
+    }),
+    npmStep("guard:hot-surfaces", ["run", "guard:hot-surfaces", "--", "--base", safeNpmBaseRef, "--head", "HEAD"], {
+      optional: !scripts["guard:hot-surfaces"],
+    }),
+    npmStep("db:types:check", ["run", "db:types:check"], {
+      optional: !scripts["db:types:check"],
+      skipReason: "db:types:check script not present in this repository",
+    }),
+    {
+      name: "check-test-wiring",
+      cmd: process.execPath,
+      args: [path.join(dashboardDir, "scripts", "check-test-wiring.cjs")],
+      cwd: dashboardDir,
+      shell: false,
+      optional: !fs.existsSync(path.join(dashboardDir, "scripts", "check-test-wiring.cjs")),
+    },
+    {
+      name: "check-supabase-migration-hygiene",
+      cmd: process.execPath,
+      args: [
+        path.join(dashboardDir, "scripts", "check-supabase-migration-hygiene.cjs"),
+        "--base",
+        baseRef,
+        "--head",
+        "HEAD",
+      ],
+      cwd: dashboardDir,
+      shell: false,
+      optional: !fs.existsSync(
+        path.join(dashboardDir, "scripts", "check-supabase-migration-hygiene.cjs")
+      ),
+    },
+    {
+      name: "token-geo-surfaces",
+      cmd: jestRunner.cmd,
+      args: [
+        ...jestRunner.prefixArgs,
+        "--runTestsByPath",
+        "src/lib/compliance/__tests__/token-geo-surfaces.test.ts",
+        "--no-coverage",
+      ],
+      cwd: dashboardDir,
+      shell: jestRunner.shell,
+      optional: !fs.existsSync(
+        path.join(dashboardDir, "src", "lib", "compliance", "__tests__", "token-geo-surfaces.test.ts")
+      ),
+    },
+    {
+      name: "user-copy-vocabulary",
+      cmd: jestRunner.cmd,
+      args: [
+        ...jestRunner.prefixArgs,
+        "--runTestsByPath",
+        "src/__tests__/user-copy-vocabulary.test.ts",
+        "--no-coverage",
+      ],
+      cwd: dashboardDir,
+      shell: jestRunner.shell,
+      optional: !fs.existsSync(
+        path.join(dashboardDir, "src", "__tests__", "user-copy-vocabulary.test.ts")
+      ),
+    },
+    npmStep("verify:formal", ["run", "verify:formal"], {
+      optional: !scripts["verify:formal"],
+    }),
+  ];
+
+  // Diff-scoped gitleaks: scan commits since baseRef (when present) AND uncommitted working-tree changes
+  const gitleaksConfig = path.join(repoRoot, ".gitleaks.toml");
+  const gitleaksIgnore = path.join(repoRoot, ".gitleaksignore");
+  const gitleaksInstalled =
+    typeof options.hasGitleaks === "boolean" ? options.hasGitleaks : hasBinary("gitleaks");
+  const commitsAhead = hasCommitsSince(repoRoot, baseRef);
+
+  if (!fs.existsSync(gitleaksConfig)) {
+    steps.push({
+      name: "gitleaks",
+      optional: true,
+      skipReason: ".gitleaks.toml not present in this repository",
+    });
+  } else if (!gitleaksInstalled && options.allowMissingGitleaks) {
+    steps.push({
+      name: "gitleaks",
+      optional: true,
+      skipReason: "gitleaks binary not installed (--allow-missing-gitleaks)",
+    });
+  } else {
+    if (commitsAhead) {
+      const commitArgs = ["git", "--config", gitleaksConfig];
+      if (fs.existsSync(gitleaksIgnore)) {
+        commitArgs.push("--gitleaks-ignore-path", gitleaksIgnore);
+      }
+      commitArgs.push(`--log-opts=${baseRef}..HEAD`, "--redact=100");
+      steps.push({
+        name: "gitleaks:commits",
+        cmd: "gitleaks",
+        args: commitArgs,
+        cwd: repoRoot,
+        shell: false,
+        optional: false,
+      });
+    }
+    const stagedArgs = ["protect", "--staged", "--config", gitleaksConfig];
+    if (fs.existsSync(gitleaksIgnore)) {
+      stagedArgs.push("--gitleaks-ignore-path", gitleaksIgnore);
+    }
+    stagedArgs.push("--redact=100");
+    steps.push({
+      name: "gitleaks:staged",
+      cmd: "gitleaks",
+      args: stagedArgs,
+      cwd: repoRoot,
+      shell: false,
+      optional: false,
+    });
+    const worktreeArgs = ["protect", "--config", gitleaksConfig];
+    if (fs.existsSync(gitleaksIgnore)) {
+      worktreeArgs.push("--gitleaks-ignore-path", gitleaksIgnore);
+    }
+    worktreeArgs.push("--redact=100");
+    steps.push({
+      name: "gitleaks:working-tree",
+      cmd: "gitleaks",
+      args: worktreeArgs,
+      cwd: repoRoot,
+      shell: false,
+      optional: false,
+    });
+  }
+
+  // Heavy Node checks run sequentially at the end to avoid local memory contention
+  if (!options.skipHeavy) {
+    steps.push(
+      npmStep("lint", ["run", "lint"], { optional: !scripts.lint }),
+      npmStep("typecheck", ["run", "typecheck"], { optional: !scripts.typecheck })
+    );
+  }
+
+  return { baseRef, steps };
+}
+
+function runPreflight(argv = process.argv.slice(2), overrides = {}) {
+  const opts = parseArgs(argv, overrides.env || process.env);
+  if (opts.help) {
+    console.log(USAGE_TEXT);
+    return 0;
+  }
+
+  const plan =
+    overrides.plan ||
+    buildPreflightPlan({
+      ...opts,
+      ...(overrides.planOptions || {}),
+      env: overrides.env || process.env,
+    });
+  const { baseRef, steps } = plan;
+  const results = [];
+  let failed = 0;
+  let skipped = 0;
+  const childEnv = sanitizedGitEnv(overrides.env || process.env);
+  const spawnFn = overrides.spawnFn || spawnSync;
+
+  console.log(`\n=== Hivra Preflight (base: ${baseRef}) ===\n`);
+
+  for (const step of steps) {
+    if (step.optional) {
+      skipped += 1;
+      const reason = step.skipReason || "not applicable";
+      results.push({ name: step.name, status: "SKIP", elapsedMs: 0, reason });
+      console.log(`[SKIP] ${step.name} (${reason})`);
+      continue;
+    }
+
+    console.log(`--- Running ${step.name} ---`);
+    const started = Date.now();
+    const res = spawnFn(step.cmd, step.args, {
+      cwd: step.cwd,
+      stdio: "inherit",
+      env: childEnv,
+      shell: Boolean(step.shell),
+    });
+    const elapsedMs = Date.now() - started;
+
+    if (res.error || res.status !== 0) {
+      failed += 1;
+      const reason = res.error
+        ? res.error.message
+        : res.signal
+          ? `signal ${res.signal}`
+          : `exit ${res.status}`;
+      results.push({ name: step.name, status: "FAIL", elapsedMs, reason });
+      console.error(`[FAIL] ${step.name} (${(elapsedMs / 1000).toFixed(1)}s) — ${reason}\n`);
+      if (opts.failFast) break;
+    } else {
+      results.push({ name: step.name, status: "PASS", elapsedMs });
+      console.log(`[PASS] ${step.name} (${(elapsedMs / 1000).toFixed(1)}s)\n`);
+    }
+  }
+
+  const passed = results.filter((r) => r.status === "PASS").length;
+  console.log("=== Hivra Preflight Summary ===");
+  for (const r of results) {
+    const secs = `${(r.elapsedMs / 1000).toFixed(1)}s`;
+    const suffix = r.reason ? ` — ${r.reason}` : "";
+    console.log(`  [${r.status}] ${r.name} (${secs})${suffix}`);
+  }
+  const verdict = failed === 0 ? "PASS" : "FAIL";
+  console.log(
+    `\nPreflight: ${verdict} (${passed} passed, ${failed} failed, ${skipped} skipped)\n`
+  );
+
+  return failed === 0 ? 0 : 1;
+}
+
+if (require.main === module) {
+  try {
+    process.exit(runPreflight());
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`Preflight error: ${message}`);
+    process.exit(1);
+  }
+}
+
+module.exports = {
+  USAGE_TEXT,
+  buildPreflightPlan,
+  parseArgs,
+  resolveBaseRef,
+  resolveCommitSha,
+  resolveJestRunner,
+  resolveNpmRunner,
+  runPreflight,
+  sanitizedGitEnv,
+};
