@@ -224,6 +224,9 @@ function buildPreflightPlan(options = {}) {
     npmStep("guard:feature-map", ["run", "guard:feature-map"], {
       optional: !scripts["guard:feature-map"],
     }),
+    npmStep("guard:workflow-hygiene", ["run", "guard:workflow-hygiene"], {
+      optional: !scripts["guard:workflow-hygiene"],
+    }),
     npmStep("guard:hot-surfaces", ["run", "guard:hot-surfaces", "--", "--base", safeNpmBaseRef, "--head", "HEAD"], {
       optional: !scripts["guard:hot-surfaces"],
     }),

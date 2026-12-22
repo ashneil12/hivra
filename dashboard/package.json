@@ -43,6 +43,7 @@
     "guard:hot-surfaces": "node scripts/check-risk-surface-coverage.cjs",
     "guard:slop-ratchet": "node scripts/check-slop-ratchet.cjs",
     "guard:feature-map": "node scripts/check-feature-map.cjs",
+    "guard:workflow-hygiene": "node scripts/check-workflow-hygiene.cjs",
     "verify:feature": "node scripts/verify-feature.mjs",
     "explore:ui": "UI_EXPLORER=1 playwright test --project=ui-explorer",
     "verify:plan": "node scripts/recommend-verification.cjs",

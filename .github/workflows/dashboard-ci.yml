@@ -137,6 +137,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Enforce GitHub Actions workflow hygiene
+        run: npm run guard:workflow-hygiene
+
       - name: Verify managed gVisor database bindings and lifecycle
         run: |
           node scripts/test-managed-gvisor-binding.cjs
