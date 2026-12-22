@@ -18,9 +18,13 @@ jest.mock("@/lib/agent-network/store", () => ({
   AgentNetworkError: jest.requireActual("@/lib/agent-network/store").AgentNetworkError,
   createSupabaseAuthzStore: jest.fn(() => ({})),
 }));
-jest.mock("@/lib/infrastructure/cli-auth", () => ({
-  resolveHubUserId: jest.fn(),
-}));
+jest.mock("@/lib/infrastructure/cli-auth", () => {
+  const actual = jest.requireActual("@/lib/infrastructure/cli-auth");
+  return {
+    ...actual,
+    resolveHubUserId: jest.fn(),
+  };
+});
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {},
 }));
@@ -217,7 +221,7 @@ describe("CI guardrail: /api/agent-network/** and /api/activity/** route bounds"
 
   it("enforces 429 + Retry-After on GET /mesh/join-requests/by-code/[code]", async () => {
     jest.clearAllMocks();
-    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_guard_rate_test" });
+    (resolveHubUserId as jest.Mock).mockResolvedValue({ userId: "user_guard_rate_test", authMethod: "session" });
     (lookupMeshJoinRequestByCode as jest.Mock).mockResolvedValue({ requestId: "req-1", code: "ABCD-1234" });
 
     let limited: Response | null = null;

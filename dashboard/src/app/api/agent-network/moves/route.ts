@@ -97,7 +97,9 @@ export async function GET(req: NextRequest) {
     const limit = Math.max(1, Math.min(Number(req.nextUrl.searchParams.get("limit")) || 25, 100));
     const allMoves = await listSessionMoves(supabaseAdmin, actor.orgId, limit);
     const moves = actor.principalId
-      ? allMoves.filter((m) => m.initiatedByPrincipalId === actor.principalId)
+      ? allMoves.filter(
+          (m) => m.initiatedByPrincipalId?.toLowerCase() === actor.principalId?.toLowerCase(),
+        )
       : allMoves;
     return jsonNoStore({ ok: true, moves }, 200);
   } catch (err) {

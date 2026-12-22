@@ -112,6 +112,12 @@ export async function POST(req: NextRequest) {
     let orgId = existingOrg?.id ? String(existingOrg.id) : null;
     const config = orgId ? await getOrgBrainConfig(supabaseAdmin, orgId) : null;
     if (!orgId || !config?.sharedMemoryOptedInAt || config.sharedMemoryOptedOutAt) {
+      if (resolved.authMethod !== "session") {
+        return jsonNoStore(
+          { error: "Shared Memory must be enabled from the Hivra dashboard before approving join requests with a CLI token." },
+          403,
+        );
+      }
       orgId = await optInPersonalSharedMemory(supabaseAdmin, {
         userId: resolved.userId,
         consentVersion: SHARED_MEMORY_CONSENT_VERSION,

@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
 
+jest.mock("@/lib/agent-network/authorize", () => ({
+  authorizeNetworkRequest: jest.fn(),
+}));
 jest.mock("@/lib/agent-network/brain-token", () => ({
   extractBearerBrainToken: jest.fn(),
   verifyBrainAccessToken: jest.fn(),
@@ -31,6 +34,7 @@ jest.mock("@/lib/supabase", () => ({
 import { GET as listArtifactsRoute, POST as createArtifactRoute } from "../route";
 import { GET as getArtifactRoute } from "../[artifactId]/route";
 import { POST as completeArtifactRoute } from "../[artifactId]/complete/route";
+import { authorizeNetworkRequest } from "@/lib/agent-network/authorize";
 import { extractBearerBrainToken, verifyBrainAccessToken } from "@/lib/agent-network/brain-token";
 import {
   createMeshArtifactDownloadUrl,
@@ -152,6 +156,12 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
       new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts"),
     );
     expect(listRes.status).toBe(200);
+    expect(listMeshArtifacts).toHaveBeenCalledWith(expect.anything(), {
+      orgId: ORG_ID,
+      threadId: null,
+      limit: 50,
+      ownerPrincipalId: null,
+    });
     const listJson = await listRes.json();
     expect(listJson.artifacts).toHaveLength(1);
   });
@@ -185,5 +195,141 @@ describe("/api/agent-network/mesh/artifacts routes", () => {
     (extractBearerBrainToken as jest.Mock).mockReturnValue(null);
     const res = await listArtifactsRoute(new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts"));
     expect(res.status).toBe(401);
+  });
+
+  it("enforces team-org isolation on artifact listing, download, and colliding artifact_id upload pre-check", async () => {
+    const P2 = "00000000-0000-4000-8000-000000000022";
+    (authorizeMeshAction as jest.Mock).mockResolvedValue({ allow: true, reason: "ok", orgKind: "team" });
+
+    // List passes ownerPrincipalId into SQL in team orgs and keeps defense-in-depth filtering.
+    (listMeshArtifacts as jest.Mock).mockResolvedValue([
+      { artifactId: "art_own001", ownerPrincipalId: P1, name: "mine.txt" },
+      { artifactId: "art_oth002", ownerPrincipalId: P2, name: "secret.txt" },
+    ]);
+    const listRes = await listArtifactsRoute(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts?thread=t-team&limit=10"),
+    );
+    expect(listRes.status).toBe(200);
+    expect(listMeshArtifacts).toHaveBeenCalledWith(expect.anything(), {
+      orgId: ORG_ID,
+      threadId: "t-team",
+      limit: 10,
+      ownerPrincipalId: P1,
+    });
+    const listJson = await listRes.json();
+    expect(listJson.artifacts.map((a: { artifactId: string }) => a.artifactId)).toEqual(["art_own001"]);
+
+    // Download denies another principal's artifact with 404 (no existence/status oracle) when owner -> caller a2a.send is denied.
+    (getMeshArtifact as jest.Mock).mockResolvedValueOnce({
+      artifactId: "art_oth002",
+      ownerPrincipalId: P2,
+      name: "secret.txt",
+      kind: "file",
+      contentType: "text/plain",
+      sizeBytes: 12,
+      storageBackend: "supabase_storage",
+      storageKey: `${ORG_ID}/art_oth002/secret.txt`,
+      status: "ready",
+    });
+    (authorizeNetworkRequest as jest.Mock).mockResolvedValueOnce({ allow: false, reason: "no_policy_edge" });
+    const deniedGet = await getArtifactRoute(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts/art_oth002"),
+      { params: Promise.resolve({ artifactId: "art_oth002" }) },
+    );
+    expect(deniedGet.status).toBe(404);
+    expect(authorizeNetworkRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      { orgId: ORG_ID, principalId: P2, action: "a2a.send", peerPrincipalId: P1 },
+    );
+    expect(createMeshArtifactDownloadUrl).not.toHaveBeenCalled();
+
+    // Missing ownerPrincipalId in a team org fails closed with 404.
+    (getMeshArtifact as jest.Mock).mockResolvedValueOnce({
+      artifactId: "art_noowner",
+      name: "orphan.txt",
+      kind: "file",
+      contentType: "text/plain",
+      sizeBytes: 12,
+      storageBackend: "supabase_storage",
+      storageKey: `${ORG_ID}/art_noowner/orphan.txt`,
+      status: "ready",
+    });
+    const missingOwnerGet = await getArtifactRoute(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts/art_noowner"),
+      { params: Promise.resolve({ artifactId: "art_noowner" }) },
+    );
+    expect(missingOwnerGet.status).toBe(404);
+    expect(createMeshArtifactDownloadUrl).not.toHaveBeenCalled();
+
+    // Download succeeds when owner -> caller a2a.send IS allowed.
+    (getMeshArtifact as jest.Mock).mockResolvedValueOnce({
+      artifactId: "art_oth002",
+      ownerPrincipalId: P2,
+      name: "shared.txt",
+      kind: "file",
+      contentType: "text/plain",
+      sizeBytes: 12,
+      storageBackend: "supabase_storage",
+      storageKey: `${ORG_ID}/art_oth002/shared.txt`,
+      status: "ready",
+    });
+    (authorizeNetworkRequest as jest.Mock).mockResolvedValueOnce({ allow: true, reason: "ok" });
+    (createMeshArtifactDownloadUrl as jest.Mock).mockResolvedValueOnce({
+      backend: "supabase_storage",
+      url: "https://storage.example.test/download/art_oth002",
+      expiresInSeconds: 3600,
+    });
+    const allowedGet = await getArtifactRoute(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts/art_oth002"),
+      { params: Promise.resolve({ artifactId: "art_oth002" }) },
+    );
+    expect(allowedGet.status).toBe(200);
+    expect(authorizeNetworkRequest).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { orgId: ORG_ID, principalId: P2, action: "a2a.send", peerPrincipalId: P1 },
+    );
+
+    // POST rejects colliding artifact_id owned by another principal BEFORE minting a presigned upload URL.
+    (getMeshArtifact as jest.Mock).mockResolvedValueOnce({
+      artifactId: "art_oth002",
+      ownerPrincipalId: P2,
+      status: "pending",
+    });
+    const collideRes = await createArtifactRoute(
+      new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts", {
+        method: "POST",
+        body: JSON.stringify({
+          artifact_id: "art_oth002",
+          name: "overwrite.bin",
+          content_type: "application/octet-stream",
+          size_bytes: 1024,
+        }),
+      }),
+    );
+    expect(collideRes.status).toBe(409);
+    expect(createMeshArtifactUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with ownerPrincipalId scoping when decision.orgKind is missing or non-personal", async () => {
+    const P2 = "00000000-0000-4000-8000-000000000022";
+    for (const orgKind of [undefined, "enterprise"]) {
+      (authorizeMeshAction as jest.Mock).mockResolvedValueOnce({ allow: true, reason: "ok", orgKind });
+      (listMeshArtifacts as jest.Mock).mockResolvedValueOnce([
+        { artifactId: "art_own001", ownerPrincipalId: P1, name: "mine.txt" },
+        { artifactId: "art_oth002", ownerPrincipalId: P2, name: "secret.txt" },
+      ]);
+      const res = await listArtifactsRoute(
+        new NextRequest("https://hivra.cloud/api/agent-network/mesh/artifacts"),
+      );
+      expect(res.status).toBe(200);
+      expect(listMeshArtifacts).toHaveBeenLastCalledWith(expect.anything(), {
+        orgId: ORG_ID,
+        threadId: null,
+        limit: 50,
+        ownerPrincipalId: P1,
+      });
+      const json = await res.json();
+      expect(json.artifacts.map((a: { artifactId: string }) => a.artifactId)).toEqual(["art_own001"]);
+    }
   });
 });
