@@ -10,7 +10,7 @@ work=$(mktemp -d)
 container="managed-launch-bridge-test-$$"
 image=docker.io/supabase/postgres@sha256:28f0e16a019e648089fc1a6d333549a55548f6019c15ae4bd7cd58b989027518
 postgrest_image=docker.io/postgrest/postgrest@sha256:5922bde07147b82b1c9d8f749e48c1e5b99ebb233f3888bb7ab65f07cf4ac82d
-node_image=node@sha256:7702d8aa4d5910871692af4480eb3ba86f23047a6417a44d857d06c95d060d3f
+node_image=node@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63
 cleanup() {
   if [[ -e "$work/postgrest-id" ]]; then
     docker rm -f "$(cat "$work/postgrest-id")" >/dev/null

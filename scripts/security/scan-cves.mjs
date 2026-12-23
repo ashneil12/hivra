@@ -139,39 +139,225 @@ export function classifyFinding(finding) {
   return "manual-or-major";
 }
 
+export const VULNERABLE_BASE_IMAGE_DIGESTS = Object.freeze({
+  "sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694":
+    "vulnerable-node-22.23.5-pre-2026-12-09 (CVE-2026-143941/143942/143943/143948; upgrade to >=22.24.0)",
+  "sha256:2117f713a417f3aff682ac8f5bc2ebbdf1beed51f36e67ab1e0fd3866b6d2d8f":
+    "vulnerable-node-22.23.4-pre-2026-12-09 (CVE-2026-143941/143942/143943/143948; upgrade to >=22.24.0)",
+  "sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb":
+    "vulnerable-node-22.23.5-pre-2026-12-09 (CVE-2026-143941/143942/143943/143948; upgrade to >=22.24.0)",
+  "sha256:dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844":
+    "vulnerable-node-22.23.2-pre-2026-12-09 (CVE-2026-143941/143942/143943/143948; upgrade to >=22.24.0)",
+  "sha256:e6cfc3514df35d1cb534e83f9279a242ad6e578692ab7b56d73dadcc7c4354a0":
+    "vulnerable-node-26.10.0-pre-2026-12-09 (CRITICAL CVE-2026-143945 + CVE-2026-143941/143942/143943/143948; upgrade to >=26.15.1)",
+  "sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32":
+    "vulnerable-node-22.23.2-pre-2026-12-09 (CVE-2026-143941/143942/143943/143948; upgrade to >=22.24.0)",
+  "sha256:7702d8aa4d5910871692af4480eb3ba86f23047a6417a44d857d06c95d060d3f":
+    "vulnerable-node-22.23.4-pre-2026-12-09 (CVE-2026-143941/143942/143943/143948; upgrade to >=22.24.0)",
+  "sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5":
+    "vulnerable-node-22.23.2-pre-2026-12-09 (CVE-2026-143941/143942/143943/143948; upgrade to >=22.24.0)",
+});
+
+function splitDockerfileLogicalLines(content) {
+  const rawLines = content.split(/\r?\n/);
+  const logical = [];
+  let acc = "";
+  let startLine = 0;
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i];
+    const trimmed = line.trim();
+    if (!acc) {
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      startLine = i + 1;
+    } else if (trimmed.startsWith("#")) {
+      continue;
+    }
+
+    if (line.trimEnd().endsWith("\\")) {
+      const withoutSlash = line.trimEnd().slice(0, -1);
+      acc = acc ? `${acc} ${withoutSlash.trimStart()}` : withoutSlash;
+    } else {
+      acc = acc ? `${acc} ${line.trimStart()}` : line;
+      logical.push({ line: startLine, text: acc.trim() });
+      acc = "";
+      startLine = 0;
+    }
+  }
+  if (acc) {
+    logical.push({ line: startLine, text: acc.trim() });
+  }
+  return logical;
+}
+
+function parseArgDeclarations(rest) {
+  const entries = [];
+  let i = 0;
+  const len = rest.length;
+  while (i < len) {
+    while (i < len && /\s/.test(rest[i])) i += 1;
+    if (i >= len) break;
+    let token = "";
+    let quote = null;
+    while (i < len) {
+      const ch = rest[i];
+      if (quote) {
+        if (ch === "\\" && quote === '"' && i + 1 < len) {
+          token += rest[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === quote) {
+          quote = null;
+          i += 1;
+          continue;
+        }
+        token += ch;
+        i += 1;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        i += 1;
+      } else if (/\s/.test(ch)) {
+        break;
+      } else {
+        token += ch;
+        i += 1;
+      }
+    }
+    const eq = token.indexOf("=");
+    if (eq > 0) {
+      const key = token.slice(0, eq);
+      const val = token.slice(eq + 1);
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        entries.push([key, val]);
+      }
+    }
+  }
+  return entries;
+}
+
+function interpolateDockerfileArgs(input, argDefaults) {
+  let out = "";
+  let i = 0;
+  while (i < input.length) {
+    if (input[i] !== "$") {
+      out += input[i];
+      i += 1;
+      continue;
+    }
+    if (input[i + 1] === "{") {
+      const close = input.indexOf("}", i + 2);
+      if (close === -1) {
+        out += input.slice(i);
+        break;
+      }
+      const expr = input.slice(i + 2, close);
+      let varName = expr;
+      let fallback = null;
+      let fallbackWhenEmpty = false;
+      const colonDash = expr.indexOf(":-");
+      const bareDash = expr.indexOf("-");
+      if (colonDash !== -1) {
+        varName = expr.slice(0, colonDash);
+        fallback = expr.slice(colonDash + 2);
+        fallbackWhenEmpty = true;
+      } else if (bareDash !== -1) {
+        varName = expr.slice(0, bareDash);
+        fallback = expr.slice(bareDash + 1);
+      }
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(varName)) {
+        const hasVal = argDefaults.has(varName);
+        const val = hasVal ? argDefaults.get(varName) : "";
+        if (hasVal && (!fallbackWhenEmpty || val !== "")) {
+          out += val;
+        } else if (fallback !== null) {
+          out += fallback;
+        } else {
+          out += input.slice(i, close + 1);
+        }
+      } else {
+        out += input.slice(i, close + 1);
+      }
+      i = close + 1;
+      continue;
+    }
+    let j = i + 1;
+    if (j < input.length && /[A-Za-z_]/.test(input[j])) {
+      j += 1;
+      while (j < input.length && /[A-Za-z0-9_]/.test(input[j])) j += 1;
+      const varName = input.slice(i + 1, j);
+      if (argDefaults.has(varName)) {
+        out += argDefaults.get(varName);
+      } else {
+        out += input.slice(i, j);
+      }
+      i = j;
+      continue;
+    }
+    out += "$";
+    i += 1;
+  }
+  return out;
+}
+
 export function extractDockerfileIssues(filePath, content) {
   const issues = [];
   const stageAliases = new Set();
-  const lines = content.split(/\r?\n/);
+  const globalArgDefaults = new Map();
+  let seenFirstFrom = false;
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const raw = lines[index].trim();
-    if (!raw || raw.startsWith("#")) continue;
-    const match = /^FROM\s+(?:--platform=\S+\s+)?([^\s]+)(?:\s+AS\s+([^\s]+))?/i.exec(raw);
+  for (const { line, text } of splitDockerfileLogicalLines(content)) {
+    const argInstr = /^ARG\s+(.+)$/i.exec(text);
+    if (argInstr) {
+      // Per Dockerfile semantics, only global ARGs declared before the first
+      // FROM are in scope for FROM image resolution; stage-local ARGs must not
+      // clobber global defaults.
+      if (!seenFirstFrom) {
+        for (const [key, val] of parseArgDeclarations(argInstr[1])) {
+          if (val !== "") globalArgDefaults.set(key, val);
+        }
+      }
+      continue;
+    }
+
+    const match = /^FROM\s+(?:--platform=\S+\s+)?([^\s]+)(?:\s+AS\s+([^\s]+))?/i.exec(text);
     if (!match) continue;
-    const imageRef = match[1];
+    seenFirstFrom = true;
+
+    const imageRef = interpolateDockerfileArgs(match[1], globalArgDefaults);
     const alias = match[2];
     if (alias) stageAliases.add(alias.toLowerCase());
 
     const lowerRef = imageRef.toLowerCase();
     if (lowerRef === "scratch") continue;
     if (stageAliases.has(lowerRef)) continue;
-    if (imageRef.includes("${") || imageRef.startsWith("$")) continue;
+    if (imageRef.includes("${") || imageRef.includes("$")) continue;
 
+    const digestMatch = /@(sha256:[a-f0-9]{64})$/i.exec(imageRef);
     if (/:latest$/i.test(imageRef)) {
       issues.push({
         file: filePath,
-        line: index + 1,
+        line,
         image: imageRef,
         reason: "uses-latest-tag",
       });
-    } else if (!/@sha256:[a-f0-9]{64}$/i.test(imageRef)) {
+    } else if (!digestMatch) {
       issues.push({
         file: filePath,
-        line: index + 1,
+        line,
         image: imageRef,
         reason: "missing-sha256-digest",
       });
+    } else {
+      const vulnReason = VULNERABLE_BASE_IMAGE_DIGESTS[digestMatch[1].toLowerCase()];
+      if (vulnReason) {
+        issues.push({
+          file: filePath,
+          line,
+          image: imageRef,
+          reason: vulnReason,
+        });
+      }
     }
   }
   return issues;
@@ -274,6 +460,7 @@ export function buildReport({
         countsByLane["unpatched-zero-day"] +
         countsByLane["auto-patch-safe"] +
         countsByLane["requires-provisioner-release"] +
+        dockerfileIssues.length +
         upstreamAdvisories.length,
     },
     findings,
@@ -478,6 +665,7 @@ export function parseArgs(argv) {
     markdownOut: null,
     failOnKev: false,
     failOnCritical: false,
+    failOnDockerfileIssues: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -488,6 +676,7 @@ export function parseArgs(argv) {
     else if (flag === "--markdown") args.markdownOut = path.resolve(argv[++i]);
     else if (flag === "--fail-on-kev") args.failOnKev = true;
     else if (flag === "--fail-on-critical") args.failOnCritical = true;
+    else if (flag === "--fail-on-dockerfile-issues") args.failOnDockerfileIssues = true;
     else throw new Error(`Unknown flag: ${flag}`);
   }
   return args;
@@ -524,6 +713,8 @@ async function main() {
     process.exitCode = 2;
   } else if (args.failOnCritical && report.summary.countsBySeverity.CRITICAL > 0) {
     process.exitCode = 3;
+  } else if (args.failOnDockerfileIssues && report.summary.dockerfileIssueCount > 0) {
+    process.exitCode = 4;
   }
 }
 

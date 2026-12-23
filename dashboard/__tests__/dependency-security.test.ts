@@ -199,4 +199,98 @@ describe("dependency security", () => {
     );
     expect(out).toBe("ok");
   });
+
+  // 2026-12-09 Node.js security release (v22.24.0 / v26.15.1):
+  // - CRITICAL CVE-2026-143945 (V8 JSON.parse memory corruption / RCE in Node 26 <=26.15.0)
+  // - HIGH CVE-2026-143941 (HTTP/2 stream.respondWithFD UAF remote crash)
+  // - HIGH CVE-2026-143942 (TLS 1.2 client-cert renegotiation authorization bypass)
+  // - HIGH CVE-2026-143943 (TLS bracketed IPv6 server identity verification)
+  // - HIGH CVE-2026-143948 (Crypto public PEM parsing prompt flaw)
+  it("pins every tracked Dockerfile and CI/release Node.js container image at or above the 2026-12-09 security floor", () => {
+    const repoRoot = join(__dirname, "..", "..");
+    // 1. Validate every tracked Dockerfile in the repo through the real scanner
+    // (covers multi-ARG, line continuations, partial/default interpolation,
+    // global-vs-stage ARG scoping, missing digests, :latest, and vulnerable digests).
+    const scanOut = execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        [
+          'import { execFileSync } from "node:child_process";',
+          'import { readFileSync } from "node:fs";',
+          'import path from "node:path";',
+          'import { extractDockerfileIssues, VULNERABLE_BASE_IMAGE_DIGESTS } from "./scripts/security/scan-cves.mjs";',
+          'const root = process.cwd();',
+          'const tracked = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8" }).split("\\0").filter(Boolean);',
+          'const dockerfiles = tracked.filter((rel) => /(^|\\/)Dockerfile(\\.[^/]+)?$/.test(rel));',
+          'const issues = [];',
+          'for (const rel of dockerfiles) issues.push(...extractDockerfileIssues(rel, readFileSync(path.join(root, rel), "utf8")));',
+          'process.stdout.write(JSON.stringify({ dockerfiles: dockerfiles.length, issues, vulnerableDigests: Object.keys(VULNERABLE_BASE_IMAGE_DIGESTS) }));',
+        ].join(" "),
+      ],
+      {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: { ...process.env, NODE_OPTIONS: "" },
+        timeout: 10_000,
+      }
+    );
+    const parsed = JSON.parse(scanOut) as {
+      dockerfiles: number;
+      issues: Array<{ file: string; line: number; image: string; reason: string }>;
+      vulnerableDigests: string[];
+    };
+    expect(parsed.dockerfiles).toBeGreaterThanOrEqual(4);
+    expect(parsed.issues).toEqual([]);
+
+    // 2. Validate pinned Node.js container image assignments in CI workflows and
+    // release verification scripts across all valid Node image forms
+    // (node:22, node:22.23.5-alpine, node:22-alpine3.25@sha256:..., node@sha256:...,
+    // node:latest, docker.io/library/node:...).
+    const vulnerableDigests = new Set(parsed.vulnerableDigests.map((d) => d.toLowerCase()));
+    const nonDockerfileTargets = [
+      {
+        file: ".github/workflows/dashboard-ci.yml",
+        linePattern: /^\s*DEBIAN_IMAGE:\s*(\S+)\s*$/,
+      },
+      {
+        file: "scripts/release/test-canary-qa-writer-fence.sh",
+        linePattern: /^\s*node_image=(\S+)\s*$/,
+      },
+      {
+        file: "scripts/release/test-managed-launch-bridge.sh",
+        linePattern: /^\s*node_image=(\S+)\s*$/,
+      },
+    ];
+    const nodeImagePattern = /^(?:docker\.io\/library\/)?node(?::[a-z0-9._-]+)?(?:@(sha256:[a-f0-9]{64}))?$/i;
+    for (const target of nonDockerfileTargets) {
+      const lines = readFileSync(join(repoRoot, target.file), "utf8").split(/\r?\n/);
+      const matchedRefs: string[] = [];
+      for (const rawLine of lines) {
+        const lineMatch = target.linePattern.exec(rawLine);
+        if (!lineMatch) continue;
+        const ref = lineMatch[1].replace(/^["']|["']$/g, "");
+        matchedRefs.push(ref);
+        const imageMatch = nodeImagePattern.exec(ref);
+        expect({ file: target.file, ref, validNodeRef: Boolean(imageMatch) }).toEqual({
+          file: target.file,
+          ref,
+          validNodeRef: true,
+        });
+        const digest = imageMatch?.[1]?.toLowerCase() ?? null;
+        expect({ file: target.file, ref, pinned: Boolean(digest) }).toEqual({
+          file: target.file,
+          ref,
+          pinned: true,
+        });
+        expect({
+          file: target.file,
+          ref,
+          vulnerable: digest ? vulnerableDigests.has(digest) : true,
+        }).toEqual({ file: target.file, ref, vulnerable: false });
+      }
+      expect(matchedRefs.length).toBeGreaterThan(0);
+    }
+  });
 });
