@@ -372,7 +372,7 @@ jobs:
         working-directory: dashboard
     env:
       PYTHON_IMAGE: python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
-      DEBIAN_IMAGE: node:22-bookworm@sha256:dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844
+      DEBIAN_IMAGE: node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63
 
     steps:
       - name: Checkout
