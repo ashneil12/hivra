@@ -14,7 +14,7 @@
 # moved, so the source is fetched by commit. When you change UPSTREAM_TAG, change UPSTREAM_COMMIT too.
 ARG UPSTREAM_IMAGE
 ARG WEB_MODE=build
-ARG NODE_IMAGE=node:26-bookworm@sha256:e6cfc3514df35d1cb534e83f9279a242ad6e578692ab7b56d73dadcc7c4354a0
+ARG NODE_IMAGE=node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
 
 # ---- web bundles built from stock upstream source + the Hivra patch series --------------------
 FROM ${NODE_IMAGE} AS web_build
