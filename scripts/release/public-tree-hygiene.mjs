@@ -240,6 +240,15 @@ const puttyPrivateKeyMarker = new RegExp([
   'PuTTY-User-Key-File-', '\\d+:', '[\\s\\S]{0,500}', 'Private-Lines:', '\\s*[1-9]',
 ].join(''));
 
+// Literal synthetic or real provider secret tokens (Stripe, GitHub, AWS, Supabase,
+// Hivra Venice proxy, Anthropic, OpenAI, Slack). Even fake test fixtures with real-token
+// shapes trip diff-scoped gitleaks and pollute git history — assemble them dynamically at runtime.
+const syntheticSecretLiteral =
+  /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|(?:AKIA|ASIA)[0-9A-Z]{16}|sb_secret_[A-Za-z0-9_-]{20,}|hven_live_[A-Za-z0-9_-]{43}|sk-ant-api\d+-[A-Za-z0-9_-]{40,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|xox[baprs]-[A-Za-z0-9-]{24,})(?![A-Za-z0-9_-])/;
+
+export const SYNTHETIC_SECRET_FIX_HINT =
+  'Assemble synthetic secret fixtures dynamically at runtime (e.g., ["sk", "live", tail].join("_")) instead of committing literal secret-shaped tokens, and amend/squash any committed literal out of origin/canary..HEAD git history before re-running cd dashboard && npm run preflight.';
+
 function git(root, args) {
   try { return execFileSync('git', ['-C', root, ...args], commandOptions); }
   catch { throw new Error('Cannot inspect the selected Git checkout.'); }
@@ -259,6 +268,9 @@ function contentCategories(content, file, options = {}) {
   const categories = [];
   if (privateKeyMarker.test(content) || puttyPrivateKeyMarker.test(content)) {
     categories.push('private-key-material');
+  }
+  if (!isRuleFixture && syntheticSecretLiteral.test(content)) {
+    categories.push('synthetic-secret-literal');
   }
   if ([...content.matchAll(developerHome)].some((match) => match[1] !== 'example') || developerTemp.test(content)) {
     categories.push('developer-local-path');
@@ -389,13 +401,21 @@ export function inspectPublicText(text, label = 'text') {
     .sort((a, b) => a.category.localeCompare(b.category));
 }
 
+function formatBlockedOutput(findings) {
+  const payload = { status: 'blocked', findings };
+  if (findings.some((f) => f.category === 'synthetic-secret-literal')) {
+    payload.fixHints = { 'synthetic-secret-literal': SYNTHETIC_SECRET_FIX_HINT };
+  }
+  return JSON.stringify(payload);
+}
+
 function main() {
   const args = process.argv.slice(2);
   if (args.length === 2 && args[0] === '--text-file') {
     const text = readFileSync(args[1] === '-' ? 0 : args[1], 'utf8');
     const findings = inspectPublicText(text, args[1] === '-' ? 'stdin' : args[1]);
     if (findings.length) {
-      console.error(JSON.stringify({ status: 'blocked', findings }));
+      console.error(formatBlockedOutput(findings));
       process.exitCode = 1;
     } else {
       console.log(JSON.stringify({ status: 'pass' }));
@@ -409,7 +429,7 @@ function main() {
 
   const findings = inspectPublicTree(root);
   if (findings.length) {
-    console.error(JSON.stringify({ status: 'blocked', findings }));
+    console.error(formatBlockedOutput(findings));
     process.exitCode = 1;
   } else {
     console.log(JSON.stringify({ status: 'pass', trackedFilesChecked: git(root, ['ls-files', '-z']).split('\0').filter(Boolean).length }));

@@ -8,6 +8,8 @@ const POLY_TRIM_REGEX_RE = /(?:\\\/|\\s)\+\$$/;
 const LOCAL_MAC_PATH_RE = /\/Users\/([^/\s"'\`]+)/g;
 const LOCAL_PRIVATE_TMP_RE = new RegExp("\\/" + "private\\/" + "tmp(?:\\/|\\b)");
 const LIVE_FLEET_HOST_RE = /(?<![A-Za-z0-9])pve\d+(?![A-Za-z0-9])/i;
+const SYNTHETIC_SECRET_LITERAL_RE =
+  /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|(?:AKIA|ASIA)[0-9A-Z]{16}|sb_secret_[A-Za-z0-9_-]{20,}|hven_live_[A-Za-z0-9_-]{43}|sk-ant-api\d+-[A-Za-z0-9_-]{40,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|xox[baprs]-[A-Za-z0-9-]{24,})(?![A-Za-z0-9_-])/;
 
 const FORBIDDEN_PUBLIC_SERIALIZER_TERMS = [
   {
@@ -234,6 +236,14 @@ const noUnhygienicTestFixtures = {
           node,
           message:
             'Avoid live fleet hostname pattern "pve<N>" in test fixtures (fails public-tree-hygiene). Use synthetic placeholders like "fixturenode1" instead.',
+        });
+        return;
+      }
+      if (SYNTHETIC_SECRET_LITERAL_RE.test(text)) {
+        context.report({
+          node,
+          message:
+            'Avoid committing literal secret-shaped test fixtures (fails gitleaks & public-tree-hygiene). Assemble them dynamically at runtime (e.g., ["sk", "live", tail].join("_")) and scrub any committed literal from branch history before running cd dashboard && npm run preflight.',
         });
       }
     }

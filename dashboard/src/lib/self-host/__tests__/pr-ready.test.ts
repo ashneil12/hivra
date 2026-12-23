@@ -40,6 +40,26 @@ const prReady = require(path.resolve(__dirname, "../../../../../.github/scripts/
     maxLookups?: number;
   }) => AutoCloseGuardResult;
   formatAutoCloseGuardFailure: (result: AutoCloseGuardResult) => string;
+  stripHtmlComments: (text: string) => string;
+  isDocsOnlyFiles: (files: unknown, changedFileCount?: number) => boolean;
+  isReleaseOrBacksyncPr: (input?: {
+    baseRef?: string;
+    headRef?: string;
+    prTitle?: string;
+    isSameRepo?: boolean;
+  }) => boolean;
+  evaluatePreflightAttestationGuard: (input?: {
+    draft?: boolean;
+    author?: string;
+    prTitle?: string;
+    prBody?: string;
+    baseRef?: string;
+    headRef?: string;
+    files?: string[];
+    changedFileCount?: number;
+    isSameRepo?: boolean;
+  }) => { ok: boolean; skipped: boolean; reason: string; detail?: string };
+  formatPreflightAttestationFailure: (result: { ok: boolean; reason: string; detail?: string }) => string;
 };
 
 describe(".github/scripts/pr-ready.cjs", () => {
@@ -403,6 +423,249 @@ describe(".github/scripts/pr-ready.cjs", () => {
       });
       expect(unverifiedRes.ok).toBe(false);
       expect(unverifiedRes.violations[0].reason).toBe("unverified_auto_close_keyword");
+    });
+  });
+
+  describe("evaluatePreflightAttestationGuard", () => {
+    it("fails closed when a non-draft code PR omits Preflight: PASS or hides it in an HTML comment", () => {
+      const missing = prReady.evaluatePreflightAttestationGuard({
+        draft: false,
+        author: "dev-user",
+        prTitle: "feat(memory): memory v2",
+        prBody: "## Summary\nAdds memory v2.\n",
+        baseRef: "canary",
+        headRef: "feat/hivra-memory-v2",
+        files: ["services/hivra-cli/test/memory-v2.test.mjs"],
+      });
+      expect(missing.ok).toBe(false);
+      expect(missing.reason).toBe("missing_preflight_pass");
+      const msg = prReady.formatPreflightAttestationFailure(missing);
+      expect(msg).toContain("cd dashboard && npm run preflight");
+      expect(msg).toContain("Preflight: PASS");
+
+      const commentSpoof = prReady.evaluatePreflightAttestationGuard({
+        draft: false,
+        author: "dev-user",
+        prTitle: "feat(memory): memory v2",
+        prBody: "<!-- Preflight: PASS -->\n## Summary\nNo preflight run.",
+        baseRef: "canary",
+        headRef: "feat/hivra-memory-v2",
+        files: ["services/hivra-cli/src/local-memory.mjs"],
+      });
+      expect(commentSpoof.ok).toBe(false);
+      expect(commentSpoof.reason).toBe("missing_preflight_pass");
+
+      const inlineProseMention = prReady.evaluatePreflightAttestationGuard({
+        draft: false,
+        author: "dev-user",
+        prTitle: "feat(memory): memory v2",
+        prBody: "TODO: run Preflight: PASS before merging.",
+        baseRef: "canary",
+        headRef: "feat/hivra-memory-v2",
+        files: ["services/hivra-cli/src/local-memory.mjs"],
+      });
+      expect(inlineProseMention.ok).toBe(false);
+      expect(inlineProseMention.reason).toBe("missing_preflight_pass");
+    });
+
+    it("fails closed on Preflight: FAIL (even if Preflight: PASS also appears) and rejects Preflight: N/A on feature PRs", () => {
+      const failed = prReady.evaluatePreflightAttestationGuard({
+        draft: false,
+        author: "dev-user",
+        prTitle: "feat: something",
+        prBody: "Preflight: PASS\nPreflight: FAIL (10 passed, 1 failed, 0 skipped)\n",
+        baseRef: "canary",
+        headRef: "feat/something",
+        files: ["dashboard/src/app/page.tsx"],
+      });
+      expect(failed.ok).toBe(false);
+      expect(failed.reason).toBe("preflight_failed_in_body");
+
+      const naOnFeature = prReady.evaluatePreflightAttestationGuard({
+        draft: false,
+        author: "dev-user",
+        prTitle: "feat: new endpoint",
+        prBody: "Preflight: N/A (skipped locally)",
+        baseRef: "canary",
+        headRef: "feat/new-endpoint",
+        files: ["dashboard/src/app/api/foo/route.ts"],
+      });
+      expect(naOnFeature.ok).toBe(false);
+      expect(naOnFeature.reason).toBe("na_not_allowed_for_non_release_pr");
+    });
+
+    it("passes when non-draft code PR includes valid Preflight: PASS formatting (plain, bullet, bold, backticks, or fenced summary)", () => {
+      const bodies = [
+        "Preflight: PASS",
+        "Preflight: PASS (12 passed, 0 failed, 0 skipped)",
+        "Preflight: PASS.",
+        "Preflight: PASS ✅",
+        "Preflight: PASS via `cd dashboard && npm run preflight`",
+        "## Preflight: PASS",
+        "- **Preflight:** PASS",
+        "- [x] Preflight: PASS",
+        "- [x] **Preflight:** `PASS` — `cd dashboard && npm run preflight`",
+        "`Preflight: PASS`",
+        "```text\nPreflight: PASS (11 passed, 0 failed, 1 skipped)\n```",
+        "```html\n<!-- example\n```\n\nPreflight: PASS\n\n```html\n-->\n```",
+      ];
+      for (const prBody of bodies) {
+        const res = prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "fix(cli): test fix",
+          prBody,
+          baseRef: "canary",
+          headRef: "agentes/sam/fix-test",
+          files: ["services/hivra-cli/src/local-memory.mjs"],
+        });
+        expect(res).toEqual({ ok: true, skipped: false, reason: "preflight_pass_attested" });
+      }
+
+      // Unchecked task box and unclosed block-level HTML comment must still fail closed.
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          prBody: "- [ ] Preflight: PASS",
+          files: ["dashboard/src/app/page.tsx"],
+        }).ok,
+      ).toBe(false);
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          prBody: "## Summary\nForgot preflight\n\n<!--\nPreflight: PASS",
+          files: ["dashboard/src/app/page.tsx"],
+        }).ok,
+      ).toBe(false);
+    });
+
+    it("cleanly handles draft, automated bot, docs-only, direct canary<->main promotions, and release/back-sync N/A PRs", () => {
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: true,
+          prBody: "",
+          files: ["dashboard/src/app/page.tsx"],
+        }),
+      ).toEqual({ ok: true, skipped: true, reason: "draft_pr" });
+
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dependabot[bot]",
+          prBody: "Bumps dep",
+          files: ["dashboard/package.json"],
+        }),
+      ).toEqual({ ok: true, skipped: true, reason: "automated_bot_pr" });
+
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "Release Train 5",
+          prBody: "",
+          baseRef: "main",
+          headRef: "canary",
+          files: ["dashboard/src/app/page.tsx"],
+        }),
+      ).toEqual({ ok: true, skipped: true, reason: "branch_promotion_pr" });
+
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "docs: update status",
+          prBody: "Updates STATUS.md",
+          baseRef: "canary",
+          headRef: "docs/update-status",
+          files: ["docs/STATUS.md", "README.md"],
+        }),
+      ).toEqual({ ok: true, skipped: true, reason: "docs_only_pr" });
+
+      // Empty files list must NOT be treated as docs-only (fail closed).
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "docs: empty file list",
+          prBody: "",
+          baseRef: "canary",
+          headRef: "docs/empty",
+          files: [],
+        }).ok,
+      ).toBe(false);
+
+      // Fork PRs from fork:main -> canary must NOT bypass as branch_promotion_pr or release N/A.
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "external-user",
+          prTitle: "feat: external contribution",
+          prBody: "",
+          baseRef: "canary",
+          headRef: "main",
+          isSameRepo: false,
+          files: ["dashboard/src/app/page.tsx"],
+        }).ok,
+      ).toBe(false);
+
+      // Truncated file lists (>3000 files) must NOT qualify as docs_only_pr.
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "docs: huge PR",
+          prBody: "",
+          baseRef: "canary",
+          headRef: "docs/huge",
+          files: ["docs/STATUS.md"],
+          changedFileCount: 3001,
+        }).ok,
+      ).toBe(false);
+
+      // Generic chore(canary): feature title must NOT qualify for Preflight: N/A.
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "chore(canary): refactor billing",
+          prBody: "Preflight: N/A (not a release)",
+          baseRef: "canary",
+          headRef: "feat/refactor-billing",
+          isSameRepo: true,
+          files: ["dashboard/src/lib/billing/index.ts"],
+        }).ok,
+      ).toBe(false);
+
+      // Release-train / back-sync PRs may use Preflight: N/A (<reason>).
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "chore(canary): back-sync #287 from main",
+          prBody: "Preflight: N/A (byte-for-byte back-sync of main commit)",
+          baseRef: "canary",
+          headRef: "agentes/devon/backsync-287-to-canary",
+          isSameRepo: true,
+          files: ["dashboard/src/app/enterprise/page.tsx"],
+        }),
+      ).toEqual({ ok: true, skipped: false, reason: "release_or_backsync_na_attested" });
+    });
+
+    it("strips adversarial repeated HTML comments in linear time", () => {
+      const hostile = "a <!-- ".repeat(15_000) + "\n\nPreflight: PASS\n-->";
+      const start = Date.now();
+      const res = prReady.evaluatePreflightAttestationGuard({
+        draft: false,
+        author: "dev-user",
+        prTitle: "fix: perf",
+        prBody: hostile,
+        baseRef: "canary",
+        headRef: "fix/perf",
+        files: ["dashboard/src/app/page.tsx"],
+      });
+      const elapsedMs = Date.now() - start;
+      expect(res.ok).toBe(true);
+      expect(elapsedMs).toBeLessThan(250);
     });
   });
 });

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  SYNTHETIC_SECRET_FIX_HINT,
   inspectPublicText,
   inspectPublicTree,
   isSyntheticWalletAddress,
@@ -485,5 +486,50 @@ test('Wave 11: detects PEM private keys with short trailing base64 lines and RFC
     '-----END RSA ' + 'PRIVATE KEY-----',
   ].join('\n');
   assert.ok(inspectPublicText(encrypted).some((f) => f.category === 'private-key-material'));
+});
+
+test('blocks literal synthetic secret fixtures in services/ and dashboard/ tests while allowing runtime-assembled fixtures', (t) => {
+  const f = fixture(t);
+  const stripeLive = ['sk', 'live', '51AbCdEfGhIjKlMnOpQrStUvWxYz'].join('_');
+  const githubPat = ['ghp', '1234567890abcdefghijklmnopqrstuvwxyz'].join('_');
+  const awsKey = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
+  const supabaseSecret = ['sb', 'secret', 'a'.repeat(19) + '-'].join('_');
+  const veniceHyphenTail = ['hven', 'live', 'a'.repeat(42) + '-'].join('_');
+
+  f.write('services/hivra-cli/test/memory-v2.test.mjs', `const key = "${stripeLive}";\n`);
+  f.write('services/hivra-cli/test/github-fixture.test.mjs', `const pat = "${githubPat}";\n`);
+  f.write('services/hivra-cli/test/venice-hyphen.test.mjs', `const v = "${veniceHyphenTail}";\n`);
+  f.write('dashboard/src/lib/__tests__/aws-fixture.test.ts', `const k = "${awsKey}";\n`);
+  f.write('dashboard/src/lib/__tests__/supabase-fixture.test.ts', `const s = "${supabaseSecret}";\n`);
+  // Runtime-assembled fixtures must pass cleanly.
+  f.write(
+    'services/hivra-cli/test/safe-dynamic.test.mjs',
+    'const key = ["sk", "live", "51AbCdEfGhIjKlMnOpQrStUvWxYz"].join("_");\n' +
+      'const pat = ["ghp", "1234567890abcdefghijklmnopqrstuvwxyz"].join("_");\n',
+  );
+  f.add();
+
+  assert.deepEqual(inspectPublicTree(f.root), [
+    { category: 'synthetic-secret-literal', path: 'dashboard/src/lib/__tests__/aws-fixture.test.ts' },
+    { category: 'synthetic-secret-literal', path: 'dashboard/src/lib/__tests__/supabase-fixture.test.ts' },
+    { category: 'synthetic-secret-literal', path: 'services/hivra-cli/test/github-fixture.test.mjs' },
+    { category: 'synthetic-secret-literal', path: 'services/hivra-cli/test/memory-v2.test.mjs' },
+    { category: 'synthetic-secret-literal', path: 'services/hivra-cli/test/venice-hyphen.test.mjs' },
+  ]);
+
+  // CLI emits actionable runtime-assembly + history-scrub fix-hint when blocked.
+  const script = path.join(path.dirname(new URL(import.meta.url).pathname), 'public-tree-hygiene.mjs');
+  assert.throws(() => execFileSync('node', [script, '--root', f.root], { stdio: 'pipe' }), (error) => {
+    const jsonLine = String(error.stderr)
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.startsWith('{'));
+    assert.ok(jsonLine, 'expected JSON payload on stderr');
+    const parsed = JSON.parse(jsonLine);
+    assert.equal(parsed.status, 'blocked');
+    assert.equal(parsed.fixHints['synthetic-secret-literal'], SYNTHETIC_SECRET_FIX_HINT);
+    assert.match(parsed.fixHints['synthetic-secret-literal'], /npm run preflight/);
+    return true;
+  });
 });
 

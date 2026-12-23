@@ -733,6 +733,387 @@ function formatAutoCloseGuardFailure(result) {
   return lines.join("\n");
 }
 
+const AUTOMATED_BOT_AUTHORS = new Set([
+  "dependabot[bot]",
+  "renovate[bot]",
+  "github-actions[bot]",
+]);
+
+const DOCS_ONLY_FILE_RE =
+  /^(?:docs\/(?:[^/]+\/)*[^/]+\.(?:md|mdx|txt)|[^/]+\.md|LICENSE(?:\.[^/]+)?|NOTICE(?:\.[^/]+)?)$/i;
+
+const RELEASE_OR_BACKSYNC_HEAD_RE =
+  /^(?:(?:agentes\/[^/]+|chore|release)\/)?(?:release-train|backsync|back-sync|sync-from-public)(?:[-/]|$)/i;
+
+const RELEASE_OR_BACKSYNC_TITLE_RE =
+  /^(?:chore\(release\)\s*:|chore\((?:canary|sync)\)\s*:\s*(?:back-?sync|sync[- ]from[- ]public|release|promote)\b|release\s*:|back-?sync\b)/i;
+
+const PREFLIGHT_LINE_PREFIX =
+  "^[ \\t]*(?:(?:[-*+][ \\t]+(?:\\[[xX]\\][ \\t]+)?|>[ \\t]+|#{1,6}[ \\t]+))?(?:`|\\*{1,2}|_{1,2})?Preflight(?:\\*{1,2}|_{1,2}|`)?[ \\t]*:(?:\\*{1,2}|_{1,2}|`)?[ \\t]*(?:`|\\*{1,2}|_{1,2})?";
+
+const PREFLIGHT_PASS_LINE_RE = new RegExp(
+  `${PREFLIGHT_LINE_PREFIX}PASS(?:\\*{1,2}|_{1,2}|\`)?(?:$|[ \\t.,;:!?\\)\\u2014\\u2013\\-])`,
+  "i",
+);
+
+const PREFLIGHT_FAIL_LINE_RE = new RegExp(
+  `${PREFLIGHT_LINE_PREFIX}FAIL(?:\\*{1,2}|_{1,2}|\`)?(?:$|[ \\t.,;:!?\\)\\u2014\\u2013\\-])`,
+  "i",
+);
+
+const PREFLIGHT_NA_LINE_RE = new RegExp(
+  `${PREFLIGHT_LINE_PREFIX}N\\/A(?:\\*{1,2}|_{1,2}|\`)?[ \\t]*(?:\\(([^)\\r\\n]{3,})\\)|(?:\\u2014|\\u2013|-|:)[ \\t]*([^\\r\\n]{3,}))`,
+  "i",
+);
+
+/**
+ * Linear-time HTML comment stripper that preserves fenced code blocks and inline
+ * backtick spans verbatim (so pasted `npm run preflight` output remains visible and
+ * `<!--` inside code examples cannot swallow real attestations) while stripping
+ * closed and unclosed block-level HTML comments (`<!-- ...`) so template comments
+ * cannot spoof `Preflight: PASS`.
+ */
+function stripHtmlComments(rawText) {
+  const text = String(rawText || "").replace(/\r\n?/g, "\n");
+  const len = text.length;
+  const out = [];
+  let i = 0;
+  let atLineStart = true;
+  let inFenceChar = "";
+  let inFenceLen = 0;
+  let nextClose = -2;
+  let nextParaEnd = -2;
+  const noClosingTickUntil = new Map();
+
+  const findNextClose = (from) => {
+    if (nextClose === -1) return -1;
+    if (nextClose === -2 || nextClose < from) {
+      nextClose = text.indexOf("-->", from);
+    }
+    return nextClose;
+  };
+
+  const findNextParaEnd = (from) => {
+    if (nextParaEnd === -1) return -1;
+    if (nextParaEnd !== -2 && nextParaEnd >= from) return nextParaEnd;
+    let pos = from;
+    while (pos < len) {
+      const nl = text.indexOf("\n", pos);
+      if (nl === -1) {
+        nextParaEnd = -1;
+        return -1;
+      }
+      const lineStart = nl + 1;
+      let lineEnd = text.indexOf("\n", lineStart);
+      if (lineEnd === -1) lineEnd = len;
+      let p = lineStart;
+      while (p < lineEnd && isHorizontalSpace(text[p])) p += 1;
+      if (p === lineEnd || isParagraphInterruptingLine(text, lineStart, lineEnd)) {
+        nextParaEnd = nl;
+        return nl;
+      }
+      pos = lineEnd;
+    }
+    nextParaEnd = -1;
+    return -1;
+  };
+
+  while (i < len) {
+    if (atLineStart) {
+      let spaces = 0;
+      while (spaces < 4 && i + spaces < len && text[i + spaces] === " ") {
+        spaces += 1;
+      }
+
+      if (inFenceChar) {
+        let eol = text.indexOf("\n", i);
+        if (eol === -1) eol = len;
+        if (spaces <= 3) {
+          let count = 0;
+          let p = i + spaces;
+          while (p < eol && text[p] === inFenceChar) {
+            count += 1;
+            p += 1;
+          }
+          if (count >= inFenceLen) {
+            let onlyTrailingWs = true;
+            while (p < eol) {
+              if (!isHorizontalSpace(text[p])) {
+                onlyTrailingWs = false;
+                break;
+              }
+              p += 1;
+            }
+            if (onlyTrailingWs) {
+              inFenceChar = "";
+              inFenceLen = 0;
+            }
+          }
+        }
+        out.push(text.slice(i, eol < len ? eol + 1 : len));
+        i = eol < len ? eol + 1 : len;
+        atLineStart = true;
+        continue;
+      }
+
+      if (spaces <= 3 && i + spaces < len) {
+        if (text.startsWith("<!--", i + spaces)) {
+          const start = i + spaces;
+          if (text.startsWith("<!-->", start)) {
+            out.push(" ");
+            i = start + 5;
+            atLineStart = false;
+            continue;
+          }
+          if (text.startsWith("<!--->", start)) {
+            out.push(" ");
+            i = start + 6;
+            atLineStart = false;
+            continue;
+          }
+          const endIdx = findNextClose(start + 4);
+          if (endIdx !== -1) {
+            for (let k = start + 4; k < endIdx; k += 1) {
+              if (text[k] === "\n") out.push("\n");
+            }
+            out.push(" ");
+            i = endIdx + 3;
+            atLineStart = false;
+            continue;
+          }
+          // CommonMark §4.6 HTML block type 2: unclosed block-level `<!--` hides until EOF.
+          break;
+        }
+
+        let lineEnd = text.indexOf("\n", i);
+        if (lineEnd === -1) lineEnd = len;
+        const fence = matchFenceOpener(text, i, lineEnd);
+        if (fence) {
+          inFenceChar = fence.char;
+          inFenceLen = fence.len;
+          out.push(text.slice(i, lineEnd < len ? lineEnd + 1 : len));
+          i = lineEnd < len ? lineEnd + 1 : len;
+          atLineStart = true;
+          continue;
+        }
+      }
+    }
+
+    if (text[i] === "`") {
+      if (isEscaped(text, i)) {
+        out.push("`");
+        i += 1;
+        atLineStart = false;
+        continue;
+      }
+      let tickLen = 0;
+      while (i + tickLen < len && text[i + tickLen] === "`") {
+        tickLen += 1;
+      }
+      const searchStart = i + tickLen;
+      const failedUntil = noClosingTickUntil.get(tickLen) || 0;
+      let closePos = -1;
+
+      if (searchStart >= failedUntil) {
+        const paraEnd = findNextParaEnd(searchStart);
+        const limit = paraEnd === -1 ? len : paraEnd;
+        let j = searchStart;
+        while (j < limit) {
+          if (text[j] === "`") {
+            let run = 0;
+            while (j + run < limit && text[j + run] === "`") {
+              run += 1;
+            }
+            if (run === tickLen) {
+              closePos = j;
+              break;
+            }
+            j += run;
+          } else {
+            j += 1;
+          }
+        }
+        if (closePos === -1) {
+          noClosingTickUntil.set(tickLen, limit);
+        }
+      }
+
+      if (closePos !== -1) {
+        out.push(text.slice(i, closePos + tickLen));
+        i = closePos + tickLen;
+        atLineStart = false;
+        continue;
+      }
+
+      out.push(text.slice(i, i + tickLen));
+      i += tickLen;
+      atLineStart = false;
+      continue;
+    }
+
+    if (text.startsWith("<!--", i) && !isEscaped(text, i)) {
+      if (text.startsWith("<!-->", i)) {
+        out.push(" ");
+        i += 5;
+        atLineStart = false;
+        continue;
+      }
+      if (text.startsWith("<!--->", i)) {
+        out.push(" ");
+        i += 6;
+        atLineStart = false;
+        continue;
+      }
+      const searchStart = i + 4;
+      const endIdx = findNextClose(searchStart);
+      if (endIdx !== -1) {
+        const paraEnd = findNextParaEnd(searchStart);
+        const limit = paraEnd === -1 ? len : paraEnd;
+        if (endIdx < limit) {
+          for (let k = searchStart; k < endIdx; k += 1) {
+            if (text[k] === "\n") out.push("\n");
+          }
+          out.push(" ");
+          i = endIdx + 3;
+          atLineStart = false;
+          continue;
+        }
+      }
+    }
+
+    const ch = text[i];
+    out.push(ch);
+    atLineStart = ch === "\n";
+    i += 1;
+  }
+
+  return out.join("");
+}
+
+function isDocsOnlyFiles(files, changedFileCount) {
+  if (!Array.isArray(files) || files.length === 0) return false;
+  if (typeof changedFileCount === "number" && changedFileCount > files.length) {
+    return false;
+  }
+  return files.every((file) => typeof file === "string" && DOCS_ONLY_FILE_RE.test(file.trim()));
+}
+
+function isReleaseOrBacksyncPr({ baseRef = "", headRef = "", prTitle = "", isSameRepo = true } = {}) {
+  if (isSameRepo !== true) return false;
+  const base = String(baseRef || "").trim().toLowerCase();
+  const head = String(headRef || "").trim();
+  const title = String(prTitle || "").trim();
+  if ((head.toLowerCase() === "canary" && base === "main") || (head.toLowerCase() === "main" && base === "canary")) {
+    return true;
+  }
+  if (RELEASE_OR_BACKSYNC_HEAD_RE.test(head)) return true;
+  if (RELEASE_OR_BACKSYNC_TITLE_RE.test(title)) return true;
+  return false;
+}
+
+/**
+ * Evaluates whether a non-draft PR body includes a valid `Preflight: PASS` attestation
+ * (L2 guard harvested from PR #196 and PR #237).
+ *
+ * Exemptions:
+ * - Draft PRs (`draft: true`)
+ * - Automated dependency bot PRs (`dependabot[bot]`, `renovate[bot]`, `github-actions[bot]`)
+ * - Same-repo direct `canary <-> main` branch promotion PRs (`isSameRepo === true`)
+ * - Docs-only PRs (when `files` is non-empty, not truncated, and every file is markdown/license/notice)
+ * - Same-repo release-train / back-sync PRs may supply `Preflight: N/A (<reason>)` in place of `Preflight: PASS`
+ */
+function evaluatePreflightAttestationGuard({
+  draft = false,
+  author = "",
+  prTitle = "",
+  prBody = "",
+  baseRef = "",
+  headRef = "",
+  files = [],
+  changedFileCount,
+  isSameRepo = true,
+} = {}) {
+  if (draft) {
+    return { ok: true, skipped: true, reason: "draft_pr" };
+  }
+  if (AUTOMATED_BOT_AUTHORS.has(String(author || "").trim().toLowerCase())) {
+    return { ok: true, skipped: true, reason: "automated_bot_pr" };
+  }
+  const baseLower = String(baseRef || "").trim().toLowerCase();
+  const headLower = String(headRef || "").trim().toLowerCase();
+  if (
+    isSameRepo === true &&
+    ((headLower === "canary" && baseLower === "main") || (headLower === "main" && baseLower === "canary"))
+  ) {
+    return { ok: true, skipped: true, reason: "branch_promotion_pr" };
+  }
+  if (isDocsOnlyFiles(files, changedFileCount)) {
+    return { ok: true, skipped: true, reason: "docs_only_pr" };
+  }
+
+  const cleaned = stripHtmlComments(prBody);
+  const lines = cleaned.split("\n");
+  let sawPass = false;
+  let sawFail = false;
+  let sawNa = false;
+
+  for (const line of lines) {
+    if (PREFLIGHT_FAIL_LINE_RE.test(line)) {
+      sawFail = true;
+    } else if (PREFLIGHT_PASS_LINE_RE.test(line)) {
+      sawPass = true;
+    } else if (PREFLIGHT_NA_LINE_RE.test(line)) {
+      sawNa = true;
+    }
+  }
+
+  if (sawFail) {
+    return {
+      ok: false,
+      skipped: false,
+      reason: "preflight_failed_in_body",
+      detail:
+        'PR description reports "Preflight: FAIL". Fix every failing preflight step locally before requesting Stage 2 review.',
+    };
+  }
+
+  if (sawPass) {
+    return { ok: true, skipped: false, reason: "preflight_pass_attested" };
+  }
+
+  if (sawNa) {
+    if (isReleaseOrBacksyncPr({ baseRef, headRef, prTitle, isSameRepo })) {
+      return { ok: true, skipped: false, reason: "release_or_backsync_na_attested" };
+    }
+    return {
+      ok: false,
+      skipped: false,
+      reason: "na_not_allowed_for_non_release_pr",
+      detail:
+        'PR description uses "Preflight: N/A", which is only permitted for same-repo release-train or back-sync PRs. Regular code PRs must run local preflight and attest "Preflight: PASS".',
+    };
+  }
+
+  return {
+    ok: false,
+    skipped: false,
+    reason: "missing_preflight_pass",
+    detail:
+      'Non-draft PR description is missing a "Preflight: PASS" attestation line (comments like <!-- Preflight: PASS --> do not count).',
+  };
+}
+
+function formatPreflightAttestationFailure(result) {
+  if (!result || result.ok) return "";
+  return [
+    "PR preflight attestation guard FAILED (L2):",
+    result.detail || 'PR description is missing a valid "Preflight: PASS" attestation.',
+    "",
+    "Fix: Run `cd dashboard && npm run preflight` locally (verifying diff-scoped gitleaks, lint, typecheck, and all mechanical guards), fix any failures, and add `Preflight: PASS` to the PR description.",
+    "(Draft PRs are exempt until marked ready for review; release-train and back-sync PRs may use `Preflight: N/A (<reason>)`.)",
+  ].join("\n");
+}
+
 module.exports = {
   READY_LABEL,
   MAINTAINER_LABEL,
@@ -740,7 +1121,12 @@ module.exports = {
   parseListFile,
   decidePrLabels,
   stripMarkdownNoise,
+  stripHtmlComments,
+  isDocsOnlyFiles,
+  isReleaseOrBacksyncPr,
   findAutoCloseReferences,
   evaluateAutoCloseGuard,
   formatAutoCloseGuardFailure,
+  evaluatePreflightAttestationGuard,
+  formatPreflightAttestationFailure,
 };
