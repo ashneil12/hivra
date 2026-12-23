@@ -68,7 +68,7 @@ describe("browser-sidecar image build contract", () => {
 
   it("pins every external base image to an immutable multi-platform digest", () => {
     const fromLines = read(packageRoot, "Dockerfile").split(/\r?\n/).filter((line) => line.startsWith("FROM "));
-    const base = "node:22-trixie-slim@sha256:2117f713a417f3aff682ac8f5bc2ebbdf1beed51f36e67ab1e0fd3866b6d2d8f";
+    const base = "node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298";
     expect(fromLines).toEqual([`FROM ${base} AS deps`, `FROM ${base} AS build`, `FROM ${base} AS runtime`]);
   });
 });

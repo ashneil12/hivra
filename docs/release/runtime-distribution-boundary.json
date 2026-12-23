@@ -75,7 +75,7 @@
       "id": "browser-sidecar-node-base",
       "decision": "build-time-download",
       "evidencePath": "services/browser-sidecar/Dockerfile",
-      "identity": "node:22-trixie-slim@sha256:2117f713a417f3aff682ac8f5bc2ebbdf1beed51f36e67ab1e0fd3866b6d2d8f"
+      "identity": "node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298"
     },
     {
       "id": "browser-sidecar-chromium",

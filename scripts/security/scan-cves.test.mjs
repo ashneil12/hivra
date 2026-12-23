@@ -106,7 +106,7 @@ test("matchKevSet matches CVE aliases case-insensitively", () => {
 test("extractDockerfileIssues flags latest and unpinned images while allowing digests, scratch, ARGs, and stage aliases", () => {
   const dockerfile = [
     "ARG UPSTREAM_IMAGE",
-    "FROM node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS deps",
+    "FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS deps",
     "FROM ${UPSTREAM_IMAGE} AS runtime",
     "FROM scratch AS empty",
     "FROM deps AS final",
@@ -119,6 +119,37 @@ test("extractDockerfileIssues flags latest and unpinned images while allowing di
     { file: "test/Dockerfile", line: 6, image: "busybox:1.37", reason: "missing-sha256-digest" },
     { file: "test/Dockerfile", line: 7, image: "ubuntu:latest", reason: "uses-latest-tag" },
   ]);
+});
+
+test("extractDockerfileIssues handles multi-ARG, line continuations, partial/default interpolation, and global-vs-stage ARG scoping", () => {
+  const dockerfile = [
+    "ARG UPSTREAM_IMAGE",
+    "ARG FOO=1 NODE_IMAGE=node:26-bookworm@sha256:e6cfc3514df35d1cb534e83f9279a242ad6e578692ab7b56d73dadcc7c4354a0",
+    "ARG \\",
+    "  NODE_TAG=22-alpine \\",
+    "  NODE_DIGEST=sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694",
+    "FROM ${NODE_IMAGE} AS web_build",
+    "ARG NODE_IMAGE=node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be",
+    "FROM ${NODE_IMAGE} AS still_uses_global",
+    "FROM node:${NODE_TAG} AS unpinned_partial",
+    "FROM node:22-alpine@${NODE_DIGEST} AS vuln_partial",
+    "FROM ${UNSET_IMAGE:-node:22-alpine} AS inline_default_unpinned",
+    "FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS patched",
+    "FROM ${UPSTREAM_IMAGE}",
+  ].join("\n");
+
+  const issues = extractDockerfileIssues("test/Dockerfile", dockerfile);
+  assert.equal(issues.length, 5);
+  assert.equal(issues[0].line, 6);
+  assert.match(issues[0].reason, /CVE-2026-143945/);
+  assert.equal(issues[1].line, 8);
+  assert.match(issues[1].reason, /CVE-2026-143945/);
+  assert.equal(issues[2].line, 9);
+  assert.equal(issues[2].reason, "missing-sha256-digest");
+  assert.equal(issues[3].line, 10);
+  assert.match(issues[3].reason, /CVE-2026-143941/);
+  assert.equal(issues[4].line, 11);
+  assert.equal(issues[4].reason, "missing-sha256-digest");
 });
 
 test("parseOsvResults + buildReport + renderMarkdown sort KEV first and render summary tables", () => {
