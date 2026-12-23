@@ -117,7 +117,7 @@ const namedIncident = /\b[A-Z][a-z]{2,20}\s*\/\s*[A-Z][a-z]{2,20}\s+incident\b/;
 const omittedAuditLink = /\]\((?:\.\.\/)*audits\/[^)]+\)/i;
 // Hetzner Storage Box hosts (<account>.your-storagebox.de). The host and account name belong in
 // deployment configuration, never in a public tree.
-const storageBoxHost = /\b[a-z0-9-]+\.your-storagebox\.de\b/i;
+const storageBoxHost = /(?<![a-z0-9-])[a-z0-9-]+\.your-storagebox\.de\b/i;
 
 // Supabase project refs are 20 lowercase letters. The refs of this deployment's databases are
 // kept as SHA-256 digests so that naming them here does not publish them. To add one, hash the
@@ -243,8 +243,13 @@ const puttyPrivateKeyMarker = new RegExp([
 // Literal synthetic or real provider secret tokens (Stripe, GitHub, AWS, Supabase,
 // Hivra Venice proxy, Anthropic, OpenAI, Slack). Even fake test fixtures with real-token
 // shapes trip diff-scoped gitleaks and pollute git history — assemble them dynamically at runtime.
+// Each branch scopes its trailing negative lookahead to its own tail character class so greedy
+// quantifiers never backtrack quadratically (O(N) worst case) and `_`-suffixed Slack tokens are
+// caught in parity with gitleaks. Stripe intentionally uses a 20-char tail floor (below live
+// gitleaks's 10-32 char rule) to avoid false-positiving existing allowlisted 16-char placeholders
+// such as dashboard/src/lib/__tests__/crypto.test.ts while diff-scoped gitleaks still runs in CI.
 const syntheticSecretLiteral =
-  /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|(?:AKIA|ASIA)[0-9A-Z]{16}|sb_secret_[A-Za-z0-9_-]{20,}|hven_live_[A-Za-z0-9_-]{43}|sk-ant-api\d+-[A-Za-z0-9_-]{40,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|xox[baprs]-[A-Za-z0-9-]{24,})(?![A-Za-z0-9_-])/;
+  /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}(?![A-Za-z0-9])|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}(?![A-Za-z0-9])|github_pat_[A-Za-z0-9_]{40,}(?![A-Za-z0-9_])|(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])|sb_secret_[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])|hven_live_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])|sk-ant-api\d+-[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])|xox[baprs]-[A-Za-z0-9-]{24,}(?![A-Za-z0-9-]))/;
 
 export const SYNTHETIC_SECRET_FIX_HINT =
   'Assemble synthetic secret fixtures dynamically at runtime (e.g., ["sk", "live", tail].join("_")) instead of committing literal secret-shaped tokens, and amend/squash any committed literal out of origin/canary..HEAD git history before re-running cd dashboard && npm run preflight.';

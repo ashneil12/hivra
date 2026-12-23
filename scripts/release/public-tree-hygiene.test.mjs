@@ -495,10 +495,13 @@ test('blocks literal synthetic secret fixtures in services/ and dashboard/ tests
   const awsKey = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
   const supabaseSecret = ['sb', 'secret', 'a'.repeat(19) + '-'].join('_');
   const veniceHyphenTail = ['hven', 'live', 'a'.repeat(42) + '-'].join('_');
+  const slackUnderscoreSuffix =
+    ['xoxb', '123456789012', '123456789012', 'aBcDeFgHiJkLmNoPqRsTuVwX'].join('-') + '_test';
 
   f.write('services/hivra-cli/test/memory-v2.test.mjs', `const key = "${stripeLive}";\n`);
   f.write('services/hivra-cli/test/github-fixture.test.mjs', `const pat = "${githubPat}";\n`);
   f.write('services/hivra-cli/test/venice-hyphen.test.mjs', `const v = "${veniceHyphenTail}";\n`);
+  f.write('services/hivra-cli/test/slack-fixture.test.mjs', `const s = "${slackUnderscoreSuffix}";\n`);
   f.write('dashboard/src/lib/__tests__/aws-fixture.test.ts', `const k = "${awsKey}";\n`);
   f.write('dashboard/src/lib/__tests__/supabase-fixture.test.ts', `const s = "${supabaseSecret}";\n`);
   // Runtime-assembled fixtures must pass cleanly.
@@ -514,8 +517,17 @@ test('blocks literal synthetic secret fixtures in services/ and dashboard/ tests
     { category: 'synthetic-secret-literal', path: 'dashboard/src/lib/__tests__/supabase-fixture.test.ts' },
     { category: 'synthetic-secret-literal', path: 'services/hivra-cli/test/github-fixture.test.mjs' },
     { category: 'synthetic-secret-literal', path: 'services/hivra-cli/test/memory-v2.test.mjs' },
+    { category: 'synthetic-secret-literal', path: 'services/hivra-cli/test/slack-fixture.test.mjs' },
     { category: 'synthetic-secret-literal', path: 'services/hivra-cli/test/venice-hyphen.test.mjs' },
   ]);
+
+  // Linear-time ReDoS regression guard: repeated Slack prefixes with trailing `_` must run in O(N).
+  const start = Date.now();
+  const redosProbe = ['xoxb', ''].join('-').repeat(8_000) + '_';
+  const probeFindings = inspectPublicText(redosProbe, 'probe');
+  const elapsedMs = Date.now() - start;
+  assert.ok(probeFindings.some((finding) => finding.category === 'synthetic-secret-literal'));
+  assert.ok(elapsedMs < 150, `expected linear-time scan (<150ms), took ${elapsedMs}ms`);
 
   // CLI emits actionable runtime-assembly + history-scrub fix-hint when blocked.
   const script = path.join(path.dirname(new URL(import.meta.url).pathname), 'public-tree-hygiene.mjs');

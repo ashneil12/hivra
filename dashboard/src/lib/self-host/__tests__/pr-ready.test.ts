@@ -522,21 +522,26 @@ describe(".github/scripts/pr-ready.cjs", () => {
         expect(res).toEqual({ ok: true, skipped: false, reason: "preflight_pass_attested" });
       }
 
-      // Unchecked task box and unclosed block-level HTML comment must still fail closed.
-      expect(
-        prReady.evaluatePreflightAttestationGuard({
-          draft: false,
-          prBody: "- [ ] Preflight: PASS",
-          files: ["dashboard/src/app/page.tsx"],
-        }).ok,
-      ).toBe(false);
-      expect(
-        prReady.evaluatePreflightAttestationGuard({
-          draft: false,
-          prBody: "## Summary\nForgot preflight\n\n<!--\nPreflight: PASS",
-          files: ["dashboard/src/app/page.tsx"],
-        }).ok,
-      ).toBe(false);
+      // Unchecked task box, unclosed block-level HTML comment, and blockquoted/list-nested
+      // HTML comments (both closed and unclosed) must fail closed.
+      const spoofs = [
+        "- [ ] Preflight: PASS",
+        "## Summary\nForgot preflight\n\n<!--\nPreflight: PASS",
+        "> <!--\n> Preflight: PASS\n> -->",
+        "> <!--\n> Preflight: PASS",
+        "> > <!--\n> > Preflight: PASS\n> > -->",
+        "- <!--\n  - Preflight: PASS\n  -->",
+        "- <!--\n  - Preflight: PASS",
+      ];
+      for (const prBody of spoofs) {
+        expect(
+          prReady.evaluatePreflightAttestationGuard({
+            draft: false,
+            prBody,
+            files: ["dashboard/src/app/page.tsx"],
+          }).ok,
+        ).toBe(false);
+      }
     });
 
     it("cleanly handles draft, automated bot, docs-only, direct canary<->main promotions, and release/back-sync N/A PRs", () => {
@@ -608,7 +613,8 @@ describe(".github/scripts/pr-ready.cjs", () => {
         }).ok,
       ).toBe(false);
 
-      // Truncated file lists (>3000 files) must NOT qualify as docs_only_pr.
+      // Truncated file lists (>3000 files, or >=3000 when changedFileCount is omitted on
+      // pull_request_review events) must NOT qualify as docs_only_pr.
       expect(
         prReady.evaluatePreflightAttestationGuard({
           draft: false,
@@ -621,6 +627,35 @@ describe(".github/scripts/pr-ready.cjs", () => {
           changedFileCount: 3001,
         }).ok,
       ).toBe(false);
+
+      expect(
+        prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          author: "dev-user",
+          prTitle: "docs: capped pull_request_review file list",
+          prBody: "",
+          baseRef: "canary",
+          headRef: "docs/capped",
+          files: Array.from({ length: 3000 }, (_, idx) => `docs/file-${idx}.md`),
+          changedFileCount: undefined,
+        }).ok,
+      ).toBe(false);
+
+      // Whitespace-only Preflight: N/A reasons must fail closed even on release PRs.
+      for (const blankNaBody of ["Preflight: N/A (   )", "Preflight: N/A -    ", "Preflight: N/A (ok)"]) {
+        expect(
+          prReady.evaluatePreflightAttestationGuard({
+            draft: false,
+            author: "dev-user",
+            prTitle: "chore(canary): back-sync #287 from main",
+            prBody: blankNaBody,
+            baseRef: "canary",
+            headRef: "agentes/devon/backsync-287-to-canary",
+            isSameRepo: true,
+            files: ["dashboard/src/app/enterprise/page.tsx"],
+          }).ok,
+        ).toBe(false);
+      }
 
       // Generic chore(canary): feature title must NOT qualify for Preflight: N/A.
       expect(

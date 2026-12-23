@@ -767,11 +767,80 @@ const PREFLIGHT_NA_LINE_RE = new RegExp(
 );
 
 /**
+ * Skips optional Markdown container prefixes (nested blockquotes `>` and list item
+ * markers `-`, `*`, `+`, `1.`, plus optional task checkboxes) at the start of a line
+ * in linear time, returning the index of the inner block content (or `-1` if indented
+ * by 4+ spaces as an indented code block).
+ */
+function findBlockContentStart(text, lineStart, lineEnd) {
+  let pos = lineStart;
+  while (pos < lineEnd) {
+    let spaces = 0;
+    while (spaces < 4 && pos + spaces < lineEnd && text[pos + spaces] === " ") {
+      spaces += 1;
+    }
+    if (spaces >= 4) return -1;
+    const next = pos + spaces;
+    if (next >= lineEnd) return next;
+
+    // Blockquote marker: `>` followed by an optional single space/tab.
+    if (text[next] === ">") {
+      pos = next + 1;
+      if (pos < lineEnd && isHorizontalSpace(text[pos])) pos += 1;
+      continue;
+    }
+
+    // Unordered list marker: `-`, `*`, or `+` followed by horizontal space.
+    if (
+      (text[next] === "-" || text[next] === "*" || text[next] === "+") &&
+      next + 1 < lineEnd &&
+      isHorizontalSpace(text[next + 1])
+    ) {
+      pos = next + 1;
+      while (pos < lineEnd && isHorizontalSpace(text[pos])) pos += 1;
+      if (
+        pos + 3 < lineEnd &&
+        text[pos] === "[" &&
+        (text[pos + 1] === " " || text[pos + 1] === "x" || text[pos + 1] === "X") &&
+        text[pos + 2] === "]" &&
+        isHorizontalSpace(text[pos + 3])
+      ) {
+        pos += 3;
+        while (pos < lineEnd && isHorizontalSpace(text[pos])) pos += 1;
+      }
+      continue;
+    }
+
+    // Ordered list marker: 1-9 digits + `.` or `)` followed by horizontal space.
+    if (text[next] >= "0" && text[next] <= "9") {
+      let digits = 0;
+      while (digits < 9 && next + digits < lineEnd && text[next + digits] >= "0" && text[next + digits] <= "9") {
+        digits += 1;
+      }
+      const delim = next + digits;
+      if (
+        digits > 0 &&
+        delim + 1 < lineEnd &&
+        (text[delim] === "." || text[delim] === ")") &&
+        isHorizontalSpace(text[delim + 1])
+      ) {
+        pos = delim + 1;
+        while (pos < lineEnd && isHorizontalSpace(text[pos])) pos += 1;
+        continue;
+      }
+    }
+
+    return next;
+  }
+  return lineEnd;
+}
+
+/**
  * Linear-time HTML comment stripper that preserves fenced code blocks and inline
  * backtick spans verbatim (so pasted `npm run preflight` output remains visible and
  * `<!--` inside code examples cannot swallow real attestations) while stripping
- * closed and unclosed block-level HTML comments (`<!-- ...`) so template comments
- * cannot spoof `Preflight: PASS`.
+ * closed and unclosed block-level HTML comments (`<!-- ...`, including inside
+ * blockquotes and list items) so template or quoted comments cannot spoof `Preflight: PASS`.
  */
 function stripHtmlComments(rawText) {
   const text = String(rawText || "").replace(/\r\n?/g, "\n");
@@ -820,24 +889,21 @@ function stripHtmlComments(rawText) {
 
   while (i < len) {
     if (atLineStart) {
-      let spaces = 0;
-      while (spaces < 4 && i + spaces < len && text[i + spaces] === " ") {
-        spaces += 1;
-      }
+      let lineEnd = text.indexOf("\n", i);
+      if (lineEnd === -1) lineEnd = len;
+      const contentStart = findBlockContentStart(text, i, lineEnd);
 
       if (inFenceChar) {
-        let eol = text.indexOf("\n", i);
-        if (eol === -1) eol = len;
-        if (spaces <= 3) {
+        if (contentStart !== -1 && contentStart < lineEnd) {
           let count = 0;
-          let p = i + spaces;
-          while (p < eol && text[p] === inFenceChar) {
+          let p = contentStart;
+          while (p < lineEnd && text[p] === inFenceChar) {
             count += 1;
             p += 1;
           }
           if (count >= inFenceLen) {
             let onlyTrailingWs = true;
-            while (p < eol) {
+            while (p < lineEnd) {
               if (!isHorizontalSpace(text[p])) {
                 onlyTrailingWs = false;
                 break;
@@ -850,15 +916,16 @@ function stripHtmlComments(rawText) {
             }
           }
         }
-        out.push(text.slice(i, eol < len ? eol + 1 : len));
-        i = eol < len ? eol + 1 : len;
+        out.push(text.slice(i, lineEnd < len ? lineEnd + 1 : len));
+        i = lineEnd < len ? lineEnd + 1 : len;
         atLineStart = true;
         continue;
       }
 
-      if (spaces <= 3 && i + spaces < len) {
-        if (text.startsWith("<!--", i + spaces)) {
-          const start = i + spaces;
+      if (contentStart !== -1 && contentStart < lineEnd) {
+        if (text.startsWith("<!--", contentStart)) {
+          const start = contentStart;
+          if (start > i) out.push(text.slice(i, start));
           if (text.startsWith("<!-->", start)) {
             out.push(" ");
             i = start + 5;
@@ -885,9 +952,7 @@ function stripHtmlComments(rawText) {
           break;
         }
 
-        let lineEnd = text.indexOf("\n", i);
-        if (lineEnd === -1) lineEnd = len;
-        const fence = matchFenceOpener(text, i, lineEnd);
+        const fence = matchFenceOpener(text, contentStart, lineEnd);
         if (fence) {
           inFenceChar = fence.char;
           inFenceLen = fence.len;
@@ -990,9 +1055,17 @@ function stripHtmlComments(rawText) {
   return out.join("");
 }
 
+const GITHUB_PULL_FILES_CAP = 3000;
+
 function isDocsOnlyFiles(files, changedFileCount) {
   if (!Array.isArray(files) || files.length === 0) return false;
-  if (typeof changedFileCount === "number" && changedFileCount > files.length) {
+  if (typeof changedFileCount === "number") {
+    if (changedFileCount > files.length) {
+      return false;
+    }
+  } else if (files.length >= GITHUB_PULL_FILES_CAP) {
+    // GitHub's pull_request_review webhook omits changed_files, and /pulls/{n}/files
+    // caps at 3,000 entries — fail closed when the cap is reached without a total count.
     return false;
   }
   return files.every((file) => typeof file === "string" && DOCS_ONLY_FILE_RE.test(file.trim()));
@@ -1062,8 +1135,14 @@ function evaluatePreflightAttestationGuard({
       sawFail = true;
     } else if (PREFLIGHT_PASS_LINE_RE.test(line)) {
       sawPass = true;
-    } else if (PREFLIGHT_NA_LINE_RE.test(line)) {
-      sawNa = true;
+    } else {
+      const naMatch = PREFLIGHT_NA_LINE_RE.exec(line);
+      if (naMatch) {
+        const naReason = String(naMatch[1] || naMatch[2] || "").trim();
+        if (naReason.length >= 3) {
+          sawNa = true;
+        }
+      }
     }
   }
 

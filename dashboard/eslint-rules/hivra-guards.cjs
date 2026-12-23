@@ -8,8 +8,11 @@ const POLY_TRIM_REGEX_RE = /(?:\\\/|\\s)\+\$$/;
 const LOCAL_MAC_PATH_RE = /\/Users\/([^/\s"'\`]+)/g;
 const LOCAL_PRIVATE_TMP_RE = new RegExp("\\/" + "private\\/" + "tmp(?:\\/|\\b)");
 const LIVE_FLEET_HOST_RE = /(?<![A-Za-z0-9])pve\d+(?![A-Za-z0-9])/i;
+// Scoped per-branch negative lookaheads match each branch's tail class for guaranteed O(N)
+// matching and gitleaks parity (e.g., `_`-suffixed Slack tokens). Stripe intentionally uses a
+// 20-char tail floor to avoid false-positiving existing allowlisted 16-char placeholders.
 const SYNTHETIC_SECRET_LITERAL_RE =
-  /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|(?:AKIA|ASIA)[0-9A-Z]{16}|sb_secret_[A-Za-z0-9_-]{20,}|hven_live_[A-Za-z0-9_-]{43}|sk-ant-api\d+-[A-Za-z0-9_-]{40,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|xox[baprs]-[A-Za-z0-9-]{24,})(?![A-Za-z0-9_-])/;
+  /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}(?![A-Za-z0-9])|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}(?![A-Za-z0-9])|github_pat_[A-Za-z0-9_]{40,}(?![A-Za-z0-9_])|(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])|sb_secret_[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])|hven_live_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])|sk-ant-api\d+-[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])|xox[baprs]-[A-Za-z0-9-]{24,}(?![A-Za-z0-9-]))/;
 
 const FORBIDDEN_PUBLIC_SERIALIZER_TERMS = [
   {
