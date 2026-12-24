@@ -10,6 +10,7 @@ describe("chat-crypto", () => {
 
   afterEach(() => {
     delete process.env.CHAT_ENCRYPTION_KEY;
+    delete process.env.HIVRA_CHAT_KEY_ALLOW_TERMINAL_NEWLINE;
     delete process.env.CHAT_ENCRYPTION_KEY_LEGACY;
     delete process.env.ENCRYPTION_KEY;
     delete process.env.ENCRYPTION_KEY_LEGACY;
@@ -35,6 +36,36 @@ describe("chat-crypto", () => {
       expect(() => encryptStoredChatText("not-persisted")).toThrow(
         "CHAT_ENCRYPTION_KEY must be 32 bytes (64 hex chars)",
       );
+    },
+  );
+
+  it.each(["\n", "\r\n"])("preserves key bytes with one opted-in %j ending", async (ending) => {
+    const chat = await import("@/lib/chat-crypto");
+    const original = chat.encryptStoredChatText("before");
+    process.env.HIVRA_CHAT_KEY_ALLOW_TERMINAL_NEWLINE = "1";
+    process.env.CHAT_ENCRYPTION_KEY = TEST_CHAT_KEY.toUpperCase() + ending;
+    expect(chat.decryptStoredChatText(original)).toBe("before");
+    expect(chat.reencryptStoredChatText(original).changed).toBe(false);
+    const current = chat.encryptStoredChatJson({ message: "after" });
+    process.env.CHAT_ENCRYPTION_KEY = LEGACY_CHAT_KEY;
+    process.env.CHAT_ENCRYPTION_KEY_LEGACY = TEST_CHAT_KEY + ending;
+    expect(chat.decryptStoredChatJson(current)).toEqual({ message: "after" });
+    const rotated = chat.reencryptStoredChatText(original);
+    expect(rotated.changed).toBe(true);
+    delete process.env.CHAT_ENCRYPTION_KEY_LEGACY;
+    delete process.env.HIVRA_CHAT_KEY_ALLOW_TERMINAL_NEWLINE;
+    expect(chat.decryptStoredChatText(rotated.value)).toBe("before");
+    process.env.CHAT_ENCRYPTION_KEY = TEST_CHAT_KEY;
+    expect(chat.decryptStoredChatJson(current)).toEqual({ message: "after" });
+  });
+
+  it.each(["\r", "\n\n", "\r\n\n", " \n", "0\n", "x\n", "\t", "\u2028"])(
+    "still rejects the suffix %j with chat compatibility enabled",
+    async (suffix) => {
+      const { encryptStoredChatText } = await import("@/lib/chat-crypto");
+      process.env.HIVRA_CHAT_KEY_ALLOW_TERMINAL_NEWLINE = "1";
+      process.env.CHAT_ENCRYPTION_KEY = TEST_CHAT_KEY + suffix;
+      expect(() => encryptStoredChatText("before")).toThrow("CHAT_ENCRYPTION_KEY must be 32 bytes");
     },
   );
 
