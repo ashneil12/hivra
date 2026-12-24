@@ -268,4 +268,33 @@ describe("hivra custom ESLint guards catch real past mistakes", () => {
     );
     expect(okInternalHelperCall).toHaveLength(0);
   });
+
+  it("blocks literal synthetic secret tokens in test fixtures and allows runtime-assembled fixtures", () => {
+    const stripeLiteral = ["sk", "live", "51AbCdEfGhIjKlMnOpQrStUvWxYz"].join("_");
+    const badMsgs = lintCode(
+      `const secret = "${stripeLiteral}";`,
+      "hivra/no-unhygienic-test-fixtures",
+      "src/lib/__tests__/secret-fixture.test.ts"
+    );
+    expect(badMsgs).toHaveLength(1);
+    expect(badMsgs[0].message).toContain("npm run preflight");
+    expect(badMsgs[0].message).toContain("dynamically at runtime");
+
+    const slackUnderscoreLiteral =
+      ["xoxb", "123456789012", "123456789012", "aBcDeFgHiJkLmNoPqRsTuVwX"].join("-") + "_test";
+    const slackMsgs = lintCode(
+      `const token = "${slackUnderscoreLiteral}";`,
+      "hivra/no-unhygienic-test-fixtures",
+      "src/lib/__tests__/secret-fixture.test.ts"
+    );
+    expect(slackMsgs).toHaveLength(1);
+    expect(slackMsgs[0].message).toContain("dynamically at runtime");
+
+    const okMsgs = lintCode(
+      'const secret = ["sk", "live", "51AbCdEfGhIjKlMnOpQrStUvWxYz"].join("_");',
+      "hivra/no-unhygienic-test-fixtures",
+      "src/lib/__tests__/secret-fixture.test.ts"
+    );
+    expect(okMsgs).toHaveLength(0);
+  });
 });

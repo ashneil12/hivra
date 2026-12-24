@@ -1126,7 +1126,7 @@ async function main() {
       name: "memory_remember",
       arguments: {
         title: "Leaked Token",
-        content: "Here is my token: ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+        content: "Here is my token: " + ["ghp", "1234567890abcdefghijklmnopqrstuvwxyz"].join("_"),
       },
     });
     assert.equal(secretRes.result?.isError, true, "Scenario 3: secret write must be rejected");

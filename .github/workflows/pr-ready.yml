@@ -88,6 +88,9 @@ jobs:
           };
 
           const commitsRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/commits?per_page=100`);
+          const filesRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+          const changedFiles = filesRes.map((f) => f.filename);
+
           const guardResult = prReady.evaluateAutoCloseGuard({
             prTitle: pr.title || "",
             prBody: pr.body || "",
@@ -95,8 +98,24 @@ jobs:
             repository: repo,
             lookupTarget,
           });
-          if (!guardResult.ok) {
-            console.error(prReady.formatAutoCloseGuardFailure(guardResult));
+          const preflightResult = prReady.evaluatePreflightAttestationGuard({
+            draft: Boolean(pr.draft),
+            author: pr.user?.login || "",
+            prTitle: pr.title || "",
+            prBody: pr.body || "",
+            baseRef: pr.base?.ref || "",
+            headRef: pr.head?.ref || "",
+            files: changedFiles,
+            changedFileCount: typeof pr.changed_files === "number" ? pr.changed_files : undefined,
+            isSameRepo: Boolean(pr.head?.repo?.id && pr.base?.repo?.id && pr.head.repo.id === pr.base.repo.id),
+          });
+          if (!guardResult.ok || !preflightResult.ok) {
+            if (!guardResult.ok) {
+              console.error(prReady.formatAutoCloseGuardFailure(guardResult));
+            }
+            if (!preflightResult.ok) {
+              console.error(prReady.formatPreflightAttestationFailure(preflightResult));
+            }
             process.exit(1);
           }
 
@@ -107,14 +126,13 @@ jobs:
               .map((l) => l.replace(/^github:/i, "").toLowerCase())
           );
 
-          const filesRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
           const reviewsRes = ghJsonArray(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100`);
 
           const desired = prReady.decidePrLabels({
             author: pr.user?.login || "",
             authorId: pr.user?.id || 0,
             draft: Boolean(pr.draft),
-            files: filesRes.map((f) => f.filename),
+            files: changedFiles,
             maintainerPaths,
             trustedUsers,
             maintainerIds: new Set(),
