@@ -227,17 +227,22 @@ function parseRetryAfterHeader(rawHeader) {
 export class HubClient {
   constructor({ url, token, cliDir, env = process.env, fetchImpl = globalThis.fetch } = {}) {
     const saved = loadCliConfig(cliDir);
+    const explicitUrl = stripTrailingSlashes(url || "");
+    const envUrl = stripTrailingSlashes(
+      (typeof env?.HIVRA_HUB_URL === "string" && env.HIVRA_HUB_URL.trim()) ||
+      (typeof env?.HIVRA_URL === "string" && env.HIVRA_URL.trim()) ||
+      "",
+    );
+    const savedUrl = stripTrailingSlashes(saved?.url || "");
+    const explicitToken = typeof token === "string" ? token.trim() : "";
     const envToken =
       (typeof env?.HIVRA_API_KEY === "string" && env.HIVRA_API_KEY.trim()) ||
       (typeof env?.HIVRA_TOKEN === "string" && env.HIVRA_TOKEN.trim()) ||
       "";
-    const envUrl =
-      (typeof env?.HIVRA_HUB_URL === "string" && env.HIVRA_HUB_URL.trim()) ||
-      (typeof env?.HIVRA_URL === "string" && env.HIVRA_URL.trim()) ||
-      "";
-    const resolvedToken = (typeof token === "string" && token.trim()) || saved.token || envToken || "";
-    const resolvedUrl =
-      stripTrailingSlashes(url || envUrl || saved.url || (envToken ? "https://hivra.cloud" : ""));
+    const savedToken = typeof saved?.token === "string" ? saved.token.trim() : "";
+    const resolvedUrl = explicitUrl || envUrl || savedUrl || (envToken ? "https://hivra.cloud" : "");
+    const sameHubAsSaved = Boolean(savedUrl) && resolvedUrl.toLowerCase() === savedUrl.toLowerCase();
+    const resolvedToken = explicitToken || envToken || (sameHubAsSaved ? savedToken : "");
     this.url = resolvedUrl;
     this.token = resolvedToken;
     this.fetchImpl = fetchImpl;

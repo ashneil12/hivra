@@ -6572,6 +6572,34 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
     assert.equal(envClient.isConfigured(), true);
     assert.equal(envClient.url, "https://canary.hermesos.cloud");
     assert.equal(envClient.token, liveKey);
+
+    // 6. HubClient env overrides cli.json and never leaks saved token to a different hub URL
+    const savedCliDir = path.join(tmp, "saved-cli");
+    mkdirSync(savedCliDir, { recursive: true });
+    writeFileSync(
+      path.join(savedCliDir, "cli.json"),
+      JSON.stringify({ url: "https://hivra.cloud", token: liveKey }),
+      "utf8",
+    );
+    const overrideClient = new HubClient({
+      cliDir: savedCliDir,
+      env: {
+        HIVRA_API_KEY: testKey,
+        HIVRA_HUB_URL: "https://canary.hermesos.cloud",
+      },
+    });
+    assert.equal(overrideClient.url, "https://canary.hermesos.cloud");
+    assert.equal(overrideClient.token, testKey, "HIVRA_API_KEY must override cli.json token");
+
+    const crossHubClient = new HubClient({
+      cliDir: savedCliDir,
+      env: {
+        HIVRA_HUB_URL: "https://other-hub.example",
+      },
+    });
+    assert.equal(crossHubClient.url, "https://other-hub.example");
+    assert.equal(crossHubClient.token, "", "saved cli.json token must never leak to a different hub URL");
+    assert.equal(crossHubClient.isConfigured(), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
