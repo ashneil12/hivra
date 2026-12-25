@@ -866,7 +866,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
       .replace(/\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/g, "[REDACTED]")
       .replace(/\b(?:glpat-[A-Za-z0-9_-]{16,}|whsec_[A-Za-z0-9_-]{16,}|hvra_brain_v1_[A-Za-z0-9._-]{16,})\b/g, "[REDACTED]")
       .replace(/\b(?:xoxb|xoxp|xoxa|xoxr)-[A-Za-z0-9-]{16,}\b/g, "[REDACTED]")
-      .replace(/\b(?:AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|tvly-[A-Za-z0-9_-]{16,}|hvu_[A-Za-z0-9_-]{16,}|sbp_[A-Za-z0-9]{20,})\b/g, "[REDACTED]")
+      .replace(/\b(?:AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|tvly-[A-Za-z0-9_-]{16,}|(?:hvu|hvk|hvn)_[A-Za-z0-9_-]{8,}|sbp_[A-Za-z0-9]{20,})\b/g, "[REDACTED]")
       .replace(/\b((?:authorization|cookie|set-cookie)\s*:\s*)([^\r\n]+)/gi, "$1[REDACTED]")
       .replace(/([?&](?:token|access_token|api_key|apikey|secret|key)=)([^&\s"'<>]+)/gi, "$1[REDACTED]")
       .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, "Bearer [REDACTED]")

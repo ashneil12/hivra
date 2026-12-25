@@ -1005,6 +1005,49 @@ test("Stage 2 regressions: ?refresh=true polling, immediate watch exit on failed
       );
       assert.equal(JSON.parse(ioBlocked.getOut()).error.code, "invalid_redesign_url");
     }
+
+    // 9. Cross-hub token isolation: saved cli.json token must NOT leak when --url or HIVRA_HUB_URL overrides the hub origin
+    const crossHubCliDir = path.join(tmpDir, "cross-hub-cli");
+    fs.mkdirSync(crossHubCliDir, { recursive: true });
+    saveCliConfig({ url: "https://hivra.cloud", token: FAKE_TOKEN }, crossHubCliDir);
+    let fetchCalled = false;
+    const spyFetch = async () => {
+      fetchCalled = true;
+      return makeResponse(200, { jobs: [] });
+    };
+    const ioCrossUrl = makeIo();
+    assert.equal(
+      await runCli(["design", "list", "--url", "https://other-hub.example", "--json"], {
+        cliDir: crossHubCliDir, stdout: ioCrossUrl.stdout, stderr: ioCrossUrl.stderr, fetchImpl: spyFetch, env: {},
+      }),
+      1,
+    );
+    assert.equal(fetchCalled, false, "saved token must never be sent to an overridden --url hub");
+    assert.equal(JSON.parse(ioCrossUrl.getOut()).error.code, "missing_auth");
+
+    const ioCrossEnv = makeIo();
+    assert.equal(
+      await runCli(["design", "list", "--json"], {
+        cliDir: crossHubCliDir,
+        stdout: ioCrossEnv.stdout,
+        stderr: ioCrossEnv.stderr,
+        fetchImpl: spyFetch,
+        env: { HIVRA_HUB_URL: "https://canary.hermesos.cloud" },
+      }),
+      1,
+    );
+    assert.equal(fetchCalled, false, "saved token must never be sent to an overridden HIVRA_HUB_URL hub");
+    assert.equal(JSON.parse(ioCrossEnv.getOut()).error.code, "missing_auth");
+
+    // Same-origin override still uses saved cli.json token
+    const ioSameOrigin = makeIo();
+    assert.equal(
+      await runCli(["design", "list", "--url", "https://hivra.cloud/", "--json"], {
+        cliDir: crossHubCliDir, stdout: ioSameOrigin.stdout, stderr: ioSameOrigin.stderr, fetchImpl: spyFetch, env: {},
+      }),
+      0,
+    );
+    assert.equal(fetchCalled, true, "same-origin hub should still use saved cli.json token");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

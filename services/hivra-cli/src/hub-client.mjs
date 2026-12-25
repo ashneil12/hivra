@@ -244,9 +244,11 @@ export class HubClient {
     let sameHubAsSaved = false;
     if (savedUrl && resolvedUrl) {
       try {
-        sameHubAsSaved = new URL(resolvedUrl).origin === new URL(savedUrl).origin;
+        const resolvedOrigin = new URL(resolvedUrl).origin;
+        const savedOrigin = new URL(savedUrl).origin;
+        sameHubAsSaved = resolvedOrigin !== "null" && resolvedOrigin === savedOrigin;
       } catch {
-        sameHubAsSaved = resolvedUrl.toLowerCase() === savedUrl.toLowerCase();
+        sameHubAsSaved = false;
       }
     }
     const resolvedToken = explicitToken || envToken || (sameHubAsSaved ? savedToken : "");

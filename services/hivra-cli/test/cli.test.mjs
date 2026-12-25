@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   detectCodingAgents,
   installHivraForAgents,
@@ -6478,12 +6480,25 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
     const redactor = new SecretRedactor();
     const liveKey = ["hvk", "live", "fixture00000001"].join("_");
     const testKey = ["hvk", "test", "fixture00000002"].join("_");
-    const redactedText = redactor.redactText(`token=${liveKey} backup=${testKey}`);
+    const nodeKey = ["hvn", "node", "fixture00000003"].join("_");
+    const redactedText = redactor.redactText(`token=${liveKey} backup=${testKey} node=${nodeKey}`);
     assert.ok(!redactedText.includes(liveKey), "hvk_live_* key must be redacted");
     assert.ok(!redactedText.includes(testKey), "hvk_test_* key must be redacted");
-    assert.equal(redactedText, "token=[redacted] backup=[redacted]");
+    assert.ok(!redactedText.includes(nodeKey), "hvn_* key must be redacted");
+    assert.equal(redactedText, "token=[redacted] backup=[redacted] node=[redacted]");
 
-    // 2. doctor.mjs worktree shim detection must not silently fail with ReferenceError: fs is not defined
+    const envRedactor = SecretRedactor.fromEnv({
+      PWD: "/tmp/workspace-alpha",
+      OLDPWD: "/tmp/workspace-beta",
+      HIVRA_API_KEY: liveKey,
+    });
+    assert.equal(
+      envRedactor.redactText(`cwd=/tmp/workspace-alpha key=${liveKey}`),
+      "cwd=/tmp/workspace-alpha key=[redacted]",
+      "SecretRedactor.fromEnv must not mangle PWD/OLDPWD",
+    );
+
+    // 2. doctor.mjs worktree shim detection must parse the installed shim entryPath (not hardcode DEFAULT_CLI_ENTRY_PATH)
     const fakeHome = path.join(tmp, "home");
     const fakeCliDir = path.join(fakeHome, ".hivra");
     const fakeBinDir = path.join(fakeHome, ".local", "bin");
@@ -6495,7 +6510,7 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
     writeFileSync(path.join(fakeWorktree, ".git"), "gitdir: /tmp/repo/.git/worktrees/wt-feature\n", "utf8");
     writeFileSync(fakeEntry, "#!/usr/bin/env node\n", { mode: 0o755 });
     const shimPath = path.join(fakeBinDir, "hivra");
-    writeFileSync(shimPath, `#!/bin/sh\nexec node "${fakeEntry}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(shimPath, `#!/bin/sh\n# Managed by Hivra CLI installer\nexec node '${fakeEntry}' "$@"\n`, { mode: 0o755 });
 
     const docReport = await runDoctor({
       cliDir: fakeCliDir,
@@ -6508,9 +6523,31 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
     });
     const cliCheck = docReport.checks.find((c) => c.id === "cli-install");
     assert.ok(cliCheck, "doctor must include cli-install check");
-    assert.equal(cliCheck.meta.isWorktreeEntry, true, "doctor must detect worktree entryPath without ReferenceError");
+    assert.equal(cliCheck.meta.cliInstall.entryPath, fakeEntry, "detectCliInstallation must parse shim target entryPath");
+    assert.equal(cliCheck.meta.isWorktreeEntry, true, "doctor must detect worktree entryPath regardless of runner checkout");
     assert.equal(cliCheck.status, "warn");
     assert.match(cliCheck.detail, /temporary git worktree/i);
+
+    // 2b. Non-worktree checkout shim must report isWorktreeEntry=false and pass
+    const normalRepo = path.join(tmp, "main-repo");
+    const normalEntry = path.join(normalRepo, "services", "hivra-cli", "bin", "hivra.mjs");
+    mkdirSync(path.join(normalRepo, ".git"), { recursive: true });
+    mkdirSync(path.dirname(normalEntry), { recursive: true });
+    writeFileSync(normalEntry, "#!/usr/bin/env node\n", { mode: 0o755 });
+    writeFileSync(shimPath, `#!/bin/sh\n# Managed by Hivra CLI installer\nexec node '${normalEntry}' "$@"\n`, { mode: 0o755 });
+    const normalDocReport = await runDoctor({
+      cliDir: fakeCliDir,
+      homeDir: fakeHome,
+      env: { ...process.env, PATH: `${fakeBinDir}:${process.env.PATH || ""}` },
+      execImpl: () => {
+        throw new Error("stubbed");
+      },
+      fetchImpl: async () => new Response("{}", { status: 404 }),
+    });
+    const normalCliCheck = normalDocReport.checks.find((c) => c.id === "cli-install");
+    assert.equal(normalCliCheck.meta.cliInstall.entryPath, normalEntry);
+    assert.equal(normalCliCheck.meta.isWorktreeEntry, false);
+    assert.equal(normalCliCheck.status, "pass");
 
     // 3. writeDoctorSupportBundle must redact rotated hvk_live_* keys in host-daemon.log
     writeFileSync(path.join(fakeCliDir, "host-daemon.log"), `ERROR auth failed for ${liveKey}\n`, "utf8");
@@ -6622,6 +6659,55 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
         return true;
       },
     );
+
+    // 8. Opaque "null" origins (e.g. file://) must never match as sameHubAsSaved
+    const fileCliDir = path.join(tmp, "file-origin-cli");
+    mkdirSync(fileCliDir, { recursive: true });
+    writeFileSync(
+      path.join(fileCliDir, "cli.json"),
+      JSON.stringify({ url: "file:///a", token: liveKey }),
+      "utf8",
+    );
+    const opaqueClient = new HubClient({
+      cliDir: fileCliDir,
+      url: "file:///b",
+      env: {},
+    });
+    assert.equal(opaqueClient.token, "", "opaque null origins must not reuse saved cli.json token");
+
+    // 9. Subprocess test: bin/hivra.mjs uncaught error redacts HIVRA_API_KEY & HIVRA_OPERATOR_PASSWORD without mangling PWD
+    const binPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "hivra.mjs");
+    const opPass = "super_secret_op_pw_999";
+    const fakePwd = "/tmp/hivra-cwd-preserve-check";
+    const badUrl = `not-a-valid-url/${fakePwd}/${liveKey}/${opPass}`;
+    const subEnv = {
+      ...process.env,
+      PWD: fakePwd,
+      HIVRA_HUB_URL: badUrl,
+      HIVRA_API_KEY: liveKey,
+      HIVRA_OPERATOR_PASSWORD: opPass,
+    };
+    const stderrRun = spawnSync(process.execPath, [binPath, "computers", "list"], {
+      env: subEnv,
+      encoding: "utf8",
+    });
+    assert.equal(stderrRun.status, 1);
+    assert.ok(!stderrRun.stderr.includes(liveKey), "bin/hivra.mjs stderr must redact HIVRA_API_KEY");
+    assert.ok(!stderrRun.stderr.includes(opPass), "bin/hivra.mjs stderr must redact HIVRA_OPERATOR_PASSWORD");
+    assert.ok(stderrRun.stderr.includes("[redacted]"), "bin/hivra.mjs stderr must contain redaction marker");
+    assert.ok(stderrRun.stderr.includes(fakePwd), "bin/hivra.mjs stderr must preserve PWD");
+
+    const jsonRun = spawnSync(process.execPath, [binPath, "computers", "list", "--json"], {
+      env: subEnv,
+      encoding: "utf8",
+    });
+    assert.equal(jsonRun.status, 1);
+    const jsonErr = JSON.parse(jsonRun.stdout);
+    assert.equal(jsonErr.ok, false);
+    assert.ok(!jsonErr.error.includes(liveKey), "bin/hivra.mjs --json must redact HIVRA_API_KEY");
+    assert.ok(!jsonErr.error.includes(opPass), "bin/hivra.mjs --json must redact HIVRA_OPERATOR_PASSWORD");
+    assert.ok(jsonErr.error.includes("[redacted]"), "bin/hivra.mjs --json must contain redaction marker");
+    assert.ok(jsonErr.error.includes(fakePwd), "bin/hivra.mjs --json must preserve PWD");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

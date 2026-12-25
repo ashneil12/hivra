@@ -506,6 +506,19 @@ export function resolveDesignConnection({ flags = {}, stateDir, env = process.en
     });
   }
 
+  let sameHubAsSaved = false;
+  const savedUrl = stripTrailingSlashes(saved?.url || "");
+  if (savedUrl) {
+    try {
+      const savedParsed = new URL(savedUrl);
+      sameHubAsSaved =
+        parsedUrl.origin !== "null" &&
+        parsedUrl.origin === savedParsed.origin;
+    } catch {
+      sameHubAsSaved = false;
+    }
+  }
+
   let token = "";
   let tokenSource = "none";
   if (typeof env.HIVRA_API_KEY === "string" && env.HIVRA_API_KEY.trim()) {
@@ -514,7 +527,7 @@ export function resolveDesignConnection({ flags = {}, stateDir, env = process.en
   } else if (typeof env.HIVRA_TOKEN === "string" && env.HIVRA_TOKEN.trim()) {
     token = env.HIVRA_TOKEN.trim();
     tokenSource = "env:HIVRA_TOKEN";
-  } else if (typeof saved?.token === "string" && saved.token.trim()) {
+  } else if (sameHubAsSaved && typeof saved?.token === "string" && saved.token.trim()) {
     token = saved.token.trim();
     tokenSource = "cli_config";
   }
