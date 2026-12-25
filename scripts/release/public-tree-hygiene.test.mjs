@@ -430,12 +430,66 @@ test('blocks private managed-hosting paths in public or unknown repositories (fa
   assert.deepEqual(inspectPublicTree(f.root), []);
 });
 
+function filterAllowlistedProjectRefs(findings, allowlist = projectRefAllowlist) {
+  if (allowlist.size === 0) return findings;
+  return findings.filter(
+    (finding) => !(finding.category === 'database-project-ref' && allowlist.has(finding.path)),
+  );
+}
+
+// Memoize the single read-only full-repository scan across repo-level tests so
+// inventory-tests never pays twice to scan the full tracked tree. Negative and
+// fixture tests run against isolated temp repos via fixture(t) and never touch
+// this cache.
+let cachedRepoRootScan;
+function scanCurrentRepoOnce() {
+  if (!cachedRepoRootScan) {
+    // When projectRefAllowlist is empty, call inspectPublicTree(repoRoot) with
+    // default options so the default codepath is exercised directly while
+    // remaining identical to the unallowlisted scan. If entries are ever added
+    // to projectRefAllowlist, run one unallowlisted scan and derive the
+    // allowlisted view via filterAllowlistedProjectRefs.
+    const findings = projectRefAllowlist.size === 0
+      ? inspectPublicTree(repoRoot)
+      : inspectPublicTree(repoRoot, { projectRefAllowlist: new Map() });
+    cachedRepoRootScan = Object.freeze(findings.map((finding) => Object.freeze({ ...finding })));
+  }
+  return cachedRepoRootScan;
+}
+
+test('single-pass project-ref allowlist filtering matches inspectPublicTree without masking other findings', (t) => {
+  const f = fixture(t);
+  const ref = ['abcdefghij', 'klmnopqrst'].join('');
+  const digests = new Set([createHash('sha256').update(ref).digest('hex')]);
+  const host = ['pve', '42'].join('');
+  const allowlist = new Map([['docs/runbook.md', 'fixture allowlist entry for equivalence test']]);
+  f.write('docs/runbook.md', `apply to project ${ref} on ${host}\n`);
+  f.write('docs/other.md', `apply to project ${ref}\n`);
+  f.add();
+
+  const unallowlisted = inspectPublicTree(f.root, {
+    projectRefDigests: digests,
+    projectRefAllowlist: new Map(),
+  });
+  const directAllowlisted = inspectPublicTree(f.root, {
+    projectRefDigests: digests,
+    projectRefAllowlist: allowlist,
+  });
+
+  assert.deepEqual(filterAllowlistedProjectRefs(unallowlisted, allowlist), directAllowlisted);
+  assert.deepEqual(directAllowlisted, [
+    { category: 'database-project-ref', path: 'docs/other.md' },
+    { category: 'live-infrastructure-metadata', path: 'docs/runbook.md' },
+  ]);
+  assert.deepEqual(filterAllowlistedProjectRefs(unallowlisted, new Map()), unallowlisted);
+});
+
 test('the current tree passes the gate', () => {
-  assert.deepEqual(inspectPublicTree(repoRoot), []);
+  assert.deepEqual(filterAllowlistedProjectRefs(scanCurrentRepoOnce()), []);
 });
 
 test('every database project ref allowlist entry is still needed', () => {
-  const flagged = inspectPublicTree(repoRoot, { projectRefAllowlist: new Map() })
+  const flagged = scanCurrentRepoOnce()
     .filter((finding) => finding.category === 'database-project-ref')
     .map((finding) => finding.path)
     .sort();
