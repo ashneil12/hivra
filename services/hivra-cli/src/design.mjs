@@ -57,7 +57,17 @@ export const DESIGN_HELP_TEXT = [
   "  - Hub override: pass `--url <https://...>` or set `HIVRA_HUB_URL` (defaults to saved login or https://hivra.cloud).",
 ].join("\n");
 
-function lastStringFlag(value) {
+function optionalStringFlag(flags, key) {
+  const value = flags[key];
+  if (value === undefined) return undefined;
+  if (value === true) {
+    throw createDesignCliError({
+      code: "validation_error",
+      status: 400,
+      message: `--${key} requires a value.`,
+      nextStep: `Pass a value after --${key} or run \`hivra design help\` for usage.`,
+    });
+  }
   if (Array.isArray(value)) {
     for (let i = value.length - 1; i >= 0; i -= 1) {
       if (typeof value[i] === "string" && value[i].trim()) return value[i];
@@ -65,6 +75,24 @@ function lastStringFlag(value) {
     return undefined;
   }
   return typeof value === "string" ? value : undefined;
+}
+
+function joinRepeatableStringFlag(flags, key) {
+  const value = flags[key];
+  if (value === undefined) return undefined;
+  if (value === true) {
+    throw createDesignCliError({
+      code: "validation_error",
+      status: 400,
+      message: `--${key} requires a value.`,
+      nextStep: `Pass a value after --${key} or run \`hivra design help\` for usage.`,
+    });
+  }
+  if (Array.isArray(value)) {
+    const parts = value.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim());
+    return parts.length > 0 ? parts.join("\n") : undefined;
+  }
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function flagBool(value) {
@@ -196,7 +224,9 @@ export function normalizeDesignError(err, { hubUrl = DEFAULT_DESIGN_HUB_URL } = 
     };
   }
 
-  if (status === null && (err instanceof TypeError || /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|socket/i.test(String(err?.message || "")))) {
+  const networkPattern = /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ENETUNREACH|socket/i;
+  const causeCode = typeof err?.cause?.code === "string" ? err.cause.code : "";
+  if (status === null && (networkPattern.test(String(err?.message || "")) || networkPattern.test(causeCode))) {
     return {
       code: "network_error",
       status: null,
@@ -393,8 +423,8 @@ export function resolveDesignConnection({ flags = {}, stateDir, env = process.en
 
   const saved = loadCliConfig(stateDir);
   const rawUrl =
-    lastStringFlag(flags.url) ||
-    lastStringFlag(flags.hub) ||
+    optionalStringFlag(flags, "url") ||
+    optionalStringFlag(flags, "hub") ||
     (typeof env.HIVRA_HUB_URL === "string" && env.HIVRA_HUB_URL.trim() ? env.HIVRA_HUB_URL.trim() : "") ||
     (typeof env.HIVRA_URL === "string" && env.HIVRA_URL.trim() ? env.HIVRA_URL.trim() : "") ||
     (typeof saved?.url === "string" && saved.url.trim() ? saved.url.trim() : "") ||
@@ -475,6 +505,88 @@ function validateJobId(jobId) {
     });
   }
   return clean;
+}
+
+function isBlockedPrivateHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "metadata.google.internal" ||
+    host === "::1" ||
+    host === "::" ||
+    host === "0:0:0:0:0:0:0:1"
+  ) {
+    return true;
+  }
+  // IPv6 ULA (fc00::/7), link-local (fe80::/10), IPv4-mapped (::ffff:...)
+  if (host.includes(":")) {
+    if (/^(?:fc|fd|fe[89ab]|::ffff:)/i.test(host)) return true;
+  }
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b, c, d] = ipv4Match.slice(1).map(Number);
+    if ([a, b, c, d].some((n) => n < 0 || n > 255)) return true;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+function validateDownloadUrl(raw, { hubUrl } = {}) {
+  const trimmed = String(raw || "").trim();
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw createDesignCliError({
+      code: "invalid_download_url",
+      status: 502,
+      message: "Release manifest contained an invalid download URL.",
+      nextStep: "Re-run `hivra design export <job-id> --refresh` or check the hub response.",
+    });
+  }
+  if (parsed.username || parsed.password) {
+    throw createDesignCliError({
+      code: "invalid_download_url",
+      status: 502,
+      message: "Refusing to follow a download URL containing embedded credentials.",
+      nextStep: "Re-run `hivra design export <job-id> --refresh` or check the hub response.",
+    });
+  }
+  let hubOrigin = null;
+  let hubIsHttp = false;
+  try {
+    const parsedHub = new URL(hubUrl || DEFAULT_DESIGN_HUB_URL);
+    hubOrigin = parsedHub.origin;
+    hubIsHttp = parsedHub.protocol === "http:";
+  } catch {
+    // ignore
+  }
+  const sameHttpOrigin = hubIsHttp && parsed.protocol === "http:" && parsed.origin === hubOrigin;
+  if (parsed.protocol !== "https:" && !sameHttpOrigin) {
+    throw createDesignCliError({
+      code: "invalid_download_url",
+      status: 502,
+      message: "Release download URL must use https://.",
+      nextStep: "Re-run `hivra design export <job-id> --refresh` or check the hub response.",
+    });
+  }
+  if (!sameHttpOrigin && isBlockedPrivateHost(parsed.hostname)) {
+    throw createDesignCliError({
+      code: "invalid_download_url",
+      status: 502,
+      message: "Refusing to download release bundle from a private, loopback, or metadata host.",
+      nextStep: "Re-run `hivra design export <job-id> --refresh` or check the hub response.",
+    });
+  }
+  return parsed.toString();
 }
 
 function validatePublicHttpUrl(raw, flagName) {
@@ -705,14 +817,34 @@ export class DesignClient {
   }
 
   async downloadRelease(downloadUrl, outPath, { expectedSha256 = null, releaseSlug = "design-release" } = {}) {
-    const safeUrl = validatePublicHttpUrl(downloadUrl, "download-url");
-    const response = await this.fetchImpl(safeUrl, {
-      method: "GET",
-      signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
-    });
-    if (!response.ok) {
-      const err = new Error(`Failed to download release bundle (HTTP ${response.status}).`);
-      err.status = response.status;
+    let currentUrl = validateDownloadUrl(downloadUrl, { hubUrl: this.hubUrl });
+    let response = null;
+    const maxRedirects = 3;
+    for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      response = await this.fetchImpl(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers?.get?.("location");
+        if (!location || hop === maxRedirects) {
+          throw createDesignCliError({
+            code: "invalid_download_url",
+            status: 502,
+            message: "Release download exceeded safe redirect limits.",
+            nextStep: "Re-run `hivra design export <job-id> --refresh` or check the hub response.",
+          });
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        currentUrl = validateDownloadUrl(nextUrl, { hubUrl: this.hubUrl });
+        continue;
+      }
+      break;
+    }
+    if (!response || !response.ok) {
+      const err = new Error(`Failed to download release bundle (HTTP ${response?.status ?? "unknown"}).`);
+      err.status = response?.status ?? 502;
       err.code = "download_failed";
       throw err;
     }
@@ -732,17 +864,20 @@ export class DesignClient {
 
     let resolvedOut = path.resolve(outPath);
     if (fs.existsSync(resolvedOut) && fs.statSync(resolvedOut).isDirectory()) {
-      const safeSlug = String(releaseSlug || "design-release").replace(/[^A-Za-z0-9._-]/g, "-");
+      const safeSlug =
+        String(releaseSlug || "design-release")
+          .replace(/[^A-Za-z0-9._-]/g, "-")
+          .replace(/^\.+/, "") || "design-release";
       resolvedOut = path.join(resolvedOut, `${safeSlug}.zip`);
     } else {
       fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
     }
 
-    const tmpPath = `${resolvedOut}.tmp.${process.pid}.${Date.now()}`;
+    const tmpPath = `${resolvedOut}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
     try {
-      fs.writeFileSync(tmpPath, buffer, { mode: 0o644 });
+      fs.writeFileSync(tmpPath, buffer, { mode: 0o644, flag: "wx" });
       fs.renameSync(tmpPath, resolvedOut);
-    } catch (writeErr) {
+    } catch {
       try { fs.rmSync(tmpPath, { force: true }); } catch {}
       throw createDesignCliError({
         code: "write_failed",
@@ -1030,13 +1165,13 @@ export async function runDesignCommand({
     fetchImpl,
   });
 
-  const idempotencyKey = lastStringFlag(flags["idempotency-key"]);
-
   try {
+    const idempotencyKey = optionalStringFlag(flags, "idempotency-key");
+
     if (action === "list" || action === "ls") {
-      const phase = lastStringFlag(flags.phase);
+      const phase = optionalStringFlag(flags, "phase");
       const limit = flags.limit !== undefined ? parseIntInRange(flags.limit, 20, "limit", { min: 1, max: 50 }) : undefined;
-      const cursor = lastStringFlag(flags.cursor);
+      const cursor = optionalStringFlag(flags, "cursor");
       const res = await client.listJobs({ phase, limit, cursor });
       emitOutput(
         {
@@ -1053,8 +1188,8 @@ export async function runDesignCommand({
     }
 
     if (action === "create" || action === "new") {
-      const briefFile = lastStringFlag(flags["brief-file"]);
-      let brief = lastStringFlag(flags.brief) || positionals.slice(2).join(" ").trim();
+      const briefFile = optionalStringFlag(flags, "brief-file");
+      let brief = optionalStringFlag(flags, "brief") || positionals.slice(2).join(" ").trim();
       if (briefFile) {
         try {
           brief = fs.readFileSync(path.resolve(briefFile), "utf8").trim();
@@ -1076,7 +1211,7 @@ export async function runDesignCommand({
         });
       }
 
-      const mode = String(lastStringFlag(flags.mode) || "standard").trim().toLowerCase();
+      const mode = String(optionalStringFlag(flags, "mode") || "standard").trim().toLowerCase();
       if (!DESIGN_MODES.includes(mode) && mode !== "functional") {
         throw createDesignCliError({
           code: "validation_error",
@@ -1086,7 +1221,7 @@ export async function runDesignCommand({
         });
       }
 
-      const selectionMode = String(lastStringFlag(flags["selection-mode"]) || "manual").trim().toLowerCase();
+      const selectionMode = String(optionalStringFlag(flags, "selection-mode") || "manual").trim().toLowerCase();
       if (!DESIGN_SELECTION_MODES.includes(selectionMode)) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1097,8 +1232,8 @@ export async function runDesignCommand({
       }
 
       const pitchCount = parseIntInRange(flags["pitch-count"], 3, "pitch-count", { min: 1, max: 3 });
-      const siteType = lastStringFlag(flags["site-type"]);
-      const rawRedesignUrl = lastStringFlag(flags["redesign-url"]);
+      const siteType = optionalStringFlag(flags, "site-type");
+      const rawRedesignUrl = optionalStringFlag(flags, "redesign-url");
       const redesignUrl = rawRedesignUrl ? validatePublicHttpUrl(rawRedesignUrl, "redesign-url") : undefined;
       if (mode === "redesign" && !redesignUrl) {
         throw createDesignCliError({
@@ -1109,7 +1244,7 @@ export async function runDesignCommand({
         });
       }
 
-      const billingPreference = String(lastStringFlag(flags.billing) || "auto").trim().toLowerCase();
+      const billingPreference = String(optionalStringFlag(flags, "billing") || "auto").trim().toLowerCase();
       if (!DESIGN_BILLING_PREFERENCES.includes(billingPreference)) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1119,11 +1254,11 @@ export async function runDesignCommand({
         });
       }
 
-      const customerConstraints = lastStringFlag(flags.constraints);
+      const customerConstraints = joinRepeatableStringFlag(flags, "constraints");
       const includeVideo = flagBool(flags["include-video"]);
-      const videoSource = lastStringFlag(flags["video-source"])?.trim().toLowerCase();
-      const videoProvider = lastStringFlag(flags["video-provider"])?.trim().toLowerCase();
-      const videoModel = lastStringFlag(flags["video-model"])?.trim();
+      const videoSource = optionalStringFlag(flags, "video-source")?.trim().toLowerCase();
+      const videoProvider = optionalStringFlag(flags, "video-provider")?.trim().toLowerCase();
+      const videoModel = optionalStringFlag(flags, "video-model")?.trim();
 
       let videoOptions;
       if (includeVideo || videoSource || videoProvider || videoModel) {
@@ -1176,7 +1311,7 @@ export async function runDesignCommand({
         if (!json) {
           stdout.write(`Created job ${created.job.id} (${created.job.publicPhase}). Watching progress...\n`);
         }
-        const until = lastStringFlag(flags.until) || DEFAULT_WATCH_UNTIL_PHASES;
+        const until = optionalStringFlag(flags, "until") || DEFAULT_WATCH_UNTIL_PHASES;
         const intervalSec = flags.interval !== undefined
           ? parseIntInRange(flags.interval, 5, "interval", { min: MIN_POLL_INTERVAL_SEC, max: MAX_POLL_INTERVAL_SEC })
           : null;
@@ -1235,7 +1370,7 @@ export async function runDesignCommand({
 
     if (action === "watch" || action === "poll") {
       const jobId = validateJobId(positionals[2]);
-      const until = lastStringFlag(flags.until) || DEFAULT_WATCH_UNTIL_PHASES;
+      const until = optionalStringFlag(flags, "until") || DEFAULT_WATCH_UNTIL_PHASES;
       const intervalSec = flags.interval !== undefined
         ? parseIntInRange(flags.interval, 5, "interval", { min: MIN_POLL_INTERVAL_SEC, max: MAX_POLL_INTERVAL_SEC })
         : null;
@@ -1268,7 +1403,7 @@ export async function runDesignCommand({
 
     if (action === "select" || action === "select-pitch") {
       const jobId = validateJobId(positionals[2]);
-      const pitchId = String(lastStringFlag(flags.pitch) || positionals[3] || "").trim();
+      const pitchId = String(optionalStringFlag(flags, "pitch") || positionals[3] || "").trim();
       if (!pitchId || !SAFE_ENTITY_ID_REGEX.test(pitchId)) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1277,7 +1412,7 @@ export async function runDesignCommand({
           nextStep: `Run \`hivra design status ${jobId}\` to view available concept pitch IDs.`,
         });
       }
-      const scope = String(lastStringFlag(flags.scope) || "theme").trim().toLowerCase();
+      const scope = String(optionalStringFlag(flags, "scope") || "theme").trim().toLowerCase();
       if (!DESIGN_PITCH_SCOPES.includes(scope)) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1292,7 +1427,8 @@ export async function runDesignCommand({
         if (!json) {
           stdout.write(`Selected concept ${pitchId}. Watching build progress...\n`);
         }
-        const until = lastStringFlag(flags.until) || DEFAULT_WATCH_UNTIL_PHASES;
+        const postSelectUntil = DEFAULT_WATCH_UNTIL_PHASES.filter((p) => p !== "concepts_ready");
+        const until = optionalStringFlag(flags, "until") || postSelectUntil;
         const intervalSec = flags.interval !== undefined
           ? parseIntInRange(flags.interval, 5, "interval", { min: MIN_POLL_INTERVAL_SEC, max: MAX_POLL_INTERVAL_SEC })
           : null;
@@ -1337,9 +1473,9 @@ export async function runDesignCommand({
 
     if (action === "iterate" || action === "iterate-pitches") {
       const jobId = validateJobId(positionals[2]);
-      const feedback = lastStringFlag(flags.feedback) ?? positionals.slice(3).join(" ").trim();
+      const feedback = optionalStringFlag(flags, "feedback") ?? positionals.slice(3).join(" ").trim();
       const count = parseIntInRange(flags.count, 3, "count", { min: 1, max: 3 });
-      const scope = String(lastStringFlag(flags.scope) || "theme").trim().toLowerCase();
+      const scope = String(optionalStringFlag(flags, "scope") || "theme").trim().toLowerCase();
       if (!DESIGN_PITCH_SCOPES.includes(scope)) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1348,8 +1484,8 @@ export async function runDesignCommand({
           nextStep: "Retry with --scope theme, --scope section, or --scope feature.",
         });
       }
-      const target = lastStringFlag(flags.target);
-      const parentId = lastStringFlag(flags.parent);
+      const target = optionalStringFlag(flags, "target");
+      const parentId = optionalStringFlag(flags, "parent");
       if (parentId && !SAFE_ENTITY_ID_REGEX.test(parentId)) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1374,7 +1510,7 @@ export async function runDesignCommand({
 
     if (action === "steer") {
       const jobId = validateJobId(positionals[2]);
-      const instruction = lastStringFlag(flags.instruction) || positionals.slice(3).join(" ").trim();
+      const instruction = optionalStringFlag(flags, "instruction") || positionals.slice(3).join(" ").trim();
       if (!instruction) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1398,7 +1534,7 @@ export async function runDesignCommand({
 
     if (action === "rollback") {
       const jobId = validateJobId(positionals[2]);
-      const checkpointId = String(lastStringFlag(flags["checkpoint-id"]) || positionals[3] || "").trim();
+      const checkpointId = String(optionalStringFlag(flags, "checkpoint-id") || positionals[3] || "").trim();
       if (!checkpointId || !CHECKPOINT_ID_REGEX.test(checkpointId)) {
         throw createDesignCliError({
           code: "validation_error",
@@ -1438,7 +1574,7 @@ export async function runDesignCommand({
     if (action === "export" || action === "download") {
       const jobId = validateJobId(positionals[2]);
       const refresh = flagBool(flags.refresh);
-      const outPath = lastStringFlag(flags.out);
+      const outPath = optionalStringFlag(flags, "out");
       const res = await client.exportRelease(jobId, { refresh, idempotencyKey });
       let download = null;
       if (outPath) {

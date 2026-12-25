@@ -156,13 +156,13 @@ test("hivra design fails closed with actionable auth errors and rejects --token 
 test("sanitizeUserMessage strips stack traces, local paths, and bearer/api tokens", () => {
   const dirty = [
     "Boom at /Users/example/secret/file.ts:42 with Bearer abc.def.ghi and /home/example/repo/foo.mjs",
-    "    at runSomething (/opt/agentes/internal/runner.js:12:4)",
+    "    at runSomething (/opt/example/internal/runner.js:12:4)",
     "    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
   ].join("\n");
   const clean = sanitizeUserMessage(dirty);
   assert.doesNotMatch(clean, /\/Users\/example/);
   assert.doesNotMatch(clean, /\/home\/example/);
-  assert.doesNotMatch(clean, /\/opt\/agentes/);
+  assert.doesNotMatch(clean, /\/opt\/example/);
   assert.doesNotMatch(clean, /abc\.def\.ghi/);
   assert.doesNotMatch(clean, /processTicksAndRejections/);
   assert.match(clean, /Bearer \[redacted\]/);
@@ -506,3 +506,92 @@ test("hivra design maps BYOK, plan_required, scope, and not_ready errors into ac
 function mkdtempSyncSafe() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "hivra-design-cli-test-"));
 }
+
+test("Stage 1 regressions: download SSRF/redirect blocking, missing flag value errors, repeated constraints, select --watch, and TypeError classification", async () => {
+  const tmpDir = mkdtempSyncSafe();
+  try {
+    // 1. SSRF / redirect blocking in downloadRelease -> invalid_download_url (502)
+    const ssrfFetch = async (url, init) => {
+      if (String(url).includes("/export")) {
+        return makeResponse(200, {
+          release: {
+            id: "rel_ssrf",
+            jobId: JOB_ID,
+            releaseSlug: "..evil",
+            bundleSha256: null,
+            fileCount: 1,
+            totalBytes: 5,
+            downloadUrl: "https://canary.hermesos.cloud/downloads/redirect",
+          },
+        });
+      }
+      assert.equal(init.redirect, "manual");
+      return makeResponse(302, {}, { location: "http://169.254.169.254/latest/meta-data/" });
+    };
+    const ioSsrf = makeIo();
+    assert.equal(
+      await runCli(["design", "export", JOB_ID, "--out", tmpDir, "--json"], {
+        cliDir: tmpDir, stdout: ioSsrf.stdout, stderr: ioSsrf.stderr, fetchImpl: ssrfFetch, env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      1,
+    );
+    const parsedSsrf = JSON.parse(ioSsrf.getOut());
+    assert.equal(parsedSsrf.error.code, "invalid_download_url");
+    assert.equal(parsedSsrf.error.status, 502);
+
+    // 2. Missing value for string flag (--out --json) fails closed instead of silently skipping
+    const ioMissingVal = makeIo();
+    assert.equal(
+      await runCli(["design", "export", JOB_ID, "--out", "--json"], {
+        cliDir: tmpDir, stdout: ioMissingVal.stdout, stderr: ioMissingVal.stderr, env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      1,
+    );
+    assert.equal(JSON.parse(ioMissingVal.getOut()).error.code, "validation_error");
+    assert.match(JSON.parse(ioMissingVal.getOut()).error.message, /--out requires a value/);
+
+    // 3. Repeated --constraints joins all entries instead of dropping earlier ones
+    let capturedBody = null;
+    const createFetch = async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return makeResponse(202, { job: sampleJob({ publicPhase: "planning" }) });
+    };
+    const ioConstraints = makeIo();
+    assert.equal(
+      await runCli(["design", "create", "My site", "--constraints", "No purple gradients", "--constraints", "Keep hero under 600px", "--json"], {
+        cliDir: tmpDir, stdout: ioConstraints.stdout, stderr: ioConstraints.stderr, fetchImpl: createFetch, env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      0,
+    );
+    assert.equal(capturedBody.customerConstraints, "No purple gradients\nKeep hero under 600px");
+
+    // 4. select --watch skips concepts_ready so pre-transition polls don't exit prematurely
+    let selectPolls = 0;
+    const selectWatchFetch = async (url, init) => {
+      if (String(url).includes("/pitches/select")) {
+        return makeResponse(200, { job: sampleJob({ publicPhase: "concepts_ready", selectedPitchId: "pitch_1" }) });
+      }
+      selectPolls += 1;
+      if (selectPolls === 1) {
+        return makeResponse(200, { job: sampleJob({ publicPhase: "concepts_ready", recommendedPollAfterSeconds: 1 }) });
+      }
+      return makeResponse(200, { job: sampleJob({ publicPhase: "ready", phaseIndex: 4, phaseLabel: "Finalizing", exportReady: true }) });
+    };
+    const ioSelectWatch = makeIo();
+    assert.equal(
+      await runCli(["design", "select", JOB_ID, "pitch_1", "--watch", "--json"], {
+        cliDir: tmpDir, stdout: ioSelectWatch.stdout, stderr: ioSelectWatch.stderr, fetchImpl: selectWatchFetch, env: { HIVRA_API_KEY: FAKE_TOKEN }, sleepImpl: async () => {},
+      }),
+      0,
+    );
+    const parsedSelectWatch = JSON.parse(ioSelectWatch.getOut());
+    assert.equal(parsedSelectWatch.reachedPhase, "ready");
+    assert.equal(parsedSelectWatch.polls, 2);
+
+    // 5. Internal TypeError is NOT misclassified as network_error
+    const programmingErr = normalizeDesignError(new TypeError("Cannot read properties of undefined (reading 'foo')"));
+    assert.equal(programmingErr.code, "design_error");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
