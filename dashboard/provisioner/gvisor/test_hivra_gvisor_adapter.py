@@ -577,7 +577,7 @@ class FakeDocker:
     """A small stateful Docker: just enough of create/inspect/rename/start/
     stop/rm, volumes and networks for the adapter's real update code."""
 
-    def __init__(self, req, *, running=True, labels_version=None, fail_start_for=None):
+    def __init__(self, req, *, running=True, labels_version=None, fail_start_for=None, legacy_network=False, fail_network_create=False):
         self.req = req
         name, volume, network = adapter.names(req)
         labels = adapter.expected_labels(req)
@@ -585,9 +585,13 @@ class FakeDocker:
             labels = {**labels, "cloud.hivra.adapter": labels_version}
         self.volumes = {volume: dict(labels)}
         self.networks = {network: dict(labels)}
+        self.network_options = {
+            network: {} if legacy_network else {"com.docker.network.bridge.name": adapter.bridge_name(req)},
+        }
         self.containers = {}
         self.calls = []
         self.fail_start_for = fail_start_for
+        self.fail_network_create = fail_network_create
         self.serial = 0
         self.containers[name] = self.container(name, labels, 1.0, 1024, running)
 
@@ -608,7 +612,7 @@ class FakeDocker:
                 "Mounts": [{"Type": "volume", "Source": volume, "Target": "/workspace", "VolumeOptions": {"NoCopy": True}}],
             },
             "Mounts": [{"Type": "volume", "Name": volume, "Destination": "/workspace", "RW": True}],
-            "NetworkSettings": {"Ports": {}},
+            "NetworkSettings": {"Ports": {}, "Networks": {network: {}}},
         }
         if image := labels.get("cloud.hivra.workload-image"):
             item["Image"] = image
@@ -633,12 +637,58 @@ class FakeDocker:
             store = self.volumes if args[0] == "volume" else self.networks
             if args[1] == "inspect":
                 labels = store.get(args[2])
-                return result(ok(json.dumps([{"Labels": labels}])) if labels is not None else bad)
+                if labels is None:
+                    return result(bad)
+                payload = {"Labels": labels}
+                if args[0] == "network":
+                    payload["Options"] = self.network_options.get(args[2], {})
+                return result(ok(json.dumps([payload])))
             if args[1] == "ls":
                 wanted = args[args.index("--filter") + 1].split("^")[1].rstrip("$")
                 return ok(wanted + "\n" if wanted in store else "")
             if args[1] == "rm":
+                if args[0] == "network":
+                    if any(args[2] in (c.get("NetworkSettings") or {}).get("Networks", {})
+                           for c in self.containers.values()):
+                        return result(bad)
+                    self.network_options.pop(args[2], None)
                 store.pop(args[2])
+                return ok()
+            if args[0] == "network" and args[1] == "disconnect":
+                net_name, container_name = args[2], args[3]
+                if net_name not in self.networks or container_name not in self.containers:
+                    return result(bad)
+                self.containers[container_name]["NetworkSettings"].setdefault("Networks", {}).pop(net_name, None)
+                return ok()
+            if args[0] == "network" and args[1] == "connect":
+                net_name, container_name = args[2], args[3]
+                if net_name not in self.networks or container_name not in self.containers:
+                    return result(bad)
+                networks = self.containers[container_name]["NetworkSettings"].setdefault("Networks", {})
+                if net_name in networks:
+                    return result(bad)
+                networks[net_name] = {}
+                return ok()
+            if args[0] == "network" and args[1] == "create":
+                net_name = args[-1]
+                if self.fail_network_create or net_name in self.networks:
+                    return result(bad)
+                parsed_labels = {}
+                parsed_opts = {}
+                idx = 2
+                while idx < len(args) - 1:
+                    if args[idx] == "--label":
+                        k, v = args[idx + 1].split("=", 1)
+                        parsed_labels[k] = v
+                        idx += 2
+                    elif args[idx] == "--opt":
+                        k, v = args[idx + 1].split("=", 1)
+                        parsed_opts[k] = v
+                        idx += 2
+                    else:
+                        idx += 1
+                self.networks[net_name] = parsed_labels
+                self.network_options[net_name] = parsed_opts
                 return ok()
         if args[0] == "pull":
             return ok()
@@ -892,6 +942,7 @@ class SandboxUpdateTests(unittest.TestCase):
             adapter.recover_update(self.req)
         self.assertIn(self.name, fake.containers)
         self.assertNotIn(adapter.previous_name(self.req), fake.containers)
+        self.assertFalse(any(c[:2] in (("network", "create"), ("network", "connect")) for c in fake.calls))
         # Interrupted after the new container exists: keep it, drop the previous one.
         fake = FakeDocker(self.req)
         fake.containers[adapter.previous_name(self.req)] = fake.container(adapter.previous_name(self.req),
@@ -943,6 +994,121 @@ class SandboxUpdateTests(unittest.TestCase):
                 ("status", None),
             ],
         )
+
+    def test_create_binds_bridge_name_to_egress_guard_prefix(self):
+        req = request("create") | {"cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048}
+        bridge = adapter.bridge_name(req)
+        self.assertEqual(len(bridge), 15)
+        self.assertRegex(bridge, r"^hgv-[0-9a-f]{11}$")
+        # Sequential sandbox UUIDs sharing the same prefix hash to distinct bridge names.
+        seq_a = request("create") | {"sandboxId": "00000000-0000-4000-8000-000000000001"}
+        seq_b = request("create") | {"sandboxId": "00000000-0000-4000-8000-000000000002"}
+        self.assertNotEqual(adapter.bridge_name(seq_a), adapter.bridge_name(seq_b))
+
+        calls = []
+        with mock.patch.object(adapter, "inspect_container", return_value=None), \
+                mock.patch.object(adapter, "inspect_helper", return_value=None), \
+                mock.patch.object(adapter, "admit"), \
+                mock.patch.object(adapter, "prepare_image", return_value=()), \
+                mock.patch.object(adapter, "inspect_resource", return_value=False), \
+                mock.patch.object(adapter, "initialize_workspace"), \
+                mock.patch.object(adapter, "create_container"), \
+                mock.patch.object(adapter, "status", return_value={"state": "running"}), \
+                mock.patch.object(adapter, "docker", side_effect=lambda *args, **_: calls.append(args)):
+            adapter.create(req, emit=False)
+
+        net_creates = [c for c in calls if c[:2] == ("network", "create")]
+        self.assertEqual(len(net_creates), 1)
+        self.assertIn("--opt", net_creates[0])
+        self.assertIn(f"com.docker.network.bridge.name={bridge}", net_creates[0])
+
+    def test_update_migrates_legacy_unprefixed_network_to_guarded_bridge_and_rolls_back_safely(self):
+        # Legacy network without com.docker.network.bridge.name is recreated on hgv-* during update.
+        fake = FakeDocker(self.req, legacy_network=True)
+        receipt = self.run_update(fake)
+        self.assertEqual(receipt["state"], "running")
+        self.assertEqual(
+            fake.network_options[self.network].get("com.docker.network.bridge.name"),
+            adapter.bridge_name(self.req),
+        )
+        self.assertTrue(any(c[:2] == ("network", "disconnect") for c in fake.calls))
+        self.assertTrue(any(c[:2] == ("network", "create") for c in fake.calls))
+
+        # If starting the recreated container fails after network migration, previous is reconnected and restarted.
+        failing = FakeDocker(self.req, legacy_network=True, fail_start_for=self.name)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_update(failing)
+        self.assertTrue(any(c[:2] == ("network", "connect") for c in failing.calls))
+        self.assertIn(self.network, failing.containers[self.name]["NetworkSettings"]["Networks"])
+        self.assertTrue(failing.containers[self.name]["State"]["Running"])
+
+    def test_recover_update_recreates_missing_network_and_reconnects_previous_after_crash(self):
+        previous = adapter.previous_name(self.req)
+
+        # Crash window 1: adapter died after `network disconnect` while the network still existed.
+        disconnected = FakeDocker(self.req, running=False, legacy_network=True)
+        disconnected.containers[previous] = disconnected.containers.pop(self.name)
+        disconnected.containers[previous]["NetworkSettings"]["Networks"].pop(self.network)
+        with mock.patch.object(adapter, "docker", disconnected), redirect_stdout(io.StringIO()):
+            adapter.recover_update(self.req)
+            receipt = adapter.status(self.req, emit=False)
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertIn(self.name, disconnected.containers)
+        self.assertNotIn(previous, disconnected.containers)
+        self.assertIn(self.network, disconnected.containers[self.name]["NetworkSettings"]["Networks"])
+        self.assertIn(("network", "connect", self.network, previous), disconnected.calls)
+        self.assertFalse(any(c[:2] == ("network", "create") for c in disconnected.calls))
+
+        # Crash window 2: adapter died between `network rm` and `network create`.
+        removed = FakeDocker(self.req, running=False, legacy_network=True)
+        removed.containers[previous] = removed.containers.pop(self.name)
+        removed.containers[previous]["NetworkSettings"]["Networks"].pop(self.network)
+        removed.networks.pop(self.network)
+        removed.network_options.pop(self.network)
+        with mock.patch.object(adapter, "docker", removed), redirect_stdout(io.StringIO()):
+            adapter.recover_update(self.req)
+            receipt = adapter.status(self.req, emit=False)
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertIn(self.name, removed.containers)
+        self.assertNotIn(previous, removed.containers)
+        self.assertIn(self.network, removed.networks)
+        self.assertEqual(
+            removed.network_options[self.network].get("com.docker.network.bridge.name"),
+            adapter.bridge_name(self.req),
+        )
+        self.assertIn(self.network, removed.containers[self.name]["NetworkSettings"]["Networks"])
+        self.assertTrue(any(c[:2] == ("network", "create") for c in removed.calls))
+        self.assertIn(("network", "connect", self.network, previous), removed.calls)
+
+        # In-process rollback when `network create` fails preserves the `-previous` sentinel so later recovery succeeds.
+        failing_net = FakeDocker(self.req, running=True, legacy_network=True, fail_network_create=True)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_update(failing_net)
+        self.assertIn(previous, failing_net.containers)
+        self.assertNotIn(self.name, failing_net.containers)
+        self.assertNotIn(self.network, failing_net.networks)
+        failing_net.fail_network_create = False
+        with mock.patch.object(adapter, "docker", failing_net), redirect_stdout(io.StringIO()):
+            adapter.recover_update(self.req)
+            receipt = adapter.status(self.req, emit=False)
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertIn(self.name, failing_net.containers)
+        self.assertNotIn(previous, failing_net.containers)
+        self.assertEqual(
+            failing_net.network_options[self.network].get("com.docker.network.bridge.name"),
+            adapter.bridge_name(self.req),
+        )
+        self.assertIn(self.network, failing_net.containers[self.name]["NetworkSettings"]["Networks"])
+
+        # Foreign network collision fails closed without renaming `-previous` back.
+        foreign = FakeDocker(self.req, running=False, legacy_network=True)
+        foreign.containers[previous] = foreign.containers.pop(self.name)
+        foreign.containers[previous]["NetworkSettings"]["Networks"].pop(self.network)
+        foreign.networks[self.network]["cloud.hivra.owner"] = "f" * 64
+        with mock.patch.object(adapter, "docker", foreign), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            adapter.recover_update(self.req)
+        self.assertIn(previous, foreign.containers)
+        self.assertNotIn(self.name, foreign.containers)
 
 
 if __name__ == "__main__":

@@ -288,6 +288,11 @@ def names(request):
     return PREFIX + suffix, PREFIX + "workspace-" + suffix, PREFIX + "net-" + suffix
 
 
+def bridge_name(request):
+    """Deterministic <=15-char Linux bridge name matched by the host egress guard (`hgv-+`)."""
+    return "hgv-" + hashlib.sha256(request["sandboxId"].encode("ascii")).hexdigest()[:11]
+
+
 def expected_labels(request):
     labels = {
         f"{LABEL}.adapter": VERSION,
@@ -781,25 +786,45 @@ def recover_update(request):
     """Settle an update that was interrupted between its two renames: keep a
     complete new container, or put the previous one back. Nothing else may
     run on a sandbox while a previous container is still set aside."""
-    name = names(request)[0]
+    name, _, network = names(request)
     previous = inspect_container(previous_name(request), request, required=False)
     if previous is None:
         return
-    current = docker("inspect", name, check=False)
-    if current.returncode == 0:
-        inspect_container(name, request)
+    if inspect_container(name, request, required=False) is not None:
         docker("rm", "-f", previous_name(request))
     else:
+        if not inspect_resource("network", network, request):
+            labels = expected_labels(request)
+            label_args = [value for pair in labels.items() for value in ("--label", f"{pair[0]}={pair[1]}")]
+            docker("network", "create", "--driver", "bridge",
+                   "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
+                   *label_args, network)
+        attached_networks = (previous.get("NetworkSettings") or {}).get("Networks")
+        if not isinstance(attached_networks, dict) or network not in attached_networks:
+            docker("network", "connect", network, previous_name(request))
         docker("rename", previous_name(request), name)
     if inspect_container(previous_name(request), request, required=False) is not None:
         fail("An interrupted gVisor update could not be settled")
 
 
+def network_has_guarded_bridge(network, request):
+    result = docker("network", "inspect", network, check=False)
+    if result.returncode != 0:
+        return False
+    try:
+        item = json.loads(result.stdout)[0]
+        options = item.get("Options") or {}
+        return options.get("com.docker.network.bridge.name") == bridge_name(request)
+    except (IndexError, TypeError, json.JSONDecodeError):
+        return False
+
+
 def update(request):
     """Recreate the sandbox container on this release's IMAGE, keeping its
-    /workspace volume, network, limits and running state. The previous
-    container is set aside, not removed, until the new one passes the same
-    isolation checks; any failure puts it back as it was."""
+    /workspace volume, network, limits and running state. Legacy networks
+    without the `hgv-` bridge prefix are migrated in place during Update. The
+    previous container is set aside, not removed, until the new one passes the
+    same isolation checks; any failure puts it back as it was."""
     name, volume, network = names(request)
     require_helper_absent(request)
     item = inspect_container(name, request)
@@ -815,13 +840,21 @@ def update(request):
         docker("stop", "--time", "20", name)
     docker("rename", name, previous_name(request))
     try:
+        if not network_has_guarded_bridge(network, request):
+            labels = expected_labels(request)
+            label_args = [value for pair in labels.items() for value in ("--label", f"{pair[0]}={pair[1]}")]
+            docker("network", "disconnect", network, previous_name(request))
+            docker("network", "rm", network)
+            docker("network", "create", "--driver", "bridge",
+                   "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
+                   *label_args, network)
         create_container(request, cpu, memory, pull_options=pull_options)
         if running:
             docker("start", name)
         inspect_container(name, request)
     except BaseException:
         docker("rm", "-f", name, check=False)
-        docker("rename", previous_name(request), name)
+        recover_update(request)
         if running:
             docker("start", name, check=False)
         raise
@@ -853,7 +886,9 @@ def create(request, *, pull_options=None, workspace_policy=None, prepare_workspa
             quota, workspace = workspace_policy
             quota.acquire(workspace)
         if not inspect_resource("network", network, request):
-            docker("network", "create", "--driver", "bridge", *label_args, network)
+            docker("network", "create", "--driver", "bridge",
+                   "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
+                   *label_args, network)
             created_network = True
         initialize_workspace(request, volume, pull_options)
         if prepare_workspace:

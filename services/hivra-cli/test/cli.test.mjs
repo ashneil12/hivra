@@ -4678,6 +4678,9 @@ test("Wave 1B regressions: symlink escapes, egress proxy HTTP port & IPv6 SSRF, 
 
     // 3. egress-proxy.mjs: IPv6 SSRF extensions + HTTP non-80 port block
     assert.equal(isReservedOrPrivateAddress("::ffff:0:127.0.0.1"), true);
+    assert.equal(isReservedOrPrivateAddress("2001:0000::1"), true);
+    assert.equal(isReservedOrPrivateAddress("2001::4136:e378:8000:63bf:3fff:fdd2"), true);
+    assert.equal(isReservedOrPrivateAddress("2001:4860:4860::8888"), false);
     assert.equal(isReservedOrPrivateAddress("2002:7f00:0001::1"), true);
     assert.equal(isReservedOrPrivateAddress("fec0::1"), true);
     assert.equal(isReservedOrPrivateAddress("100::1"), true);
