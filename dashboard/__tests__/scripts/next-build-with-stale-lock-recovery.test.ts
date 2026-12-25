@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import {
+  DEFAULT_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB,
   nextBuildCommand,
   nextBuildEnvironment,
   prepareNextBuildLock,
+  resolveNextBuildMaxOldSpaceSizeMb,
 } from "../../scripts/next-build-with-stale-lock-recovery.cjs";
 
 function makeProjectDir(): string {
@@ -29,21 +31,52 @@ describe("next-build-with-stale-lock-recovery", () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("gives the Next build parent a 4 GiB V8 heap", () => {
-    expect(nextBuildCommand("/tmp/next-bin")).toEqual([
+  it("gives the Next build parent a 6 GiB V8 heap by default (matching dashboard typecheck)", () => {
+    expect(DEFAULT_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB).toBe(6144);
+    expect(nextBuildCommand("/tmp/next-bin", [], {})).toEqual([
       process.execPath,
-      "--max-old-space-size=4096",
+      "--max-old-space-size=6144",
       "/tmp/next-bin",
       "build",
     ]);
   });
 
-  it("propagates the heap limit to Next's build-time typecheck child", () => {
+  it("propagates the default 6 GiB heap limit to Next's build-time typecheck child", () => {
     expect(nextBuildEnvironment({ NODE_ENV: "test", NODE_OPTIONS: "--trace-warnings" })).toEqual({
       NODE_ENV: "test",
-      NODE_OPTIONS: "--trace-warnings --max-old-space-size=4096",
+      NODE_OPTIONS: "--trace-warnings --max-old-space-size=6144",
     });
-    expect(nextBuildEnvironment({ NODE_ENV: "test" }).NODE_OPTIONS).toBe("--max-old-space-size=4096");
+    expect(nextBuildEnvironment({ NODE_ENV: "test" }).NODE_OPTIONS).toBe("--max-old-space-size=6144");
+  });
+
+  it("honors a valid NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB override for both parent and child", () => {
+    const env = {
+      NODE_ENV: "test",
+      NODE_OPTIONS: "--trace-warnings",
+      NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB: "8192",
+    };
+
+    expect(resolveNextBuildMaxOldSpaceSizeMb(env)).toBe(8192);
+    expect(nextBuildCommand("/tmp/next-bin", ["--webpack"], env)).toEqual([
+      process.execPath,
+      "--max-old-space-size=8192",
+      "/tmp/next-bin",
+      "build",
+      "--webpack",
+    ]);
+    expect(nextBuildEnvironment(env).NODE_OPTIONS).toBe(
+      "--trace-warnings --max-old-space-size=8192",
+    );
+  });
+
+  it("falls back to default when NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB is blank and rejects invalid overrides", () => {
+    expect(resolveNextBuildMaxOldSpaceSizeMb({ NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB: "   " })).toBe(6144);
+
+    for (const invalid of ["0", "512", "65536", "8192MB", "4096 --inspect", "-4096", "4096.5"]) {
+      expect(() =>
+        resolveNextBuildMaxOldSpaceSizeMb({ NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB: invalid }),
+      ).toThrow(RangeError);
+    }
   });
 
   it("removes a stale Next dev lock when the recorded process is gone", () => {
