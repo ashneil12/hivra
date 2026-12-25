@@ -577,7 +577,7 @@ class FakeDocker:
     """A small stateful Docker: just enough of create/inspect/rename/start/
     stop/rm, volumes and networks for the adapter's real update code."""
 
-    def __init__(self, req, *, running=True, labels_version=None, fail_start_for=None):
+    def __init__(self, req, *, running=True, labels_version=None, fail_start_for=None, legacy_network=False):
         self.req = req
         name, volume, network = adapter.names(req)
         labels = adapter.expected_labels(req)
@@ -585,6 +585,9 @@ class FakeDocker:
             labels = {**labels, "cloud.hivra.adapter": labels_version}
         self.volumes = {volume: dict(labels)}
         self.networks = {network: dict(labels)}
+        self.network_options = {
+            network: {} if legacy_network else {"com.docker.network.bridge.name": adapter.bridge_name(req)},
+        }
         self.containers = {}
         self.calls = []
         self.fail_start_for = fail_start_for
@@ -633,12 +636,40 @@ class FakeDocker:
             store = self.volumes if args[0] == "volume" else self.networks
             if args[1] == "inspect":
                 labels = store.get(args[2])
-                return result(ok(json.dumps([{"Labels": labels}])) if labels is not None else bad)
+                if labels is None:
+                    return result(bad)
+                payload = {"Labels": labels}
+                if args[0] == "network":
+                    payload["Options"] = self.network_options.get(args[2], {})
+                return result(ok(json.dumps([payload])))
             if args[1] == "ls":
                 wanted = args[args.index("--filter") + 1].split("^")[1].rstrip("$")
                 return ok(wanted + "\n" if wanted in store else "")
             if args[1] == "rm":
                 store.pop(args[2])
+                if args[0] == "network":
+                    self.network_options.pop(args[2], None)
+                return ok()
+            if args[0] == "network" and args[1] in ("disconnect", "connect"):
+                return ok()
+            if args[0] == "network" and args[1] == "create":
+                net_name = args[-1]
+                parsed_labels = {}
+                parsed_opts = {}
+                idx = 2
+                while idx < len(args) - 1:
+                    if args[idx] == "--label":
+                        k, v = args[idx + 1].split("=", 1)
+                        parsed_labels[k] = v
+                        idx += 2
+                    elif args[idx] == "--opt":
+                        k, v = args[idx + 1].split("=", 1)
+                        parsed_opts[k] = v
+                        idx += 2
+                    else:
+                        idx += 1
+                self.networks[net_name] = parsed_labels
+                self.network_options[net_name] = parsed_opts
                 return ok()
         if args[0] == "pull":
             return ok()
@@ -943,6 +974,52 @@ class SandboxUpdateTests(unittest.TestCase):
                 ("status", None),
             ],
         )
+
+    def test_create_binds_bridge_name_to_egress_guard_prefix(self):
+        req = request("create") | {"cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048}
+        bridge = adapter.bridge_name(req)
+        self.assertEqual(len(bridge), 15)
+        self.assertRegex(bridge, r"^hgv-[0-9a-f]{11}$")
+        # Sequential sandbox UUIDs sharing the same prefix hash to distinct bridge names.
+        seq_a = request("create") | {"sandboxId": "00000000-0000-4000-8000-000000000001"}
+        seq_b = request("create") | {"sandboxId": "00000000-0000-4000-8000-000000000002"}
+        self.assertNotEqual(adapter.bridge_name(seq_a), adapter.bridge_name(seq_b))
+
+        calls = []
+        with mock.patch.object(adapter, "inspect_container", return_value=None), \
+                mock.patch.object(adapter, "inspect_helper", return_value=None), \
+                mock.patch.object(adapter, "admit"), \
+                mock.patch.object(adapter, "prepare_image", return_value=()), \
+                mock.patch.object(adapter, "inspect_resource", return_value=False), \
+                mock.patch.object(adapter, "initialize_workspace"), \
+                mock.patch.object(adapter, "create_container"), \
+                mock.patch.object(adapter, "status", return_value={"state": "running"}), \
+                mock.patch.object(adapter, "docker", side_effect=lambda *args, **_: calls.append(args)):
+            adapter.create(req, emit=False)
+
+        net_creates = [c for c in calls if c[:2] == ("network", "create")]
+        self.assertEqual(len(net_creates), 1)
+        self.assertIn("--opt", net_creates[0])
+        self.assertIn(f"com.docker.network.bridge.name={bridge}", net_creates[0])
+
+    def test_update_migrates_legacy_unprefixed_network_to_guarded_bridge_and_rolls_back_safely(self):
+        # Legacy network without com.docker.network.bridge.name is recreated on hgv-* during update.
+        fake = FakeDocker(self.req, legacy_network=True)
+        receipt = self.run_update(fake)
+        self.assertEqual(receipt["state"], "running")
+        self.assertEqual(
+            fake.network_options[self.network].get("com.docker.network.bridge.name"),
+            adapter.bridge_name(self.req),
+        )
+        self.assertTrue(any(c[:2] == ("network", "disconnect") for c in fake.calls))
+        self.assertTrue(any(c[:2] == ("network", "create") for c in fake.calls))
+
+        # If starting the recreated container fails after network migration, previous is reconnected and restarted.
+        failing = FakeDocker(self.req, legacy_network=True, fail_start_for=self.name)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_update(failing)
+        self.assertTrue(any(c[:2] == ("network", "connect") for c in failing.calls))
+        self.assertTrue(failing.containers[self.name]["State"]["Running"])
 
 
 if __name__ == "__main__":

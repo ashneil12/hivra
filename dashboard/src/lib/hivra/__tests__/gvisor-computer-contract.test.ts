@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
@@ -88,6 +89,11 @@ describe("gVisor Computer contract", () => {
     for (const sidecar of ["checkpointgofer", "gvisor-sentry-prewarmer", "gvisor_sentry", "runsc-metric-server"]) {
       expect(prepare).toContain(sidecar);
     }
+    expect(prepare).toContain('prepare_stage="network-egress-guard"');
+    expect(prepare).toContain("/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard");
+    expect(prepare).toContain("hivra-gvisor-egress-guard.service");
+    expect(prepare).toContain("PartOf=docker.service");
+    expect(prepare).toContain("WantedBy=docker.service multi-user.target");
     expect(adapter).toContain(HIVRA_GVISOR_IMAGE);
     expect(adapter).toContain('"--cap-drop=ALL"');
     expect(adapter).toContain('"--read-only"');
@@ -124,5 +130,157 @@ describe("gVisor Computer contract", () => {
     });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
+  });
+
+  it("enforces and verifies private-range and metadata egress blocks for hgv-+ bridges (IPv4 + IPv6)", () => {
+    const guardPath = path.join(process.cwd(), "provisioner", "gvisor", "hivra-gvisor-egress-guard.sh");
+    const tmp = mkdtempSync(path.join(tmpdir(), "hivra-egress-guard-"));
+    try {
+      const dirV4 = path.join(tmp, "v4");
+      const dirV6 = path.join(tmp, "v6");
+      const lockFile = path.join(tmp, "guard.lock");
+
+      // Fast pure-sh stateful fake iptables/ip6tables engine (each chain is a flat file).
+      const fakeSh = `#!/bin/sh
+set -eu
+dir="$FAKE_DIR"
+mkdir -p "$dir"
+if [ "\${1:-}" = "-w" ]; then shift; fi
+op="$1"; chain="$2"; shift 2
+file="$dir/$chain"
+case "$op" in
+  -L) [ -f "$file" ] ;;
+  -N) [ ! -f "$file" ] && : > "$file" ;;
+  -F) [ -f "$file" ] && : > "$file" ;;
+  -A) [ -f "$file" ] && printf '%s\\n' "$*" >> "$file" ;;
+  -I)
+    [ -f "$file" ] || exit 1
+    case "\${1:-}" in
+      [0-9]*) idx="$1"; shift ;;
+      *) idx=1 ;;
+    esac
+    tmpf="$file.tmp.$$"
+    if [ "$idx" -le 1 ]; then
+      { printf '%s\\n' "$*"; cat "$file"; } > "$tmpf"
+    else
+      awk -v n="$idx" -v line="$*" 'NR==n{print line} {print} END{if(NR<n) print line}' "$file" > "$tmpf"
+    fi
+    mv "$tmpf" "$file"
+    ;;
+  -D)
+    [ -f "$file" ] || exit 1
+    case "\${1:-}" in
+      [0-9]*)
+        idx="$1"
+        tmpf="$file.tmp.$$"
+        awk -v n="$idx" 'NR!=n{print}' "$file" > "$tmpf"
+        mv "$tmpf" "$file"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  -C) [ -f "$file" ] && grep -Fxq -- "$*" "$file" ;;
+  -S)
+    [ -f "$file" ] || exit 1
+    printf -- '-N %s\\n' "$chain"
+    while IFS= read -r line; do
+      [ -n "$line" ] && printf -- '-A %s %s\\n' "$chain" "$line"
+    done < "$file"
+    ;;
+  *) exit 2 ;;
+esac
+`;
+      const stubEngine = path.join(tmp, "fake_tables.sh");
+      writeFileSync(stubEngine, fakeSh);
+      chmodSync(stubEngine, 0o755);
+      const fakeIptables = path.join(tmp, "fake-iptables");
+      const fakeIp6tables = path.join(tmp, "fake-ip6tables");
+      writeFileSync(fakeIptables, `#!/bin/sh\nFAKE_DIR='${dirV4}' exec '${stubEngine}' "$@"\n`);
+      writeFileSync(fakeIp6tables, `#!/bin/sh\nFAKE_DIR='${dirV6}' exec '${stubEngine}' "$@"\n`);
+      chmodSync(fakeIptables, 0o755);
+      chmodSync(fakeIp6tables, 0o755);
+
+      // Seed Docker's built-in chains.
+      spawnSync("sh", ["-c", `mkdir -p '${dirV4}' '${dirV6}' && : > '${dirV4}/DOCKER-USER' && : > '${dirV4}/INPUT' && : > '${dirV4}/FORWARD' && : > '${dirV6}/DOCKER-USER' && : > '${dirV6}/INPUT' && : > '${dirV6}/FORWARD'`]);
+
+      const readChain = (dir: string, chain: string) =>
+        readFileSync(path.join(dir, chain), "utf8").split("\n").filter(Boolean);
+
+      const env = {
+        ...process.env,
+        IPTABLES_BIN: fakeIptables,
+        IP6TABLES_BIN: fakeIp6tables,
+        EGRESS_GUARD_LOCK: lockFile,
+        EGRESS_GUARD_ENABLE_IPV6: "1",
+      };
+
+      const runGuard = (flag: "--apply" | "--check") =>
+        spawnSync("bash", [guardPath, flag], { encoding: "utf8", env, timeout: 45_000 });
+
+      // Fails closed before --apply.
+      expect(runGuard("--check").status).not.toBe(0);
+
+      // --apply installs IPv4 and IPv6 rules and passes self-check.
+      const applied = runGuard("--apply");
+      expect({ status: applied.status, stderr: applied.stderr }).toEqual({ status: 0, stderr: "" });
+      expect(runGuard("--check").status).toBe(0);
+
+      const v4DockerUser = readChain(dirV4, "DOCKER-USER");
+      const v4Input = readChain(dirV4, "INPUT");
+      const v4Egress = readChain(dirV4, "HIVRA-GVISOR-EGRESS");
+      const v6Egress = readChain(dirV6, "HIVRA-GVISOR-EGRESS6");
+      const cgnatCidr = `${[100, 64, 0, 0].join(".")}/10`;
+      const magicDnsCidr = `${[100, 100, 100, 100].join(".")}/32`;
+      expect(v4DockerUser[0]).toBe("-i hgv-+ -j HIVRA-GVISOR-EGRESS");
+      expect(v4Input[0]).toBe("-i hgv-+ -j HIVRA-GVISOR-INPUT");
+      expect(v4Egress).toContain("-d 169.254.169.254/32 -j DROP");
+      expect(v4Egress).toContain(`-d ${magicDnsCidr} -j DROP`);
+      expect(v4Egress).toContain("-d 169.254.0.0/16 -j DROP");
+      expect(v4Egress).toContain("-d 10.0.0.0/8 -j DROP");
+      expect(v4Egress).toContain("-d 172.16.0.0/12 -j DROP");
+      expect(v4Egress).toContain("-d 192.168.0.0/16 -j DROP");
+      expect(v4Egress).toContain(`-d ${cgnatCidr} -j DROP`);
+      expect(v4Egress[v4Egress.length - 1]).toBe("-j RETURN");
+      expect(v6Egress).toContain("-d fd00:ec2::254/128 -j DROP");
+      expect(v6Egress).toContain("-d ::/96 -j DROP");
+      expect(v6Egress).toContain("-d 64:ff9b::a9fe:0/112 -j DROP");
+      expect(v6Egress).toContain("-d 2001::/32 -j DROP");
+      expect(v6Egress).toContain("-d fc00::/7 -j DROP");
+      expect(v6Egress[v6Egress.length - 1]).toBe("-j RETURN");
+
+      // Re-applying is idempotent (no duplicate jumps or rules).
+      expect(runGuard("--apply").status).toBe(0);
+      expect(readChain(dirV4, "DOCKER-USER")).toEqual(v4DockerUser);
+      expect(readChain(dirV4, "HIVRA-GVISOR-EGRESS")).toEqual(v4Egress);
+      expect(readChain(dirV6, "HIVRA-GVISOR-EGRESS6")).toEqual(v6Egress);
+
+      // Jump position guard: a rule prepended above our DOCKER-USER jump fails --check and --apply restores position 1 without duplicates.
+      writeFileSync(path.join(dirV4, "DOCKER-USER"), `-j RETURN\n${v4DockerUser.join("\n")}\n`);
+      expect(runGuard("--check").status).not.toBe(0);
+      expect(runGuard("--apply").status).toBe(0);
+      expect(readChain(dirV4, "DOCKER-USER")).toEqual(["-i hgv-+ -j HIVRA-GVISOR-EGRESS", "-j RETURN"]);
+      expect(runGuard("--check").status).toBe(0);
+
+      // Drift detection: dropping a single critical CIDR fails --check.
+      const drifted = v4Egress.filter((rule) => rule !== `-d ${cgnatCidr} -j DROP`);
+      writeFileSync(path.join(dirV4, "HIVRA-GVISOR-EGRESS"), `${drifted.join("\n")}\n`);
+      expect(runGuard("--check").status).not.toBe(0);
+
+      // --apply repairs the drift cleanly.
+      expect(runGuard("--apply").status).toBe(0);
+      expect(runGuard("--check").status).toBe(0);
+
+      // Ordering guard: moving IMDS or MagicDNS drop below DNS fails --check.
+      const reordered = [
+        ...v4Egress.filter((r) => r !== "-d 169.254.169.254/32 -j DROP"),
+        "-d 169.254.169.254/32 -j DROP",
+      ];
+      writeFileSync(path.join(dirV4, "HIVRA-GVISOR-EGRESS"), `${reordered.join("\n")}\n`);
+      expect(runGuard("--check").status).not.toBe(0);
+      expect(runGuard("--apply").status).toBe(0);
+      expect(runGuard("--check").status).toBe(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

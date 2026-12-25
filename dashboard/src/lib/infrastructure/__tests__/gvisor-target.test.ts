@@ -309,7 +309,21 @@ describe("managed evidence renewal", () => {
     mockFrom.mockReturnValue(query);
     await refreshManagedGvisorTarget(config);
     expect(mockRunScript.mock.calls[0][0]).toContain(boundSha);
+    expect(mockRunScript.mock.calls[0][0]).not.toContain("/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard");
     expect(query.eq).toHaveBeenCalledWith("capabilities->adapter->>sha256", boundSha);
     expect(query.update).toHaveBeenCalledWith({ last_preflight_at: expect.any(String) });
+  });
+
+  it("verifies the host egress guard digest and live rules on preflight for the current adapter", async () => {
+    mockLoadConnection.mockResolvedValue(connectionAs("root"));
+    mockLoadSnapshot.mockResolvedValue(snapshot(1));
+    const expectedGuardSha = createHash("sha256")
+      .update(readFileSync("provisioner/gvisor/hivra-gvisor-egress-guard.sh"))
+      .digest("hex");
+    await expect(preflightGvisorTarget(USER, CONNECTION, BUNDLE)).rejects.toMatchObject({ code: "remote_failed" });
+    const script = String(mockRunScript.mock.calls[0][0]);
+    expect(script).toContain("/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard");
+    expect(script).toContain(expectedGuardSha);
+    expect(script).toContain("/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard --check");
   });
 });
