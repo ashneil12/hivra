@@ -36,14 +36,16 @@ def request(operation="status"):
     }
 
 
-def run_guest_wrapper(argv, timeout="2"):
+def run_guest_wrapper(argv, timeout="2", *, cwd=None, env=None):
     result = subprocess.run(
-        [sys.executable, "-c", adapter.GUEST_EXEC_WRAPPER,
+        [sys.executable, "-I", "-B", "-c", adapter.GUEST_EXEC_WRAPPER,
          str(adapter.EXEC_OUTPUT_LIMIT), timeout, *argv],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        cwd=cwd,
+        env=env,
         timeout=8,
         check=True,
     )
@@ -108,12 +110,59 @@ class GuestExecSupervisorTests(unittest.TestCase):
         call = docker.call_args
         self.assertEqual(call.args[:6], ("exec", "--user", "65534:65534", "--workdir", "/workspace",
                                          adapter.names(req)[0]))
-        self.assertEqual(call.args[6], "/usr/local/bin/python3")
+        self.assertEqual(call.args[6:11], ("/usr/local/bin/python3", "-I", "-B", "-c", adapter.GUEST_EXEC_WRAPPER))
         self.assertEqual(call.kwargs, {
             "check": False,
             "timeout": 70,
             "capture_limit": adapter.EXEC_ENVELOPE_LIMIT,
         })
+
+    def test_guest_wrapper_ignores_workspace_stdlib_shadowing(self):
+        import os
+        import shutil
+        with tempfile.TemporaryDirectory() as directory:
+            for mod in ("json", "base64", "subprocess", "os", "selectors", "signal", "time", "sitecustomize"):
+                Path(directory, f"{mod}.py").write_text(f"raise RuntimeError('workspace {mod}.py shadowed stdlib')\n")
+            startup = Path(directory, "startup.py")
+            startup.write_text("raise RuntimeError('PYTHONSTARTUP executed')\n")
+            hostile_env = dict(os.environ, PYTHONPATH=directory, PYTHONSTARTUP=str(startup))
+
+            # Without -I, workspace stdlib shadows break the supervisor.
+            unisolated = subprocess.run(
+                [sys.executable, "-c", adapter.GUEST_EXEC_WRAPPER,
+                 str(adapter.EXEC_OUTPUT_LIMIT), "2", sys.executable, "-I", "-B", "-c", "print('ok')"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=directory,
+                env=hostile_env,
+                timeout=8,
+                check=False,
+            )
+            self.assertNotEqual(unisolated.returncode, 0)
+            shutil.rmtree(Path(directory, "__pycache__"), ignore_errors=True)
+
+            # With -I -B (what execute() passes), workspace modules, PYTHONPATH, and
+            # PYTHONSTARTUP are ignored and no __pycache__ is created.
+            payload = run_guest_wrapper(
+                [sys.executable, "-I", "-B", "-c", "print('isolated-ok')"],
+                cwd=directory,
+                env=hostile_env,
+            )
+            self.assertEqual(payload["exitCode"], 0)
+            self.assertEqual(base64.b64decode(payload["stdoutB64"]), b"isolated-ok\n")
+            self.assertFalse(Path(directory, "__pycache__").exists())
+
+        # User commands launched by the isolated supervisor still keep normal CWD imports.
+        with tempfile.TemporaryDirectory() as user_dir:
+            Path(user_dir, "user_mod.py").write_text("VALUE = 'user-import-ok'\n")
+            user_payload = run_guest_wrapper(
+                [sys.executable, "-B", "-c", "import user_mod; print(user_mod.VALUE)"],
+                cwd=user_dir,
+            )
+            self.assertEqual(user_payload["exitCode"], 0)
+            self.assertEqual(base64.b64decode(user_payload["stdoutB64"]), b"user-import-ok\n")
 
 
 class StorageAdmissionTests(unittest.TestCase):

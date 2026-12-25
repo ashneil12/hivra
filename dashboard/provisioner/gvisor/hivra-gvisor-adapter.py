@@ -960,7 +960,7 @@ def execute(request):
         fail("Start this gVisor computer before opening its terminal")
     result = docker(
         "exec", "--user", "65534:65534", "--workdir", "/workspace", name,
-        "/usr/local/bin/python3", "-c", GUEST_EXEC_WRAPPER,
+        "/usr/local/bin/python3", "-I", "-B", "-c", GUEST_EXEC_WRAPPER,
         str(EXEC_OUTPUT_LIMIT), "60", *request["argv"],
         check=False, timeout=70, capture_limit=EXEC_ENVELOPE_LIMIT,
     )

@@ -87,6 +87,20 @@ class TierHandoffTest(unittest.TestCase):
                 adapter.dispatch_tier_guard({**self.request, "operation": "tier-restore"})
             dispatch.assert_not_called()
 
+    def test_restore_uses_isolated_python_for_workspace_access_probe(self):
+        self.host.inspect_container.side_effect = [None, self.item, self.item]
+        sandbox = self.request["sandboxId"]
+        identity = {"generation": "same"}
+        handoff.record(self.root / ("restoring-" + sandbox), identity)
+        handoff.record(self.root / ("ready-" + sandbox), identity)
+        handoff.restore(self.host, self.request, "identity", identity, Mock())
+        self.host.docker.assert_called_once_with(
+            "exec", "--user", "65534:65534", "--workdir", "/workspace", "container",
+            "/usr/local/bin/python3", "-I", "-B", "-c",
+            "import os; assert os.access('.', os.R_OK | os.W_OK)",
+            timeout=4,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
