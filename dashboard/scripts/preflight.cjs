@@ -194,6 +194,14 @@ function resolveNpmRunner(env = process.env, platform = process.platform) {
   return { cmd: "npm", prefixArgs: [], shell: false };
 }
 
+function appendNodeOption(existing, flag) {
+  const current = String(existing || "").trim();
+  if (!current) return flag;
+  const tokens = current.split(/\s+/);
+  if (tokens.includes(flag)) return current;
+  return `${current} ${flag}`;
+}
+
 function resolveJestRunner(dashboardDir, platform = process.platform) {
   try {
     const jestBin = require.resolve("jest/bin/jest", { paths: [dashboardDir] });
@@ -264,7 +272,7 @@ function buildPreflightPlan(options = {}) {
   const baseSha = resolveCommitSha(repoRoot, baseRef) || baseRef;
 
   const npmRunner = resolveNpmRunner(env, platform);
-  const jestRunner = resolveJestRunner(dashboardDir, platform);
+  const jestRunner = options.jestRunner || resolveJestRunner(dashboardDir, platform);
   const npmStep = (name, npmArgs, extra = {}) => ({
     name,
     cmd: npmRunner.cmd,
@@ -284,6 +292,7 @@ function buildPreflightPlan(options = {}) {
    *   cmd?: string;
    *   args?: string[];
    *   cwd?: string;
+   *   env?: Record<string, string>;
    *   shell?: boolean;
    *   optional: boolean;
    *   skipReason?: string;
@@ -470,10 +479,12 @@ function buildPreflightPlan(options = {}) {
   if (!options.skipHeavy) {
     const changedSrcFiles = collectChangedDashboardSrcFiles(repoRoot, baseRef, options);
     if (changedSrcFiles.length > 0) {
-      steps.push({
+      const isDirectNodeJest = jestRunner.cmd === process.execPath;
+      const jestRelatedStep = {
         name: "jest:related",
         cmd: jestRunner.cmd,
         args: [
+          ...(isDirectNodeJest ? ["--experimental-vm-modules"] : []),
           ...jestRunner.prefixArgs,
           "--findRelatedTests",
           "--passWithNoTests",
@@ -484,7 +495,13 @@ function buildPreflightPlan(options = {}) {
         cwd: dashboardDir,
         shell: jestRunner.shell,
         optional: false,
-      });
+      };
+      if (!isDirectNodeJest) {
+        jestRelatedStep.env = {
+          NODE_OPTIONS: appendNodeOption(env.NODE_OPTIONS, "--experimental-vm-modules"),
+        };
+      }
+      steps.push(jestRelatedStep);
     }
     steps.push(
       npmStep("lint", ["run", "lint"], { optional: !scripts.lint }),
@@ -529,10 +546,11 @@ function runPreflight(argv = process.argv.slice(2), overrides = {}) {
 
     console.log(`--- Running ${step.name} ---`);
     const started = Date.now();
+    const stepEnv = step.env ? { ...childEnv, ...step.env } : childEnv;
     const res = spawnFn(step.cmd, step.args, {
       cwd: step.cwd,
       stdio: "inherit",
-      env: childEnv,
+      env: stepEnv,
       shell: Boolean(step.shell),
     });
     const elapsedMs = Date.now() - started;
@@ -580,6 +598,7 @@ if (require.main === module) {
 
 module.exports = {
   USAGE_TEXT,
+  appendNodeOption,
   buildPreflightPlan,
   collectChangedDashboardSrcFiles,
   collectChangedWorkflowFiles,

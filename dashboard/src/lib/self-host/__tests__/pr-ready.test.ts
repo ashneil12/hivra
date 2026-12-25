@@ -59,6 +59,9 @@ const prReady = require(path.resolve(__dirname, "../../../../../.github/scripts/
     changedFileCount?: number;
     isSameRepo?: boolean;
   }) => { ok: boolean; skipped: boolean; reason: string; detail?: string };
+  parsePreflightAttestationLine: (
+    rawLine: string,
+  ) => { kind: "pass" | "fail" | "na"; reason?: string } | null;
   formatPreflightAttestationFailure: (result: { ok: boolean; reason: string; detail?: string }) => string;
 };
 

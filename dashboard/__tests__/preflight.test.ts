@@ -200,8 +200,13 @@ describe("unified npm run preflight runner (public repo parity)", () => {
     const relatedStep = withChangedSrc.steps.find((s) => s.name === "jest:related");
     expect(relatedStep).toBeDefined();
     expect(relatedStep?.optional).toBe(false);
+    expect(relatedStep?.cmd).toBe(process.execPath);
+    expect(relatedStep?.args?.[0]).toBe("--experimental-vm-modules");
+    expect(relatedStep?.args?.[1]).toMatch(/jest/);
+    expect(relatedStep?.env).toBeUndefined();
     expect(relatedStep?.args).toEqual(
       expect.arrayContaining([
+        "--experimental-vm-modules",
         "--findRelatedTests",
         "--passWithNoTests",
         "--no-coverage",
@@ -211,6 +216,49 @@ describe("unified npm run preflight runner (public repo parity)", () => {
       ])
     );
     expect(relatedStep?.args).not.toContain("src/README.md");
+
+    // npx fallback appends --experimental-vm-modules to NODE_OPTIONS without clobbering existing options
+    const withNpxFallback = buildPreflightPlan({
+      dashboardDir: DASHBOARD_DIR,
+      repoRoot: REPO_ROOT,
+      base: "HEAD",
+      env: { NODE_OPTIONS: "--max-old-space-size=4096" },
+      hasGitleaks: true,
+      jestRunner: { cmd: "npx", prefixArgs: ["--no-install", "jest"], shell: false },
+      changedDashboardSrcFiles: ["dashboard/src/lib/v1/sandboxes-create.ts"],
+      changedWorkflowFiles: [],
+    });
+    const npxRelatedStep = withNpxFallback.steps.find((s) => s.name === "jest:related");
+    expect(npxRelatedStep?.cmd).toBe("npx");
+    expect(npxRelatedStep?.args?.[0]).toBe("--no-install");
+    expect(npxRelatedStep?.args).not.toContain("--experimental-vm-modules");
+    expect(npxRelatedStep?.env?.NODE_OPTIONS).toBe(
+      "--max-old-space-size=4096 --experimental-vm-modules"
+    );
+
+    const observedStepEnvs: Array<Record<string, string | undefined> | undefined> = [];
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(
+        runPreflight([], {
+          env: { NODE_OPTIONS: "--max-old-space-size=4096" },
+          plan: { baseRef: "HEAD", steps: npxRelatedStep ? [npxRelatedStep] : [] },
+          spawnFn: (
+            _cmd: string,
+            _args: string[],
+            opts?: { env?: Record<string, string | undefined> }
+          ) => {
+            observedStepEnvs.push(opts?.env);
+            return { status: 0 };
+          },
+        })
+      ).toBe(0);
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(observedStepEnvs[0]?.NODE_OPTIONS).toBe(
+      "--max-old-space-size=4096 --experimental-vm-modules"
+    );
 
     // Empty dashboard/src diff omits jest:related completely
     const withNoChangedSrc = buildPreflightPlan({

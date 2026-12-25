@@ -36,7 +36,7 @@ run("a standing coding CLI in tmux", () => {
     return program.replace(call, '["tmux", "-L", sock,').replace('("hivra-agent", "hivra-box")', `(${JSON.stringify(sock)},)`);
   };
   const exec = (program: string) => {
-    const r = spawnSync("python3", ["-I", "-B", "-c", here(program)], { encoding: "utf8", timeout: 20_000 });
+    const r = spawnSync("python3", ["-I", "-B", "-"], { input: here(program), encoding: "utf8", timeout: 20_000 });
     expect(r.status).toBe(0);
     return JSON.parse(r.stdout.slice(IDLE_PROBE_PREFIX.length)) as { cliProcesses: number; lastUsedAt: string | null; terminalAttached: boolean };
   };
