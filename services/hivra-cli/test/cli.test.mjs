@@ -6467,3 +6467,112 @@ test("public CLI help, MCP tool schemas, and move-engine errors never leak inter
     assert.doesNotMatch(content, forbiddenRuntimePattern, `Public CLI file ${rel} must not contain gvisor/runsc`);
   }
 });
+
+test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key redaction, HubClient v1 error parsing & env auth", async () => {
+  const { SecretRedactor } = await import("../src/redactor.mjs");
+  const { writeDoctorSupportBundle } = await import("../src/doctor.mjs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-bughunt-"));
+  try {
+    // 1. SecretRedactor must redact hvk_live_* and hvk_test_* API keys
+    const redactor = new SecretRedactor();
+    const liveKey = ["hvk", "live", "fixture00000001"].join("_");
+    const testKey = ["hvk", "test", "fixture00000002"].join("_");
+    const redactedText = redactor.redactText(`token=${liveKey} backup=${testKey}`);
+    assert.ok(!redactedText.includes(liveKey), "hvk_live_* key must be redacted");
+    assert.ok(!redactedText.includes(testKey), "hvk_test_* key must be redacted");
+    assert.equal(redactedText, "token=[redacted] backup=[redacted]");
+
+    // 2. doctor.mjs worktree shim detection must not silently fail with ReferenceError: fs is not defined
+    const fakeHome = path.join(tmp, "home");
+    const fakeCliDir = path.join(fakeHome, ".hivra");
+    const fakeBinDir = path.join(fakeHome, ".local", "bin");
+    const fakeWorktree = path.join(tmp, "wt-feature");
+    const fakeEntry = path.join(fakeWorktree, "services", "hivra-cli", "bin", "hivra.mjs");
+    mkdirSync(path.dirname(fakeEntry), { recursive: true });
+    mkdirSync(fakeBinDir, { recursive: true });
+    mkdirSync(fakeCliDir, { recursive: true });
+    writeFileSync(path.join(fakeWorktree, ".git"), "gitdir: /tmp/repo/.git/worktrees/wt-feature\n", "utf8");
+    writeFileSync(fakeEntry, "#!/usr/bin/env node\n", { mode: 0o755 });
+    const shimPath = path.join(fakeBinDir, "hivra");
+    writeFileSync(shimPath, `#!/bin/sh\nexec node "${fakeEntry}" "$@"\n`, { mode: 0o755 });
+
+    const docReport = await runDoctor({
+      cliDir: fakeCliDir,
+      homeDir: fakeHome,
+      env: { ...process.env, PATH: `${fakeBinDir}:${process.env.PATH || ""}` },
+      execImpl: () => {
+        throw new Error("stubbed");
+      },
+      fetchImpl: async () => new Response("{}", { status: 404 }),
+    });
+    const cliCheck = docReport.checks.find((c) => c.id === "cli-install");
+    assert.ok(cliCheck, "doctor must include cli-install check");
+    assert.equal(cliCheck.meta.isWorktreeEntry, true, "doctor must detect worktree entryPath without ReferenceError");
+    assert.equal(cliCheck.status, "warn");
+    assert.match(cliCheck.detail, /temporary git worktree/i);
+
+    // 3. writeDoctorSupportBundle must redact rotated hvk_live_* keys in host-daemon.log
+    writeFileSync(path.join(fakeCliDir, "host-daemon.log"), `ERROR auth failed for ${liveKey}\n`, "utf8");
+    const bundlePath = path.join(tmp, "doctor-bundle.zip");
+    writeDoctorSupportBundle(docReport, { outputPath: bundlePath, cliDir: fakeCliDir, homeDir: fakeHome, env: {} });
+    const bundleBytes = readFileSync(bundlePath).toString("latin1");
+    assert.ok(!bundleBytes.includes(liveKey), "doctor support bundle must not contain raw hvk_live_* key");
+
+    // 4. HubClient.request() must parse structured /api/v1/* error objects (never [object Object])
+    const v1ErrClient = new HubClient({
+      cliDir: path.join(tmp, "empty-cli"),
+      url: "https://canary.hermesos.cloud",
+      token: liveKey,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "unauthorized",
+              message: "Invalid or expired Hivra API key.",
+              requestId: "req_12345",
+              details: {
+                auth_url: "https://canary.hermesos.cloud/dashboard/settings/api-keys",
+                next_step: "Create a key at /dashboard/settings/api-keys.",
+              },
+            },
+          }),
+          {
+            status: 401,
+            headers: {
+              "content-type": "application/json",
+              "x-request-id": "req_12345",
+              "retry-after": "12",
+            },
+          },
+        ),
+    });
+    await assert.rejects(
+      () => v1ErrClient.request("/api/v1/auth/me"),
+      (err) => {
+        assert.equal(err.message, "Invalid or expired Hivra API key.");
+        assert.notEqual(err.message, "[object Object]");
+        assert.equal(err.status, 401);
+        assert.equal(err.code, "unauthorized");
+        assert.equal(err.requestId, "req_12345");
+        assert.equal(err.retryAfterSeconds, 12);
+        assert.equal(err.details?.auth_url, "https://canary.hermesos.cloud/dashboard/settings/api-keys");
+        return true;
+      },
+    );
+
+    // 5. HubClient honors HIVRA_API_KEY + HIVRA_HUB_URL env vars when cli.json is absent
+    const envClient = new HubClient({
+      cliDir: path.join(tmp, "no-config"),
+      env: {
+        HIVRA_API_KEY: liveKey,
+        HIVRA_HUB_URL: "https://canary.hermesos.cloud/",
+      },
+    });
+    assert.equal(envClient.isConfigured(), true);
+    assert.equal(envClient.url, "https://canary.hermesos.cloud");
+    assert.equal(envClient.token, liveKey);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

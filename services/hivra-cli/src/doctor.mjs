@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { closeSync, existsSync, readFileSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, readFileSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SecretRedactor } from "./redactor.mjs";
@@ -88,7 +88,9 @@ export async function runDoctor({
 } = {}) {
   const dir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const config = loadCliConfig(dir);
-  const client = config?.url && config?.token ? new HubClient({ cliDir: dir, fetchImpl }) : null;
+  const candidateClient = new HubClient({ cliDir: dir, env, fetchImpl });
+  const client = candidateClient.isConfigured() ? candidateClient : null;
+  const effectiveHubUrl = candidateClient.url || config?.url || null;
 
   // Kick off all independent async network/socket probes concurrently.
   const hubAuthPromise = client
@@ -162,10 +164,10 @@ export async function runDoctor({
       id: "hub-auth",
       name: "Hivra Hub authentication",
       status: "pass",
-      detail: `Authenticated against ${config.url} (${sessionInfo?.authMethod || "cli_token"}, ${scopes.length || "all"} scopes, ${keyCount} active key(s)).`,
+      detail: `Authenticated against ${effectiveHubUrl} (${sessionInfo?.authMethod || "cli_token"}, ${scopes.length || "all"} scopes, ${keyCount} active key(s)).`,
       fix: null,
       meta: {
-        hubUrl: config.url,
+        hubUrl: effectiveHubUrl,
         authMethod: sessionInfo?.authMethod ?? null,
         tokenId: sessionInfo?.tokenId ?? null,
         scopes,
@@ -178,8 +180,8 @@ export async function runDoctor({
       id: "hub-auth",
       name: "Hivra Hub authentication",
       status: "fail",
-      detail: `Stored key for ${config.url} failed verification: ${err instanceof Error ? err.message : String(err)}`,
-      fix: `Run: hivra login --url ${config.url}`,
+      detail: `Stored key for ${effectiveHubUrl} failed verification: ${err instanceof Error ? err.message : String(err)}`,
+      fix: `Run: hivra login --url ${effectiveHubUrl}`,
     });
   }
 
@@ -308,9 +310,9 @@ export async function runDoctor({
     for (let depth = 0; depth < 8; depth += 1) {
       const dotGit = path.join(dir, ".git");
       try {
-        const st = fs.lstatSync(dotGit);
+        const st = lstatSync(dotGit);
         if (st.isFile()) {
-          const content = fs.readFileSync(dotGit, "utf8");
+          const content = readFileSync(dotGit, "utf8");
           if (/^gitdir:\s*.*[/\\]worktrees[/\\]/m.test(content)) return true;
         }
         if (st.isDirectory()) return false;

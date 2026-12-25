@@ -1472,7 +1472,7 @@ export async function callHubTool(
     shutdownSignal = null,
   } = {},
 ) {
-  const client = new HubClient({ cliDir, fetchImpl });
+  const client = new HubClient({ cliDir, env, fetchImpl });
   const bridgeOpts = { homeDir, env };
 
   const isAllowedInObserveTier = (toolName, toolArgs) => {
@@ -3259,7 +3259,7 @@ export async function callHubTool(
             error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
           }, true);
         }
-        const client = new HubClient({ cliDir, fetchImpl });
+        const client = new HubClient({ cliDir, env, fetchImpl });
         const res = await moveToCloud({
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : "auto",
@@ -3289,7 +3289,7 @@ export async function callHubTool(
             error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
           }, true);
         }
-        const client = new HubClient({ cliDir, fetchImpl });
+        const client = new HubClient({ cliDir, env, fetchImpl });
         const res = await moveToLocal({
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : null,

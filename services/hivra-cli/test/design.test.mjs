@@ -984,6 +984,27 @@ test("Stage 2 regressions: ?refresh=true polling, immediate watch exit on failed
     );
     assert.equal(JSON.parse(ioBigBrief.getOut()).error.code, "validation_error");
     assert.match(JSON.parse(ioBigBrief.getOut()).error.message, /maximum supported size/i);
+
+    // 8. SSRF parity with egress-proxy.mjs: Teredo, 6to4, NAT64, multicast, and reserved IPv4 blocked on --redesign-url
+    const blockedRedesignUrls = [
+      "https://[2001:0000::1]/",
+      "https://[2002:7f00:1::1]/",
+      "https://[64:ff9b::169.254.169.254]/",
+      "https://[ff02::1]/",
+      "https://198.18.0.1/",
+      "https://224.0.0.1/",
+    ];
+    for (const badUrl of blockedRedesignUrls) {
+      const ioBlocked = makeIo();
+      assert.equal(
+        await runCli(["design", "create", "Redesign test", "--mode", "redesign", "--redesign-url", badUrl, "--json"], {
+          cliDir: tmpDir, stdout: ioBlocked.stdout, stderr: ioBlocked.stderr, fetchImpl: failFetch, env: { HIVRA_API_KEY: FAKE_TOKEN },
+        }),
+        1,
+        `Expected --redesign-url ${badUrl} to be rejected`,
+      );
+      assert.equal(JSON.parse(ioBlocked.getOut()).error.code, "invalid_redesign_url");
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

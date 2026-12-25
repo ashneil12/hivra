@@ -21,11 +21,18 @@ main()
       process.exitCode = code;
     }
   })
-  .catch((error) => {
+  .catch(async (error) => {
     const sepIdx = argv.indexOf("--");
     const flagArgs = sepIdx === -1 ? argv : argv.slice(0, sepIdx);
     const wantsJson = flagArgs.includes("--json");
-    const msg = error instanceof Error ? error.message : String(error);
+    const rawMsg = error instanceof Error ? error.message : String(error);
+    let msg = rawMsg;
+    try {
+      const { SecretRedactor } = await import("../src/redactor.mjs");
+      msg = SecretRedactor.fromEnv().redactText(rawMsg);
+    } catch {
+      // Fall back to raw message if redactor fails to load.
+    }
     if (wantsJson) {
       process.stdout.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
     } else {
