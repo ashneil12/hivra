@@ -238,7 +238,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_list_hosts",
-    description: "List all registered cloud providers, Linux/Proxmox servers, and paired Home/LAN hosts in Hivra.",
+    description: "List all registered cloud providers, Linux servers, and paired Home/LAN hosts in Hivra.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -306,7 +306,7 @@ export const MCP_TOOLS = [
   {
     name: "hivra_launch_computer",
     description:
-      "Spin up a new on-demand Hivra Cloud gVisor Linux Sandbox (or agent computer) with idempotent launchRequestId support so coding agents can isolate builds, tests, or subagent tasks.",
+      "Spin up a new on-demand isolated cloud sandbox (or agent computer) with idempotent launchRequestId support so coding agents can isolate builds, tests, or subagent tasks.",
     inputSchema: {
       type: "object",
       required: ["name"],
@@ -315,13 +315,13 @@ export const MCP_TOOLS = [
         type: {
           type: "string",
           enum: ["linux-terminal", "linux-desktop", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
-          description: "Computer or agent type (default: linux-terminal gVisor sandbox).",
+          description: "Computer or agent type (default: linux-terminal isolated cloud sandbox).",
         },
         computerProfile: { type: "string", enum: ["ubuntu-desktop", "ubuntu-server"] },
         browser: { type: "boolean" },
         cpu: { type: "number", description: "vCPU count (0.5-32, default 2)." },
         ram: { type: "number", description: "RAM in GB (1-128, default 4)." },
-        targetId: { type: "string", description: "Optional self-managed gVisor target UUID." },
+        targetId: { type: "string", description: "Optional self-managed sandbox target UUID." },
         launchRequestId: { type: "string", description: "Optional idempotency UUID." },
       },
       additionalProperties: false,
@@ -330,7 +330,7 @@ export const MCP_TOOLS = [
   {
     name: "hivra_computer_lifecycle",
     description:
-      "Inspect, start, stop, resize, or delete a Hivra Cloud gVisor sandbox or computer by name or UUID.",
+      "Inspect, start, stop, resize, or delete an isolated cloud sandbox or computer by name or UUID.",
     inputSchema: {
       type: "object",
       required: ["computer", "action"],
@@ -346,7 +346,7 @@ export const MCP_TOOLS = [
   {
     name: "hivra_exec_on_computer",
     description:
-      "Run a command inside a Hivra Cloud gVisor computer by computer name or ID and return stdout, stderr, and exit status.",
+      "Run a command inside an isolated cloud sandbox or computer by computer name or ID and return stdout, stderr, and exit status.",
     inputSchema: {
       type: "object",
       properties: {

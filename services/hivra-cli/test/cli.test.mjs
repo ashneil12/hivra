@@ -19,7 +19,8 @@ import test from "node:test";
 import { hostIdentityPath, loadOrCreateHostIdentity, loadCliConfig, saveCliConfig } from "../src/config.mjs";
 import { startHostDaemon } from "../src/host-daemon.mjs";
 import { discoverLanHosts, maskPairingCode } from "../src/lan-discovery.mjs";
-import { handleMcpMessage } from "../src/mcp-server.mjs";
+import { handleMcpMessage, MCP_INSTRUCTIONS, MCP_TOOLS } from "../src/mcp-server.mjs";
+import { moveToCloud } from "../src/move-engine.mjs";
 import { HostJobManager } from "../src/job-manager.mjs";
 import http from "node:http";
 import { runDoctor } from "../src/doctor.mjs";
@@ -6366,5 +6367,103 @@ test("term help separates session and block selectors from commands and input", 
   assert.match(help, /term run -s <session> -- <command\.\.\.>/);
   for (const action of ["capture", "send", "close"]) {
     assert.ok(help.includes(`term ${action} -s <session> -b <block>`));
+  }
+});
+
+test("public CLI help, MCP tool schemas, and move-engine errors never leak internal sandbox runtime names", async () => {
+  const forbiddenRuntimePattern = /(?:gvisor|runsc)/i;
+  const forbiddenMcpPattern = /(?:gvisor|runsc|proxmox)/i;
+
+  // 1. Exported MCP instructions and full tool schemas
+  assert.doesNotMatch(
+    JSON.stringify(MCP_INSTRUCTIONS),
+    forbiddenMcpPattern,
+    "MCP_INSTRUCTIONS must not leak internal runtime names",
+  );
+  for (const tool of MCP_TOOLS) {
+    assert.doesNotMatch(
+      JSON.stringify(tool),
+      forbiddenMcpPattern,
+      `MCP_TOOLS entry "${tool.name}" must not leak internal runtime names`,
+    );
+  }
+
+  // 2. Live tools/list JSON-RPC response
+  const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 901, method: "tools/list", params: {} });
+  assert.ok(Array.isArray(listRes?.result?.tools) && listRes.result.tools.length > 0);
+  assert.doesNotMatch(
+    JSON.stringify(listRes.result.tools),
+    forbiddenMcpPattern,
+    "MCP tools/list output must not leak internal runtime names",
+  );
+
+  // 3. CLI help output
+  let helpOut = "";
+  const helpCode = await runCli(["--help"], {
+    stdout: { write: (s) => { helpOut += s; } },
+    stderr: { write: (s) => { helpOut += s; } },
+  });
+  assert.equal(helpCode, 0);
+  assert.doesNotMatch(helpOut, forbiddenRuntimePattern, "hivra --help must not leak internal runtime names");
+
+  // 4. move-engine.mjs user-facing sandbox rejection errors (running & provisioning -> ready)
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-move-copy-"));
+  try {
+    for (const substrate of ["gvisor", "isolated-sandbox"]) {
+      await assert.rejects(
+        () =>
+          moveToCloud({
+            cwd: tmpDir,
+            homeDir: tmpDir,
+            runtime: "claude-code",
+            computerId: "sbx-1",
+            hubClient: {
+              async resolveCloudComputer() {
+                return { id: "sbx-1", name: "sbx-1", status: "running", substrate };
+              },
+            },
+          }),
+        (err) => {
+          assert.match(err.message, /lightweight isolated Linux sandbox/);
+          assert.doesNotMatch(err.message, forbiddenRuntimePattern);
+          return true;
+        },
+      );
+
+      await assert.rejects(
+        () =>
+          moveToCloud({
+            cwd: tmpDir,
+            homeDir: tmpDir,
+            runtime: "codex",
+            computerId: "sbx-2",
+            hubClient: {
+              async resolveCloudComputer() {
+                return { id: "sbx-2", name: "sbx-2", status: "provisioning", substrate };
+              },
+              async inspectCloudComputer() {
+                return { id: "sbx-2", name: "sbx-2", status: "running", substrate };
+              },
+            },
+          }),
+        (err) => {
+          assert.match(err.message, /lightweight isolated Linux sandbox/);
+          assert.doesNotMatch(err.message, forbiddenRuntimePattern);
+          return true;
+        },
+      );
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. Static guard on public CLI entrypoints and MCP server source
+  const { fileURLToPath } = await import("node:url");
+  const cliRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  for (const rel of ["src/mcp-server.mjs", "src/cli.mjs", "bin/hivra.mjs", "README.md"]) {
+    const abs = path.join(cliRoot, rel);
+    if (!existsSync(abs)) continue;
+    const content = readFileSync(abs, "utf8");
+    assert.doesNotMatch(content, forbiddenRuntimePattern, `Public CLI file ${rel} must not contain gvisor/runsc`);
   }
 });

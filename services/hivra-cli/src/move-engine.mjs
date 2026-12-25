@@ -1080,7 +1080,12 @@ export function buildRemotePackNodeScript(remoteCwd = "/workspace", runtime = "c
 
 function isGvisorComputer(computer) {
   const substrate = String(computer?.substrate || computer?.computer_substrate || "");
-  return substrate === "gvisor" || computer?.type === "linux-terminal" || computer?.computerProfile === "linux-terminal";
+  return (
+    substrate === "gvisor" ||
+    substrate === "isolated-sandbox" ||
+    computer?.type === "linux-terminal" ||
+    computer?.computerProfile === "linux-terminal"
+  );
 }
 
 function isRunnableComputer(computer) {
@@ -1140,7 +1145,7 @@ async function resolveOrLaunchMoveComputer(
         const ready = await waitForComputerReady(hubClient, matched.id, { timeoutMs: waitMs });
         if (needsCodingAgentVm && isGvisorComputer(ready)) {
           throw new Error(
-            `Cloud computer "${ready.name || ready.id}" is a lightweight gVisor Linux sandbox without Node/Git/Claude/Codex. Pick a coding-agent cloud computer or use --launch.`,
+            `Cloud computer "${ready.name || ready.id}" is a lightweight isolated Linux sandbox without Node/Git/Claude/Codex. Pick a coding-agent cloud computer or use --launch.`,
           );
         }
         return { computerId: String(ready?.id || matched.id), computer: ready || matched };
@@ -1153,7 +1158,7 @@ async function resolveOrLaunchMoveComputer(
       }
       if (needsCodingAgentVm && isGvisorComputer(matched)) {
         throw new Error(
-          `Cloud computer "${matched.name || matched.id}" is a lightweight gVisor Linux sandbox without Node/Git/Claude/Codex. Pick a coding-agent cloud computer or use --launch.`,
+          `Cloud computer "${matched.name || matched.id}" is a lightweight isolated Linux sandbox without Node/Git/Claude/Codex. Pick a coding-agent cloud computer or use --launch.`,
         );
       }
       return { computerId: String(matched?.id || computerId), computer: matched || null };
@@ -1240,7 +1245,7 @@ async function execCloudWithRetry(hubClient, computerId, payload, { attempts = 5
 
 async function transferAndRestoreBundle(hubClient, computerId, computer, built, remoteCwd) {
   const substrate = String(computer?.substrate || computer?.computer_substrate || "proxmox-kvm");
-  const isGvisor = substrate === "gvisor";
+  const isGvisor = substrate === "gvisor" || substrate === "isolated-sandbox";
   const b64 = String(built.bundleBase64 || "");
   const fnSrc = _remoteRestoreRunner.toString();
 
