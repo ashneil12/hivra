@@ -228,19 +228,24 @@ schedule() {
   fi
   local real_dir real_bin
   real_dir="$(cd -P "$DIR" 2>/dev/null && pwd)" || return 1
-  local bin_src="$SELF_BIN" bin_dir
+  local bin_src="$SELF_BIN" bin_dir hops=0
   while [ -L "$bin_src" ]; do
+    hops=$((hops + 1))
+    if [ "$hops" -gt 40 ]; then
+      printf 'hivra-panel: refusing cron install: too many symlink hops for %s\n' "$SELF_BIN" >&2
+      return 1
+    fi
     bin_dir="$(cd -P "$(dirname "$bin_src")" 2>/dev/null && pwd)" || return 1
     bin_src="$(readlink "$bin_src")" || return 1
     [[ "$bin_src" != /* ]] && bin_src="$bin_dir/$bin_src"
   done
   bin_dir="$(cd -P "$(dirname "$bin_src")" 2>/dev/null && pwd)" || return 1
   real_bin="$bin_dir/$(basename "$bin_src")"
-  if [[ "$real_dir" != /* || "$real_bin" != /* || "$real_dir" == *%* || "$real_bin" == *%* || "$real_dir" == *$'\n'* || "$real_dir" == *$'\r'* || "$real_bin" == *$'\n'* || "$real_bin" == *$'\r'* || "$real_dir" == *[[:space:]] ]]; then
+  if [[ "$real_dir" != /* || "$real_bin" != /* || "$real_dir" == *%* || "$real_bin" == *%* || "$real_dir" == *$'\n'* || "$real_dir" == *$'\r'* || "$real_bin" == *$'\n'* || "$real_bin" == *$'\r'* || "$real_dir" == *[[:space:]]* ]]; then
     return 1
   fi
   if [ "$(id -u)" -eq 0 ]; then
-    local check_path cur uid mode
+    local check_path cur uid mode cfg_file
     for check_path in "$real_bin" "$real_dir"; do
       cur="$check_path"
       while :; do
@@ -257,6 +262,19 @@ schedule() {
         [ "$cur" = "/" ] && break
         cur="$(dirname "$cur")"
       done
+    done
+    for cfg_file in "$real_dir/docker-compose.yml" "$real_dir/.env" "$real_dir/docker-compose.https.yml" "$real_dir/docker-compose.tunnel.yml"; do
+      [ -e "$cfg_file" ] || [ -L "$cfg_file" ] || continue
+      if [ -L "$cfg_file" ]; then
+        printf 'hivra-panel: refusing root cron install: unsafe symlink %s\n' "$cfg_file" >&2
+        return 1
+      fi
+      uid="$(stat -c '%u' "$cfg_file" 2>/dev/null || stat -f '%u' "$cfg_file")" || return 1
+      mode="$(stat -c '%a' "$cfg_file" 2>/dev/null || stat -f '%Lp' "$cfg_file")" || return 1
+      if [ "$uid" != "0" ] || [ $((8#$mode & 022)) -ne 0 ]; then
+        printf 'hivra-panel: refusing root cron install: %s must be root-owned and not group/world-writable\n' "$cfg_file" >&2
+        return 1
+      fi
     done
   fi
   local q_bin
