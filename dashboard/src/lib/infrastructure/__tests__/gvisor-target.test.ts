@@ -314,6 +314,29 @@ describe("managed evidence renewal", () => {
     expect(query.update).toHaveBeenCalledWith({ last_preflight_at: expect.any(String) });
   });
 
+  it("keeps verifying the host egress guard when renewing a prior egress-guarded adapter", async () => {
+    const target = readyFixture();
+    const boundSha = "bc61b325cf1cba181a4e85a54a74fbc4bf0ed1b22287ae41f5089bfd5dcecfbd";
+    const expectedGuardSha = "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38";
+    target.capabilities.adapter.sha256 = boundSha;
+    mockRunScript.mockResolvedValueOnce(output(runtimeSha, boundSha));
+    const query = {
+      update: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({ data: { id: targetId }, error: null }),
+    };
+    mockFrom.mockReturnValue(query);
+    await refreshManagedGvisorTarget(config);
+    const script = String(mockRunScript.mock.calls[0][0]);
+    expect(script).toContain(boundSha);
+    expect(script).toContain("/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard");
+    expect(script).toContain(expectedGuardSha);
+    expect(script).toContain("/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard --check");
+    expect(query.eq).toHaveBeenCalledWith("capabilities->adapter->>sha256", boundSha);
+    expect(query.update).toHaveBeenCalledWith({ last_preflight_at: expect.any(String) });
+  });
+
   it("verifies the host egress guard digest and live rules on preflight for the current adapter", async () => {
     mockLoadConnection.mockResolvedValue(connectionAs("root"));
     mockLoadSnapshot.mockResolvedValue(snapshot(1));

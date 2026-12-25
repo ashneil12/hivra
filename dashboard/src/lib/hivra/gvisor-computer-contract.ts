@@ -15,7 +15,11 @@ export const HIVRA_GVISOR_PREVIOUS_ADAPTERS = [
   { version: "2026.10.20.1", sha256: "22b57751da91fc893c9536f270495274efefa3799cd1749eceb7cd35e1aba7d9" },
   { version: "2026.10.20.1", sha256: "c792395f8fee5fed4ab3acb7f212fdb887cb53b06ebe4c30fbe6eeecc512f487" },
   { version: "2026.10.20.1", sha256: "eca658b24a23ed3b310ebceb8a11da748c1dc680a91371262e6d8bc8ac17856d" },
-  { version: "2026.10.20.1", sha256: "bc61b325cf1cba181a4e85a54a74fbc4bf0ed1b22287ae41f5089bfd5dcecfbd" },
+  {
+    version: "2026.10.20.1",
+    sha256: "bc61b325cf1cba181a4e85a54a74fbc4bf0ed1b22287ae41f5089bfd5dcecfbd",
+    egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+  },
 ] as const;
 export const HIVRA_GVISOR_IMAGE = "python:3.13-slim@sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285" as const;
 export const HIVRA_GVISOR_DRIVER = "gvisor-runsc" as const;

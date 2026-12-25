@@ -348,6 +348,7 @@ wait "$check_pid"`,
     expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS).toContainEqual({
       version: HIVRA_GVISOR_ADAPTER_VERSION,
       sha256: "bc61b325cf1cba181a4e85a54a74fbc4bf0ed1b22287ae41f5089bfd5dcecfbd",
+      egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
     });
     expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS.some((entry) => entry.sha256 === currentSha)).toBe(false);
   });
