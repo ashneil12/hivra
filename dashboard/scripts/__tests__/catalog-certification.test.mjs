@@ -152,6 +152,35 @@ test("Canary env read selects only bound production-scope Supabase values", asyn
     LAUNCH_SWEEP_SUPABASE_URL: "https://example.supabase.co",
     LAUNCH_SWEEP_SUPABASE_SERVICE_ROLE_KEY: serviceRole,
   });
+
+  // Self-hosted Canary hostname is accepted; production hostname is rejected.
+  const selfHostedGet = async (path) => {
+    if (path.startsWith("/v4/")) return aliasFixture();
+    return {
+      envs: [
+        { key: "SUPABASE_URL", value: "https://supabase.canary.hermesos.cloud", target: ["production"], updatedAt: 2 },
+        { key: "SUPABASE_SERVICE_ROLE_KEY", value: serviceRole, target: ["production"], updatedAt: 2 },
+      ],
+    };
+  };
+  assert.deepEqual(await loadCanaryTestEnv({ projectId: PROJECT, deploymentId: DEPLOYMENT, get: selfHostedGet }), {
+    LAUNCH_SWEEP_SUPABASE_URL: "https://supabase.canary.hermesos.cloud",
+    LAUNCH_SWEEP_SUPABASE_SERVICE_ROLE_KEY: serviceRole,
+  });
+
+  const prodGet = async (path) => {
+    if (path.startsWith("/v4/")) return aliasFixture();
+    return {
+      envs: [
+        { key: "SUPABASE_URL", value: "https://supabase.hivra.cloud", target: ["production"], updatedAt: 2 },
+        { key: "SUPABASE_SERVICE_ROLE_KEY", value: serviceRole, target: ["production"], updatedAt: 2 },
+      ],
+    };
+  };
+  await assert.rejects(
+    loadCanaryTestEnv({ projectId: PROJECT, deploymentId: DEPLOYMENT, get: prodGet }),
+    /invalid Canary Supabase URL/,
+  );
 });
 
 test("an alias move refuses to read env rows, and API failures omit response bodies", async () => {

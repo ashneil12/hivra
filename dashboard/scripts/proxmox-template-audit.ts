@@ -5,11 +5,10 @@
 // Usage:
 //   npm run ops:proxmox:template-audit
 //   npm run ops:proxmox:template-audit -- --out /tmp/hermes-template-audit.json
+//   npm run ops:proxmox:template-audit -- --skip-db  (host-only; disables DB rollback provenance)
 
 import path from "path";
 import * as dotenv from "dotenv";
-import { execFileSync } from "child_process";
-import { readFileSync } from "fs";
 import { mkdir, writeFile } from "fs/promises";
 import { dirname } from "path";
 import { createClient } from "@supabase/supabase-js";
@@ -25,6 +24,7 @@ import {
 
 interface Args {
   outPath: string | null;
+  skipDb: boolean;
 }
 
 interface InstanceTemplateReference {
@@ -40,6 +40,7 @@ function parseArgs(): Args {
   const outIdx = argv.indexOf("--out");
   return {
     outPath: outIdx >= 0 ? argv[outIdx + 1] || null : null,
+    skipDb: argv.includes("--skip-db"),
   };
 }
 
@@ -55,49 +56,25 @@ function createSupabaseOrNull() {
   return createClient(url, key, { auth: { persistSession: false } });
 }
 
-function readSupabaseProjectRef(): string | null {
-  try {
-    return readFileSync(path.join(__dirname, "../supabase/.temp/project-ref"), "utf8").trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 function resolveSupabaseUrl(): string | null {
-  const configured = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  if (configured) return configured;
-
-  const projectRef = readSupabaseProjectRef();
-  return projectRef ? `https://${projectRef}.supabase.co` : null;
+  return process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || null;
 }
 
 function resolveSupabaseServiceRoleKey(): string | null {
-  const configured = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (configured) return configured;
-
-  const projectRef = readSupabaseProjectRef();
-  if (!projectRef) return null;
-
-  try {
-    const raw = execFileSync(
-      "supabase",
-      ["projects", "api-keys", "--project-ref", projectRef, "--output", "json"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
-    );
-    const keys = JSON.parse(raw) as Array<{ name?: string; type?: string; api_key?: string }>;
-    return (
-      keys.find((entry) => entry.type === "secret")?.api_key ||
-      keys.find((entry) => entry.name === "service_role")?.api_key ||
-      null
-    );
-  } catch {
-    return null;
-  }
+  return process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || null;
 }
 
-async function loadDbTemplateVmids(): Promise<number[]> {
+async function loadDbTemplateVmids(skipDb: boolean): Promise<number[]> {
+  if (skipDb) {
+    console.warn("[template-audit] --skip-db set: skipping DB template provenance (rollback candidates may be marked SAFE_TO_DELETE).");
+    return [];
+  }
   const supabase = createSupabaseOrNull();
-  if (!supabase) return [];
+  if (!supabase) {
+    throw new Error(
+      "Missing NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL) or SUPABASE_SERVICE_ROLE_KEY. Refusing to audit without DB provenance (pass --skip-db to override)."
+    );
+  }
 
   const baseQuery = supabase
     .from("hermes_instances")
@@ -147,7 +124,7 @@ async function main(): Promise<void> {
   }
 
   const currentTemplateVmid = optionalPositiveInt(process.env.PROXMOX_TEMPLATE_ID);
-  const dbTemplateVmids = await loadDbTemplateVmids();
+  const dbTemplateVmids = await loadDbTemplateVmids(args.skipDb);
   const hostResult = await runProxmoxHostScript(
     buildProxmoxTemplateAuditScript(),
     process.env,

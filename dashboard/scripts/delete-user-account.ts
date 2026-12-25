@@ -1,6 +1,5 @@
 import path from "path";
 import * as dotenv from "dotenv";
-import { readFileSync } from "fs";
 import { createClient } from "@supabase/supabase-js";
 import Stripe from "stripe";
 
@@ -109,14 +108,6 @@ function parseArgs(argv = process.argv.slice(2)): Args {
   };
 }
 
-function readSupabaseProjectRef(): string | null {
-  try {
-    return readFileSync(path.resolve(__dirname, "../supabase/.temp/project-ref"), "utf8").trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
@@ -131,10 +122,9 @@ function resolveSupabaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim();
   if (configured) return configured;
 
-  const projectRef = readSupabaseProjectRef();
-  if (projectRef) return `https://${projectRef}.supabase.co`;
-
-  throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL and no linked Supabase project ref was found.");
+  throw new Error(
+    `Missing NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL). Set it explicitly in ${resolveOpsSecretEnvPath()} or dashboard/.env.local.`
+  );
 }
 
 function createSupabaseAdmin(): SupabaseAdmin {

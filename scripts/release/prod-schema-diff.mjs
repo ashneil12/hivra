@@ -1,22 +1,32 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Read-only object diff of the `public` schema between two Supabase projects
-// (normally the Canary DB and the production DB) for the prod cutover packet
-// (docs/release/PROD-CUTOVER-PACKET.md). It compares OBJECTS, not migration
-// ledger rows: production's ledger is known to be unreliable.
+// Read-only object diff of the `public` schema between two Supabase/Postgres
+// databases (normally the Canary DB and the production DB) for the prod cutover
+// packet (docs/release/PROD-CUTOVER-PACKET.md). It compares OBJECTS, not
+// migration ledger rows: production's ledger is known to be unreliable.
 //
-// Every query goes through the Supabase Management API with
-// {"read_only": true}, which runs as supabase_read_only_user inside a
-// read-only transaction. The script never sends DDL/DML and has no write mode.
-// Project refs come from the environment so they stay out of this public repo.
+// Each side independently supports two strictly read-only transports so
+// mixed-mode Canary (self-hosted) vs Prod (hosted) diffs work seamlessly:
+//   1. Direct Postgres (`HIVRA_CANARY_DB_URL` / `HIVRA_PROD_DB_URL`): runs via
+//      `psql` inside `BEGIN TRANSACTION READ ONLY` with
+//      `PGOPTIONS=-c default_transaction_read_only=on`.
+//   2. Hosted Supabase Management API fallback (`HIVRA_CANARY_DB_REF` /
+//      `HIVRA_PROD_DB_REF`): posts with `{"read_only": true}` as
+//      `supabase_read_only_user`.
+//
+// The script never sends DDL/DML and has no write mode. Connection URLs and
+// project refs come from the environment so they stay out of this public repo.
 //
 // Usage:
-//   HIVRA_CANARY_DB_REF=<ref> HIVRA_PROD_DB_REF=<ref> \
+//   HIVRA_CANARY_DB_URL=postgres://... HIVRA_PROD_DB_URL=postgres://... \
 //     node scripts/release/prod-schema-diff.mjs [--json out.json] [--snapshot-a a.json --snapshot-b b.json]
-// Token: $SUPABASE_ACCESS_TOKEN, else ~/.supabase/access-token (never printed).
+//   HIVRA_CANARY_DB_URL=postgres://... HIVRA_PROD_DB_REF=<ref> \
+//     node scripts/release/prod-schema-diff.mjs [--json out.json]
+// Token (only needed when a side uses *_DB_REF): $SUPABASE_ACCESS_TOKEN, else ~/.supabase/access-token (never printed).
 
 export const QUERIES = {
   tables: `select c.relname as name, c.relrowsecurity as rls, c.relforcerowsecurity as force_rls
@@ -164,6 +174,126 @@ export function renderMarkdown(diff, labelA = 'canary', labelB = 'prod') {
   return lines.join('\n');
 }
 
+export function buildReadOnlyJsonQuery(sql) {
+  const cleaned = String(sql ?? '').trim().replace(/;+\s*$/, '');
+  if (!cleaned) throw new Error('SQL query must not be empty');
+  return [
+    'BEGIN TRANSACTION READ ONLY;',
+    "SET LOCAL statement_timeout = '30000';",
+    `SELECT coalesce(json_agg(row_to_json(_q)), '[]'::json)::text FROM (\n${cleaned}\n) AS _q;`,
+    'COMMIT;',
+  ].join('\n');
+}
+
+/**
+ * Validate a postgres:// or postgresql:// URL and split out any embedded
+ * password so it is passed to psql via PGPASSWORD rather than process argv.
+ */
+export function sanitizePostgresUrlForPsql(dbUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(dbUrl ?? '').trim());
+  } catch {
+    throw new Error('Invalid Postgres DB URL (expected postgres:// or postgresql://)');
+  }
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    throw new Error(`Unsupported Postgres DB URL protocol: ${parsed.protocol}`);
+  }
+  if (!parsed.hostname) {
+    throw new Error('Postgres DB URL must include a hostname');
+  }
+  for (const key of parsed.searchParams.keys()) {
+    if (key.toLowerCase() === 'password') {
+      throw new Error('Postgres DB URL must not pass password in query parameters; use userinfo or PGPASSWORD');
+    }
+  }
+  let password;
+  if (parsed.password !== '') {
+    try {
+      password = decodeURIComponent(parsed.password);
+    } catch {
+      password = parsed.password;
+    }
+    parsed.password = '';
+  }
+  return { safeDbUrl: parsed.toString(), password };
+}
+
+export function resolveDiffTarget(side, env = process.env) {
+  const prefix = side === 'canary' ? 'HIVRA_CANARY' : side === 'prod' ? 'HIVRA_PROD' : null;
+  if (!prefix) throw new Error(`Unknown diff target side: ${side}`);
+  const dbUrl = env[`${prefix}_DB_URL`]?.trim();
+  if (dbUrl) {
+    sanitizePostgresUrlForPsql(dbUrl);
+    return { mode: 'postgres', dbUrl };
+  }
+  const ref = env[`${prefix}_DB_REF`]?.trim();
+  if (ref) {
+    return { mode: 'management_api', ref };
+  }
+  return null;
+}
+
+function defaultRunPsql({ safeDbUrl, password, sql }) {
+  const basePgOptions = process.env.PGOPTIONS?.trim();
+  const readOnlyOpt = '-c default_transaction_read_only=on';
+  const pgOptions = basePgOptions ? `${basePgOptions} ${readOnlyOpt}` : readOnlyOpt;
+  const env = {
+    ...process.env,
+    PGCONNECT_TIMEOUT: process.env.PGCONNECT_TIMEOUT || '15',
+    PGOPTIONS: pgOptions,
+  };
+  if (password !== undefined) {
+    env.PGPASSWORD = password;
+  }
+  return execFileSync(
+    'psql',
+    ['-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1', '--dbname', safeDbUrl],
+    {
+      input: `${sql}\n`,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 35_000,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  );
+}
+
+export async function queryPostgres(dbUrl, sql, { runPsql = defaultRunPsql } = {}) {
+  const { safeDbUrl, password } = sanitizePostgresUrlForPsql(dbUrl);
+  const wrappedSql = buildReadOnlyJsonQuery(sql);
+  let stdout;
+  try {
+    stdout = await runPsql({ safeDbUrl, password, sql: wrappedSql });
+  } catch (error) {
+    const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+    let detail = stderr || error?.message || 'psql exited with an error';
+    if (password) {
+      detail = detail.replaceAll(password, '[REDACTED]');
+      detail = detail.replaceAll(encodeURIComponent(password), '[REDACTED]');
+    }
+    throw new Error(`postgres read-only query failed: ${detail.slice(0, 300)}`);
+  }
+  const trimmed = String(stdout ?? '').trim();
+  if (!trimmed) {
+    throw new Error('postgres read-only query returned empty output');
+  }
+  const parsed = JSON.parse(trimmed);
+  if (!Array.isArray(parsed)) {
+    throw new Error('postgres read-only query returned non-array JSON');
+  }
+  return parsed;
+}
+
+export async function snapshotPostgres(dbUrl, opts = {}) {
+  const out = { takenAt: new Date().toISOString() };
+  for (const [cat, sql] of Object.entries(QUERIES)) {
+    out[cat] = await queryPostgres(dbUrl, sql, opts);
+  }
+  return out;
+}
+
 async function query(ref, token, sql) {
   const res = await fetch(`https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/database/query`, {
     method: 'POST',
@@ -182,6 +312,14 @@ export async function snapshot(ref, token) {
   return out;
 }
 
+export async function snapshotTarget(target, { getManagementToken, runPsql } = {}) {
+  if (target.mode === 'postgres') {
+    return snapshotPostgres(target.dbUrl, runPsql ? { runPsql } : undefined);
+  }
+  const token = getManagementToken();
+  return snapshot(target.ref, token);
+}
+
 async function main(argv) {
   const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
   let A; let B;
@@ -189,12 +327,23 @@ async function main(argv) {
     A = JSON.parse(readFileSync(arg('--snapshot-a'), 'utf8'));
     B = JSON.parse(readFileSync(arg('--snapshot-b'), 'utf8'));
   } else {
-    const refA = process.env.HIVRA_CANARY_DB_REF;
-    const refB = process.env.HIVRA_PROD_DB_REF;
-    if (!refA || !refB) throw new Error('Set HIVRA_CANARY_DB_REF and HIVRA_PROD_DB_REF (or pass --snapshot-a/--snapshot-b).');
-    const token = process.env.SUPABASE_ACCESS_TOKEN || readFileSync(join(homedir(), '.supabase', 'access-token'), 'utf8').trim();
-    A = await snapshot(refA, token);
-    B = await snapshot(refB, token);
+    const targetA = resolveDiffTarget('canary', process.env);
+    const targetB = resolveDiffTarget('prod', process.env);
+    if (!targetA || !targetB) {
+      throw new Error(
+        'Set HIVRA_CANARY_DB_URL (or HIVRA_CANARY_DB_REF) and HIVRA_PROD_DB_URL (or HIVRA_PROD_DB_REF), or pass --snapshot-a/--snapshot-b.',
+      );
+    }
+    let cachedToken;
+    const getManagementToken = () => {
+      if (cachedToken === undefined) {
+        cachedToken = process.env.SUPABASE_ACCESS_TOKEN?.trim()
+          || readFileSync(join(homedir(), '.supabase', 'access-token'), 'utf8').trim();
+      }
+      return cachedToken;
+    };
+    A = await snapshotTarget(targetA, { getManagementToken });
+    B = await snapshotTarget(targetB, { getManagementToken });
     if (arg('--save-snapshots')) {
       writeFileSync(`${arg('--save-snapshots')}-canary.json`, JSON.stringify(A));
       writeFileSync(`${arg('--save-snapshots')}-prod.json`, JSON.stringify(B));

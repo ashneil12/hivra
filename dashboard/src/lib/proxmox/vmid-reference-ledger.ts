@@ -14,15 +14,22 @@
  * entries only over-reserve until that plane next allocates on the host.
  *
  * Files: /var/lib/hivra/vmid-references/<plane>.<lane>.list, one VMID per line.
- * The plane is the Supabase project ref, so canary and prod never collide; the
- * lane (hermes/hivra) keeps two allocators of one plane, which hold different
- * host locks, from overwriting each other's just-recorded VMID. A plane never
- * reads its own lists: its DB reference set is already the caller's reservation.
+ * The plane is derived from the Supabase endpoint (the project ref for hosted
+ * `*.supabase.co`/`*.supabase.in`, or a normalized host[:port] + SHA-256 suffix
+ * for self-hosted/custom endpoints), so canary, prod, and IP-backed planes never
+ * collide; the lane (hermes/hivra) keeps two allocators of one plane, which hold
+ * different host locks, from overwriting each other's just-recorded VMID. A plane
+ * never reads its own lists: its DB reference set is already the caller's reservation.
  */
+
+import { createHash } from "node:crypto";
 
 export const VMID_REFERENCE_DIRECTORY = "/var/lib/hivra/vmid-references";
 
 const PLANE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const HOSTED_SUPABASE_HOST_PATTERN = /^([a-z0-9][a-z0-9-]{0,62})\.supabase\.(?:co|in)$/;
+const SELF_HOSTED_HASH_LENGTH = 16;
+const MAX_SELF_HOSTED_PREFIX_LENGTH = 63 - 1 - SELF_HOSTED_HASH_LENGTH;
 
 export type VmidReferenceLedger = {
   /** This control plane's id, or null when it cannot be resolved (read-only). */
@@ -39,7 +46,47 @@ export function resolveVmidReferencePlane(env: EnvLike = process.env): string | 
   const url = env.NEXT_PUBLIC_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim();
   if (!url) return null;
   try {
-    const plane = new URL(url).hostname.split(".")[0]?.toLowerCase() ?? "";
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+    if (!hostname) return null;
+
+    // Preserve the legacy <project-ref> plane id for hosted Supabase on its
+    // default port so hosts running hosted prod alongside self-hosted canary
+    // keep reading/writing the exact same prod ledger filename during cutover.
+    if (!parsed.port) {
+      const hostedMatch = HOSTED_SUPABASE_HOST_PATTERN.exec(hostname);
+      if (hostedMatch && PLANE_PATTERN.test(hostedMatch[1])) {
+        return hostedMatch[1];
+      }
+    }
+
+    // For all self-hosted, custom-domain, IP, or custom-port endpoints,
+    // combine a readable slug with a 64-bit SHA-256 digest of the canonical
+    // host[:port] so distinct endpoints (e.g. supabase.canary.hermesos.cloud,
+    // supabase.hivra.cloud, 10.250.20.10:8000, 10.250.20.11:8000, or long /
+    // hyphen-vs-dot-similar hosts) can never collapse to the same plane file.
+    const canonicalHostPort = parsed.port ? `${hostname}:${parsed.port}` : hostname;
+    // Include effective port in the hash input when http: uses default port 80
+    // so http://host (port 80) and https://host (port 443) never collapse.
+    const hashInput = parsed.port
+      ? canonicalHostPort
+      : parsed.protocol === "http:"
+        ? `${hostname}:80`
+        : hostname;
+    const digest = createHash("sha256")
+      .update(hashInput)
+      .digest("hex")
+      .slice(0, SELF_HOSTED_HASH_LENGTH);
+    const rawPrefix = canonicalHostPort
+      .replace(/^\[|\]$/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const truncatedPrefix = rawPrefix
+      .slice(0, MAX_SELF_HOSTED_PREFIX_LENGTH)
+      .replace(/-+$/g, "");
+    const prefix = truncatedPrefix && /^[a-z0-9]/.test(truncatedPrefix) ? truncatedPrefix : "plane";
+    const plane = `${prefix}-${digest}`;
     return PLANE_PATTERN.test(plane) ? plane : null;
   } catch {
     return null;

@@ -8,6 +8,9 @@ import {
   assertCanaryQaBaseUrl,
   assertCanaryQaClerkKey,
   assertCanaryQaSupabaseUrl,
+  CANARY_SELF_HOSTED_SUPABASE_HOST_SHA256,
+  CANARY_SUPABASE_HOST_SHA256,
+  CANARY_SUPABASE_HOST_SHA256_ALLOWLIST,
   canaryQaCreditMicroUsd,
   hasCanaryQaEmail,
   readCanaryQaEmail,
@@ -66,12 +69,32 @@ describe('standing Canary QA account guards', () => {
     expect(() => assertCanaryQaClerkKey('sk_test_abc')).not.toThrow();
   });
 
-  it('refuses every Supabase project but Canary', () => {
+  it('refuses every Supabase project but Canary (hosted and self-hosted allowlist)', () => {
+    expect(CANARY_SUPABASE_HOST_SHA256_ALLOWLIST).toEqual([
+      CANARY_SUPABASE_HOST_SHA256,
+      CANARY_SELF_HOSTED_SUPABASE_HOST_SHA256,
+    ]);
+    expect(assertCanaryQaSupabaseUrl('https://supabase.canary.hermesos.cloud/')).toBe(
+      'https://supabase.canary.hermesos.cloud',
+    );
+    expect(() => assertCanaryQaSupabaseUrl('https://supabase.hivra.cloud')).toThrow(/only the Canary project/);
+    expect(() => assertCanaryQaSupabaseUrl('https://supabase.familyapp.life')).toThrow(/only the Canary project/);
+    expect(() => assertCanaryQaSupabaseUrl('http://supabase.canary.hermesos.cloud')).toThrow(/only the Canary project/);
+    expect(() => assertCanaryQaSupabaseUrl('https://supabase.canary.hermesos.cloud:8443')).toThrow(
+      /credentials or non-default port/,
+    );
+    expect(() => assertCanaryQaSupabaseUrl('https://user:pass@supabase.canary.hermesos.cloud')).toThrow(
+      /credentials or non-default port/,
+    );
+    expect(() => assertCanaryQaSupabaseUrl('https://supabase.canary.hermesos.cloud/evil?a=1#b')).toThrow(
+      /path, query, or fragment/,
+    );
     expect(() => assertCanaryQaSupabaseUrl('https://some-other-project.supabase.co')).toThrow(/only the Canary project/);
     expect(() => assertCanaryQaSupabaseUrl(`https://${fixtureHost}`)).toThrow(/only the Canary project/);
     expect(() => assertCanaryQaSupabaseUrl(`http://${fixtureHost}`, fixtureHash)).toThrow(/only the Canary project/);
     expect(() => assertCanaryQaSupabaseUrl(undefined)).toThrow(/missing or invalid/);
     expect(assertCanaryQaSupabaseUrl(`https://${fixtureHost}/`, fixtureHash)).toBe(`https://${fixtureHost}`);
+    expect(assertCanaryQaSupabaseUrl(`https://${fixtureHost}/`, [fixtureHash])).toBe(`https://${fixtureHost}`);
   });
 
   it('refuses production and look-alike app hosts', () => {

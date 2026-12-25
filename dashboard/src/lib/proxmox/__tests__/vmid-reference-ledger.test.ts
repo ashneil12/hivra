@@ -89,12 +89,61 @@ describe("cross-plane host VMID reference ledger", () => {
     expect(readdirSync(dir)).toEqual([`${PROD}.hermes.list`]);
   });
 
-  it("derives the plane from the Supabase project ref", () => {
+  it("derives collision-free planes for hosted, self-hosted, IP, and custom-port Supabase URLs", () => {
+    // Hosted Supabase preserves legacy project-ref plane id for zero-churn cutover.
     expect(resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://abcdefghijklmnop.supabase.co" })).toBe("abcdefghijklmnop");
+    expect(resolveVmidReferencePlane({ SUPABASE_URL: "https://abcdefghijklmnop.supabase.in" })).toBe("abcdefghijklmnop");
     expect(resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "" })).toBeNull();
     expect(resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "not a url" })).toBeNull();
+    expect(resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "javascript:alert(1)" })).toBeNull();
+    expect(resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "file:///etc/passwd" })).toBeNull();
     expect(buildVmidReferenceLedgerScript({ plane: "../etc", lane: "hermes", references: [1] }))
       .toContain("HIVRA_VMID_REFERENCE_PUBLISH=0");
+
+    // Self-hosted, IP-backed, custom-port, dot-vs-hyphen, and long hostnames
+    // must all resolve to valid, distinct plane slugs (never collapsing to "supabase" or "10").
+    const endpoints = [
+      "https://supabase.canary.hermesos.cloud",
+      "https://supabase.hivra.cloud",
+      "https://supabase.familyapp.life",
+      "https://supabase.hivra.cloud:8443",
+      "http://10.250.20.10:8000",
+      "http://10.250.20.11:8000",
+      "http://10.250.20.10:8001",
+      "http://10.250.20.10",
+      "https://10.250.20.10",
+      "https://a-b.c.example.test",
+      "https://a.b-c.example.test",
+      "https://very-long-subdomain-prefix-for-plane-a.internal.example.test",
+      "https://very-long-subdomain-prefix-for-plane-b.internal.example.test",
+    ];
+    const planes = endpoints.map((url) => resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: url }));
+    for (const plane of planes) {
+      expect(plane).not.toBeNull();
+      expect(plane).toMatch(/^[a-z0-9][a-z0-9-]{0,62}$/);
+      expect(plane).not.toBe("supabase");
+      expect(plane).not.toBe("10");
+    }
+    expect(new Set(planes).size).toBe(endpoints.length);
+
+    // Trailing FQDN dot and uppercase host normalize to the same plane.
+    expect(resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://SUPABASE.HIVRA.CLOUD." }))
+      .toBe(resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://supabase.hivra.cloud" }));
+  });
+
+  it("isolates self-hosted canary and prod planes on a shared Proxmox host", () => {
+    const prodPlane = resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://supabase.hivra.cloud" });
+    const canaryPlane = resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://supabase.canary.hermesos.cloud" });
+    expect(prodPlane).not.toBeNull();
+    expect(canaryPlane).not.toBeNull();
+    expect(prodPlane).not.toBe(canaryPlane);
+
+    const prodVmid = allocate(dir, { plane: prodPlane, lane: "hermes", references: [1100] }, [1100], [1100]);
+    expect(prodVmid).toBe(1101);
+    // Out-of-band destroy removes 1100 & 1101 from host inventory; canary must still see prod's ledger.
+    const canaryVmid = allocate(dir, { plane: canaryPlane, lane: "hermes", references: [] }, [], []);
+    expect(canaryVmid).toBe(1102);
+    expect(readdirSync(dir).sort()).toEqual([`${canaryPlane}.hermes.list`, `${prodPlane}.hermes.list`].sort());
   });
 });
 
