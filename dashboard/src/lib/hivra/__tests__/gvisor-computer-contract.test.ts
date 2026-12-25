@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,9 +7,11 @@ import path from "node:path";
 import {
   GvisorComputerReceiptSchema,
   GvisorComputerRequestSchema,
+  HIVRA_GVISOR_ADAPTER_VERSION,
   HIVRA_GVISOR_BUNDLE_SHA256,
   HIVRA_GVISOR_BUNDLE_URL,
   HIVRA_GVISOR_IMAGE,
+  HIVRA_GVISOR_PREVIOUS_ADAPTERS,
   isGvisorPendingBoundObservation,
   isGvisorPreflightFresh,
 } from "../gvisor-computer-contract";
@@ -331,5 +334,22 @@ wait "$check_pid"`,
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("isolates the guest Python exec supervisor (-I -B) and preserves the prior admitted adapter digest for zero-downtime rollover", () => {
+    const gvisorDir = path.join(process.cwd(), "provisioner", "gvisor");
+    const adapterBytes = readFileSync(path.join(gvisorDir, "hivra-gvisor-adapter.py"));
+    const adapterText = adapterBytes.toString("utf8");
+    const tierHandoffText = readFileSync(path.join(gvisorDir, "hivra-gvisor-tier-handoff.py"), "utf8");
+    const currentSha = createHash("sha256").update(adapterBytes).digest("hex");
+
+    expect(adapterText).toContain('"/usr/local/bin/python3", "-I", "-B", "-c", GUEST_EXEC_WRAPPER');
+    expect(tierHandoffText).toContain('"/usr/local/bin/python3", "-I", "-B", "-c", "import os; assert os.access(\'.\', os.R_OK | os.W_OK)"');
+    expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS).toContainEqual({
+      version: HIVRA_GVISOR_ADAPTER_VERSION,
+      sha256: "bc61b325cf1cba181a4e85a54a74fbc4bf0ed1b22287ae41f5089bfd5dcecfbd",
+      egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+    });
+    expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS.some((entry) => entry.sha256 === currentSha)).toBe(false);
   });
 });

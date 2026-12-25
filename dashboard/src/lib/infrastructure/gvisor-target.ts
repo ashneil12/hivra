@@ -102,11 +102,16 @@ async function probeGvisorTarget(userId: string, connection: LoadedInfrastructur
     sshPrivilege: connection.endpoint.sshPrivilege, sshHostKeyType: connection.endpoint.sshHostKeyType }, destination);
   const currentSha = await adapterDigest();
   const sha = expectedBoundAdapterSha ?? currentSha;
-  if (sha !== currentSha && !HIVRA_GVISOR_PREVIOUS_ADAPTERS.some(entry =>
-    entry.version === HIVRA_GVISOR_ADAPTER_VERSION && entry.sha256 === sha)) {
+  const previousAdapter = sha === currentSha
+    ? null
+    : HIVRA_GVISOR_PREVIOUS_ADAPTERS.find(entry =>
+        entry.version === HIVRA_GVISOR_ADAPTER_VERSION && entry.sha256 === sha) ?? null;
+  if (sha !== currentSha && !previousAdapter) {
     throw new GvisorTargetError("remote_failed", "The managed gVisor adapter is not a recognized release.");
   }
-  const expectedEgressGuardSha = sha === currentSha ? await egressGuardDigest() : null;
+  const expectedEgressGuardSha = sha === currentSha
+    ? await egressGuardDigest()
+    : (previousAdapter && "egressGuardSha256" in previousAdapter ? previousAdapter.egressGuardSha256 : null);
   const result = await runProxmoxHostScript(preflightScript(sha, expectedBundleSha, expectedEgressGuardSha), env, { timeoutMs: 60_000, maxOutputBytes: 16 * 1024 });
   if (!result.ok) throw new GvisorTargetError("remote_failed", "The gVisor adapter did not pass its strict readiness check.");
   const line = result.stdout.split("\n").find(value => value.startsWith(MARKER));
