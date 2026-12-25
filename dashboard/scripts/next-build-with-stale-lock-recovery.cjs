@@ -4,7 +4,41 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB = 4096;
+const DEFAULT_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB = 6144;
+const MIN_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB = 1024;
+const MAX_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB = 32768;
+const NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB = DEFAULT_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB;
+
+/**
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {number}
+ */
+function resolveNextBuildMaxOldSpaceSizeMb(env = process.env) {
+  const raw = env && env.NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB;
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return DEFAULT_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB;
+  }
+
+  const trimmed = String(raw).trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new RangeError(
+      `NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB must be an integer between ${MIN_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB} and ${MAX_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB} (received ${JSON.stringify(trimmed)})`,
+    );
+  }
+
+  const parsed = Number(trimmed);
+  if (
+    !Number.isSafeInteger(parsed) ||
+    parsed < MIN_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB ||
+    parsed > MAX_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB
+  ) {
+    throw new RangeError(
+      `NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB must be an integer between ${MIN_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB} and ${MAX_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB} (received ${parsed})`,
+    );
+  }
+
+  return parsed;
+}
 
 function buildLockPath(cwd) {
   return path.join(cwd, ".next", "dev", "lock");
@@ -104,22 +138,35 @@ function prepareNextBuildLock(options = {}) {
   return result;
 }
 
+/**
+ * @param {string} [nextBin]
+ * @param {string[]} [extraArgs]
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string[]}
+ */
 function nextBuildCommand(
   nextBin = require.resolve("next/dist/bin/next"),
   extraArgs = [],
+  env = process.env,
 ) {
+  const maxOldSpaceSizeMb = resolveNextBuildMaxOldSpaceSizeMb(env);
   return [
     process.execPath,
-    `--max-old-space-size=${NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB}`,
+    `--max-old-space-size=${maxOldSpaceSizeMb}`,
     nextBin,
     "build",
     ...extraArgs,
   ];
 }
 
+/**
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {Record<string, string | undefined>}
+ */
 function nextBuildEnvironment(env = process.env) {
+  const maxOldSpaceSizeMb = resolveNextBuildMaxOldSpaceSizeMb(env);
   const inheritedNodeOptions = String(env.NODE_OPTIONS || "").trim();
-  const heapOption = `--max-old-space-size=${NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB}`;
+  const heapOption = `--max-old-space-size=${maxOldSpaceSizeMb}`;
 
   return {
     ...env,
@@ -133,12 +180,13 @@ function nextBuildEnvironment(env = process.env) {
 
 function runNextBuild(options = {}) {
   const cwd = options.cwd || process.cwd();
+  const env = options.env || process.env;
   prepareNextBuildLock({ ...options, cwd });
 
-  const [nodeBin, ...args] = nextBuildCommand(options.nextBin, options.args || []);
+  const [nodeBin, ...args] = nextBuildCommand(options.nextBin, options.args || [], env);
   const result = spawnSync(nodeBin, args, {
     cwd,
-    env: nextBuildEnvironment(options.env || process.env),
+    env: nextBuildEnvironment(env),
     stdio: options.stdio || "inherit",
   });
 
@@ -154,10 +202,15 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB,
+  MAX_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB,
+  MIN_NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB,
+  NEXT_BUILD_MAX_OLD_SPACE_SIZE_MB,
   buildLockPath,
   inspectNextDevLock,
   nextBuildCommand,
   nextBuildEnvironment,
   prepareNextBuildLock,
+  resolveNextBuildMaxOldSpaceSizeMb,
   runNextBuild,
 };
