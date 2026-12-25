@@ -21,7 +21,8 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { hostname as osHostname, networkInterfaces } from "node:os";
 
-const BLOCKED_HOSTS = new Set<string>([
+export const BLOCKED_SIBLING_SERVICES = [
+  "gateway",
   "warden",
   "dashboard-sidecar",
   "autoheal",
@@ -30,12 +31,84 @@ const BLOCKED_HOSTS = new Set<string>([
   "webui",
   "hermes-webui",
   "hermes-agent",
-  // Cloud / hypervisor metadata endpoints.
+] as const;
+
+const BLOCKED_SIBLING_SET = new Set<string>(BLOCKED_SIBLING_SERVICES);
+const BLOCKED_SIBLING_SUFFIXES = BLOCKED_SIBLING_SERVICES.map((svc) => `-${svc}`);
+
+const BLOCKED_INTERNAL_TLDS = new Set<string>([
+  "internal",
+  "local",
+  "localhost",
+  "docker",
+  "default",
+  "bridge",
+  "lan",
+  "home.arpa",
+]);
+
+// Common public ICANN / ccTLD suffixes where a 2-label host like `gateway.com`
+// or `webui.io` can be a legitimate public website, whereas a 2-label host like
+// `gateway.mynet` or `hermes-abc-gateway.customnet` is a Docker network FQDN.
+const COMMON_PUBLIC_TLDS = new Set<string>([
+  "com", "org", "net", "edu", "gov", "mil", "int", "io", "ai", "app", "dev",
+  "cloud", "co", "me", "info", "biz", "xyz", "site", "online", "tech", "sh",
+  "gg", "tv", "fm", "so", "to", "cc", "us", "uk", "ca", "de", "fr", "nl",
+  "es", "it", "jp", "kr", "au", "nz", "ch", "se", "no", "fi", "dk", "be",
+  "at", "pl", "pt", "ie", "sg", "in", "br", "mx", "za", "il", "eu", "page",
+  "run", "build", "tools", "systems", "services", "network", "digital",
+  "example", "invalid", "test",
+]);
+
+const BLOCKED_HOSTS = new Set<string>([
+  ...BLOCKED_SIBLING_SERVICES,
+  // Cloud / hypervisor metadata endpoints and Docker host aliases.
   "169.254.169.254",
   "metadata.google.internal",
   "metadata.tencentyun.com",
   "instance-data",
+  "host.docker.internal",
+  "gateway.docker.internal",
 ]);
+
+function isBlockedSiblingContainerLabel(label: string): boolean {
+  if (BLOCKED_SIBLING_SET.has(label)) return true;
+  return BLOCKED_SIBLING_SUFFIXES.some((suffix) => label.length > suffix.length && label.endsWith(suffix));
+}
+
+function isBlockedDockerOrInternalHostname(lower: string): boolean {
+  if (isIP(lower) !== 0) return false;
+  // Single-label hostnames resolve via Docker's embedded DNS (127.0.0.11) to
+  // sibling containers (e.g. `gateway`, `${containerName}-gateway`, container IDs).
+  if (!lower.includes(".")) return true;
+  if (
+    lower.endsWith(".internal") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".docker") ||
+    lower.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+  const labels = lower.split(".");
+  const firstLabel = labels[0];
+  const lastLabel = labels[labels.length - 1];
+  // Docker Compose network TLDs (e.g. `hermes_net`, `<project>_hermes_net`,
+  // `<project>_default`, `<name>-net`) cannot be valid ICANN public TLDs.
+  if (
+    lastLabel.includes("_") ||
+    lastLabel.endsWith("-net") ||
+    BLOCKED_INTERNAL_TLDS.has(lastLabel)
+  ) {
+    return true;
+  }
+  // 2-label Docker network FQDN (`<service>.<network>` or `<container>-<service>.<network>`)
+  // on a non-public TLD (while leaving public sites like `gateway.com` / `gateway.stripe.com` allowed).
+  if (labels.length === 2 && isBlockedSiblingContainerLabel(firstLabel) && !COMMON_PUBLIC_TLDS.has(lastLabel)) {
+    return true;
+  }
+  return false;
+}
 
 function stripBrackets(host: string): string {
   let out = host.replace(/^\[/, "").replace(/\]$/, "");
@@ -90,34 +163,50 @@ function wordsToIpv4(hi: number, lo: number): string {
   return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff].join(".");
 }
 
-function isIpv4Blocked(ip: string): boolean {
+function isIpv4Blocked(ip: string, ownAddrs?: Set<string>): boolean {
   if (ip === "127.0.0.1" || ip.startsWith("127.")) return true;
   if (ip === "0.0.0.0" || /^0\./.test(ip)) return true;
   if (/^169\.254\./.test(ip)) return true;
+  if (ownAddrs && ownAddrs.has(ip)) return true;
   return false;
 }
 
-function isBlockedIpv6(host: string): boolean {
+function getOwnExpandedIpv6Keys(ownAddrs: Set<string>): Set<string> {
+  const keys = new Set<string>();
+  for (const addr of ownAddrs) {
+    if (!addr.includes(":")) continue;
+    const words = expandIpv6Words(addr);
+    if (words) keys.add(words.join(":"));
+  }
+  return keys;
+}
+
+function isBlockedIpv6(host: string, ownAddrs?: Set<string>): boolean {
   const w = expandIpv6Words(host);
   if (!w) return false;
+  if (ownAddrs && ownAddrs.size > 0 && getOwnExpandedIpv6Keys(ownAddrs).has(w.join(":"))) {
+    return true;
+  }
   const zero0_4 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0;
   // :: and ::1
   if (zero0_4 && w[5] === 0 && w[6] === 0 && (w[7] === 0 || w[7] === 1)) return true;
   // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96, incl. WHATWG hex [::7f00:1], [::a9fe:a9fe])
   if (zero0_4 && (w[5] === 0xffff || w[5] === 0)) {
-    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]), ownAddrs)) return true;
   }
   // IPv4-translated SIIT (::ffff:0:0:0/96)
   if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0xffff && w[5] === 0) {
-    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]), ownAddrs)) return true;
   }
   // NAT64 well-known prefix (64:ff9b::/96) & local NAT64 (64:ff9b:1::/48)
   if (w[0] === 0x0064 && w[1] === 0xff9b) {
     if (w[2] === 0x0001) return true;
-    if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 && isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+    if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 && isIpv4Blocked(wordsToIpv4(w[6], w[7]), ownAddrs)) return true;
   }
   // 6to4 (2002::/16) embeds IPv4 in words 1..2
-  if (w[0] === 0x2002 && isIpv4Blocked(wordsToIpv4(w[1], w[2]))) return true;
+  if (w[0] === 0x2002 && isIpv4Blocked(wordsToIpv4(w[1], w[2]), ownAddrs)) return true;
+  // Teredo (2001:0000::/32, RFC 4380) blocked outright (parity with url-safety.ts & egress-proxy.mjs)
+  if (w[0] === 0x2001 && w[1] === 0x0000) return true;
   // Link-local fe80::/10
   if ((w[0] & 0xffc0) === 0xfe80) return true;
   // AWS IMDSv2 IPv6 fd00:ec2::254 in any compressed/expanded form
@@ -127,16 +216,21 @@ function isBlockedIpv6(host: string): boolean {
   return false;
 }
 
-export function isBlockedNavigationHost(hostname: string): boolean {
+export function isBlockedNavigationHostWithOwnAddresses(hostname: string, ownAddrs: Set<string>): boolean {
   let lower = stripBrackets(hostname.toLowerCase().trim());
   while (lower.endsWith(".")) lower = lower.slice(0, -1);
   if (!lower) return true;
-  if (lower === "localhost" || lower.endsWith(".localhost")) return true;
-  if (isIpv4Blocked(lower)) return true;
-  if (lower.includes(":") && isBlockedIpv6(lower)) return true;
+  if (lower === "localhost" || lower === "ip6-localhost" || lower.endsWith(".localhost")) return true;
+  if (isIpv4Blocked(lower, ownAddrs)) return true;
+  if (lower.includes(":") && isBlockedIpv6(lower, ownAddrs)) return true;
   if (BLOCKED_HOSTS.has(lower)) return true;
-  if (getOwnInterfaceAddresses().has(lower)) return true;
+  if (ownAddrs.has(lower)) return true;
+  if (isBlockedDockerOrInternalHostname(lower)) return true;
   return false;
+}
+
+export function isBlockedNavigationHost(hostname: string): boolean {
+  return isBlockedNavigationHostWithOwnAddresses(hostname, getOwnInterfaceAddresses());
 }
 
 export type NavigationBlockCode = "INVALID_URL" | "UNSUPPORTED_SCHEME" | "BLOCKED_DESTINATION";

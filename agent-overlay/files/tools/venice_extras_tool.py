@@ -14,7 +14,7 @@ import os
 import socket
 from pathlib import Path
 import urllib.parse
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from tools.registry import registry
 
@@ -29,7 +29,8 @@ _MAX_FETCH_REDIRECTS = 5
 # VM's own loopback, link-local/metadata addresses, or sibling Hermes services by docker name.
 # Same policy as services/browser-sidecar/src/navigation-guard.ts. RFC1918 stays allowed: a
 # tenant-owned LAN service may be the source.
-_BLOCKED_FETCH_HOSTS = frozenset({
+_BLOCKED_SIBLING_SERVICES = frozenset({
+    "gateway",
     "warden",
     "dashboard-sidecar",
     "autoheal",
@@ -38,10 +39,25 @@ _BLOCKED_FETCH_HOSTS = frozenset({
     "webui",
     "hermes-webui",
     "hermes-agent",
+})
+
+_COMMON_PUBLIC_TLDS = frozenset({
+    "com", "org", "net", "edu", "gov", "mil", "int", "io", "ai", "app", "dev",
+    "cloud", "co", "me", "info", "biz", "xyz", "site", "online", "tech", "sh",
+    "gg", "tv", "fm", "so", "to", "cc", "us", "uk", "ca", "de", "fr", "nl",
+    "es", "it", "jp", "kr", "au", "nz", "ch", "se", "no", "fi", "dk", "be",
+    "at", "pl", "pt", "ie", "sg", "in", "br", "mx", "za", "il", "eu", "page",
+    "run", "build", "tools", "systems", "services", "network", "digital",
+    "example", "invalid", "test",
+})
+
+_BLOCKED_FETCH_HOSTS = _BLOCKED_SIBLING_SERVICES | frozenset({
     "169.254.169.254",
     "metadata.google.internal",
     "metadata.tencentyun.com",
     "instance-data",
+    "host.docker.internal",
+    "gateway.docker.internal",
 })
 
 
@@ -49,10 +65,33 @@ class UnsafeURLError(ValueError):
     """An agent-supplied URL that may not be fetched from this VM."""
 
 
+_IPV4_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
+_AWS_IPV6_IMDS = ipaddress.ip_address("fd00:ec2::254")
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 _IPV4_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def _normalize_host_ascii(host: str) -> str:
+    clean = host.rstrip(".").lower()
+    if not clean:
+        return ""
+    if clean.isascii():
+        return clean
+    try:
+        return clean.encode("idna").decode("ascii").rstrip(".").lower()
+    except UnicodeError:
+        return clean
+
+
+def _is_blocked_sibling_label(label: str) -> bool:
+    if label in _BLOCKED_SIBLING_SERVICES:
+        return True
+    return any(
+        len(label) > len(svc) + 1 and label.endswith(f"-{svc}")
+        for svc in _BLOCKED_SIBLING_SERVICES
+    )
 
 
 def _extract_embedded_ipv4s(ip: ipaddress.IPv6Address) -> List[ipaddress.IPv4Address]:
@@ -72,7 +111,12 @@ def _extract_embedded_ipv4s(ip: ipaddress.IPv6Address) -> List[ipaddress.IPv4Add
 
 
 def _ip_is_blocked(ip: Any) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address):
+    if isinstance(ip, ipaddress.IPv4Address):
+        if ip in _IPV4_THIS_NETWORK:
+            return True
+    elif isinstance(ip, ipaddress.IPv6Address):
+        if ip == _AWS_IPV6_IMDS or ip in _NAT64_LOCAL:
+            return True
         for v4 in _extract_embedded_ipv4s(ip):
             if _ip_is_blocked(v4):
                 return True
@@ -89,7 +133,7 @@ def _resolve_and_validate_url(url: str) -> Tuple[str, Optional[List[Any]]]:
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
         raise UnsafeURLError("only http:// and https:// URLs can be fetched")
-    host = (parsed.hostname or "").rstrip(".")
+    host = _normalize_host_ascii(parsed.hostname or "")
     if not host:
         raise UnsafeURLError("URL has no host")
     try:
@@ -100,14 +144,27 @@ def _resolve_and_validate_url(url: str) -> Tuple[str, Optional[List[Any]]]:
         if host in _BLOCKED_FETCH_HOSTS or _ip_is_blocked(literal):
             raise UnsafeURLError(f"address {host} is not allowed")
         return host, None
-    first_label = host.split(".", 1)[0]
+    labels = host.split(".")
+    first_label = labels[0]
+    last_label = labels[-1]
+    is_docker_sibling_fqdn = (
+        len(labels) == 2
+        and _is_blocked_sibling_label(first_label)
+        and last_label not in _COMMON_PUBLIC_TLDS
+    )
     if (
         host in _BLOCKED_FETCH_HOSTS
-        or first_label in _BLOCKED_FETCH_HOSTS
+        or is_docker_sibling_fqdn
         or host == "localhost"
+        or host == "ip6-localhost"
         or host.endswith(".localhost")
         or host.endswith(".internal")
         or host.endswith(".local")
+        or host.endswith(".docker")
+        or host.endswith(".home.arpa")
+        or "_" in last_label
+        or last_label.endswith("-net")
+        or last_label in ("default", "bridge", "lan")
         or "." not in host
     ):
         raise UnsafeURLError(f"host {host!r} is not allowed")
@@ -136,51 +193,151 @@ def assert_fetchable_url(url: str) -> None:
     _resolve_and_validate_url(url)
 
 
+def _connect_pinned_socket(
+    validated_infos: List[Any],
+    port: int,
+    timeout: Any,
+    source_address: Any = None,
+    socket_options: Any = None,
+) -> socket.socket:
+    """Dial one of *validated_infos* directly without re-running DNS resolution."""
+    last_err: Optional[BaseException] = None
+    for family, socktype, proto, _canonname, sockaddr in validated_infos:
+        sock: Optional[socket.socket] = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            if socket_options:
+                for opt in socket_options:
+                    sock.setsockopt(*opt)
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            target_addr = (sockaddr[0], int(port), *sockaddr[2:])
+            sock.connect(target_addr)
+            return sock
+        except OSError as exc:
+            last_err = exc
+            if sock is not None:
+                sock.close()
+    if last_err is not None:
+        raise last_err
+    raise OSError("no validated addresses available")
+
+
+def _build_pinned_http_adapter(expected_host: str, validated_infos: List[Any]) -> Any:
+    """Return a thread-local requests HTTPAdapter pinned to *validated_infos*.
+
+    Avoids mutating the process-global ``socket.getaddrinfo`` while keeping
+    TLS SNI, X.509 hostname verification, and HTTP Host headers bound to
+    *expected_host*.
+    """
+    import requests.adapters
+    import urllib3.connection
+    import urllib3.connectionpool
+    import urllib3.exceptions
+    import urllib3.poolmanager
+
+    normalized_expected = _normalize_host_ascii(expected_host)
+
+    def _pinned_new_conn(conn_self: Any) -> socket.socket:
+        conn_host = _normalize_host_ascii(str(getattr(conn_self, "host", "") or ""))
+        if conn_host != normalized_expected:
+            raise UnsafeURLError(f"unexpected host {conn_self.host!r} for pinned connection")
+        try:
+            return _connect_pinned_socket(
+                validated_infos,
+                conn_self.port,
+                conn_self.timeout,
+                getattr(conn_self, "source_address", None),
+                getattr(conn_self, "socket_options", None),
+            )
+        except socket.timeout as exc:
+            raise urllib3.exceptions.ConnectTimeoutError(
+                conn_self,
+                f"Connection to {conn_self.host} timed out. (connect timeout={conn_self.timeout})",
+            ) from exc
+        except OSError as exc:
+            raise urllib3.exceptions.NewConnectionError(
+                conn_self,
+                f"Failed to establish a new connection: {exc}",
+            ) from exc
+
+    class _PinnedHTTPConnection(urllib3.connection.HTTPConnection):
+        _new_conn = _pinned_new_conn
+
+    class _PinnedHTTPSConnection(urllib3.connection.HTTPSConnection):
+        _new_conn = _pinned_new_conn
+
+    class _PinnedHTTPConnectionPool(urllib3.connectionpool.HTTPConnectionPool):
+        ConnectionCls = _PinnedHTTPConnection
+
+    class _PinnedHTTPSConnectionPool(urllib3.connectionpool.HTTPSConnectionPool):
+        ConnectionCls = _PinnedHTTPSConnection
+
+    class _PinnedHTTPAdapter(requests.adapters.HTTPAdapter):
+        def init_poolmanager(self, connections: int, maxsize: int, block: bool = False, **pool_kwargs: Any) -> None:
+            self._pool_connections = connections
+            self._pool_maxsize = maxsize
+            self._pool_block = block
+            pm = urllib3.poolmanager.PoolManager(
+                num_pools=connections,
+                maxsize=maxsize,
+                block=block,
+                **pool_kwargs,
+            )
+            pm.pool_classes_by_scheme = {
+                "http": _PinnedHTTPConnectionPool,
+                "https": _PinnedHTTPSConnectionPool,
+            }
+            self.poolmanager = pm
+
+        def proxy_manager_for(self, proxy: str, **proxy_kwargs: Any) -> Any:
+            raise UnsafeURLError("proxy connections are disabled for pinned fetches")
+
+    return _PinnedHTTPAdapter(max_retries=0)
+
+
 def fetch_url_bytes(url: str, *, timeout: int = _HTTP_TIMEOUT) -> Tuple[bytes, Optional[str]]:
     """GET an agent-supplied source file. Returns (body, content-type header or None).
 
-    Every redirect hop is re-checked against assert_fetchable_url, DNS resolution is pinned to
-    the validated addresses to prevent DNS rebinding, and the body is capped at _MAX_FETCH_BYTES.
+    Every redirect hop is re-checked against assert_fetchable_url, DNS resolution is pinned per
+    request via a dedicated requests.Session adapter (no global socket.getaddrinfo mutation) to
+    prevent DNS rebinding, and the body is capped at _MAX_FETCH_BYTES.
     """
     import requests
 
     current = url.strip()
     for _ in range(_MAX_FETCH_REDIRECTS + 1):
         validated_host, validated_infos = _resolve_and_validate_url(current)
-        orig_getaddrinfo = socket.getaddrinfo
-        if validated_infos is not None:
-            def _pinned_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
-                if isinstance(host, str) and host.rstrip(".").lower() == validated_host.lower():
-                    return [
-                        (fam, stype, proto, cname, (addr[0], int(port) if port is not None else addr[1], *addr[2:]))
-                        for fam, stype, proto, cname, addr in validated_infos
-                    ]
-                return orig_getaddrinfo(host, port, *args, **kwargs)
-            socket.getaddrinfo = _pinned_getaddrinfo  # type: ignore[assignment]
-        try:
-            resp = requests.get(current, timeout=timeout, allow_redirects=False, stream=True)
-        finally:
+        with requests.Session() as session:
+            # Never inherit HTTP_PROXY/HTTPS_PROXY/ALL_PROXY (which would bypass
+            # _PinnedHTTPAdapter) or ~/.netrc credentials for agent-supplied URLs.
+            session.trust_env = False
             if validated_infos is not None:
-                socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
-        try:
-            if resp.status_code in (301, 302, 303, 307, 308):
-                location = resp.headers.get("location")
-                if not location:
-                    raise ValueError(f"redirect without a Location header (HTTP {resp.status_code})")
-                current = urllib.parse.urljoin(current, location)
-                continue
-            resp.raise_for_status()
-            declared = resp.headers.get("content-length", "")
-            if declared.isdigit() and int(declared) > _MAX_FETCH_BYTES:
-                raise ValueError(f"source file is larger than {_MAX_FETCH_BYTES // (1024 * 1024)} MB")
-            body = bytearray()
-            for chunk in resp.iter_content(chunk_size=64 * 1024):
-                body.extend(chunk)
-                if len(body) > _MAX_FETCH_BYTES:
+                adapter = _build_pinned_http_adapter(validated_host, validated_infos)
+                session.mount("http://", adapter)
+                session.mount("https://", adapter)
+            resp = session.get(current, timeout=timeout, allow_redirects=False, stream=True)
+            try:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise ValueError(f"redirect without a Location header (HTTP {resp.status_code})")
+                    current = urllib.parse.urljoin(current, location)
+                    continue
+                resp.raise_for_status()
+                declared = resp.headers.get("content-length", "")
+                if declared.isdigit() and int(declared) > _MAX_FETCH_BYTES:
                     raise ValueError(f"source file is larger than {_MAX_FETCH_BYTES // (1024 * 1024)} MB")
-            return bytes(body), resp.headers.get("content-type")
-        finally:
-            resp.close()
+                body = bytearray()
+                for chunk in resp.iter_content(chunk_size=64 * 1024):
+                    body.extend(chunk)
+                    if len(body) > _MAX_FETCH_BYTES:
+                        raise ValueError(f"source file is larger than {_MAX_FETCH_BYTES // (1024 * 1024)} MB")
+                return bytes(body), resp.headers.get("content-type")
+            finally:
+                resp.close()
     raise UnsafeURLError("too many redirects")
 
 

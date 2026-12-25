@@ -188,26 +188,18 @@ const WEBUI_APPROVAL_GATEWAY_TIMEOUT_SECONDS = 3600;
 // dashboard-side chat-jobs probes in lib/webui/client.ts will fall
 // back gracefully when the sidecar 404s.
 
-// Browser sidecar (services/browser-sidecar) — Pro-tier-gated, opt-in. Runs a
-// persistent Playwright/Chromium context the agent drives via HTTP. Only
-// emitted when (a) the user opted in via instance settings AND (b) the caller
-// has resolved their tier as operator/fleet/command. Not emitted otherwise so
-// free-tier VMs do not incur the ~1GB RAM footprint.
+// Browser sidecar (services/browser-sidecar) — Pro-tier-gated, opt-in.
 const BROWSER_SIDECAR_INTERNAL_PORT = 8789;
 const BROWSER_SIDECAR_NOVNC_PORT = 6080;
-// The sidecar image is pinned by digest, never a floating tag: a box changes
-// sidecar only when this line changes (reviewed, and on prod only via Promote),
-// and an update rollback that restores the old compose restores the old image.
-// CI (.github/workflows/browser-sidecar.yml) publishes every canary/main build
-// as an immutable sha- tag of this one package and prints the digest to pin.
-// This build: commit 9a35d3a0, Debian Chromium 156.0.8078.79 with its sandbox
-// on (CVE-2026-118306 floor 156.0.8078.73), non-root; it needs the compose
-// security settings in buildBrowserSidecarServiceBlock. Override via
-// HERMES_BROWSER_SIDECAR_IMAGE only for an emergency pin.
+// Pinned by digest: post-#1352 (hivra run #51276861275, Node v22.24.0 +
+// domutils 4.1.2 + sandboxed Debian Chromium >= 156.0.8078.73).
 const BROWSER_SIDECAR_IMAGE =
-  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:39ef9d7b0439d15b146ea9101106068ea173f656c5ffa85f1b3a060754e55c61";
+  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc";
 const BROWSER_SIDECAR_PROD_IMAGE = BROWSER_SIDECAR_IMAGE;
 const BROWSER_SIDECAR_CANARY_IMAGE = BROWSER_SIDECAR_IMAGE;
+// Pinned multi-arch OCI index for willfarrell/autoheal (mounts docker.sock).
+const AUTOHEAL_IMAGE =
+  "willfarrell/autoheal@sha256:e395d19a28aef91e3b8f08299778c5e9ec179ec7c6fb0301fe73ca924392b24b";
 
 function env(key: string, fallback: string): string {
   const v = process.env[key];
@@ -930,9 +922,15 @@ ${browserSidecarSecurityOpts(`/opt/hermes/instances/${p.instanceId}`).map((opt) 
   # webui and gateway unlabeled keeps their existing restart semantics
   # unchanged. Tiny image (~20 MB), idle CPU, idle RAM negligible.
   autoheal:
-    image: willfarrell/autoheal:latest
+    image: ${AUTOHEAL_IMAGE}
     container_name: ${p.containerName}-autoheal
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
     environment:
       - AUTOHEAL_CONTAINER_LABEL=autoheal
       - AUTOHEAL_INTERVAL=60
