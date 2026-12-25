@@ -15,17 +15,33 @@ export function selectProductionEnvValue(rows, key) {
   return matching[0]?.value ?? null;
 }
 
+export function isAllowedCanarySupabaseHostname(hostname) {
+  const host = String(hostname || "").toLowerCase();
+  if (host === "supabase.canary.hermesos.cloud") return true;
+  return /^[a-z0-9][a-z0-9-]*\.supabase\.co$/.test(host);
+}
+
 export async function loadCanaryTestEnv({ get, projectId, deploymentId }) {
   if (await readCanaryAlias(get, projectId) !== deploymentId) {
     throw envError("Canary changed after revision verification; no browser started");
   }
   const { envs } = await get(`/v8/projects/${projectId}/env`, { decrypt: "true" }) ?? {};
   if (!Array.isArray(envs)) throw envError("Vercel API did not return env rows");
-  const supabaseUrl = selectProductionEnvValue(envs, "SUPABASE_URL");
+  const supabaseUrl = selectProductionEnvValue(envs, "SUPABASE_URL")
+    ?? selectProductionEnvValue(envs, "NEXT_PUBLIC_SUPABASE_URL");
   const serviceRole = selectProductionEnvValue(envs, "SUPABASE_SERVICE_ROLE_KEY");
   try {
     const url = new URL(supabaseUrl);
-    if (url.protocol !== "https:" || !url.hostname.endsWith(".supabase.co") || url.origin !== supabaseUrl) throw new Error();
+    if (
+      url.protocol !== "https:" ||
+      url.port ||
+      url.username ||
+      url.password ||
+      !isAllowedCanarySupabaseHostname(url.hostname) ||
+      url.origin !== supabaseUrl
+    ) {
+      throw new Error();
+    }
   } catch {
     throw envError("invalid Canary Supabase URL");
   }

@@ -33,10 +33,25 @@ export const CANARY_QA_MAX_CREDIT_USD = 5;
 export const CANARY_QA_LEDGER_ACTOR = 'canary_qa_account';
 
 /**
- * SHA-256 of the Canary Supabase hostname. Hashed so the project ref stays out
- * of the public tree while any other project (production included) is refused.
+ * SHA-256 of the hosted Canary Supabase hostname. Hashed so the project ref
+ * stays out of the public tree while any other project (production included)
+ * is refused.
  */
 export const CANARY_SUPABASE_HOST_SHA256 = '26724a739d6c5e448cb300d534c4071ee86aecf81463ff55f3238ff038ef3735';
+
+/**
+ * SHA-256 of the canonical self-hosted Canary Supabase hostname
+ * (`supabase.canary.hermesos.cloud`). Kept in the pinned allowlist alongside
+ * the legacy hosted hash so Canary QA stays green before and after cutover.
+ */
+export const CANARY_SELF_HOSTED_SUPABASE_HOST_SHA256 =
+  '16e5d3bbfbf95639b28cc149f40a3a63653086f3eae390e5c0786fb868f493c2';
+
+/** Pinned SHA-256 allowlist of accepted Canary Supabase hostnames. */
+export const CANARY_SUPABASE_HOST_SHA256_ALLOWLIST: readonly string[] = Object.freeze([
+  CANARY_SUPABASE_HOST_SHA256,
+  CANARY_SELF_HOSTED_SUPABASE_HOST_SHA256,
+]);
 
 /** Default owner-only local file holding the standing Canary QA address,
  * outside any git checkout (mirrors the certification runner's state layout). */
@@ -116,7 +131,7 @@ export function assertCanaryQaClerkKey(secretKey: string | null | undefined): as
 
 export function assertCanaryQaSupabaseUrl(
   url: string | null | undefined,
-  expectedHostSha256: string = CANARY_SUPABASE_HOST_SHA256,
+  expectedHostSha256: string | readonly string[] = CANARY_SUPABASE_HOST_SHA256_ALLOWLIST,
 ): string {
   let parsed: URL;
   try {
@@ -124,9 +139,16 @@ export function assertCanaryQaSupabaseUrl(
   } catch {
     throw new Error('[canary-qa] the Supabase URL is missing or invalid.');
   }
+  if (parsed.username || parsed.password || parsed.port) {
+    throw new Error('[canary-qa] refusing Supabase URL with credentials or non-default port.');
+  }
+  if (parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw new Error('[canary-qa] refusing Supabase URL with path, query, or fragment.');
+  }
   const host = parsed.hostname.toLowerCase();
   const digest = createHash('sha256').update(host).digest('hex');
-  if (parsed.protocol !== 'https:' || digest !== expectedHostSha256) {
+  const allowed = typeof expectedHostSha256 === 'string' ? [expectedHostSha256] : expectedHostSha256;
+  if (parsed.protocol !== 'https:' || allowed.length === 0 || !allowed.includes(digest)) {
     throw new Error(`[canary-qa] refusing Supabase host "${host}": only the Canary project is allowed.`);
   }
   return parsed.origin;

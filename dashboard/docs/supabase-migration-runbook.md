@@ -17,6 +17,39 @@ Use this runbook from `dashboard/` in the public `ashneil12/hivra` repository.
 
 ## Normal Release Flow
 
+### Self-Hosted Supabase Postgres (Primary)
+
+Pass the target database connection URL explicitly via `--db-url` (never rely on a stale local `supabase/.temp/project-ref` link):
+
+1. Check local vs remote migration history:
+
+```bash
+supabase migration list --db-url "$HIVRA_DB_URL"
+```
+
+2. Preview pending migrations before applying:
+
+```bash
+supabase db push --dry-run --db-url "$HIVRA_DB_URL"
+```
+
+3. Apply them only after the dry run looks correct (or use `self-host/scripts/run-migrations.sh` on the host):
+
+```bash
+supabase db push --db-url "$HIVRA_DB_URL"
+```
+
+4. Compare Canary vs Production objects in read-only mode (supports direct Postgres port `5432` on either or both sides — avoid poolers that reject startup `PGOPTIONS` — and mixed-mode with `HIVRA_PROD_DB_REF` during cutover):
+
+```bash
+HIVRA_CANARY_DB_URL="$HIVRA_CANARY_DB_URL" HIVRA_PROD_DB_URL="$HIVRA_PROD_DB_URL" \
+  node ../scripts/release/prod-schema-diff.mjs
+```
+
+### Legacy Hosted Supabase (Transition Only)
+
+While an environment still runs on hosted Supabase Cloud:
+
 1. Check local vs remote migration history:
 
 ```bash
@@ -37,18 +70,18 @@ supabase db push -p '<DB_PASSWORD>'
 
 ## Drift Recovery
 
-If someone changed the hosted database directly in the Supabase dashboard or another tool:
+If someone changed a database directly outside local migrations:
 
 1. Inspect history first:
 
 ```bash
-supabase migration list -p '<DB_PASSWORD>'
+supabase migration list --db-url "$HIVRA_DB_URL"
 ```
 
 2. Pull the remote schema into a new migration file:
 
 ```bash
-supabase db pull reconcile_remote_schema -p '<DB_PASSWORD>'
+supabase db pull reconcile_remote_schema --db-url "$HIVRA_DB_URL"
 ```
 
 3. Review the generated SQL carefully, then commit it.
@@ -60,16 +93,16 @@ If the schema already matches reality but the migration history table is wrong:
 Mark a version as applied:
 
 ```bash
-supabase migration repair --status applied 20260403000000 -p '<DB_PASSWORD>'
+supabase migration repair --status applied 20260403000000 --db-url "$HIVRA_DB_URL"
 ```
 
 Mark a version as reverted:
 
 ```bash
-supabase migration repair --status reverted 20260403000000 -p '<DB_PASSWORD>'
+supabase migration repair --status reverted 20260403000000 --db-url "$HIVRA_DB_URL"
 ```
 
-Run `supabase migration list -p '<DB_PASSWORD>'` again after any repair.
+Run `supabase migration list --db-url "$HIVRA_DB_URL"` again after any repair.
 
 ## Local CI Guard
 
@@ -100,6 +133,6 @@ If you had to patch or reconcile production quickly:
 4. rerun:
 
 ```bash
-supabase migration list -p '<DB_PASSWORD>'
-supabase db push --dry-run -p '<DB_PASSWORD>'
+supabase migration list --db-url "$HIVRA_DB_URL"
+supabase db push --dry-run --db-url "$HIVRA_DB_URL"
 ```

@@ -94,6 +94,31 @@ const posthogProxyOrigin = (() => {
 })();
 const posthogProxyCsp = posthogProxyOrigin ? ` ${posthogProxyOrigin}` : "";
 
+// Derive exact HTTP(S) and WebSocket CSP connect-src origins from
+// NEXT_PUBLIC_SUPABASE_URL so both hosted (*.supabase.co) and self-hosted
+// (e.g. https://supabase.canary.hermesos.cloud, https://supabase.hivra.cloud)
+// endpoints are allow-listed without broad third-party wildcards.
+export function resolveSupabaseCspSources(
+  rawUrl: string | undefined = process.env.NEXT_PUBLIC_SUPABASE_URL,
+): string[] {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return [];
+    if (parsed.username || parsed.password || !parsed.hostname || parsed.hostname.includes("*")) {
+      return [];
+    }
+    const httpOrigin = parsed.origin;
+    const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
+    const wsOrigin = `${wsProtocol}//${parsed.host}`;
+    if (/[\s;,'"]/.test(httpOrigin) || /[\s;,'"]/.test(wsOrigin)) return [];
+    return [httpOrigin, wsOrigin];
+  } catch {
+    return [];
+  }
+}
+
 // Guessed URLs for /blog/keep-claude-code-running-24-7 that Search Console
 // reported with impressions (90 days to 2026-10-04). All returned 404.
 export const LAPTOP_POST_SLUG_VARIANTS = [
@@ -344,6 +369,8 @@ const nextConfig: NextConfig = {
     };
   },
   async headers() {
+    const supabaseSources = resolveSupabaseCspSources(process.env.NEXT_PUBLIC_SUPABASE_URL);
+    const supabaseCsp = supabaseSources.length > 0 ? ` ${supabaseSources.join(" ")}` : "";
     return [
       {
         source: "/(.*)",
@@ -443,7 +470,7 @@ const nextConfig: NextConfig = {
               // so removing them would break their chat/embeds the moment this
               // policy is promoted to enforcing. Retire once no instance resolves
               // on hermesos.cloud.
-              `connect-src 'self' https://api.stripe.com https://*.stripe.com https://*.clerk.accounts.dev https://api.clerk.com https://clerk.hivra.cloud https://*.supabase.co https://*.supabase.in https://us.i.posthog.com https://us-assets.i.posthog.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://*.mux.com https://challenges.cloudflare.com https://*.fpjs.io https://*.hermesos.cloud https://*.agents.hermesos.cloud https://*.hivra.cloud https://*.agents.hivra.cloud https://*.sslip.io wss://*.supabase.co${posthogProxyCsp}`,
+              `connect-src 'self' https://api.stripe.com https://*.stripe.com https://*.clerk.accounts.dev https://api.clerk.com https://clerk.hivra.cloud${supabaseCsp} https://us.i.posthog.com https://us-assets.i.posthog.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://*.mux.com https://challenges.cloudflare.com https://*.fpjs.io https://*.hermesos.cloud https://*.agents.hermesos.cloud https://*.hivra.cloud https://*.agents.hivra.cloud https://*.sslip.io${posthogProxyCsp}`,
               // frame-src: per-VM webui iframes live on hermesos.cloud
               // subdomains (managed) or sslip.io (ACME-rate-limit fallback).
               // frame-ancestors stays 'self' below — these are who we frame,

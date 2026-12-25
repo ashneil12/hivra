@@ -7,7 +7,7 @@ import { HTML_LIMITED_BOT_UA_RE } from 'next/dist/shared/lib/router/utils/html-b
 import { shouldServeStreamingMetadata } from 'next/dist/server/lib/streaming-metadata';
 import { AI_CRAWLER_USER_AGENTS } from '@/lib/ai-crawlers';
 import { clerkAssetScriptUrls } from '@/lib/clerk-assets';
-import nextConfig, { scrubHostedEnvironmentForSelfHost } from '../../next.config';
+import nextConfig, { resolveSupabaseCspSources, scrubHostedEnvironmentForSelfHost } from '../../next.config';
 
 async function listRewrites(): Promise<Rewrite[]> {
   const rewrites = await nextConfig.rewrites?.();
@@ -396,6 +396,47 @@ describe('next config', () => {
       'https://*.sslip.io',
     ]) {
       expect(formAction).toContain(origin);
+    }
+  });
+
+  it('derives dynamic https and wss Supabase CSP connect-src origins from NEXT_PUBLIC_SUPABASE_URL without *.supabase.co wildcards', async () => {
+    expect(resolveSupabaseCspSources('https://supabase.canary.hermesos.cloud')).toEqual([
+      'https://supabase.canary.hermesos.cloud',
+      'wss://supabase.canary.hermesos.cloud',
+    ]);
+    expect(resolveSupabaseCspSources('https://supabase.hivra.cloud/rest/v1')).toEqual([
+      'https://supabase.hivra.cloud',
+      'wss://supabase.hivra.cloud',
+    ]);
+    expect(resolveSupabaseCspSources('http://127.0.0.1:54321')).toEqual([
+      'http://127.0.0.1:54321',
+      'ws://127.0.0.1:54321',
+    ]);
+    expect(resolveSupabaseCspSources('javascript:alert(1)')).toEqual([]);
+    expect(resolveSupabaseCspSources('https://*')).toEqual([]);
+    expect(resolveSupabaseCspSources('https://*.evil.test')).toEqual([]);
+    expect(resolveSupabaseCspSources('https://user:pass@supabase.hivra.cloud')).toEqual([]);
+    expect(resolveSupabaseCspSources('not-a-url')).toEqual([]);
+    expect(resolveSupabaseCspSources(undefined)).toEqual([]);
+
+    const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    try {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.canary.hermesos.cloud';
+      const headers = await nextConfig.headers?.();
+      const documentHeaders = headers?.find((entry) => entry.source === '/(.*)')?.headers ?? [];
+      const csp = documentHeaders.find(
+        (header) => header.key === 'Content-Security-Policy-Report-Only',
+      )?.value;
+      const connectSrc = csp?.split('; ').find((directive) => directive.startsWith('connect-src '));
+
+      expect(connectSrc).toContain('https://supabase.canary.hermesos.cloud');
+      expect(connectSrc).toContain('wss://supabase.canary.hermesos.cloud');
+      expect(connectSrc).not.toContain('https://*.supabase.co');
+      expect(connectSrc).not.toContain('https://*.supabase.in');
+      expect(connectSrc).not.toContain('wss://*.supabase.co');
+    } finally {
+      if (originalSupabaseUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+      else process.env.NEXT_PUBLIC_SUPABASE_URL = originalSupabaseUrl;
     }
   });
 
