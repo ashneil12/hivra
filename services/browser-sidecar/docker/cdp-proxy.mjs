@@ -30,6 +30,10 @@ import {
   diskCacheArg,
   resolveChromiumExecutable,
 } from "./dist/browser/chromium.js";
+import {
+  buildCdpGuardChromiumArgs,
+  createCdpNavigationGuardProxy,
+} from "./dist/cdp-navigation-guard.js";
 import { cdpRequestRejection } from "./cdp-request-guard.mjs";
 
 // Two-port contract (matches the dashboard's webui-instance-builder):
@@ -77,6 +81,19 @@ function log(...args) {
 let chromeProc = null;
 let shuttingDown = false;
 let relaunchTimer = null;
+let guardPort = null;
+
+// Local egress navigation guard proxy for CDP Chrome (parity with Playwright
+// mode's navigation-guard.ts: blocks metadata, loopback, sibling containers,
+// Docker network FQDNs, and DNS rebinding).
+const navigationGuardProxy = createCdpNavigationGuardProxy({
+  onBlocked: ({ method, host, port, reason }) => {
+    log(`navigation guard blocked ${method} ${host}:${port} (${reason})`);
+  },
+  onError: (err) => {
+    log(`navigation guard error: ${String(err)}`);
+  },
+});
 
 // The user-data-dir lives on a persistent volume, so a previous container's
 // Chrome leaves SingletonLock/Cookie/Socket behind. A fresh container has a new
@@ -143,6 +160,7 @@ function launchChrome() {
     "--no-first-run",
     "--no-default-browser-check",
     ...CHROMIUM_COMMON_ARGS,
+    ...buildCdpGuardChromiumArgs(guardPort),
     `--window-size=${SCREEN}`,
     "--window-position=0,0",
     "about:blank",
@@ -268,11 +286,20 @@ server.on("upgrade", (creq, csock, head) => {
   usock.on("close", () => csock.destroy());
 });
 
-server.listen(LISTEN_PORT, "0.0.0.0", () =>
-  log(`listening on :${LISTEN_PORT} -> ${CHROME_HOST}:${CHROME_PORT}`),
-);
-
-launchChrome();
+navigationGuardProxy
+  .listen(0, "127.0.0.1")
+  .then(({ port }) => {
+    guardPort = port;
+    log(`navigation guard listening on 127.0.0.1:${guardPort}`);
+    server.listen(LISTEN_PORT, "0.0.0.0", () =>
+      log(`listening on :${LISTEN_PORT} -> ${CHROME_HOST}:${CHROME_PORT}`),
+    );
+    launchChrome();
+  })
+  .catch((err) => {
+    log(`fatal: failed to start navigation guard proxy: ${String(err)}`);
+    process.exit(1);
+  });
 
 function shutdownProxy(sig) {
   if (shuttingDown) return;
@@ -283,6 +310,7 @@ function shutdownProxy(sig) {
     relaunchTimer = null;
   }
   try { server.close(); } catch {}
+  void navigationGuardProxy.close().catch(() => {});
   if (chromeProc && chromeProc.exitCode === null) {
     try { chromeProc.kill("SIGTERM"); } catch {}
   }
