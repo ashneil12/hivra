@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   detectCodingAgents,
   installHivraForAgents,
@@ -6465,5 +6467,406 @@ test("public CLI help, MCP tool schemas, and move-engine errors never leak inter
     if (!existsSync(abs)) continue;
     const content = readFileSync(abs, "utf8");
     assert.doesNotMatch(content, forbiddenRuntimePattern, `Public CLI file ${rel} must not contain gvisor/runsc`);
+  }
+});
+
+test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key redaction, HubClient v1 error parsing & env auth", async () => {
+  const { SecretRedactor } = await import("../src/redactor.mjs");
+  const { writeDoctorSupportBundle } = await import("../src/doctor.mjs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-bughunt-"));
+  try {
+    // 1. SecretRedactor must redact hvk_live_* and hvk_test_* API keys
+    const redactor = new SecretRedactor();
+    const liveKey = ["hvk", "live", "fixture00000001"].join("_");
+    const testKey = ["hvk", "test", "fixture00000002"].join("_");
+    const nodeKey = ["hvn", "node", "fixture00000003"].join("_");
+    const redactedText = redactor.redactText(`token=${liveKey} backup=${testKey} node=${nodeKey}`);
+    assert.ok(!redactedText.includes(liveKey), "hvk_live_* key must be redacted");
+    assert.ok(!redactedText.includes(testKey), "hvk_test_* key must be redacted");
+    assert.ok(!redactedText.includes(nodeKey), "hvn_* key must be redacted");
+    assert.equal(redactedText, "token=[redacted] backup=[redacted] node=[redacted]");
+
+    const envRedactor = SecretRedactor.fromEnv({
+      PWD: "/tmp/workspace-alpha",
+      OLDPWD: "/tmp/workspace-beta",
+      HIVRA_API_KEY: liveKey,
+    });
+    assert.equal(
+      envRedactor.redactText(`cwd=/tmp/workspace-alpha key=${liveKey}`),
+      "cwd=/tmp/workspace-alpha key=[redacted]",
+      "SecretRedactor.fromEnv must not mangle PWD/OLDPWD",
+    );
+
+    // 2. doctor.mjs worktree shim detection must parse the installed shim entryPath (not hardcode DEFAULT_CLI_ENTRY_PATH)
+    const fakeHome = path.join(tmp, "home");
+    const fakeCliDir = path.join(fakeHome, ".hivra");
+    const fakeBinDir = path.join(fakeHome, ".local", "bin");
+    const fakeWorktree = path.join(tmp, "wt-feature");
+    const fakeEntry = path.join(fakeWorktree, "services", "hivra-cli", "bin", "hivra.mjs");
+    mkdirSync(path.dirname(fakeEntry), { recursive: true });
+    mkdirSync(fakeBinDir, { recursive: true });
+    mkdirSync(fakeCliDir, { recursive: true });
+    writeFileSync(path.join(fakeWorktree, ".git"), "gitdir: /tmp/repo/.git/worktrees/wt-feature\n", "utf8");
+    writeFileSync(fakeEntry, "#!/usr/bin/env node\n", { mode: 0o755 });
+    const shimPath = path.join(fakeBinDir, "hivra");
+    writeFileSync(shimPath, `#!/bin/sh\n# Managed by Hivra CLI installer\nexec node '${fakeEntry}' "$@"\n`, { mode: 0o755 });
+
+    const docReport = await runDoctor({
+      cliDir: fakeCliDir,
+      homeDir: fakeHome,
+      env: { ...process.env, PATH: `${fakeBinDir}:${process.env.PATH || ""}` },
+      execImpl: () => {
+        throw new Error("stubbed");
+      },
+      fetchImpl: async () => new Response("{}", { status: 404 }),
+    });
+    const cliCheck = docReport.checks.find((c) => c.id === "cli-install");
+    assert.ok(cliCheck, "doctor must include cli-install check");
+    assert.equal(cliCheck.meta.cliInstall.entryPath, fakeEntry, "detectCliInstallation must parse shim target entryPath");
+    assert.equal(cliCheck.meta.isWorktreeEntry, true, "doctor must detect worktree entryPath regardless of runner checkout");
+    assert.equal(cliCheck.status, "warn");
+    assert.match(cliCheck.detail, /temporary git worktree/i);
+
+    // 2b. Non-worktree checkout shim must report isWorktreeEntry=false and pass
+    const normalRepo = path.join(tmp, "main-repo");
+    const normalEntry = path.join(normalRepo, "services", "hivra-cli", "bin", "hivra.mjs");
+    mkdirSync(path.join(normalRepo, ".git"), { recursive: true });
+    mkdirSync(path.dirname(normalEntry), { recursive: true });
+    writeFileSync(normalEntry, "#!/usr/bin/env node\n", { mode: 0o755 });
+    writeFileSync(shimPath, `#!/bin/sh\n# Managed by Hivra CLI installer\nexec node '${normalEntry}' "$@"\n`, { mode: 0o755 });
+    const normalDocReport = await runDoctor({
+      cliDir: fakeCliDir,
+      homeDir: fakeHome,
+      env: { ...process.env, PATH: `${fakeBinDir}:${process.env.PATH || ""}` },
+      execImpl: () => {
+        throw new Error("stubbed");
+      },
+      fetchImpl: async () => new Response("{}", { status: 404 }),
+    });
+    const normalCliCheck = normalDocReport.checks.find((c) => c.id === "cli-install");
+    assert.equal(normalCliCheck.meta.cliInstall.entryPath, normalEntry);
+    assert.equal(normalCliCheck.meta.isWorktreeEntry, false);
+    assert.equal(normalCliCheck.status, "pass");
+
+    // 3. writeDoctorSupportBundle must redact rotated hvk_live_* keys in host-daemon.log
+    writeFileSync(path.join(fakeCliDir, "host-daemon.log"), `ERROR auth failed for ${liveKey}\n`, "utf8");
+    const bundlePath = path.join(tmp, "doctor-bundle.zip");
+    writeDoctorSupportBundle(docReport, { outputPath: bundlePath, cliDir: fakeCliDir, homeDir: fakeHome, env: {} });
+    const bundleBytes = readFileSync(bundlePath).toString("latin1");
+    assert.ok(!bundleBytes.includes(liveKey), "doctor support bundle must not contain raw hvk_live_* key");
+
+    // 4. HubClient.request() must parse structured /api/v1/* error objects (never [object Object])
+    const v1ErrClient = new HubClient({
+      cliDir: path.join(tmp, "empty-cli"),
+      url: "https://canary.hermesos.cloud",
+      token: liveKey,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "unauthorized",
+              message: "Invalid or expired Hivra API key.",
+              requestId: "req_12345",
+              details: {
+                auth_url: "https://canary.hermesos.cloud/dashboard/settings/api-keys",
+                next_step: "Create a key at /dashboard/settings/api-keys.",
+              },
+            },
+          }),
+          {
+            status: 401,
+            headers: {
+              "content-type": "application/json",
+              "x-request-id": "req_12345",
+              "retry-after": "12",
+            },
+          },
+        ),
+    });
+    await assert.rejects(
+      () => v1ErrClient.request("/api/v1/auth/me"),
+      (err) => {
+        assert.equal(err.message, "Invalid or expired Hivra API key.");
+        assert.notEqual(err.message, "[object Object]");
+        assert.equal(err.status, 401);
+        assert.equal(err.code, "unauthorized");
+        assert.equal(err.requestId, "req_12345");
+        assert.equal(err.retryAfterSeconds, 12);
+        assert.equal(err.details?.auth_url, "https://canary.hermesos.cloud/dashboard/settings/api-keys");
+        return true;
+      },
+    );
+
+    // 5. HubClient honors HIVRA_API_KEY + HIVRA_HUB_URL env vars when cli.json is absent
+    const envClient = new HubClient({
+      cliDir: path.join(tmp, "no-config"),
+      env: {
+        HIVRA_API_KEY: liveKey,
+        HIVRA_HUB_URL: "https://canary.hermesos.cloud/",
+      },
+    });
+    assert.equal(envClient.isConfigured(), true);
+    assert.equal(envClient.url, "https://canary.hermesos.cloud");
+    assert.equal(envClient.token, liveKey);
+
+    // 6. HubClient env overrides cli.json and never leaks saved token to a different hub URL
+    const savedCliDir = path.join(tmp, "saved-cli");
+    mkdirSync(savedCliDir, { recursive: true });
+    writeFileSync(
+      path.join(savedCliDir, "cli.json"),
+      JSON.stringify({ url: "https://hivra.cloud", token: liveKey }),
+      "utf8",
+    );
+    const overrideClient = new HubClient({
+      cliDir: savedCliDir,
+      env: {
+        HIVRA_API_KEY: testKey,
+        HIVRA_HUB_URL: "https://canary.hermesos.cloud",
+      },
+    });
+    assert.equal(overrideClient.url, "https://canary.hermesos.cloud");
+    assert.equal(overrideClient.token, testKey, "HIVRA_API_KEY must override cli.json token");
+
+    const crossHubClient = new HubClient({
+      cliDir: savedCliDir,
+      env: {
+        HIVRA_HUB_URL: "https://other-hub.example",
+      },
+    });
+    assert.equal(crossHubClient.url, "https://other-hub.example");
+    assert.equal(crossHubClient.token, "", "saved cli.json token must never leak to a different hub URL");
+    assert.equal(crossHubClient.isConfigured(), false);
+
+    // 7. Whitespace-only url/token falls through cleanly and non-finite retryAfterSeconds falls back to header
+    const wsClient = new HubClient({
+      url: "   ",
+      cliDir: savedCliDir,
+      env: { HIVRA_HUB_URL: "https://canary.hermesos.cloud", HIVRA_API_KEY: testKey },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ error: { code: "rate_limited", message: "   ", retryAfterSeconds: -5 } }),
+          { status: 429, headers: { "content-type": "application/json", "retry-after": "9" } },
+        ),
+    });
+    assert.equal(wsClient.url, "https://canary.hermesos.cloud");
+    assert.equal(wsClient.isConfigured(), true);
+    await assert.rejects(
+      () => wsClient.request("/api/v1/sandboxes"),
+      (err) => {
+        assert.match(err.message, /failed \(429\)/);
+        assert.equal(err.retryAfterSeconds, 9);
+        return true;
+      },
+    );
+
+    // 8. Opaque "null" origins (e.g. file://) must never match as sameHubAsSaved
+    const fileCliDir = path.join(tmp, "file-origin-cli");
+    mkdirSync(fileCliDir, { recursive: true });
+    writeFileSync(
+      path.join(fileCliDir, "cli.json"),
+      JSON.stringify({ url: "file:///a", token: liveKey }),
+      "utf8",
+    );
+    const opaqueClient = new HubClient({
+      cliDir: fileCliDir,
+      url: "file:///b",
+      env: {},
+    });
+    assert.equal(opaqueClient.token, "", "opaque null origins must not reuse saved cli.json token");
+
+    // 9. Subprocess test: bin/hivra.mjs uncaught error redacts HIVRA_API_KEY & HIVRA_OPERATOR_PASSWORD without mangling PWD
+    const binPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "hivra.mjs");
+    const opPass = "super_secret_op_pw_999";
+    const fakePwd = "/tmp/hivra-cwd-preserve-check";
+    const badUrl = `not-a-valid-url/${fakePwd}/${liveKey}/${opPass}`;
+    const subEnv = {
+      ...process.env,
+      PWD: fakePwd,
+      HIVRA_HUB_URL: badUrl,
+      HIVRA_API_KEY: liveKey,
+      HIVRA_OPERATOR_PASSWORD: opPass,
+    };
+    const stderrRun = spawnSync(process.execPath, [binPath, "computers", "list"], {
+      env: subEnv,
+      encoding: "utf8",
+    });
+    assert.equal(stderrRun.status, 1);
+    assert.ok(!stderrRun.stderr.includes(liveKey), "bin/hivra.mjs stderr must redact HIVRA_API_KEY");
+    assert.ok(!stderrRun.stderr.includes(opPass), "bin/hivra.mjs stderr must redact HIVRA_OPERATOR_PASSWORD");
+    assert.ok(stderrRun.stderr.includes("[redacted]"), "bin/hivra.mjs stderr must contain redaction marker");
+    assert.ok(stderrRun.stderr.includes(fakePwd), "bin/hivra.mjs stderr must preserve PWD");
+
+    const jsonRun = spawnSync(process.execPath, [binPath, "computers", "list", "--json"], {
+      env: subEnv,
+      encoding: "utf8",
+    });
+    assert.equal(jsonRun.status, 1);
+    const jsonErr = JSON.parse(jsonRun.stdout);
+    assert.equal(jsonErr.ok, false);
+    assert.ok(!jsonErr.error.includes(liveKey), "bin/hivra.mjs --json must redact HIVRA_API_KEY");
+    assert.ok(!jsonErr.error.includes(opPass), "bin/hivra.mjs --json must redact HIVRA_OPERATOR_PASSWORD");
+    assert.ok(jsonErr.error.includes("[redacted]"), "bin/hivra.mjs --json must contain redaction marker");
+    assert.ok(jsonErr.error.includes(fakePwd), "bin/hivra.mjs --json must preserve PWD");
+
+    // 10. callHubTool("hivra_status" | "hivra_guide" | "hivra_agent_invite") and `hivra status`
+    //     honor HubClient env-only auth and cross-hub HIVRA_HUB_URL isolation (never stale cli.json)
+    const { callHubTool } = await import("../src/mcp-server.mjs");
+    const mcpHomeDir = path.join(tmp, "mcp-home");
+    mkdirSync(mcpHomeDir, { recursive: true });
+    const envOnlyCliDir = path.join(tmp, "mcp-env-only");
+    mkdirSync(envOnlyCliDir, { recursive: true });
+    const probedUrls = [];
+    const mockFetch = async (url, init) => {
+      probedUrls.push({ url: String(url), auth: init?.headers?.authorization || null });
+      if (String(url).endsWith("/api/health")) {
+        return new Response(JSON.stringify({ status: "ok", url: String(url) }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: false }), { status: 404 });
+    };
+
+    // 10a. Env-only HIVRA_API_KEY + HIVRA_HUB_URL (no cli.json)
+    const envOnlyEnv = { HIVRA_API_KEY: liveKey, HIVRA_HUB_URL: "https://canary.hermesos.cloud/" };
+    const envStatusRes = await callHubTool("hivra_status", {}, {
+      cliDir: envOnlyCliDir,
+      homeDir: mcpHomeDir,
+      env: envOnlyEnv,
+      fetchImpl: mockFetch,
+    });
+    const envStatus = JSON.parse(envStatusRes.content[0].text);
+    assert.equal(envStatus.hub.url, "https://canary.hermesos.cloud");
+    assert.equal(envStatus.hub.authenticated, true);
+    assert.equal(envStatus.hub.email, null);
+    assert.equal(envStatus.hub.health?.status, "ok");
+    assert.equal(probedUrls[probedUrls.length - 1].url, "https://canary.hermesos.cloud/api/health");
+
+    const envGuideRes = await callHubTool("hivra_guide", {}, {
+      cliDir: envOnlyCliDir,
+      homeDir: mcpHomeDir,
+      env: envOnlyEnv,
+      fetchImpl: mockFetch,
+    });
+    const envGuide = JSON.parse(envGuideRes.content[0].text);
+    assert.equal(envGuide.hub.signedIn, true);
+    assert.equal(envGuide.hub.url, "https://canary.hermesos.cloud");
+
+    // 10b. Cross-hub HIVRA_HUB_URL override with saved cli.json (no env token)
+    const savedEmailCliDir = path.join(tmp, "mcp-saved-email");
+    mkdirSync(savedEmailCliDir, { recursive: true });
+    writeFileSync(
+      path.join(savedEmailCliDir, "cli.json"),
+      JSON.stringify({ url: "https://hivra.cloud", token: liveKey, email: "operator@example.com" }),
+      "utf8",
+    );
+    const crossHubEnv = { HIVRA_HUB_URL: "https://other-hub.example" };
+    const crossStatusRes = await callHubTool("hivra_status", {}, {
+      cliDir: savedEmailCliDir,
+      homeDir: mcpHomeDir,
+      env: crossHubEnv,
+      fetchImpl: mockFetch,
+    });
+    const crossStatus = JSON.parse(crossStatusRes.content[0].text);
+    assert.equal(crossStatus.hub.url, "https://other-hub.example");
+    assert.equal(crossStatus.hub.authenticated, false);
+    assert.equal(crossStatus.hub.email, null, "cross-hub override must not attach saved hub email");
+    assert.equal(crossStatus.hub.health?.status, "ok");
+    assert.equal(probedUrls[probedUrls.length - 1].url, "https://other-hub.example/api/health");
+    assert.equal(probedUrls[probedUrls.length - 1].auth, null, "cross-hub health probe must not send saved token");
+
+    const crossGuideRes = await callHubTool("hivra_guide", {}, {
+      cliDir: savedEmailCliDir,
+      homeDir: mcpHomeDir,
+      env: crossHubEnv,
+      fetchImpl: mockFetch,
+    });
+    const crossGuide = JSON.parse(crossGuideRes.content[0].text);
+    assert.equal(crossGuide.hub.signedIn, false);
+    assert.equal(crossGuide.hub.url, "https://other-hub.example");
+
+    const enrollCallsBefore = probedUrls.length;
+    const crossInviteRes = await callHubTool("hivra_agent_invite", { agent: "claude" }, {
+      cliDir: savedEmailCliDir,
+      homeDir: mcpHomeDir,
+      env: crossHubEnv,
+      fetchImpl: mockFetch,
+    });
+    const crossInvite = JSON.parse(crossInviteRes.content[0].text);
+    assert.equal(probedUrls.length, enrollCallsBefore, "cross-hub hivra_agent_invite must not auto-enroll without token");
+    assert.equal(crossInvite.gatewayUrl, "https://other-hub.example");
+
+    const envInviteRes = await callHubTool("hivra_agent_invite", { agent: "claude" }, {
+      cliDir: envOnlyCliDir,
+      homeDir: mcpHomeDir,
+      env: envOnlyEnv,
+      fetchImpl: mockFetch,
+    });
+    const envInvite = JSON.parse(envInviteRes.content[0].text);
+    assert.equal(envInvite.gatewayUrl, "https://canary.hermesos.cloud");
+    assert.ok(
+      probedUrls.some((c) => c.url === "https://canary.hermesos.cloud/api/account/shared-memory/clients/auto-enroll" && c.auth === `Bearer ${liveKey}`),
+      "env-only hivra_agent_invite must call autoEnrollSharedMemory on the env hub",
+    );
+
+    // 10c. Same-hub saved config preserves email and authenticated=true
+    const sameHubStatusRes = await callHubTool("hivra_status", {}, {
+      cliDir: savedEmailCliDir,
+      homeDir: mcpHomeDir,
+      env: {},
+      fetchImpl: mockFetch,
+    });
+    const sameHubStatus = JSON.parse(sameHubStatusRes.content[0].text);
+    assert.equal(sameHubStatus.hub.url, "https://hivra.cloud");
+    assert.equal(sameHubStatus.hub.authenticated, true);
+    assert.equal(sameHubStatus.hub.email, "operator@example.com");
+
+    // 10d. `hivra status --json` honors cross-hub HIVRA_HUB_URL override
+    let cliStatusOut = "";
+    const cliStatusCode = await runCli(["status", "--json"], {
+      cliDir: savedEmailCliDir,
+      homeDir: mcpHomeDir,
+      env: crossHubEnv,
+      fetchImpl: mockFetch,
+      stdout: { write(chunk) { cliStatusOut += String(chunk); } },
+      stderr: { write() {} },
+    });
+    assert.equal(cliStatusCode, 0);
+    const cliStatusJson = JSON.parse(cliStatusOut);
+    assert.equal(cliStatusJson.hub.url, "https://other-hub.example");
+    assert.equal(cliStatusJson.hub.authenticated, false);
+    assert.equal(cliStatusJson.hub.email, null);
+
+    // 11. resolveInstalledEntryPath preserves extensionless Node shebang scripts
+    const { resolveInstalledEntryPath } = await import("../src/cli-installer.mjs");
+    const { realpathSync } = await import("node:fs");
+    const shebangPath = path.join(tmp, "hivra-shebang");
+    writeFileSync(shebangPath, "#!/usr/bin/env node\nimport fs from 'node:fs';\n", "utf8");
+    assert.equal(resolveInstalledEntryPath(shebangPath), realpathSync(shebangPath));
+
+    // 12. parseRetryAfterHeader rejects bare negative/float numbers instead of V8 Date.parse year parsing
+    for (const badRetry of ["-5", "1.5"]) {
+      const badRetryClient = new HubClient({
+        url: "https://canary.hermesos.cloud",
+        token: testKey,
+        cliDir: envOnlyCliDir,
+        env: {},
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ error: { code: "rate_limited", message: "slow down" } }), {
+            status: 429,
+            headers: { "content-type": "application/json", "retry-after": badRetry },
+          }),
+      });
+      await assert.rejects(
+        () => badRetryClient.request("/api/v1/sandboxes"),
+        (err) => {
+          assert.equal(err.retryAfterSeconds, null, `Retry-After "${badRetry}" must not parse as a date`);
+          return true;
+        },
+      );
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

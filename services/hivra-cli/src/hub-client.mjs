@@ -215,11 +215,47 @@ export async function exchangeOneTimeCode({
   };
 }
 
+function parseRetryAfterHeader(rawHeader) {
+  if (typeof rawHeader !== "string" || !rawHeader.trim()) return null;
+  const trimmed = rawHeader.trim();
+  if (/^\d+$/.test(trimmed)) return Number.parseInt(trimmed, 10);
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const ts = Date.parse(trimmed);
+  if (Number.isFinite(ts)) return Math.max(1, Math.ceil((ts - Date.now()) / 1000));
+  return null;
+}
+
 export class HubClient {
-  constructor({ url, token, cliDir, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ url, token, cliDir, env = process.env, fetchImpl = globalThis.fetch } = {}) {
     const saved = loadCliConfig(cliDir);
-    this.url = stripTrailingSlashes(url || saved.url || "");
-    this.token = token || saved.token || "";
+    const explicitUrl = stripTrailingSlashes(url || "");
+    const envUrl = stripTrailingSlashes(
+      (typeof env?.HIVRA_HUB_URL === "string" && env.HIVRA_HUB_URL.trim()) ||
+      (typeof env?.HIVRA_URL === "string" && env.HIVRA_URL.trim()) ||
+      "",
+    );
+    const savedUrl = stripTrailingSlashes(saved?.url || "");
+    const explicitToken = typeof token === "string" ? token.trim() : "";
+    const envToken =
+      (typeof env?.HIVRA_API_KEY === "string" && env.HIVRA_API_KEY.trim()) ||
+      (typeof env?.HIVRA_TOKEN === "string" && env.HIVRA_TOKEN.trim()) ||
+      "";
+    const savedToken = typeof saved?.token === "string" ? saved.token.trim() : "";
+    const resolvedUrl = explicitUrl || envUrl || savedUrl || (envToken ? "https://hivra.cloud" : "");
+    let sameHubAsSaved = false;
+    if (savedUrl && resolvedUrl) {
+      try {
+        const resolvedOrigin = new URL(resolvedUrl).origin;
+        const savedOrigin = new URL(savedUrl).origin;
+        sameHubAsSaved = resolvedOrigin !== "null" && resolvedOrigin === savedOrigin;
+      } catch {
+        sameHubAsSaved = false;
+      }
+    }
+    const resolvedToken = explicitToken || envToken || (sameHubAsSaved ? savedToken : "");
+    this.url = resolvedUrl;
+    this.token = resolvedToken;
+    this.email = sameHubAsSaved && typeof saved?.email === "string" && saved.email.trim() ? saved.email.trim() : null;
     this.fetchImpl = fetchImpl;
   }
 
@@ -243,10 +279,39 @@ export class HubClient {
     });
     const parsed = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const err = new Error(parsed?.error || `Hub request ${method} ${pathname} failed (${response.status}).`);
+      const errObj = parsed?.error && typeof parsed.error === "object" ? parsed.error : null;
+      const candidateMsg =
+        (typeof errObj?.message === "string" && errObj.message.trim()) ||
+        (typeof parsed?.error === "string" && parsed.error.trim()) ||
+        (typeof parsed?.message === "string" && parsed.message.trim()) ||
+        "";
+      const message = candidateMsg || `Hub request ${method} ${pathname} failed (${response.status}).`;
+      const err = new Error(message);
       err.status = response.status;
-      err.code = parsed?.code ?? parsed?.data?.code ?? null;
+      err.code =
+        (typeof errObj?.code === "string" && errObj.code.trim()) ||
+        (typeof parsed?.code === "string" && parsed.code.trim()) ||
+        (typeof parsed?.data?.code === "string" && parsed.data.code.trim()) ||
+        null;
       err.computerId = parsed?.computerId ?? parsed?.data?.computerId ?? null;
+      err.requestId =
+        errObj?.requestId ||
+        parsed?.requestId ||
+        parsed?.request_id ||
+        response.headers?.get?.("x-request-id") ||
+        response.headers?.get?.("x-hivra-request-id") ||
+        null;
+      const bodyRetry =
+        typeof errObj?.retryAfterSeconds === "number" && Number.isFinite(errObj.retryAfterSeconds) && errObj.retryAfterSeconds >= 0
+          ? errObj.retryAfterSeconds
+          : typeof parsed?.retryAfterSeconds === "number" && Number.isFinite(parsed.retryAfterSeconds) && parsed.retryAfterSeconds >= 0
+            ? parsed.retryAfterSeconds
+            : null;
+      err.retryAfterSeconds = bodyRetry ?? parseRetryAfterHeader(response.headers?.get?.("retry-after"));
+      err.details =
+        (errObj?.details && typeof errObj.details === "object" ? errObj.details : null) ||
+        (parsed?.details && typeof parsed.details === "object" ? parsed.details : null) ||
+        null;
       throw err;
     }
     return parsed;

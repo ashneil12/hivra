@@ -2604,11 +2604,10 @@ export async function runCli(
   }
 
   if (cmd === "status") {
-    const cfg = loadCliConfig(stateDir);
     const identity = loadOrCreateHostIdentity({ cliDir: stateDir });
-    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    const client = new HubClient({ cliDir: stateDir, env, fetchImpl });
     let health = null;
-    if (cfg.url) {
+    if (client.url) {
       try {
         health = await client.health();
       } catch (error) {
@@ -2627,7 +2626,7 @@ export async function runCli(
     const meshGrouped = partitionPeersByLocation(meshPeers);
     const enabledFeatureCount = Object.values(features).filter(Boolean).length;
     const payload = {
-      hub: { url: cfg.url, authenticated: Boolean(cfg.token), email: cfg.email, health },
+      hub: { url: client.url || null, authenticated: client.isConfigured(), email: client.email, health },
       localHost: {
         nodeId: identity.nodeId,
         name: identity.name,
@@ -2655,7 +2654,7 @@ export async function runCli(
       json,
       stdout,
       lines: [
-        `Hub      : ${cfg.url || "(not logged in)"} (${health?.status || "unconfigured"})`,
+        `Hub      : ${client.url || "(not logged in)"} (${health?.status || "unconfigured"})`,
         `Host node: ${identity.name} [${identity.nodeId}]`,
         `Paired   : ${identity.pairedHubUrl || "not paired"}`,
         `Memory   : ${!features["shared-memory"] ? "disabled" : `local ${sharedMemory.localEnabled ? "ON" : "OFF"} (${sharedMemory.effectiveMemoryMode}) · cloud ${sharedMemory.enrolled ? "encrypted ON" : "off (opt-in)"}`}`,

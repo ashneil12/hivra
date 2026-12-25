@@ -27,6 +27,40 @@ export function defaultShimDir({ homeDir = os.homedir(), platform = process.plat
     : path.join(homeDir, ".local", "bin");
 }
 
+export function resolveInstalledEntryPath(cliPath, fallbackEntryPath = DEFAULT_CLI_ENTRY_PATH) {
+  if (!cliPath) return fallbackEntryPath;
+  try {
+    const real = fs.realpathSync(cliPath);
+    if (/\.(?:mjs|cjs|js)$/i.test(real)) return real;
+    const stat = fs.statSync(real);
+    if (!stat.isFile() || stat.size === 0 || stat.size > 65536) return fallbackEntryPath;
+    const raw = fs.readFileSync(real, "utf8");
+    if (raw.includes("\0")) return fallbackEntryPath;
+    if (/^#![^\r\n]*\bnode\b/.test(raw)) return real;
+
+    let parsed = null;
+    const singleQuoted = raw.match(/\b(?:exec[ \t]+)?node[ \t]+'((?:[^']|'\\'')+)'/);
+    if (singleQuoted) {
+      parsed = singleQuoted[1].replace(/'\\''/g, "'");
+    } else {
+      const doubleQuoted = raw.match(/\b(?:exec[ \t]+)?node[ \t]+"([^"\r\n]+)"/);
+      if (doubleQuoted) {
+        parsed = doubleQuoted[1];
+      } else {
+        const unquoted = raw.match(/\b(?:exec[ \t]+)?node[ \t]+([^\s"'`$;&|<>]+)/);
+        if (unquoted) parsed = unquoted[1];
+      }
+    }
+
+    if (parsed && parsed.trim()) {
+      return path.resolve(path.dirname(real), parsed.trim());
+    }
+  } catch {
+    // Fall back when shim cannot be read or parsed
+  }
+  return fallbackEntryPath;
+}
+
 export function detectCliInstallation({
   homeDir = os.homedir(),
   env = process.env,
@@ -94,7 +128,7 @@ export function detectCliInstallation({
     sessiondPath,
     preferredShimDir,
     shimDirOnPath,
-    entryPath: DEFAULT_CLI_ENTRY_PATH,
+    entryPath: resolveInstalledEntryPath(cliPath, DEFAULT_CLI_ENTRY_PATH),
   };
 }
 

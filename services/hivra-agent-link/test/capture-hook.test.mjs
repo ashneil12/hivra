@@ -257,6 +257,7 @@ describe("capture-hook", () => {
 
   it("redacts Hivra tokens, URL credentials/query secrets, auth headers, env secrets, and PEM headers", () => {
     const stripeSecret = ["rk", "live", "abcdef1234567890"].join("_");
+    const hivraApiKey = ["hvk", "live", "1234567890abcdef"].join("_");
     const sample = [
       "user_tok=hvu_1234567890abcdef",
       "daemon_tok=hvd_1234567890abcdef",
@@ -264,6 +265,7 @@ describe("capture-hook", () => {
       "org_tok=hvo_1234567890abcdef",
       "claim_tok=hvc_1234567890abcdef",
       "node_tok=hvn_1234567890abcdef",
+      `api_tok=${hivraApiKey}`,
       "otlp=hvra_otlp_v1_abcdef1234567890",
       "webhook=whsec_abcdef1234567890",
       "gitlab=glpat-abcdef1234567890",
@@ -288,6 +290,7 @@ describe("capture-hook", () => {
       "hvo_1234567890abcdef",
       "hvc_1234567890abcdef",
       "hvn_1234567890abcdef",
+      hivraApiKey,
       "hvra_otlp_v1_abcdef1234567890",
       "whsec_abcdef1234567890",
       "glpat-abcdef1234567890",

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { loadCliConfig, stripTrailingSlashes } from "./config.mjs";
+import { isReservedOrPrivateAddress } from "./egress-proxy.mjs";
 
 export const DEFAULT_DESIGN_HUB_URL = "https://hivra.cloud";
 export const DEFAULT_DESIGN_TIMEOUT_MS = 30_000;
@@ -505,6 +506,19 @@ export function resolveDesignConnection({ flags = {}, stateDir, env = process.en
     });
   }
 
+  let sameHubAsSaved = false;
+  const savedUrl = stripTrailingSlashes(saved?.url || "");
+  if (savedUrl) {
+    try {
+      const savedParsed = new URL(savedUrl);
+      sameHubAsSaved =
+        parsedUrl.origin !== "null" &&
+        parsedUrl.origin === savedParsed.origin;
+    } catch {
+      sameHubAsSaved = false;
+    }
+  }
+
   let token = "";
   let tokenSource = "none";
   if (typeof env.HIVRA_API_KEY === "string" && env.HIVRA_API_KEY.trim()) {
@@ -513,7 +527,7 @@ export function resolveDesignConnection({ flags = {}, stateDir, env = process.en
   } else if (typeof env.HIVRA_TOKEN === "string" && env.HIVRA_TOKEN.trim()) {
     token = env.HIVRA_TOKEN.trim();
     tokenSource = "env:HIVRA_TOKEN";
-  } else if (typeof saved?.token === "string" && saved.token.trim()) {
+  } else if (sameHubAsSaved && typeof saved?.token === "string" && saved.token.trim()) {
     token = saved.token.trim();
     tokenSource = "cli_config";
   }
@@ -577,28 +591,11 @@ function isBlockedPrivateHost(hostname) {
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
-    host === "metadata.google.internal" ||
-    host === "::1" ||
-    host === "::" ||
-    host === "0:0:0:0:0:0:0:1"
+    host === "metadata.google.internal"
   ) {
     return true;
   }
-  // IPv6 ULA (fc00::/7), link-local (fe80::/10), IPv4-mapped (::ffff:...)
-  if (host.includes(":")) {
-    if (/^(?:fc|fd|fe[89ab]|::ffff:)/i.test(host)) return true;
-  }
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const [a, b, c, d] = ipv4Match.slice(1).map(Number);
-    if ([a, b, c, d].some((n) => n < 0 || n > 255)) return true;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-  }
-  return false;
+  return isReservedOrPrivateAddress(host);
 }
 
 function validateDownloadUrl(raw, { hubUrl } = {}) {

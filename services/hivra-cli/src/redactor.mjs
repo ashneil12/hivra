@@ -14,7 +14,7 @@ const AUTH_HEADER_PATTERN = /\b((?:Proxy-)?Authorization|Set-Cookie|Cookie)(\s*[
 const BEARER_PATTERN = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const URL_QUERY_SECRET_PATTERN = /([?&](?:token|code|api_?key|secret|password|access_token|refresh_token)=)([^&\s"']+)/gi;
 const PREFIXED_TOKEN_PATTERN =
-  /\b(?:hvu|hvd|hvx|hvo|hvc)_[A-Za-z0-9_-]{8,}|\bhvra_brain_v1_[A-Za-z0-9_-]{8,}|\b(?:ghp|gho|github_pat|glpat)_[A-Za-z0-9_-]{8,}|\b(?:sk-|sk_live_|whsec_)[A-Za-z0-9_-]{12,}/g;
+  /\b(?:hvu|hvd|hvx|hvo|hvc|hvk|hvn)_[A-Za-z0-9_-]{8,}|\bhvra_brain_v1_[A-Za-z0-9_-]{8,}|\b(?:ghp|gho|github_pat|glpat)_[A-Za-z0-9_-]{8,}|\b(?:sk-|sk_live_|whsec_)[A-Za-z0-9_-]{12,}/g;
 
 function isBenignPublicHubUrl(value) {
   try {
@@ -41,6 +41,7 @@ export class SecretRedactor {
   static fromEnv(env = process.env) {
     const secrets = [];
     for (const [key, value] of Object.entries(env || {})) {
+      if (key === "PWD" || key === "OLDPWD") continue;
       if (typeof value === "string" && value.length >= 6 && ENV_SECRET_KEY_PATTERN.test(key)) {
         if (isBenignPublicHubUrl(value)) continue;
         secrets.push(value);

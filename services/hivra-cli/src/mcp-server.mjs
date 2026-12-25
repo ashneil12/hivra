@@ -68,7 +68,7 @@ import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mj
 
 import { detectCodingAgents } from "./agent-installer.mjs";
 import { buildUniversalAgentJoinPack } from "./agent-invite.mjs";
-import { isFeatureEnabled, loadCliConfig, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
+import { isFeatureEnabled, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
 import { runDoctor } from "./doctor.mjs";
 import {
   callSessionApi,
@@ -1472,7 +1472,7 @@ export async function callHubTool(
     shutdownSignal = null,
   } = {},
 ) {
-  const client = new HubClient({ cliDir, fetchImpl });
+  const client = new HubClient({ cliDir, env, fetchImpl });
   const bridgeOpts = { homeDir, env };
 
   const isAllowedInObserveTier = (toolName, toolArgs) => {
@@ -1589,10 +1589,9 @@ export async function callHubTool(
       }
 
       case "hivra_status": {
-        const cfg = loadCliConfig(cliDir);
         const identity = loadOrCreateHostIdentity({ cliDir });
         let hubHealth = null;
-        if (cfg.url) {
+        if (client.url) {
           try {
             hubHealth = await client.health();
           } catch (error) {
@@ -1600,7 +1599,7 @@ export async function callHubTool(
           }
         }
         return toolResult({
-          hub: { url: cfg.url, authenticated: Boolean(cfg.token), email: cfg.email, health: hubHealth },
+          hub: { url: client.url || null, authenticated: client.isConfigured(), email: client.email, health: hubHealth },
           localHost: {
             nodeId: identity.nodeId,
             name: identity.name,
@@ -2197,7 +2196,6 @@ export async function callHubTool(
       }
 
       case "hivra_guide": {
-        const cfg = loadCliConfig(cliDir);
         const policy = sessionBridge.readAgentPolicy(bridgeOpts);
         const agents = detectCodingAgents({ homeDir, env });
         const daemonInstalled = Boolean(sessionBridge.findCompanionBinary("hivra-sessiond", bridgeOpts));
@@ -2223,8 +2221,8 @@ export async function callHubTool(
           summary:
             "Hivra gives you one unified toolbox for local-first Shared Memory, Anti-Delusion Checkpoints, Unified Agent Mesh, Tamper-Evident QA, Isolated Browsers, Desktop CUA, persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
           hub: {
-            signedIn: Boolean(cfg.url && cfg.token),
-            url: cfg.url || null,
+            signedIn: client.isConfigured(),
+            url: client.url || null,
           },
           permissions: {
             tier: policy.tier,
@@ -2828,9 +2826,8 @@ export async function callHubTool(
         const agentArg = typeof args?.agent === "string" && args.agent.trim() ? args.agent.trim() : "custom";
         const label = typeof args?.label === "string" && args.label.trim() ? args.label.trim() : undefined;
         const alias = typeof args?.alias === "string" && args.alias.trim() ? args.alias.trim() : undefined;
-        const cfg = loadCliConfig(cliDir);
         let enrollment = null;
-        if (cfg?.token && cfg?.url) {
+        if (client.isConfigured()) {
           try {
             enrollment = await client.autoEnrollSharedMemory({
               label: label || `${agentArg} (via Hivra invite)`,
@@ -2845,7 +2842,7 @@ export async function callHubTool(
           agent: agentArg,
           label,
           alias,
-          hubUrl: cfg?.url || "https://hivra.cloud",
+          hubUrl: client.url || "https://hivra.cloud",
           enrollment,
         });
         return toolResult(pack);
@@ -3259,7 +3256,7 @@ export async function callHubTool(
             error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
           }, true);
         }
-        const client = new HubClient({ cliDir, fetchImpl });
+        const client = new HubClient({ cliDir, env, fetchImpl });
         const res = await moveToCloud({
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : "auto",
@@ -3289,7 +3286,7 @@ export async function callHubTool(
             error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
           }, true);
         }
-        const client = new HubClient({ cliDir, fetchImpl });
+        const client = new HubClient({ cliDir, env, fetchImpl });
         const res = await moveToLocal({
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : null,
@@ -3325,8 +3322,8 @@ export async function callHubTool(
           }
           hmacKey = env[varName];
         }
-        const cfg = loadCliConfig(cliDir);
-        const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir, fetchImpl }) : null;
+        const candidateHub = new HubClient({ cliDir, env, fetchImpl });
+        const hubClient = candidateHub.isConfigured() ? candidateHub : null;
         const res = await runQaPlan({
           planInput,
           repoDir: typeof args?.repo_dir === "string" && args.repo_dir.trim() ? args.repo_dir.trim() : process.cwd(),
