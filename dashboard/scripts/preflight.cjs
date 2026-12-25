@@ -22,7 +22,7 @@ const USAGE_TEXT = [
   "  --base <git-ref>          Base commit/ref for diff-scoped checks (default: origin/canary, origin/main, canary, main, or HEAD)",
   "  --fail-fast               Stop immediately after the first failing step",
   "  --allow-missing-gitleaks  Skip gitleaks steps when the gitleaks binary is not installed",
-  "  --skip-heavy              Skip lint and typecheck steps",
+  "  --skip-heavy              Skip jest:related, lint, and typecheck steps",
   "  -h, --help                Show this help message",
 ].join("\n");
 
@@ -91,6 +91,86 @@ function hasCommitsSince(repoRoot, baseRef) {
   }
   const count = Number.parseInt((res.stdout || "").trim(), 10);
   return Number.isFinite(count) && count > 0;
+}
+
+const DASHBOARD_SRC_CODE_RE = /^dashboard\/src\/.+\.(?:[cm]?[jt]sx?)$/i;
+
+/**
+ * Collects repository-relative paths under `pathPrefix` across `baseRef...HEAD`
+ * (falling back to `baseRef..HEAD` on shallow clones without a merge-base),
+ * staged index, unstaged worktree, and untracked files using NUL-delimited `-z`
+ * output so spaces/non-ASCII paths are never git-quoted.
+ */
+function collectChangedRepoFiles(repoRoot, baseRef, pathPrefix, options = {}) {
+  const includeDeleted = Boolean(options.includeDeleted);
+  const diffFilterArgs = includeDeleted ? [] : ["--diff-filter=ACMR"];
+  const env = sanitizedGitEnv();
+  const runGit = (args) =>
+    spawnSync("git", args, {
+      cwd: repoRoot,
+      env,
+      encoding: "utf8",
+    });
+
+  // Try 3-dot merge-base diff first; fall back to 2-dot diff on shallow clones without merge-base.
+  let branchDiff = runGit(["diff", "--name-only", "-z", ...diffFilterArgs, `${baseRef}...HEAD`, "--", pathPrefix]);
+  if (branchDiff.status !== 0) {
+    branchDiff = runGit(["diff", "--name-only", "-z", ...diffFilterArgs, `${baseRef}..HEAD`, "--", pathPrefix]);
+  }
+
+  const results = [
+    branchDiff,
+    runGit(["diff", "--name-only", "-z", ...diffFilterArgs, "--cached", "--", pathPrefix]),
+    runGit(["diff", "--name-only", "-z", ...diffFilterArgs, "--", pathPrefix]),
+    runGit(["ls-files", "--others", "--exclude-standard", "-z", "--", pathPrefix]),
+  ];
+
+  const found = new Set();
+  for (const res of results) {
+    if (!res || res.status !== 0) continue;
+    for (const rawEntry of String(res.stdout || "").split("\0")) {
+      const rel = rawEntry.replace(/\\/g, "/");
+      if (!rel) continue;
+      if (includeDeleted || fs.existsSync(path.join(repoRoot, rel))) {
+        found.add(rel);
+      }
+    }
+  }
+  return [...found].sort();
+}
+
+/**
+ * Collects changed/added `dashboard/src/**` source files as dashboard-relative `src/...` paths
+ * for `jest --findRelatedTests`.
+ */
+function collectChangedDashboardSrcFiles(repoRoot, baseRef, options = {}) {
+  const rawPaths = Array.isArray(options.changedDashboardSrcFiles)
+    ? options.changedDashboardSrcFiles
+    : collectChangedRepoFiles(repoRoot, baseRef, "dashboard/src", { includeDeleted: false });
+  const normalized = new Set();
+  for (const raw of rawPaths) {
+    const clean = String(raw || "").trim().replace(/\\/g, "/");
+    if (!clean) continue;
+    if (DASHBOARD_SRC_CODE_RE.test(clean)) {
+      normalized.add(clean.slice("dashboard/".length));
+    } else if (/^src\/.+\.(?:[cm]?[jt]sx?)$/i.test(clean)) {
+      normalized.add(clean);
+    }
+  }
+  return [...normalized].sort();
+}
+
+/**
+ * Collects changed/added/deleted `.github/workflows/**` files to gate workflow action-inventory checks.
+ */
+function collectChangedWorkflowFiles(repoRoot, baseRef, options = {}) {
+  const rawPaths = Array.isArray(options.changedWorkflowFiles)
+    ? options.changedWorkflowFiles
+    : collectChangedRepoFiles(repoRoot, baseRef, ".github/workflows", { includeDeleted: true });
+  return rawPaths
+    .map((p) => String(p || "").trim().replace(/\\/g, "/"))
+    .filter((p) => /^\.github\/workflows\/.+\.ya?ml$/i.test(p))
+    .sort();
 }
 
 function hasBinary(bin) {
@@ -288,10 +368,40 @@ function buildPreflightPlan(options = {}) {
         path.join(dashboardDir, "src", "__tests__", "user-copy-vocabulary.test.ts")
       ),
     },
+    {
+      name: "compare-global-framing",
+      cmd: jestRunner.cmd,
+      args: [
+        ...jestRunner.prefixArgs,
+        "--runTestsByPath",
+        "src/lib/compare/__tests__/global-framing-guard.test.ts",
+        "--no-coverage",
+      ],
+      cwd: dashboardDir,
+      shell: jestRunner.shell,
+      optional: !fs.existsSync(
+        path.join(dashboardDir, "src", "lib", "compare", "__tests__", "global-framing-guard.test.ts")
+      ),
+      skipReason: "compare global-framing guard not present in this repository",
+    },
     npmStep("verify:formal", ["run", "verify:formal"], {
       optional: !scripts["verify:formal"],
     }),
   ];
+
+  // Diff-scoped workflow action-inventory check whenever `.github/workflows/*.yml` changes
+  const workflowInventoryTest = path.join(repoRoot, "scripts", "release", "public-release-metadata.test.mjs");
+  const changedWorkflows = collectChangedWorkflowFiles(repoRoot, baseRef, options);
+  if (changedWorkflows.length > 0 && fs.existsSync(workflowInventoryTest)) {
+    steps.push({
+      name: "workflow-inventory",
+      cmd: process.execPath,
+      args: ["--test", workflowInventoryTest],
+      cwd: repoRoot,
+      shell: false,
+      optional: false,
+    });
+  }
 
   // Diff-scoped gitleaks: scan commits since baseRef (when present) AND uncommitted working-tree changes
   const gitleaksConfig = path.join(repoRoot, ".gitleaks.toml");
@@ -358,6 +468,24 @@ function buildPreflightPlan(options = {}) {
 
   // Heavy Node checks run sequentially at the end to avoid local memory contention
   if (!options.skipHeavy) {
+    const changedSrcFiles = collectChangedDashboardSrcFiles(repoRoot, baseRef, options);
+    if (changedSrcFiles.length > 0) {
+      steps.push({
+        name: "jest:related",
+        cmd: jestRunner.cmd,
+        args: [
+          ...jestRunner.prefixArgs,
+          "--findRelatedTests",
+          "--passWithNoTests",
+          "--no-coverage",
+          "--runInBand",
+          ...changedSrcFiles,
+        ],
+        cwd: dashboardDir,
+        shell: jestRunner.shell,
+        optional: false,
+      });
+    }
     steps.push(
       npmStep("lint", ["run", "lint"], { optional: !scripts.lint }),
       npmStep("typecheck", ["run", "typecheck"], { optional: !scripts.typecheck })
@@ -453,6 +581,8 @@ if (require.main === module) {
 module.exports = {
   USAGE_TEXT,
   buildPreflightPlan,
+  collectChangedDashboardSrcFiles,
+  collectChangedWorkflowFiles,
   parseArgs,
   resolveBaseRef,
   resolveCommitSha,

@@ -182,6 +182,80 @@ describe("unified npm run preflight runner (public repo parity)", () => {
     expect(skippedGitleaks?.skipReason).toMatch(/--allow-missing-gitleaks/);
   });
 
+  it("schedules diff-scoped jest:related for changed dashboard/src files and omits it when empty or --skip-heavy", () => {
+    const withChangedSrc = buildPreflightPlan({
+      dashboardDir: DASHBOARD_DIR,
+      repoRoot: REPO_ROOT,
+      base: "HEAD",
+      env: {},
+      hasGitleaks: true,
+      changedDashboardSrcFiles: [
+        "dashboard/src/lib/v1/sandboxes-create.ts",
+        "dashboard/src/lib/mcp/hub-mcp-server.ts",
+        "dashboard/src/lib/v1/sandboxes-create.ts",
+        "dashboard/src/README.md",
+      ],
+      changedWorkflowFiles: [],
+    });
+    const relatedStep = withChangedSrc.steps.find((s) => s.name === "jest:related");
+    expect(relatedStep).toBeDefined();
+    expect(relatedStep?.optional).toBe(false);
+    expect(relatedStep?.args).toEqual(
+      expect.arrayContaining([
+        "--findRelatedTests",
+        "--passWithNoTests",
+        "--no-coverage",
+        "--runInBand",
+        "src/lib/mcp/hub-mcp-server.ts",
+        "src/lib/v1/sandboxes-create.ts",
+      ])
+    );
+    expect(relatedStep?.args).not.toContain("src/README.md");
+
+    // Empty dashboard/src diff omits jest:related completely
+    const withNoChangedSrc = buildPreflightPlan({
+      dashboardDir: DASHBOARD_DIR,
+      repoRoot: REPO_ROOT,
+      base: "HEAD",
+      env: {},
+      hasGitleaks: true,
+      changedDashboardSrcFiles: [],
+      changedWorkflowFiles: [],
+    });
+    expect(withNoChangedSrc.steps.find((s) => s.name === "jest:related")).toBeUndefined();
+
+    // --skip-heavy omits jest:related even when dashboard/src files changed
+    const withSkipHeavy = buildPreflightPlan({
+      dashboardDir: DASHBOARD_DIR,
+      repoRoot: REPO_ROOT,
+      base: "HEAD",
+      env: {},
+      hasGitleaks: true,
+      skipHeavy: true,
+      changedDashboardSrcFiles: ["dashboard/src/lib/v1/sandboxes-create.ts"],
+      changedWorkflowFiles: [],
+    });
+    expect(withSkipHeavy.steps.find((s) => s.name === "jest:related")).toBeUndefined();
+    expect(withSkipHeavy.steps.find((s) => s.name === "lint")).toBeUndefined();
+    expect(withSkipHeavy.steps.find((s) => s.name === "typecheck")).toBeUndefined();
+
+    // Workflow changes schedule workflow-inventory check; non-workflow diffs omit it
+    const withWorkflowChange = buildPreflightPlan({
+      dashboardDir: DASHBOARD_DIR,
+      repoRoot: REPO_ROOT,
+      base: "HEAD",
+      env: {},
+      hasGitleaks: true,
+      changedDashboardSrcFiles: [],
+      changedWorkflowFiles: [".github/workflows/dashboard-ci.yml"],
+    });
+    const wfStep = withWorkflowChange.steps.find((s) => s.name === "workflow-inventory");
+    expect(wfStep).toBeDefined();
+    expect(wfStep?.args?.[0]).toBe("--test");
+    expect(wfStep?.args?.[1]).toMatch(/public-release-metadata\.test\.mjs$/);
+    expect(withNoChangedSrc.steps.find((s) => s.name === "workflow-inventory")).toBeUndefined();
+  });
+
   it("returns deterministic exit codes for pass, fail, --fail-fast, and --help", () => {
     const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});

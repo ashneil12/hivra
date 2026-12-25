@@ -748,23 +748,254 @@ const RELEASE_OR_BACKSYNC_HEAD_RE =
 const RELEASE_OR_BACKSYNC_TITLE_RE =
   /^(?:chore\(release\)\s*:|chore\((?:canary|sync)\)\s*:\s*(?:back-?sync|sync[- ]from[- ]public|release|promote)\b|release\s*:|back-?sync\b)/i;
 
-const PREFLIGHT_LINE_PREFIX =
-  "^[ \\t]*(?:(?:[-*+][ \\t]+(?:\\[[xX]\\][ \\t]+)?|>[ \\t]+|#{1,6}[ \\t]+))?(?:`|\\*{1,2}|_{1,2})?Preflight(?:\\*{1,2}|_{1,2}|`)?[ \\t]*:(?:\\*{1,2}|_{1,2}|`)?[ \\t]*(?:`|\\*{1,2}|_{1,2})?";
+const INLINE_WRAPPER_CHARS = new Set(["*", "_", "`"]);
 
-const PREFLIGHT_PASS_LINE_RE = new RegExp(
-  `${PREFLIGHT_LINE_PREFIX}PASS(?:\\*{1,2}|_{1,2}|\`)?(?:$|[ \\t.,;:!?\\)\\u2014\\u2013\\-])`,
-  "i",
-);
+function isInlineWrapper(ch) {
+  return INLINE_WRAPPER_CHARS.has(ch);
+}
 
-const PREFLIGHT_FAIL_LINE_RE = new RegExp(
-  `${PREFLIGHT_LINE_PREFIX}FAIL(?:\\*{1,2}|_{1,2}|\`)?(?:$|[ \\t.,;:!?\\)\\u2014\\u2013\\-])`,
-  "i",
-);
+function skipHorizontalSpaces(str, pos) {
+  let i = pos;
+  while (i < str.length && isHorizontalSpace(str[i])) i += 1;
+  return i;
+}
 
-const PREFLIGHT_NA_LINE_RE = new RegExp(
-  `${PREFLIGHT_LINE_PREFIX}N\\/A(?:\\*{1,2}|_{1,2}|\`)?[ \\t]*(?:\\(([^)\\r\\n]{3,})\\)|(?:\\u2014|\\u2013|-|:)[ \\t]*([^\\r\\n]{3,}))`,
-  "i",
-);
+function skipInlineWrappers(str, pos) {
+  let i = pos;
+  while (i < str.length && isInlineWrapper(str[i])) i += 1;
+  return i;
+}
+
+function skipSpacesAndWrappers(str, pos) {
+  let i = pos;
+  while (i < str.length && (isHorizontalSpace(str[i]) || isInlineWrapper(str[i]))) i += 1;
+  return i;
+}
+
+function stripTrailingInlineWrappers(str) {
+  let end = str.length;
+  while (end > 0 && (isHorizontalSpace(str[end - 1]) || isInlineWrapper(str[end - 1]))) {
+    end -= 1;
+  }
+  return str.slice(0, end);
+}
+
+function isPreflightVerdictBoundary(ch) {
+  if (!ch) return true;
+  return (
+    isHorizontalSpace(ch) ||
+    isInlineWrapper(ch) ||
+    ch === "." ||
+    ch === "," ||
+    ch === ";" ||
+    ch === ":" ||
+    ch === "!" ||
+    ch === "?" ||
+    ch === ")" ||
+    ch === "(" ||
+    ch === "-" ||
+    ch === "\u2013" ||
+    ch === "\u2014"
+  );
+}
+
+function isCommandPrefixBoundary(ch) {
+  if (!ch) return true;
+  return (
+    isHorizontalSpace(ch) ||
+    isInlineWrapper(ch) ||
+    ch === ":" ||
+    ch === "\u2014" ||
+    ch === "\u2013" ||
+    ch === "="
+  );
+}
+
+/**
+ * Matches an optional preflight command prefix at the start of a line/bullet, e.g.:
+ * - **`cd dashboard && npm run preflight`:** **`Preflight: PASS (...)`**
+ * - `npm run preflight` -> `Preflight: PASS`
+ * Strictly limited to the preflight command + optional CLI flags (`--...` / `--base <ref>`)
+ * so prose like "npm run preflight failed locally so I still need Preflight: PASS"
+ * and "npm run preflight-broken: Preflight: PASS" stay rejected fail-closed in O(n) time.
+ */
+function skipOptionalPreflightCommandPrefix(line, startPos) {
+  const pos = skipSpacesAndWrappers(line, startPos);
+  const cmdPrefixes = ["cd dashboard && npm run preflight", "npm run preflight"];
+  let matchedLen = 0;
+  for (const prefix of cmdPrefixes) {
+    if (line.slice(pos, pos + prefix.length).toLowerCase() === prefix) {
+      if (isCommandPrefixBoundary(line[pos + prefix.length])) {
+        matchedLen = prefix.length;
+        break;
+      }
+    }
+  }
+  if (matchedLen === 0) return startPos;
+
+  let i = pos + matchedLen;
+  // Consume optional CLI flags (e.g. `-- --skip-heavy --base origin/canary`) without scanning prose.
+  while (i < line.length) {
+    const wsEnd = skipHorizontalSpaces(line, i);
+    if (wsEnd === i || wsEnd >= line.length) break;
+    // Stop before a separator (`=>`, `->`, `—`, `–`, `:`) or a standalone `- ` dash separator.
+    const nextCh = line[wsEnd];
+    if (
+      isInlineWrapper(nextCh) ||
+      nextCh === ":" ||
+      nextCh === "\u2014" ||
+      nextCh === "\u2013" ||
+      ((nextCh === "=" || nextCh === "-") && line[wsEnd + 1] === ">") ||
+      (nextCh === "-" && isHorizontalSpace(line[wsEnd + 1]))
+    ) {
+      i = wsEnd;
+      break;
+    }
+    if (nextCh !== "-") {
+      break;
+    }
+    // Consume one flag token (e.g. `--`, `--skip-heavy`, `--base=origin/canary`).
+    let tokEnd = wsEnd;
+    while (
+      tokEnd < line.length &&
+      !isHorizontalSpace(line[tokEnd]) &&
+      !isInlineWrapper(line[tokEnd]) &&
+      line[tokEnd] !== ":"
+    ) {
+      tokEnd += 1;
+    }
+    const token = line.slice(wsEnd, tokEnd);
+    i = tokEnd;
+    // If the flag is `--base`, allow one following git-ref value token.
+    if (token === "--base") {
+      const valStart = skipHorizontalSpaces(line, i);
+      if (valStart > i && valStart < line.length && !isInlineWrapper(line[valStart])) {
+        let valEnd = valStart;
+        while (
+          valEnd < line.length &&
+          !isHorizontalSpace(line[valEnd]) &&
+          !isInlineWrapper(line[valEnd]) &&
+          line[valEnd] !== ":"
+        ) {
+          valEnd += 1;
+        }
+        i = valEnd;
+      }
+    }
+  }
+
+  i = skipSpacesAndWrappers(line, i);
+  // Consume one separator (check 2-char `=>`/`->` BEFORE 1-char `-`).
+  if (i < line.length) {
+    if ((line[i] === "=" || line[i] === "-") && line[i + 1] === ">") {
+      i += 2;
+    } else if (line[i] === ":" || line[i] === "\u2014" || line[i] === "\u2013" || line[i] === "-") {
+      i += 1;
+    }
+  }
+  return skipSpacesAndWrappers(line, i);
+}
+
+/**
+ * Linear-time parser for a single line of a PR body looking for a `Preflight: PASS|FAIL|N/A`
+ * attestation. Accepts stacked inline Markdown wrappers (`**`Preflight: PASS`**`) and
+ * command-prefixed bullets (`- **`cd dashboard && npm run preflight`:** **`Preflight: PASS`**`)
+ * while rejecting unchecked task boxes (`- [ ]`) and arbitrary prose mentions.
+ */
+function parsePreflightAttestationLine(rawLine) {
+  const line = String(rawLine || "");
+  const len = line.length;
+  let pos = skipHorizontalSpaces(line, 0);
+  if (pos >= len) return null;
+
+  // Strip optional Markdown container prefixes (blockquotes, list items, ATX headings).
+  while (pos < len) {
+    if (line[pos] === ">") {
+      pos = skipHorizontalSpaces(line, pos + 1);
+      continue;
+    }
+    if (
+      (line[pos] === "-" || line[pos] === "*" || line[pos] === "+") &&
+      pos + 1 < len &&
+      isHorizontalSpace(line[pos + 1])
+    ) {
+      pos = skipHorizontalSpaces(line, pos + 1);
+      if (pos + 2 < len && line[pos] === "[" && line[pos + 2] === "]") {
+        const mark = line[pos + 1];
+        if (mark === "x" || mark === "X") {
+          if (pos + 3 < len && isHorizontalSpace(line[pos + 3])) {
+            pos = skipHorizontalSpaces(line, pos + 3);
+          } else {
+            return null;
+          }
+        } else {
+          // Unchecked or malformed task box (e.g. `- [ ] Preflight: PASS`) must fail closed.
+          return null;
+        }
+      }
+      continue;
+    }
+    if (line[pos] === "#") {
+      let hashes = 0;
+      while (pos + hashes < len && hashes < 7 && line[pos + hashes] === "#") hashes += 1;
+      if (hashes >= 1 && hashes <= 6 && pos + hashes < len && isHorizontalSpace(line[pos + hashes])) {
+        pos = skipHorizontalSpaces(line, pos + hashes);
+        continue;
+      }
+    }
+    break;
+  }
+
+  // Allow an optional preflight command prefix (e.g. `- **`cd dashboard && npm run preflight`:** ...`).
+  pos = skipOptionalPreflightCommandPrefix(line, pos);
+  pos = skipInlineWrappers(line, pos);
+
+  if (line.slice(pos, pos + 9).toLowerCase() !== "preflight") return null;
+  pos += 9;
+  pos = skipInlineWrappers(line, pos);
+  pos = skipHorizontalSpaces(line, pos);
+  if (pos >= len || line[pos] !== ":") return null;
+  pos += 1;
+  pos = skipSpacesAndWrappers(line, pos);
+
+  const rest = line.slice(pos);
+  const restLower = rest.toLowerCase();
+
+  if (restLower.startsWith("fail") && isPreflightVerdictBoundary(rest[4])) {
+    return { kind: "fail" };
+  }
+  if (restLower.startsWith("pass") && isPreflightVerdictBoundary(rest[4])) {
+    return { kind: "pass" };
+  }
+  if (restLower.startsWith("n/a") && isPreflightVerdictBoundary(rest[3])) {
+    let afterNa = skipInlineWrappers(rest, 3);
+    afterNa = skipHorizontalSpaces(rest, afterNa);
+    if (afterNa >= rest.length) return null;
+
+    let reason = "";
+    if (rest[afterNa] === "(") {
+      const closeParen = rest.indexOf(")", afterNa + 1);
+      if (closeParen === -1) return null;
+      reason = stripTrailingInlineWrappers(rest.slice(afterNa + 1, closeParen)).trim();
+    } else if (
+      rest[afterNa] === "\u2014" ||
+      rest[afterNa] === "\u2013" ||
+      rest[afterNa] === "-" ||
+      rest[afterNa] === ":"
+    ) {
+      reason = stripTrailingInlineWrappers(rest.slice(afterNa + 1)).trim();
+    } else {
+      return null;
+    }
+
+    if (reason.length >= 3) {
+      return { kind: "na", reason };
+    }
+    return null;
+  }
+
+  return null;
+}
 
 /**
  * Skips optional Markdown container prefixes (nested blockquotes `>` and list item
@@ -836,11 +1067,10 @@ function findBlockContentStart(text, lineStart, lineEnd) {
 }
 
 /**
- * Linear-time HTML comment stripper that preserves fenced code blocks and inline
- * backtick spans verbatim (so pasted `npm run preflight` output remains visible and
- * `<!--` inside code examples cannot swallow real attestations) while stripping
- * closed and unclosed block-level HTML comments (`<!-- ...`, including inside
- * blockquotes and list items) so template or quoted comments cannot spoof `Preflight: PASS`.
+ * Linear-time stripper for HTML comments (`<!-- ... -->`) AND fenced code blocks
+ * (``` / ~~~) that preserves inline backtick spans verbatim (so `` `Preflight: PASS` ``
+ * remains visible while `<!--` inside fenced code blocks cannot swallow real attestations
+ * outside them, and fenced code blocks cannot spoof `Preflight: PASS`).
  */
 function stripHtmlComments(rawText) {
   const text = String(rawText || "").replace(/\r\n?/g, "\n");
@@ -916,7 +1146,7 @@ function stripHtmlComments(rawText) {
             }
           }
         }
-        out.push(text.slice(i, lineEnd < len ? lineEnd + 1 : len));
+        out.push("\n");
         i = lineEnd < len ? lineEnd + 1 : len;
         atLineStart = true;
         continue;
@@ -956,7 +1186,7 @@ function stripHtmlComments(rawText) {
         if (fence) {
           inFenceChar = fence.char;
           inFenceLen = fence.len;
-          out.push(text.slice(i, lineEnd < len ? lineEnd + 1 : len));
+          out.push("\n");
           i = lineEnd < len ? lineEnd + 1 : len;
           atLineStart = true;
           continue;
@@ -1004,7 +1234,7 @@ function stripHtmlComments(rawText) {
       }
 
       if (closePos !== -1) {
-        out.push(text.slice(i, closePos + tickLen));
+        out.push(text.slice(i, closePos + tickLen).replace(/\n/g, " "));
         i = closePos + tickLen;
         atLineStart = false;
         continue;
@@ -1131,18 +1361,14 @@ function evaluatePreflightAttestationGuard({
   let sawNa = false;
 
   for (const line of lines) {
-    if (PREFLIGHT_FAIL_LINE_RE.test(line)) {
+    const parsed = parsePreflightAttestationLine(line);
+    if (!parsed) continue;
+    if (parsed.kind === "fail") {
       sawFail = true;
-    } else if (PREFLIGHT_PASS_LINE_RE.test(line)) {
+    } else if (parsed.kind === "pass") {
       sawPass = true;
-    } else {
-      const naMatch = PREFLIGHT_NA_LINE_RE.exec(line);
-      if (naMatch) {
-        const naReason = String(naMatch[1] || naMatch[2] || "").trim();
-        if (naReason.length >= 3) {
-          sawNa = true;
-        }
-      }
+    } else if (parsed.kind === "na") {
+      sawNa = true;
     }
   }
 
@@ -1188,7 +1414,10 @@ function formatPreflightAttestationFailure(result) {
     "PR preflight attestation guard FAILED (L2):",
     result.detail || 'PR description is missing a valid "Preflight: PASS" attestation.',
     "",
-    "Fix: Run `cd dashboard && npm run preflight` locally (verifying diff-scoped gitleaks, lint, typecheck, and all mechanical guards), fix any failures, and add `Preflight: PASS` to the PR description.",
+    "Fix: Run `cd dashboard && npm run preflight` locally (verifying diff-scoped gitleaks, lint, typecheck, and all mechanical guards), fix any failures, and add a standalone line to the PR description (outside HTML comments and fenced code blocks):",
+    "",
+    "Preflight: PASS",
+    "",
     "(Draft PRs are exempt until marked ready for review; release-train and back-sync PRs may use `Preflight: N/A (<reason>)`.)",
   ].join("\n");
 }
@@ -1201,6 +1430,7 @@ module.exports = {
   decidePrLabels,
   stripMarkdownNoise,
   stripHtmlComments,
+  parsePreflightAttestationLine,
   isDocsOnlyFiles,
   isReleaseOrBacksyncPr,
   findAutoCloseReferences,
