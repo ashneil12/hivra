@@ -158,13 +158,13 @@ test("Canary env read selects only bound production-scope Supabase values", asyn
     if (path.startsWith("/v4/")) return aliasFixture();
     return {
       envs: [
-        { key: "SUPABASE_URL", value: "https://supabase.canary.hermesos.cloud", target: ["production"], updatedAt: 2 },
+        { key: "SUPABASE_URL", value: "https://supabase-canary.hermesos.cloud", target: ["production"], updatedAt: 2 },
         { key: "SUPABASE_SERVICE_ROLE_KEY", value: serviceRole, target: ["production"], updatedAt: 2 },
       ],
     };
   };
   assert.deepEqual(await loadCanaryTestEnv({ projectId: PROJECT, deploymentId: DEPLOYMENT, get: selfHostedGet }), {
-    LAUNCH_SWEEP_SUPABASE_URL: "https://supabase.canary.hermesos.cloud",
+    LAUNCH_SWEEP_SUPABASE_URL: "https://supabase-canary.hermesos.cloud",
     LAUNCH_SWEEP_SUPABASE_SERVICE_ROLE_KEY: serviceRole,
   });
 

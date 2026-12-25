@@ -63,7 +63,7 @@ export function resolveVmidReferencePlane(env: EnvLike = process.env): string | 
 
     // For all self-hosted, custom-domain, IP, or custom-port endpoints,
     // combine a readable slug with a 64-bit SHA-256 digest of the canonical
-    // host[:port] so distinct endpoints (e.g. supabase.canary.hermesos.cloud,
+    // host[:port] so distinct endpoints (e.g. supabase-canary.hermesos.cloud,
     // supabase.hivra.cloud, 10.250.20.10:8000, 10.250.20.11:8000, or long /
     // hyphen-vs-dot-similar hosts) can never collapse to the same plane file.
     const canonicalHostPort = parsed.port ? `${hostname}:${parsed.port}` : hostname;

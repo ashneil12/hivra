@@ -400,9 +400,9 @@ describe('next config', () => {
   });
 
   it('derives dynamic https and wss Supabase CSP connect-src origins from NEXT_PUBLIC_SUPABASE_URL without *.supabase.co wildcards', async () => {
-    expect(resolveSupabaseCspSources('https://supabase.canary.hermesos.cloud')).toEqual([
-      'https://supabase.canary.hermesos.cloud',
-      'wss://supabase.canary.hermesos.cloud',
+    expect(resolveSupabaseCspSources('https://supabase-canary.hermesos.cloud')).toEqual([
+      'https://supabase-canary.hermesos.cloud',
+      'wss://supabase-canary.hermesos.cloud',
     ]);
     expect(resolveSupabaseCspSources('https://supabase.hivra.cloud/rest/v1')).toEqual([
       'https://supabase.hivra.cloud',
@@ -421,7 +421,7 @@ describe('next config', () => {
 
     const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     try {
-      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.canary.hermesos.cloud';
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase-canary.hermesos.cloud';
       const headers = await nextConfig.headers?.();
       const documentHeaders = headers?.find((entry) => entry.source === '/(.*)')?.headers ?? [];
       const csp = documentHeaders.find(
@@ -429,8 +429,8 @@ describe('next config', () => {
       )?.value;
       const connectSrc = csp?.split('; ').find((directive) => directive.startsWith('connect-src '));
 
-      expect(connectSrc).toContain('https://supabase.canary.hermesos.cloud');
-      expect(connectSrc).toContain('wss://supabase.canary.hermesos.cloud');
+      expect(connectSrc).toContain('https://supabase-canary.hermesos.cloud');
+      expect(connectSrc).toContain('wss://supabase-canary.hermesos.cloud');
       expect(connectSrc).not.toContain('https://*.supabase.co');
       expect(connectSrc).not.toContain('https://*.supabase.in');
       expect(connectSrc).not.toContain('wss://*.supabase.co');
