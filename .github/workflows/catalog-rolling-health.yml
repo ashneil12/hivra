@@ -37,6 +37,9 @@ jobs:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: dashboard/package-lock.json
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: npm ci --ignore-scripts
       - name: Audit all catalog images for linux/amd64 support
         working-directory: dashboard
         run: node scripts/catalog-curator/audit-amd64-digests.mjs --concurrency 10 --out /tmp/amd64-audit.json --fail-on-missing-amd64
@@ -66,6 +69,7 @@ jobs:
       - name: Run rotating shard through verify-candidate.mjs
         working-directory: dashboard
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_SHARD: ${{ inputs.shard }}
           INPUT_SLUG: ${{ inputs.slug }}
         run: |
@@ -95,8 +99,13 @@ jobs:
               });
               results.push({ slug: app.id, status: "pass" });
             } catch (err) {
-              const stderr = err.stderr ? String(err.stderr).slice(-400) : String(err.message);
-              results.push({ slug: app.id, status: "fail", error: stderr });
+              const detail = [err.stderr, err.stdout]
+                .filter(Boolean)
+                .map((s) => String(s).trim())
+                .filter(Boolean)
+                .join(" | ")
+                .slice(-600) || String(err.message);
+              results.push({ slug: app.id, status: "fail", error: detail });
             }
           }
           const failed = results.filter(r => r.status === "fail");
