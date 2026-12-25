@@ -9,6 +9,9 @@ export const DEFAULT_WATCH_TIMEOUT_SEC = 600;
 export const MAX_WATCH_TIMEOUT_SEC = 3600;
 export const MIN_POLL_INTERVAL_SEC = 1;
 export const MAX_POLL_INTERVAL_SEC = 60;
+export const MAX_RELEASE_DOWNLOAD_BYTES = 500 * 1024 * 1024;
+const MAX_BRIEF_FILE_BYTES = 64 * 1024;
+const TERMINAL_WATCH_PHASES = new Set(["failed", "cancelled"]);
 
 export const DESIGN_MODES = Object.freeze(["standard", "redesign", "artistic"]);
 export const DESIGN_SELECTION_MODES = Object.freeze(["manual", "auto"]);
@@ -40,7 +43,7 @@ export const DESIGN_HELP_TEXT = [
   "                      [--video-provider openrouter|fal|grok|imagerouter] [--video-model <slug>]",
   "                      [--idempotency-key <key>] [--watch] [--url <hub-url>] [--json]",
   "  hivra design list [--phase <phase>] [--limit <1-50>] [--cursor <token>] [--url <hub-url>] [--json]",
-  "  hivra design status <job-id> [--url <hub-url>] [--json]",
+  "  hivra design status <job-id> [--refresh] [--url <hub-url>] [--json]",
   "  hivra design watch <job-id> [--until <phases>] [--interval <sec>] [--timeout <sec>] [--url <hub-url>] [--json]",
   "  hivra design select <job-id> <pitch-id> [--scope theme|section|feature] [--idempotency-key <key>] [--watch] [--url <hub-url>] [--json]",
   "  hivra design iterate <job-id> [--feedback <text>] [--count 1-3] [--scope theme|section|feature]",
@@ -59,8 +62,9 @@ export const DESIGN_HELP_TEXT = [
   "Watch & exit codes:",
   "  - `watch` / `--watch` pauses and exits 0 on `ready`, `cancelled`, and actionable pause states",
   "    (`concepts_ready`, `awaiting_videos`, `paused_quota`).",
-  "  - Exits 1 on terminal `failed` jobs (in `--json` mode: `ok: false`, structured `error`, plus `job`",
-  "    and `reachedPhase: \"failed\"`), watch timeouts, validation errors, or API errors.",
+  "  - Exits 1 on terminal `failed` jobs (or `cancelled` when `--until` excludes `cancelled`), watch",
+  "    timeouts, validation errors, or API errors (in `--json` mode: `ok: false`, structured `error`,",
+  "    plus `job` and `reachedPhase` on terminal watch stops).",
   "  - `--json` writes exactly one JSON object to stdout with zero progress text.",
   "",
   "Examples:",
@@ -143,8 +147,8 @@ export function sanitizeUserMessage(raw) {
   text = text.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]");
   text = text.replace(/\bhvk_(?:live|test)_[A-Za-z0-9_-]{4,}\b/g, "hvk_[redacted]");
   text = text.replace(/\bhvu_[A-Za-z0-9_-]{4,}\b/g, "hvu_[redacted]");
-  // Strip local absolute paths (Unix & Windows)
-  text = text.replace(/(?:\/(?:Users|home|opt|var|tmp|private|etc|srv|root)\/[^\s"'`),;:]+)/g, "[local-path]");
+  // Strip local absolute paths (Unix & Windows) without mangling URL path segments
+  text = text.replace(/(^|[\s"'([:=])(?:\/(?:Users|home|opt|var|tmp|private|etc|srv|root)\/[^\s"'`),;:]+)/g, "$1[local-path]");
   text = text.replace(/\b[A-Za-z]:\\[^\s"'`),;:]+/g, "[local-path]");
   return text.replace(/\s+/g, " ").trim();
 }
@@ -223,6 +227,7 @@ export function normalizeDesignError(err, { hubUrl = DEFAULT_DESIGN_HUB_URL } = 
       ? Math.max(1, Math.ceil(err.retryAfterSeconds))
       : null;
   const details = err?.details && typeof err.details === "object" ? err.details : {};
+  const explicitRetryable = typeof err?.retryable === "boolean" ? err.retryable : null;
   const serverMsg = sanitizeUserMessage(typeof err?.message === "string" ? err.message : "");
 
   if (err?.name === "TimeoutError" || err?.name === "AbortError") {
@@ -373,7 +378,7 @@ export function normalizeDesignError(err, { hubUrl = DEFAULT_DESIGN_HUB_URL } = 
       message: serverMsg || "This action is not valid for the job's current state.",
       nextStep,
       actionUrl: null,
-      retryable: code !== "idempotency_conflict",
+      retryable: explicitRetryable !== null ? explicitRetryable : code !== "idempotency_conflict",
       retryAfterSeconds: null,
       requestId,
     };
@@ -548,13 +553,24 @@ function validateJobId(jobId) {
   return clean;
 }
 
+function normalizeHostname(hostname) {
+  let host = String(hostname || "").trim().toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.slice(1, -1);
+  }
+  while (host.endsWith(".")) {
+    host = host.slice(0, -1);
+  }
+  return host;
+}
+
 function isLoopbackHost(hostname) {
   const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0:0:0:0:0:0:0:1";
 }
 
 function isBlockedPrivateHost(hostname) {
-  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const host = normalizeHostname(hostname);
   if (!host) return true;
   if (
     host === "localhost" ||
@@ -730,11 +746,19 @@ export class DesignClient {
               ? parsed.retryAfterSeconds
               : null;
 
+      const serverRetryable =
+        typeof errObj?.retryable === "boolean"
+          ? errObj.retryable
+          : typeof parsed?.retryable === "boolean"
+            ? parsed.retryable
+            : undefined;
+
       const err = new Error(message);
       err.status = response.status;
       err.code = code;
       err.requestId = errObj?.requestId || parsed?.requestId || parsed?.request_id || requestId;
       err.retryAfterSeconds = bodyRetry ?? retryAfterHeader;
+      if (serverRetryable !== undefined) err.retryable = serverRetryable;
       err.details = details;
       throw err;
     }
@@ -776,8 +800,9 @@ export class DesignClient {
     };
   }
 
-  async getJob(jobId) {
-    const res = await this.request(`/api/v1/design/jobs/${encodeURIComponent(jobId)}`);
+  async getJob(jobId, { refresh = false } = {}) {
+    const suffix = refresh ? "?refresh=true" : "";
+    const res = await this.request(`/api/v1/design/jobs/${encodeURIComponent(jobId)}${suffix}`);
     return {
       job: res.data.job ?? res.data,
       requestId: res.requestId,
@@ -845,6 +870,7 @@ export class DesignClient {
   }
 
   async exportRelease(jobId, { refresh = false, idempotencyKey } = {}) {
+    let get404Err = null;
     if (!refresh) {
       try {
         const res = await this.request(`/api/v1/design/jobs/${encodeURIComponent(jobId)}/export`);
@@ -855,22 +881,49 @@ export class DesignClient {
         };
       } catch (err) {
         if (err?.status !== 404) throw err;
+        get404Err = err;
         // No cached release yet; fall through to POST to trigger verified export generation.
       }
     }
-    const res = await this.request(`/api/v1/design/jobs/${encodeURIComponent(jobId)}/export`, {
-      method: "POST",
-      body: {},
-      idempotencyKey,
-    });
-    return {
-      release: res.data.release ?? res.data,
-      requestId: res.requestId,
-      idempotencyReplayed: res.idempotencyReplayed,
-    };
+    try {
+      const res = await this.request(`/api/v1/design/jobs/${encodeURIComponent(jobId)}/export`, {
+        method: "POST",
+        body: {},
+        idempotencyKey,
+      });
+      return {
+        release: res.data.release ?? res.data,
+        requestId: res.requestId,
+        idempotencyReplayed: res.idempotencyReplayed,
+      };
+    } catch (postErr) {
+      if (get404Err && postErr?.status === 403) {
+        throw get404Err;
+      }
+      throw postErr;
+    }
   }
 
-  async downloadRelease(downloadUrl, outPath, { expectedSha256 = null, releaseSlug = "design-release" } = {}) {
+  async downloadRelease(
+    downloadUrl,
+    outPath,
+    { expectedSha256 = null, releaseSlug = "design-release", maxBytes = MAX_RELEASE_DOWNLOAD_BYTES } = {},
+  ) {
+    let normalizedExpectedSha256 = null;
+    if (expectedSha256 !== null && expectedSha256 !== undefined && String(expectedSha256).trim() !== "") {
+      const trimmedSha = String(expectedSha256).trim();
+      if (!/^[0-9a-f]{64}$/i.test(trimmedSha)) {
+        throw createDesignCliError({
+          code: "checksum_mismatch",
+          status: 502,
+          message: "Release manifest contained a malformed SHA-256 checksum.",
+          nextStep: "Re-run `hivra design export <job-id> --refresh --out <path>` to fetch a fresh manifest.",
+          retryable: true,
+        });
+      }
+      normalizedExpectedSha256 = trimmedSha.toLowerCase();
+    }
+
     let currentUrl = validateDownloadUrl(downloadUrl, { hubUrl: this.hubUrl });
     let response = null;
     const maxRedirects = 3;
@@ -882,6 +935,7 @@ export class DesignClient {
       });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers?.get?.("location");
+        await response.body?.cancel?.().catch(() => {});
         if (!location || hop === maxRedirects) {
           throw createDesignCliError({
             code: "invalid_download_url",
@@ -890,23 +944,85 @@ export class DesignClient {
             nextStep: "Re-run `hivra design export <job-id> --refresh` or check the hub response.",
           });
         }
-        const nextUrl = new URL(location, currentUrl).toString();
+        let nextUrl;
+        try {
+          nextUrl = new URL(location, currentUrl).toString();
+        } catch {
+          throw createDesignCliError({
+            code: "invalid_download_url",
+            status: 502,
+            message: "Release download redirect contained an invalid Location header.",
+            nextStep: "Re-run `hivra design export <job-id> --refresh` or check the hub response.",
+          });
+        }
         currentUrl = validateDownloadUrl(nextUrl, { hubUrl: this.hubUrl });
         continue;
       }
       break;
     }
     if (!response || !response.ok) {
+      await response?.body?.cancel?.().catch(() => {});
       const err = new Error(`Failed to download release bundle (HTTP ${response?.status ?? "unknown"}).`);
       err.status = response?.status ?? 502;
       err.code = "download_failed";
       throw err;
     }
 
-    const arrayBuf = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuf);
+    const contentLengthHeader = response.headers?.get?.("content-length");
+    if (contentLengthHeader && /^\d+$/.test(contentLengthHeader.trim())) {
+      const declaredBytes = Number.parseInt(contentLengthHeader.trim(), 10);
+      if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+        await response.body?.cancel?.().catch(() => {});
+        throw createDesignCliError({
+          code: "download_too_large",
+          status: 502,
+          message: `Release bundle exceeds the maximum allowed download size (${maxBytes} bytes).`,
+          nextStep: "Verify the release manifest or contact support before retrying.",
+        });
+      }
+    }
+
+    let buffer;
+    if (response.body && typeof response.body.getReader === "function") {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = Buffer.from(value);
+          totalBytes += chunk.length;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw createDesignCliError({
+              code: "download_too_large",
+              status: 502,
+              message: `Release bundle exceeds the maximum allowed download size (${maxBytes} bytes).`,
+              nextStep: "Verify the release manifest or contact support before retrying.",
+            });
+          }
+          chunks.push(chunk);
+        }
+      } finally {
+        reader.releaseLock?.();
+      }
+      buffer = Buffer.concat(chunks, totalBytes);
+    } else {
+      const arrayBuf = await response.arrayBuffer();
+      buffer = Buffer.from(arrayBuf);
+      if (buffer.length > maxBytes) {
+        throw createDesignCliError({
+          code: "download_too_large",
+          status: 502,
+          message: `Release bundle exceeds the maximum allowed download size (${maxBytes} bytes).`,
+          nextStep: "Verify the release manifest or contact support before retrying.",
+        });
+      }
+    }
+
     const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-    if (expectedSha256 && /^[0-9a-f]{64}$/i.test(expectedSha256) && sha256 !== expectedSha256.toLowerCase()) {
+    if (normalizedExpectedSha256 && sha256 !== normalizedExpectedSha256) {
       throw createDesignCliError({
         code: "checksum_mismatch",
         status: 502,
@@ -988,7 +1104,7 @@ export class DesignClient {
     while (true) {
       let result;
       try {
-        result = await this.getJob(jobId);
+        result = await this.getJob(jobId, { refresh: true });
       } catch (err) {
         if (err?.status === 429 && Date.now() < deadlineMs) {
           const waitSec = Math.max(MIN_POLL_INTERVAL_SEC, Math.min(MAX_POLL_INTERVAL_SEC, err.retryAfterSeconds || 5));
@@ -1008,12 +1124,13 @@ export class DesignClient {
       }
       lastPhase = phase;
 
-      if (targetPhases.has(phase)) {
+      if (targetPhases.has(phase) || TERMINAL_WATCH_PHASES.has(phase)) {
         return {
           job,
           polls,
           elapsedMs: Date.now() - startedAt,
           reachedPhase: phase,
+          unexpectedTerminal: !targetPhases.has(phase),
           requestId: result.requestId,
         };
       }
@@ -1117,11 +1234,14 @@ export function formatJobSummaryLines(job) {
     lines.push("");
     lines.push(`Videos:  ${uploaded}/${total} uploaded (${vhStatus})`);
     if (Array.isArray(job.videoHandoff.shots) && job.videoHandoff.shots.length > 0) {
-      const pendingShots = job.videoHandoff.shots.filter((shot) => shot?.status !== "uploaded");
+      const pendingShots = job.videoHandoff.shots.filter(
+        (shot) => shot?.uploaded !== true && shot?.status !== "uploaded",
+      );
       for (const shot of pendingShots.slice(0, 5)) {
-        const shotId = shot.shotId || shot.id || "shot";
+        const shotId = shot.id || shot.shotId || "shot";
         const label = shot.title || shot.label || shot.prompt || "pending upload";
-        lines.push(`  - ${shotId} [${shot.status || "pending"}]: ${sanitizeUserMessage(String(label))}`);
+        const stateLabel = shot.uploaded === false ? "pending" : shot.status || "pending";
+        lines.push(`  - ${shotId} [${stateLabel}]: ${sanitizeUserMessage(String(label))}`);
       }
     }
   }
@@ -1226,14 +1346,17 @@ function emitWatchResult({ watched, idempotencyReplayed, json, stdout, stderr, h
     ...(watched.requestId ? { requestId: watched.requestId } : {}),
   };
 
-  if (watched.reachedPhase === "failed") {
+  if (watched.reachedPhase === "failed" || (watched.reachedPhase === "cancelled" && watched.unexpectedTerminal)) {
     const jobId = watched.job?.id || "<job-id>";
+    const isCancelled = watched.reachedPhase === "cancelled";
     const normalized = normalizeDesignError(
       createDesignCliError({
-        code: watched.job?.errorCode || "job_failed",
-        status: 500,
-        message: watched.job?.errorMessage || `Hivra Design job ${jobId} failed.`,
-        nextStep: `Inspect failure details with \`hivra design status ${jobId}\` or start a new build with \`hivra design create\`.`,
+        code: isCancelled ? "job_cancelled" : watched.job?.errorCode || "job_failed",
+        status: isCancelled ? 409 : 500,
+        message: isCancelled
+          ? `Hivra Design job ${jobId} was cancelled before reaching the requested phase.`
+          : watched.job?.errorMessage || `Hivra Design job ${jobId} failed.`,
+        nextStep: `Inspect details with \`hivra design status ${jobId}\` or start a new build with \`hivra design create\`.`,
         requestId: watched.requestId || null,
       }),
       { hubUrl },
@@ -1316,8 +1439,36 @@ export async function runDesignCommand({
       const briefFile = optionalStringFlag(flags, "brief-file");
       let brief = optionalStringFlag(flags, "brief") || positionals.slice(2).join(" ").trim();
       if (briefFile) {
+        const resolvedBriefFile = path.resolve(briefFile);
+        let stat;
         try {
-          brief = fs.readFileSync(path.resolve(briefFile), "utf8").trim();
+          stat = fs.statSync(resolvedBriefFile);
+        } catch {
+          throw createDesignCliError({
+            code: "validation_error",
+            status: 400,
+            message: "Could not read the specified --brief-file.",
+            nextStep: "Verify the file exists and is readable, or pass the brief directly as an argument.",
+          });
+        }
+        if (!stat.isFile()) {
+          throw createDesignCliError({
+            code: "validation_error",
+            status: 400,
+            message: "--brief-file must point to a regular file.",
+            nextStep: "Pass a path to a UTF-8 text or Markdown file via --brief-file.",
+          });
+        }
+        if (stat.size > MAX_BRIEF_FILE_BYTES) {
+          throw createDesignCliError({
+            code: "validation_error",
+            status: 400,
+            message: `--brief-file exceeds the maximum supported size (${MAX_BRIEF_FILE_BYTES} bytes).`,
+            nextStep: "Shorten the brief file to under 64 KiB and retry.",
+          });
+        }
+        try {
+          brief = fs.readFileSync(resolvedBriefFile, "utf8").trim();
         } catch {
           throw createDesignCliError({
             code: "validation_error",
@@ -1476,7 +1627,8 @@ export async function runDesignCommand({
 
     if (action === "status" || action === "get") {
       const jobId = validateJobId(positionals[2]);
-      const res = await client.getJob(jobId);
+      const refresh = flagBool(flags.refresh);
+      const res = await client.getJob(jobId, { refresh });
       emitOutput(
         {
           ok: true,

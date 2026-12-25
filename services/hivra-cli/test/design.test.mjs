@@ -7,6 +7,7 @@ import test from "node:test";
 import { runCli } from "../src/cli.mjs";
 import { saveCliConfig } from "../src/config.mjs";
 import {
+  DesignClient,
   formatJobSummaryLines,
   normalizeDesignError,
   sanitizeUserMessage,
@@ -713,14 +714,15 @@ test("Cold Agent-DX regressions: cleartext http:// refusal, watch failed exit 1,
         uploadedCount: 1,
         totalCount: 3,
         shots: [
-          { shotId: "shot_1", status: "uploaded", title: "Hero intro" },
-          { shotId: "shot_2", status: "pending", title: "Product walkthrough" },
+          { id: "shot_1", title: "Hero intro", uploaded: true, aspect: "16:9", resolution: "1080p", hasStartFrame: true, hasEndFrame: false },
+          { id: "shot_2", title: "Product walkthrough", uploaded: false, aspect: "16:9", resolution: "1080p", hasStartFrame: true, hasEndFrame: true },
         ],
       },
       credits: { startAccountingState: "committed" },
     });
     const awaitingLines = formatJobSummaryLines(awaitingJob).join("\n");
     assert.match(awaitingLines, /Videos:\s+1\/3 uploaded \(awaiting_uploads\)/);
+    assert.doesNotMatch(awaitingLines, /shot_1/);
     assert.match(awaitingLines, /shot_2 \[pending\]: Product walkthrough/);
     assert.match(awaitingLines, /Starts:\s+committed/);
     assert.equal(suggestedNextCommand(awaitingJob), null);
@@ -756,6 +758,232 @@ test("Cold Agent-DX regressions: cleartext http:// refusal, watch failed exit 1,
       assert.equal(parsedPriv.error.status, 422);
     }
     assert.equal(networkCalls, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Stage 2 regressions: ?refresh=true polling, immediate watch exit on failed/cancelled with --until, trailing-dot SSRF + download hygiene, and P2 polish", async () => {
+  const tmpDir = mkdtempSyncSafe();
+  try {
+    // 1. P1 #1: watch and status --refresh pass ?refresh=true; plain status omits it
+    const seenUrls = [];
+    const statusWatchFetch = async (url) => {
+      seenUrls.push(String(url));
+      return makeResponse(200, { job: sampleJob({ publicPhase: "ready", phaseIndex: 4, phaseLabel: "Finalizing" }) });
+    };
+    const ioStatusPlain = makeIo();
+    assert.equal(
+      await runCli(["design", "status", JOB_ID, "--json"], {
+        cliDir: tmpDir, stdout: ioStatusPlain.stdout, stderr: ioStatusPlain.stderr, fetchImpl: statusWatchFetch, env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      0,
+    );
+    const ioStatusRefresh = makeIo();
+    assert.equal(
+      await runCli(["design", "status", JOB_ID, "--refresh", "--json"], {
+        cliDir: tmpDir, stdout: ioStatusRefresh.stdout, stderr: ioStatusRefresh.stderr, fetchImpl: statusWatchFetch, env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      0,
+    );
+    const ioWatchRefresh = makeIo();
+    assert.equal(
+      await runCli(["design", "watch", JOB_ID, "--json"], {
+        cliDir: tmpDir, stdout: ioWatchRefresh.stdout, stderr: ioWatchRefresh.stderr, fetchImpl: statusWatchFetch, env: { HIVRA_API_KEY: FAKE_TOKEN }, sleepImpl: async () => {},
+      }),
+      0,
+    );
+    assert.equal(seenUrls[0].endsWith(`/api/v1/design/jobs/${JOB_ID}`), true);
+    assert.equal(seenUrls[1].endsWith(`/api/v1/design/jobs/${JOB_ID}?refresh=true`), true);
+    assert.equal(seenUrls[2].endsWith(`/api/v1/design/jobs/${JOB_ID}?refresh=true`), true);
+
+    // 2. P1 #2: watch --until ready breaks immediately (polls === 1, sleeps === 0) on failed & cancelled
+    let failSleeps = 0;
+    const ioUntilFailed = makeIo();
+    const codeUntilFailed = await runCli(["design", "watch", JOB_ID, "--until", "ready", "--json"], {
+      cliDir: tmpDir,
+      stdout: ioUntilFailed.stdout,
+      stderr: ioUntilFailed.stderr,
+      fetchImpl: async () => makeResponse(200, { job: sampleJob({ publicPhase: "failed", errorCode: "build_failed", errorMessage: "Build crashed" }) }),
+      env: { HIVRA_API_KEY: FAKE_TOKEN },
+      sleepImpl: async () => { failSleeps += 1; },
+    });
+    assert.equal(codeUntilFailed, 1);
+    assert.equal(failSleeps, 0);
+    const parsedUntilFailed = JSON.parse(ioUntilFailed.getOut());
+    assert.equal(parsedUntilFailed.ok, false);
+    assert.equal(parsedUntilFailed.polls, 1);
+    assert.equal(parsedUntilFailed.reachedPhase, "failed");
+    assert.equal(parsedUntilFailed.error.code, "build_failed");
+
+    let cancelSleeps = 0;
+    const ioUntilCancelled = makeIo();
+    const codeUntilCancelled = await runCli(["design", "watch", JOB_ID, "--until", "ready", "--json"], {
+      cliDir: tmpDir,
+      stdout: ioUntilCancelled.stdout,
+      stderr: ioUntilCancelled.stderr,
+      fetchImpl: async () => makeResponse(200, { job: sampleJob({ publicPhase: "cancelled" }) }),
+      env: { HIVRA_API_KEY: FAKE_TOKEN },
+      sleepImpl: async () => { cancelSleeps += 1; },
+    });
+    assert.equal(codeUntilCancelled, 1);
+    assert.equal(cancelSleeps, 0);
+    const parsedUntilCancelled = JSON.parse(ioUntilCancelled.getOut());
+    assert.equal(parsedUntilCancelled.ok, false);
+    assert.equal(parsedUntilCancelled.polls, 1);
+    assert.equal(parsedUntilCancelled.reachedPhase, "cancelled");
+    assert.equal(parsedUntilCancelled.error.code, "job_cancelled");
+
+    // Default watch (without --until excluding cancelled) still exits 0 on cancelled
+    const ioDefaultCancelled = makeIo();
+    assert.equal(
+      await runCli(["design", "watch", JOB_ID, "--json"], {
+        cliDir: tmpDir,
+        stdout: ioDefaultCancelled.stdout,
+        stderr: ioDefaultCancelled.stderr,
+        fetchImpl: async () => makeResponse(200, { job: sampleJob({ publicPhase: "cancelled" }) }),
+        env: { HIVRA_API_KEY: FAKE_TOKEN },
+        sleepImpl: async () => {},
+      }),
+      0,
+    );
+    assert.equal(JSON.parse(ioDefaultCancelled.getOut()).ok, true);
+
+    // 3. P1 #3: Trailing-dot FQDN SSRF blocked in both --redesign-url and downloadRelease
+    let offlineNetworkCalls = 0;
+    const failFetch = async () => {
+      offlineNetworkCalls += 1;
+      throw new Error("Should not hit network");
+    };
+    for (const trailingDotUrl of ["https://localhost./secret", "https://metadata.google.internal./latest/meta-data/"]) {
+      const ioTrailing = makeIo();
+      const codeTrailing = await runCli(
+        ["design", "create", "Redesign", "--mode", "redesign", "--redesign-url", trailingDotUrl, "--json"],
+        { cliDir: tmpDir, stdout: ioTrailing.stdout, stderr: ioTrailing.stderr, fetchImpl: failFetch, env: { HIVRA_API_KEY: FAKE_TOKEN } },
+      );
+      assert.equal(codeTrailing, 1);
+      assert.equal(JSON.parse(ioTrailing.getOut()).error.code, "invalid_redesign_url");
+    }
+    assert.equal(offlineNetworkCalls, 0);
+
+    const client = new DesignClient({ hubUrl: "https://canary.hermesos.cloud", token: FAKE_TOKEN, fetchImpl: failFetch });
+    for (const badDownloadUrl of ["https://localhost./secret.zip", "https://metadata.google.internal./latest/meta-data/"]) {
+      await assert.rejects(
+        () => client.downloadRelease(badDownloadUrl, path.join(tmpDir, "out.zip")),
+        (err) => err?.code === "invalid_download_url" && err?.status === 502,
+      );
+    }
+
+    // 3b. Malformed Location header returns invalid_download_url (502) and cancels 3xx body
+    let bodyCancelled = false;
+    const badRedirectClient = new DesignClient({
+      hubUrl: "https://canary.hermesos.cloud",
+      token: FAKE_TOKEN,
+      fetchImpl: async () => ({
+        ok: false,
+        status: 302,
+        headers: { get: (k) => (k.toLowerCase() === "location" ? "http://[::1" : null) },
+        body: { cancel: async () => { bodyCancelled = true; } },
+      }),
+    });
+    await assert.rejects(
+      () => badRedirectClient.downloadRelease("https://canary.hermesos.cloud/bundle.zip", path.join(tmpDir, "out.zip")),
+      (err) => err?.code === "invalid_download_url" && err?.status === 502,
+    );
+    assert.equal(bodyCancelled, true);
+
+    // 3c. Malformed non-empty expectedSha256 fails closed with checksum_mismatch (502)
+    await assert.rejects(
+      () => client.downloadRelease("https://canary.hermesos.cloud/bundle.zip", path.join(tmpDir, "out.zip"), { expectedSha256: "not-a-sha256" }),
+      (err) => err?.code === "checksum_mismatch" && err?.status === 502,
+    );
+
+    // 3d. Oversized download fails closed with download_too_large (502)
+    const oversizedClient = new DesignClient({
+      hubUrl: "https://canary.hermesos.cloud",
+      token: FAKE_TOKEN,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (k.toLowerCase() === "content-length" ? "2048" : null) },
+        body: { cancel: async () => {} },
+        arrayBuffer: async () => Buffer.alloc(2048),
+      }),
+    });
+    await assert.rejects(
+      () => oversizedClient.downloadRelease("https://canary.hermesos.cloud/bundle.zip", path.join(tmpDir, "out.zip"), { maxBytes: 1024 }),
+      (err) => err?.code === "download_too_large" && err?.status === 502,
+    );
+
+    // 4. P2 #1: Preserve server retryable: false on 409 not_ready / invalid_state_transition
+    const ioRetryableFalse = makeIo();
+    assert.equal(
+      await runCli(["design", "export", JOB_ID, "--json"], {
+        cliDir: tmpDir,
+        stdout: ioRetryableFalse.stdout,
+        stderr: ioRetryableFalse.stderr,
+        fetchImpl: async () => makeResponse(409, { error: { code: "not_ready", message: "Job is still building.", retryable: false } }),
+        env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      1,
+    );
+    const parsedRetryable = JSON.parse(ioRetryableFalse.getOut());
+    assert.equal(parsedRetryable.error.code, "not_ready");
+    assert.equal(parsedRetryable.error.retryable, false);
+
+    // 5. P2 #2: exportRelease preserves original 404 when POST /export returns 403 insufficient_scope
+    const ioExport404 = makeIo();
+    assert.equal(
+      await runCli(["design", "export", JOB_ID, "--json"], {
+        cliDir: tmpDir,
+        stdout: ioExport404.stdout,
+        stderr: ioExport404.stderr,
+        fetchImpl: async (_url, init) => {
+          if (init?.method === "POST") {
+            return makeResponse(403, { error: { code: "insufficient_scope", message: "Missing design:write scope." } });
+          }
+          return makeResponse(404, { error: { code: "not_found", message: "Design job not found." } });
+        },
+        env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      1,
+    );
+    const parsedExport404 = JSON.parse(ioExport404.getOut());
+    assert.equal(parsedExport404.error.code, "not_found");
+    assert.equal(parsedExport404.error.status, 404);
+
+    // 6. P2 #3: sanitizeUserMessage preserves mid-URL paths while redacting standalone local paths
+    assert.equal(
+      sanitizeUserMessage("See https://example.com/home/pricing for details"),
+      "See https://example.com/home/pricing for details",
+    );
+    assert.equal(
+      sanitizeUserMessage("Failed reading /home/example/secret.txt and path=/var/log/app.log"),
+      "Failed reading [local-path] and path=[local-path]",
+    );
+
+    // 7. P2 #4: --brief-file rejects directories and files > 64 KiB
+    const ioDirBrief = makeIo();
+    assert.equal(
+      await runCli(["design", "create", "--brief-file", tmpDir, "--json"], {
+        cliDir: tmpDir, stdout: ioDirBrief.stdout, stderr: ioDirBrief.stderr, fetchImpl: failFetch, env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      1,
+    );
+    assert.equal(JSON.parse(ioDirBrief.getOut()).error.code, "validation_error");
+    assert.match(JSON.parse(ioDirBrief.getOut()).error.message, /regular file/i);
+
+    const bigBriefPath = path.join(tmpDir, "big-brief.txt");
+    fs.writeFileSync(bigBriefPath, "a".repeat(70 * 1024));
+    const ioBigBrief = makeIo();
+    assert.equal(
+      await runCli(["design", "create", "--brief-file", bigBriefPath, "--json"], {
+        cliDir: tmpDir, stdout: ioBigBrief.stdout, stderr: ioBigBrief.stderr, fetchImpl: failFetch, env: { HIVRA_API_KEY: FAKE_TOKEN },
+      }),
+      1,
+    );
+    assert.equal(JSON.parse(ioBigBrief.getOut()).error.code, "validation_error");
+    assert.match(JSON.parse(ioBigBrief.getOut()).error.message, /maximum supported size/i);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
