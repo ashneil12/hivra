@@ -84,8 +84,14 @@ function parseDiffSectionPaths(sec) {
     }
   }
   for (const m of sec.matchAll(/^(?:--- |\+\+\+ )(.+)$/gm)) {
-    const raw = m[1].trim();
+    const raw = m[1].replace(/\t.*$/, "").trim();
     if (raw && raw !== "/dev/null") {
+      paths.push(unquoteGitPath(raw));
+    }
+  }
+  for (const m of sec.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) {
+    const raw = m[1].trim();
+    if (raw) {
       paths.push(unquoteGitPath(raw));
     }
   }
@@ -122,7 +128,15 @@ function assertSafeTargetWithinRoot(rootDir, relPath) {
   const rel = path.relative(path.resolve(rootDir), dest);
   const outside = rel === ".." || rel.startsWith(".." + path.sep) || rel.startsWith("../");
   if (!rel || outside || path.isAbsolute(rel)) return null;
-  const parts = rel.split(path.sep).filter(Boolean);
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  if (
+    parts.some((p) => {
+      let end = p.length; while (end > 0 && (p[end - 1] === "." || p[end - 1] === " ")) end -= 1; const clean = p.slice(0, end).toLowerCase();
+      return clean === ".git" || /^git~\d+$/.test(clean);
+    })
+  ) {
+    return null;
+  }
   let cursor = realRoot;
   for (const part of parts) {
     cursor = path.join(cursor, part);
@@ -154,6 +168,8 @@ const SECRET_FILE_PATTERNS = [
   /(^|\/)\.netrc$/i,
   /(^|\/)\.kube\/config$/i,
   /(^|\/)\.docker\/config\.json$/i,
+  /(^|\/)\.git[. ]*(\/|$)/i,
+  /(^|\/)git~\d+[. ]*(\/|$)/i,
   /(^|\/)\.git\/credentials$/i,
   /credentials\.json$/i,
   /service-account.*\.json$/i,
@@ -580,6 +596,8 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     /(^|\/)\.netrc$/i,
     /(^|\/)\.kube\/config$/i,
     /(^|\/)\.docker\/config\.json$/i,
+    /(^|\/)\.git[. ]*(\/|$)/i,
+    /(^|\/)git~\d+[. ]*(\/|$)/i,
     /(^|\/)\.git\/credentials$/i,
     /credentials\.json$/i,
     /service-account.*\.json$/i,
@@ -619,8 +637,12 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
       if (pm) paths.push(pm[1].trim(), pm[2].trim());
     }
     for (const m of sec.matchAll(/^(?:--- |\+\+\+ )(.+)$/gm)) {
-      const raw = m[1].trim();
+      const raw = m[1].replace(/\t.*$/, "").trim();
       if (raw && raw !== "/dev/null") paths.push(unquoteGit(raw));
+    }
+    for (const m of sec.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) {
+      const raw = m[1].trim();
+      if (raw) paths.push(unquoteGit(raw));
     }
     return paths.some((p) => p && isRemoteSecret(p));
   };
@@ -663,7 +685,15 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     if (!dest.startsWith(remoteCwd + path.sep)) return;
     const rel = path.relative(remoteCwd, dest);
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return;
-    const parts = rel.split(path.sep).filter(Boolean);
+    const parts = rel.split(/[\\/]/).filter(Boolean);
+    if (
+      parts.some((p) => {
+        let end = p.length; while (end > 0 && (p[end - 1] === "." || p[end - 1] === " ")) end -= 1; const clean = p.slice(0, end).toLowerCase();
+        return clean === ".git" || /^git~\d+$/.test(clean);
+      })
+    ) {
+      return;
+    }
     let cursor = realRemoteRoot;
     for (const part of parts) {
       cursor = path.join(cursor, part);
@@ -790,6 +820,8 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
     /(^|\/)\.netrc$/i,
     /(^|\/)\.kube\/config$/i,
     /(^|\/)\.docker\/config\.json$/i,
+    /(^|\/)\.git[. ]*(\/|$)/i,
+    /(^|\/)git~\d+[. ]*(\/|$)/i,
     /(^|\/)\.git\/credentials$/i,
     /credentials\.json$/i,
     /service-account.*\.json$/i,
@@ -829,8 +861,12 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
       if (pm) paths.push(pm[1].trim(), pm[2].trim());
     }
     for (const m of sec.matchAll(/^(?:--- |\+\+\+ )(.+)$/gm)) {
-      const raw = m[1].trim();
+      const raw = m[1].replace(/\t.*$/, "").trim();
       if (raw && raw !== "/dev/null") paths.push(unquoteGit(raw));
+    }
+    for (const m of sec.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) {
+      const raw = m[1].trim();
+      if (raw) paths.push(unquoteGit(raw));
     }
     return paths.some((p) => p && isRemoteSecret(p));
   };

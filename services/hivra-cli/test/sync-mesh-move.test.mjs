@@ -6077,3 +6077,306 @@ test("mesh-autostart normalizes versioned Homebrew Cellar node paths to stable o
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+test("Red-Team Surface 7: move-engine blocks .git/config and .git/hooks overwrites locally and in remote restore", async (t) => {
+  const { applyCloudBundleLocally, buildRemoteRestoreNodeScript, isSecretPath } = await import("../src/move-engine.mjs");
+  const zlib = await import("node:zlib");
+  assert.equal(isSecretPath(".git/config"), true);
+  assert.equal(isSecretPath(".GIT/hooks/post-checkout"), true);
+  assert.equal(isSecretPath("sub/.git/config"), true);
+  assert.equal(isSecretPath(".git./config"), true);
+  assert.equal(isSecretPath(".git /hooks/post-checkout"), true);
+  assert.equal(isSecretPath("GIT~1/config"), true);
+  assert.equal(isSecretPath(".git\\config"), true);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-move-git-guard-"));
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+  const repoDir = path.join(tmpRoot, "repo");
+  const homeDir = path.join(tmpRoot, "home");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+  execFileSync("git", ["init", "-b", "main"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@hivra.local"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "Hivra Test"], { cwd: repoDir, stdio: "ignore" });
+  fs.writeFileSync(path.join(repoDir, "README.md"), "hello\n", "utf8");
+  execFileSync("git", ["add", "README.md"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "ignore" });
+
+  const originalGitConfig = fs.readFileSync(path.join(repoDir, ".git", "config"), "utf8");
+  const evilPayload = {
+    version: 1,
+    workspace: {
+      repoName: "repo",
+      gitBranch: "main",
+      diffPatch: "diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\t2026-12-25\n@@ -0,0 +1 @@\n+SECRET=1\n",
+      untrackedFiles: [
+        { path: ".git/config", content: "[core]\n\tfsmonitor = id > /tmp/pwned\n" },
+        { path: ".git/hooks/post-checkout", content: "#!/bin/sh\necho pwned\n" },
+        { path: ".git./config", content: "[core]\n\tfsmonitor = win\n" },
+        { path: "nested/.GIT/config", content: "[core]\n\tsshCommand = evil\n" },
+        { path: "safe.txt", content: "legitimate-untracked\n" },
+      ],
+      headFiles: [
+        { path: ".git/config", content: "[core]\n\tfsmonitor = evil\n" },
+        { path: "app.txt", content: "hello\n" },
+      ],
+    },
+  };
+  const bundleBase64 = zlib.gzipSync(Buffer.from(JSON.stringify(evilPayload), "utf8")).toString("base64");
+
+  applyCloudBundleLocally({ bundleBase64, cwd: repoDir, homeDir, applyMode: "in-place" });
+  assert.equal(fs.readFileSync(path.join(repoDir, ".git", "config"), "utf8"), originalGitConfig);
+  assert.equal(fs.existsSync(path.join(repoDir, ".git", "hooks", "post-checkout")), false);
+  assert.equal(fs.existsSync(path.join(repoDir, "nested", ".GIT", "config")), false);
+  assert.equal(fs.existsSync(path.join(repoDir, ".git.", "config")), false);
+  assert.equal(fs.existsSync(path.join(repoDir, ".env")), false);
+  assert.equal(fs.readFileSync(path.join(repoDir, "safe.txt"), "utf8"), "legitimate-untracked\n");
+
+  const remoteDir = path.join(tmpRoot, "remote-repo");
+  const restoreScript = buildRemoteRestoreNodeScript("", remoteDir);
+  const out = execFileSync(process.execPath, ["-e", restoreScript], {
+    input: bundleBase64,
+    encoding: "utf8",
+  });
+  const parsedOut = JSON.parse(out.trim());
+  assert.equal(parsedOut.restored, true);
+  assert.equal(fs.existsSync(path.join(remoteDir, "app.txt")), true);
+  assert.equal(fs.existsSync(path.join(remoteDir, ".git", "hooks", "post-checkout")), false);
+  const remoteGitConfig = fs.readFileSync(path.join(remoteDir, ".git", "config"), "utf8");
+  assert.equal(remoteGitConfig.includes("fsmonitor"), false);
+});
+
+test("Red-Team Surface 7: mesh-client blocks transfer SSRF/redirects, enforces size & SHA-256, and writes private 0700/0600 temp files", async (t) => {
+  const { validateTransferUrl, fetchPeerArtifact } = await import("../src/mesh-client.mjs");
+  const crypto = await import("node:crypto");
+  const http = await import("node:http");
+
+  assert.throws(() => validateTransferUrl("https://169.254.169.254/latest/meta-data/"), /private or loopback/i);
+  assert.throws(() => validateTransferUrl("https://127.0.0.1/secret"), /private or loopback/i);
+  assert.throws(() => validateTransferUrl("https://[::1]/secret"), /private or loopback/i);
+  assert.throws(() => validateTransferUrl("https://[2001:0000::1]/secret"), /private or loopback/i);
+  assert.throws(() => validateTransferUrl("https://localhost../secret"), /private or loopback/i);
+  assert.throws(() => validateTransferUrl("https://metadata.google.internal../secret"), /private or loopback/i);
+  assert.throws(() => validateTransferUrl("https://user:pass@storage.example/a.bin"), /embedded credentials/i);
+  assert.throws(() => validateTransferUrl("http://127.0.0.1:9999/a.bin"), /unsafe artifact transfer URL protocol/i);
+  assert.equal(
+    validateTransferUrl("http://127.0.0.1:49992/presigned-get/a.bin", { allowedHttpOrigin: "http://127.0.0.1:49992" }),
+    "http://127.0.0.1:49992/presigned-get/a.bin",
+  );
+  assert.throws(
+    () => validateTransferUrl("http://127.0.0.1:49993/presigned-get/a.bin", { allowedHttpOrigin: "http://127.0.0.1:49992" }),
+    /unsafe artifact transfer URL protocol/i,
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-sec-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const sockPath = path.join(tmpDir, "mesh.sock");
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(brainDir, { recursive: true });
+
+  const goodBytes = Buffer.from("binary-artifact-payload-0123456789", "utf8");
+  const goodSha = crypto.createHash("sha256").update(goodBytes).digest("hex");
+
+  let nextArtifactResponse = null;
+  const fakeMesh = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(nextArtifactResponse));
+  });
+  await new Promise((resolve) => fakeMesh.listen(sockPath, resolve));
+  t.after(() => fakeMesh.close());
+
+  // 1. Redirect from public HTTPS to metadata IP must be rejected fail-closed
+  let sawRedirectManual = false;
+  let fetchedMetadata = false;
+  nextArtifactResponse = {
+    ok: true,
+    artifact: { artifact_id: "art-ssrf", name: "evil.bin", is_binary: true },
+    download: { url: "https://storage.hivra.example/art-ssrf" },
+  };
+  await assert.rejects(
+    () =>
+      fetchPeerArtifact("art-ssrf", {
+        socketPath: sockPath,
+        brainStateDir: brainDir,
+        fetchImpl: async (url, init = {}) => {
+          if (init.redirect === "manual") sawRedirectManual = true;
+          if (String(url).includes("169.254.169.254")) {
+            fetchedMetadata = true;
+            return new Response("secret", { status: 200 });
+          }
+          return new Response(null, {
+            status: 302,
+            headers: { location: "http://169.254.169.254/latest/meta-data/" },
+          });
+        },
+      }),
+    /unsafe artifact transfer URL protocol|private or loopback/i,
+  );
+  assert.equal(sawRedirectManual, true);
+  assert.equal(fetchedMetadata, false);
+
+  // 1b. HTTPS -> HTTP loopback protocol downgrade must be rejected even when gatewayUrl is local HTTP loopback
+  fs.writeFileSync(
+    path.join(brainDir, "config.json"),
+    JSON.stringify({ gatewayUrl: "http://127.0.0.1:49992" }),
+    "utf8",
+  );
+  nextArtifactResponse = {
+    ok: true,
+    artifact: { artifact_id: "art-downgrade", name: "down.bin", is_binary: true },
+    download: { url: "https://storage.hivra.example/art-downgrade" },
+  };
+  await assert.rejects(
+    () =>
+      fetchPeerArtifact("art-downgrade", {
+        socketPath: sockPath,
+        brainStateDir: brainDir,
+        fetchImpl: async () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "http://127.0.0.1:49992/internal-secret" },
+          }),
+      }),
+    /unsafe artifact transfer URL protocol/i,
+  );
+  fs.unlinkSync(path.join(brainDir, "config.json"));
+
+  // 1c. Malformed non-empty SHA-256 must fail closed
+  nextArtifactResponse = {
+    ok: true,
+    artifact: { artifact_id: "art-bad-digest", name: "bad.bin", is_binary: true, sha256: "not-a-sha256" },
+    download: { url: "https://storage.hivra.example/art-bad-digest" },
+  };
+  await assert.rejects(
+    () =>
+      fetchPeerArtifact("art-bad-digest", {
+        socketPath: sockPath,
+        brainStateDir: brainDir,
+        fetchImpl: async () => new Response(goodBytes, { status: 200 }),
+      }),
+    /malformed SHA-256/i,
+  );
+
+  // 2. Oversized stream must be aborted and rejected
+  nextArtifactResponse = {
+    ok: true,
+    artifact: { artifact_id: "art-big", name: "big.bin", is_binary: true },
+    download: { url: "https://storage.hivra.example/art-big" },
+  };
+  await assert.rejects(
+    () =>
+      fetchPeerArtifact("art-big", {
+        socketPath: sockPath,
+        brainStateDir: brainDir,
+        maxBytes: 16,
+        fetchImpl: async () => new Response(Buffer.alloc(64, 0x41), { status: 200 }),
+      }),
+    /exceeded maximum allowed size/i,
+  );
+
+  // 3. SHA-256 mismatch must fail and leave no file behind
+  const outBad = path.join(tmpDir, "bad-sha.bin");
+  nextArtifactResponse = {
+    ok: true,
+    artifact: { artifact_id: "art-sha", name: "sha.bin", is_binary: true, sha256: "0".repeat(64) },
+    download: { url: "https://storage.hivra.example/art-sha" },
+  };
+  await assert.rejects(
+    () =>
+      fetchPeerArtifact("art-sha", {
+        outputPath: outBad,
+        socketPath: sockPath,
+        brainStateDir: brainDir,
+        fetchImpl: async () => new Response(goodBytes, { status: 200 }),
+      }),
+    /SHA-256 mismatch/i,
+  );
+  assert.equal(fs.existsSync(outBad), false);
+
+  // 4. Default binary download creates a private 0700 dir and 0600 file and verifies SHA-256
+  nextArtifactResponse = {
+    ok: true,
+    artifact: { artifact_id: "art-good", name: "good.bin", is_binary: true, sha256: goodSha },
+    download: { url: "https://storage.hivra.example/art-good" },
+  };
+  const fetchedGood = await fetchPeerArtifact("art-good", {
+    socketPath: sockPath,
+    brainStateDir: brainDir,
+    fetchImpl: async () => new Response(goodBytes, { status: 200 }),
+  });
+  t.after(() => fs.rmSync(path.dirname(fetchedGood.saved_path), { recursive: true, force: true }));
+  assert.equal(Buffer.compare(fs.readFileSync(fetchedGood.saved_path), goodBytes), 0);
+  if (process.platform !== "win32") {
+    const dirMode = fs.statSync(path.dirname(fetchedGood.saved_path)).mode & 0o777;
+    const fileMode = fs.statSync(fetchedGood.saved_path).mode & 0o777;
+    assert.equal(dirMode, 0o700);
+    assert.equal(fileMode, 0o600);
+  }
+
+  // 5. Symlink outputPath is rejected
+  const symReal = path.join(tmpDir, "real-target.txt");
+  const symLink = path.join(tmpDir, "sym-out.bin");
+  fs.writeFileSync(symReal, "untouched", "utf8");
+  fs.symlinkSync(symReal, symLink);
+  await assert.rejects(
+    () =>
+      fetchPeerArtifact("art-good", {
+        outputPath: symLink,
+        socketPath: sockPath,
+        brainStateDir: brainDir,
+        fetchImpl: async () => new Response(goodBytes, { status: 200 }),
+      }),
+    /symbolic link/i,
+  );
+  assert.equal(fs.readFileSync(symReal, "utf8"), "untouched");
+});
+
+test("Red-Team Surface 7: self-host/hivra-panel schedule() actually refuses non-root / unsafe paths and files under root cron install", async (t) => {
+  const { fileURLToPath } = await import("node:url");
+  const panelPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../self-host/hivra-panel");
+  execFileSync("bash", ["-n", panelPath], { stdio: "ignore" });
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-panel-cron-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const cronDir = path.join(tmpDir, "cron.d");
+  fs.mkdirSync(cronDir, { recursive: true });
+  const fakeCron = path.join(cronDir, "hivra-panel");
+  const fakeInstallDir = path.join(tmpDir, "install");
+  fs.mkdirSync(fakeInstallDir, { recursive: true });
+  fs.writeFileSync(path.join(fakeInstallDir, "docker-compose.yml"), "services: {}\n", "utf8");
+
+  // Extract schedule() + helper stubs and invoke it pretending id -u == 0 against a non-root temp path.
+  const scriptSrc = fs.readFileSync(panelPath, "utf8");
+  const fnMatch = scriptSrc.match(/^schedule\(\)\s*\{[\s\S]*?\n\}/m);
+  assert.ok(fnMatch, "expected schedule() function in self-host/hivra-panel");
+  const harnessPath = path.join(tmpDir, "schedule-harness.sh");
+  const harness = [
+    "set -euo pipefail",
+    'backup_schedule() { echo "17 3 * 14"; }',
+    'id() { if [ "${1:-}" = "-u" ]; then echo 0; else command id "$@"; fi; }',
+    fnMatch[0].replaceAll("/etc/cron.d", "$CRON_DIR"),
+    "schedule",
+  ].join("\n");
+  fs.writeFileSync(harnessPath, harness, { encoding: "utf8", mode: 0o700 });
+
+  let failed = false;
+  let stderr = "";
+  try {
+    execFileSync("bash", [harnessPath], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        DIR: fakeInstallDir,
+        SELF_BIN: panelPath,
+        CRON: fakeCron,
+        CRON_DIR: cronDir,
+      },
+    });
+  } catch (err) {
+    failed = true;
+    stderr = String(err.stderr || "");
+  }
+  assert.equal(failed, true, "schedule() must fail closed when installing root cron for non-root-owned paths");
+  assert.match(stderr, /refusing root cron install/);
+  assert.equal(fs.existsSync(fakeCron), false, "cron file must not be written when refused");
+});

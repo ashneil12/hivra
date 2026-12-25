@@ -1,12 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 
 import { runCaptureHook, scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
@@ -15,6 +15,7 @@ import { uploadFileToMeshGrant } from "../../hivra-agent-link/src/large-file-tra
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadCliConfig, loadFeatures, stripTrailingSlashes } from "./config.mjs";
+import { isReservedOrPrivateAddress } from "./egress-proxy.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { autoEnrollSharedMemory } from "./memory-bridge.mjs";
 import { parseHookCliArgs, readHookStdinFast, resolveEffectiveCliDir } from "./hook-utils.mjs";
@@ -858,14 +859,215 @@ export function inferArtifactMimeAndKind(filePath) {
   return table[ext] || { mime: "application/octet-stream", kind: "file" };
 }
 
-function validateTransferUrl(rawUrl) {
+const MAX_CLOUD_ARTIFACT_REDIRECTS = 5;
+const MAX_CLOUD_BINARY_ARTIFACT_BYTES = 1024 * 1024 * 1024;
+const MAX_CLOUD_TEXT_ARTIFACT_BYTES = 10 * 1024 * 1024;
+
+function isLoopbackHost(hostname) {
+  const h = String(hostname || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.+$/, "");
+  return h === "127.0.0.1" || h === "localhost" || h === "::1";
+}
+
+function isBlockedPrivateTransferHost(hostname) {
+  const raw = String(hostname || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  const clean = raw.replace(/\.+$/, "");
+  if (!clean || raw.includes("..")) return true;
+  if (
+    clean === "localhost" ||
+    clean.endsWith(".localhost") ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal") ||
+    clean.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+  return isReservedOrPrivateAddress(clean);
+}
+
+function resolveAllowedHttpLoopbackOrigin(rawBaseUrl) {
+  if (!rawBaseUrl) return null;
+  try {
+    const parsed = new URL(String(rawBaseUrl).trim());
+    if (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname)) {
+      return parsed.origin;
+    }
+  } catch {
+    // ignore invalid gateway URL
+  }
+  return null;
+}
+
+export function validateTransferUrl(rawUrl, { allowedHttpOrigin = null } = {}) {
   const parsed = new URL(String(rawUrl || ""));
-  if (parsed.protocol === "https:") return parsed.toString();
-  const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol === "http:" && (host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]")) {
+  if (parsed.username || parsed.password) {
+    throw new Error("Refusing artifact transfer URL with embedded credentials.");
+  }
+  const sameHttpLoopbackOrigin =
+    Boolean(allowedHttpOrigin) &&
+    parsed.protocol === "http:" &&
+    isLoopbackHost(parsed.hostname) &&
+    parsed.origin === allowedHttpOrigin;
+  if (sameHttpLoopbackOrigin) {
     return parsed.toString();
   }
-  throw new Error(`Refusing unsafe artifact transfer URL protocol: ${parsed.protocol}`);
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Refusing unsafe artifact transfer URL protocol: ${parsed.protocol}`);
+  }
+  if (isBlockedPrivateTransferHost(parsed.hostname)) {
+    throw new Error(`Refusing artifact transfer URL targeting private or loopback host: ${parsed.hostname}`);
+  }
+  return parsed.toString();
+}
+
+async function assertResolvedTransferHostIsPublic(rawUrl, { allowedHttpOrigin = null, lookupImpl = dns.promises.lookup } = {}) {
+  const parsed = new URL(rawUrl);
+  const sameHttpLoopbackOrigin =
+    Boolean(allowedHttpOrigin) &&
+    parsed.protocol === "http:" &&
+    isLoopbackHost(parsed.hostname) &&
+    parsed.origin === allowedHttpOrigin;
+  if (sameHttpLoopbackOrigin) return;
+  const addresses = await lookupImpl(parsed.hostname, { all: true, verbatim: true });
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    throw new Error(`Refusing artifact transfer URL with unresolvable host: ${parsed.hostname}`);
+  }
+  for (const entry of addresses) {
+    if (isReservedOrPrivateAddress(entry?.address)) {
+      throw new Error(`Refusing artifact transfer URL resolving to private or reserved address: ${parsed.hostname}`);
+    }
+  }
+}
+
+function assertSafeOutputTarget(targetPath) {
+  try {
+    const st = fs.lstatSync(targetPath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to write artifact to symbolic link: ${targetPath}`);
+    }
+    if (st.isDirectory()) {
+      throw new Error(`Refusing to overwrite directory as artifact file: ${targetPath}`);
+    }
+  } catch (e) {
+    if (e?.code !== "ENOENT") throw e;
+  }
+}
+
+function writeAllSync(fd, buf) {
+  let offset = 0;
+  while (offset < buf.byteLength) {
+    const n = fs.writeSync(fd, buf, offset, buf.byteLength - offset);
+    if (n <= 0) throw new Error("Short write while saving artifact.");
+    offset += n;
+  }
+}
+
+async function fetchValidatedTransferResponse(
+  rawUrl,
+  {
+    fetchImpl = globalThis.fetch,
+    allowedHttpOrigin = null,
+    timeoutMs = 30_000,
+    maxRedirects = MAX_CLOUD_ARTIFACT_REDIRECTS,
+    lookupImpl = dns.promises.lookup,
+  } = {},
+) {
+  let currentUrl = validateTransferUrl(rawUrl, { allowedHttpOrigin });
+  const redirectAllowedHttpOrigin =
+    new URL(currentUrl).protocol === "http:" ? allowedHttpOrigin : null;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const hopAllowedOrigin = hop === 0 ? allowedHttpOrigin : redirectAllowedHttpOrigin;
+    if (fetchImpl === globalThis.fetch) {
+      await assertResolvedTransferHostIsPublic(currentUrl, { allowedHttpOrigin: hopAllowedOrigin, lookupImpl });
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`Artifact download timed out after ${timeoutMs}ms`)), timeoutMs);
+    let res;
+    try {
+      res = await fetchImpl(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+    if (res.status >= 300 && res.status < 400) {
+      clearTimeout(timer);
+      const location = res.headers?.get?.("location");
+      try { await res.body?.cancel?.(); } catch {}
+      if (!location) {
+        throw new Error(`Cloud artifact download redirect missing Location header (HTTP ${res.status})`);
+      }
+      if (hop === maxRedirects) {
+        throw new Error(`Cloud artifact download exceeded maximum redirects (${maxRedirects})`);
+      }
+      const nextUrl = new URL(location, currentUrl).toString();
+      currentUrl = validateTransferUrl(nextUrl, { allowedHttpOrigin: redirectAllowedHttpOrigin });
+      continue;
+    }
+    return { res, cleanup: () => clearTimeout(timer), abortController: controller };
+  }
+  throw new Error("Cloud artifact download failed redirect resolution");
+}
+
+async function readBoundedStreamWithSha256(body, { maxBytes, targetFile = null, expectedSha256 = null, signal = null } = {}) {
+  let declaredHex = null;
+  if (expectedSha256 !== undefined && expectedSha256 !== null && String(expectedSha256).trim() !== "") {
+    const trimmed = String(expectedSha256).trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(trimmed)) {
+      try { await body?.cancel?.(); } catch {}
+      throw new Error("Refusing cloud artifact with malformed SHA-256 digest.");
+    }
+    declaredHex = trimmed;
+  }
+  const hash = crypto.createHash("sha256");
+  let totalBytes = 0;
+  const chunks = targetFile ? null : [];
+  let fd = null;
+  try {
+    if (targetFile) {
+      fd = fs.openSync(targetFile, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    }
+    const iterable =
+      body && typeof body[Symbol.asyncIterator] === "function"
+        ? body
+        : Readable.fromWeb(body);
+    for await (const chunk of iterable) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : new Error("Cloud artifact download aborted.");
+      }
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxBytes) {
+        throw new Error(`Cloud artifact download exceeded maximum allowed size (${maxBytes} bytes).`);
+      }
+      hash.update(buf);
+      if (fd !== null) {
+        writeAllSync(fd, buf);
+      } else {
+        chunks.push(buf);
+      }
+    }
+    if (fd !== null) {
+      fs.closeSync(fd);
+      fd = null;
+    }
+    const actualSha256 = hash.digest("hex");
+    if (declaredHex && actualSha256 !== declaredHex) {
+      throw new Error(`Cloud artifact SHA-256 mismatch (expected ${declaredHex}, got ${actualSha256}).`);
+    }
+    return { totalBytes, sha256: actualSha256, buffer: chunks ? Buffer.concat(chunks) : null };
+  } catch (err) {
+    try { await body?.cancel?.(); } catch {}
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+    if (targetFile) {
+      try { fs.unlinkSync(targetFile); } catch {}
+    }
+    throw err;
+  }
 }
 
 async function computeFileSha256(filePath) {
@@ -981,21 +1183,34 @@ async function uploadArtifactToCloud({
     throw new Error(created?.error || `Cloud artifact create failed (HTTP ${createRes.status})`);
   }
 
+  const allowedHttpOrigin = resolveAllowedHttpLoopbackOrigin(base);
   if (created?.upload?.url && filePath) {
-    const validatedUrl = validateTransferUrl(created.upload.url);
+    const validatedUrl = validateTransferUrl(created.upload.url, { allowedHttpOrigin });
     const validatedGrant = {
       ...created.upload,
       url: validatedUrl,
       ...(created.upload.tus?.endpoint
-        ? { tus: { ...created.upload.tus, endpoint: validateTransferUrl(created.upload.tus.endpoint) } }
+        ? { tus: { ...created.upload.tus, endpoint: validateTransferUrl(created.upload.tus.endpoint, { allowedHttpOrigin }) } }
         : {}),
+    };
+    const noRedirectUploadFetch = async (url, init = {}) => {
+      const validated = validateTransferUrl(url, { allowedHttpOrigin });
+      if (fetchImpl === globalThis.fetch) {
+        await assertResolvedTransferHostIsPublic(validated, { allowedHttpOrigin });
+      }
+      const res = await fetchImpl(validated, { ...init, redirect: "manual" });
+      if (res.status >= 300 && res.status < 400) {
+        try { await res.body?.cancel?.(); } catch {}
+        throw new Error(`Refusing unexpected redirect (HTTP ${res.status}) during artifact upload.`);
+      }
+      return res;
     };
     await uploadFileToMeshGrant({
       filePath,
       sizeBytes,
       contentType: mime || "application/octet-stream",
       uploadGrant: validatedGrant,
-      fetchImpl,
+      fetchImpl: noRedirectUploadFetch,
     });
     const completeRes = await fetchImpl(
       `${base}/api/agent-network/mesh/artifacts/${encodeURIComponent(created.artifact.artifactId || artifactId)}/complete`,
@@ -1204,7 +1419,14 @@ export async function sharePeerArtifact(
 
 export async function fetchPeerArtifact(
   artifactId,
-  { outputPath, socketPath = resolveMeshSocketPath(), fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {},
+  {
+    outputPath,
+    socketPath = resolveMeshSocketPath(),
+    brainStateDir,
+    fetchImpl = globalThis.fetch,
+    timeoutMs = 10_000,
+    maxBytes,
+  } = {},
 ) {
   const cleanId = String(artifactId || "").trim();
   if (!cleanId) throw new Error("artifactId is required");
@@ -1222,40 +1444,130 @@ export async function fetchPeerArtifact(
 
   const art = res.body?.artifact;
   const download = res.body?.download;
-  const safeBaseName = path.basename(String(art?.name || `${cleanId}.bin`)).replace(/[^A-Za-z0-9._-]/g, "_") || `${cleanId}.bin`;
+  const rawBaseName = path.basename(String(art?.name || `${cleanId}.bin`)).replace(/[^A-Za-z0-9._-]/g, "_");
+  const safeBaseName =
+    !rawBaseName || rawBaseName === "." || rawBaseName === ".." ? `${cleanId}.bin` : rawBaseName;
+
+  if (outputPath) {
+    assertSafeOutputTarget(path.resolve(outputPath));
+  }
 
   if (art?.local_blob_path && fs.existsSync(art.local_blob_path)) {
     if (outputPath) {
       const targetPath = path.resolve(outputPath);
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-      fs.copyFileSync(art.local_blob_path, targetPath);
+      const stagingPath = path.join(
+        path.dirname(targetPath),
+        `.hivra-mesh-${crypto.randomBytes(8).toString("hex")}.tmp`,
+      );
+      try {
+        fs.copyFileSync(art.local_blob_path, stagingPath, fs.constants.COPYFILE_EXCL);
+        try { fs.chmodSync(stagingPath, 0o600); } catch {}
+        fs.renameSync(stagingPath, targetPath);
+      } catch (err) {
+        try { fs.unlinkSync(stagingPath); } catch {}
+        throw err;
+      }
       return { ...res.body, saved_path: targetPath };
     }
     return { ...res.body, saved_path: art.local_blob_path };
   }
 
   if (download?.url) {
-    const downloadUrl = validateTransferUrl(download.url);
-    const dlRes = await fetchImpl(downloadUrl, { method: "GET" });
-    if (!dlRes.ok || !dlRes.body) {
-      throw new Error(`Failed to download cloud artifact (HTTP ${dlRes.status})`);
+    const brainCfg = (() => {
+      try {
+        return loadBrainConfig(resolveBrainStateDir(brainStateDir));
+      } catch {
+        return null;
+      }
+    })();
+    const allowedHttpOrigin = resolveAllowedHttpLoopbackOrigin(brainCfg?.gatewayUrl);
+    const { res: dlRes, cleanup, abortController } = await fetchValidatedTransferResponse(download.url, {
+      fetchImpl,
+      allowedHttpOrigin,
+      timeoutMs: Math.max(timeoutMs, 30_000),
+    });
+    try {
+      if (!dlRes.ok || !dlRes.body) {
+        try { await dlRes.body?.cancel?.(); } catch {}
+        throw new Error(`Failed to download cloud artifact (HTTP ${dlRes.status})`);
+      }
+      const isBinaryTarget = Boolean(art?.is_binary || outputPath);
+      const effectiveMaxBytes =
+        Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+          ? Number(maxBytes)
+          : isBinaryTarget
+            ? MAX_CLOUD_BINARY_ARTIFACT_BYTES
+            : MAX_CLOUD_TEXT_ARTIFACT_BYTES;
+      const declaredLength = Number(dlRes.headers?.get?.("content-length") || "0");
+      if (Number.isFinite(declaredLength) && declaredLength > effectiveMaxBytes) {
+        try { await dlRes.body?.cancel?.(); } catch {}
+        throw new Error(`Cloud artifact download exceeded maximum allowed size (${effectiveMaxBytes} bytes).`);
+      }
+      if (isBinaryTarget) {
+        if (outputPath) {
+          const targetPath = path.resolve(outputPath);
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          const stagingPath = path.join(
+            path.dirname(targetPath),
+            `.hivra-mesh-${crypto.randomBytes(8).toString("hex")}.tmp`,
+          );
+          await readBoundedStreamWithSha256(dlRes.body, {
+            maxBytes: effectiveMaxBytes,
+            targetFile: stagingPath,
+            expectedSha256: art?.sha256,
+            signal: abortController.signal,
+          });
+          try {
+            fs.renameSync(stagingPath, targetPath);
+          } catch (err) {
+            try { fs.unlinkSync(stagingPath); } catch {}
+            throw err;
+          }
+          return { ...res.body, saved_path: targetPath };
+        }
+        const privateTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-"));
+        try { fs.chmodSync(privateTmpDir, 0o700); } catch {}
+        const targetPath = path.join(privateTmpDir, safeBaseName);
+        try {
+          await readBoundedStreamWithSha256(dlRes.body, {
+            maxBytes: effectiveMaxBytes,
+            targetFile: targetPath,
+            expectedSha256: art?.sha256,
+            signal: abortController.signal,
+          });
+        } catch (err) {
+          try { fs.rmSync(privateTmpDir, { recursive: true, force: true }); } catch {}
+          throw err;
+        }
+        return { ...res.body, saved_path: targetPath };
+      }
+      const { buffer } = await readBoundedStreamWithSha256(dlRes.body, {
+        maxBytes: effectiveMaxBytes,
+        expectedSha256: art?.sha256,
+        signal: abortController.signal,
+      });
+      const text = buffer ? buffer.toString("utf8") : "";
+      return { ...res.body, artifact: { ...art, content: text } };
+    } finally {
+      cleanup();
     }
-    if (art?.is_binary || outputPath) {
-      const targetPath = outputPath
-        ? path.resolve(outputPath)
-        : path.join(os.tmpdir(), `hivra-mesh-${cleanId}-${safeBaseName}`);
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-      await pipeline(Readable.fromWeb(dlRes.body), fs.createWriteStream(targetPath));
-      return { ...res.body, saved_path: targetPath };
-    }
-    const text = await dlRes.text();
-    return { ...res.body, artifact: { ...art, content: text } };
   }
 
   if (outputPath && typeof art?.content === "string") {
     const targetPath = path.resolve(outputPath);
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, art.content, "utf8");
+    const stagingPath = path.join(
+      path.dirname(targetPath),
+      `.hivra-mesh-${crypto.randomBytes(8).toString("hex")}.tmp`,
+    );
+    try {
+      fs.writeFileSync(stagingPath, art.content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      fs.renameSync(stagingPath, targetPath);
+    } catch (err) {
+      try { fs.unlinkSync(stagingPath); } catch {}
+      throw err;
+    }
     return { ...res.body, saved_path: targetPath };
   }
 
