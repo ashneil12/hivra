@@ -131,7 +131,7 @@ function assertSafeTargetWithinRoot(rootDir, relPath) {
   const parts = rel.split(/[\\/]/).filter(Boolean);
   if (
     parts.some((p) => {
-      const clean = p.replace(/[. ]+$/, "").toLowerCase();
+      let end = p.length; while (end > 0 && (p[end - 1] === "." || p[end - 1] === " ")) end -= 1; const clean = p.slice(0, end).toLowerCase();
       return clean === ".git" || /^git~\d+$/.test(clean);
     })
   ) {
@@ -688,7 +688,7 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     const parts = rel.split(/[\\/]/).filter(Boolean);
     if (
       parts.some((p) => {
-        const clean = p.replace(/[. ]+$/, "").toLowerCase();
+        let end = p.length; while (end > 0 && (p[end - 1] === "." || p[end - 1] === " ")) end -= 1; const clean = p.slice(0, end).toLowerCase();
         return clean === ".git" || /^git~\d+$/.test(clean);
       })
     ) {

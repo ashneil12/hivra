@@ -5288,21 +5288,30 @@ test("Red-Team Surface 7: self-host/hivra-panel schedule() actually refuses non-
   const scriptSrc = fs.readFileSync(panelPath, "utf8");
   const fnMatch = scriptSrc.match(/^schedule\(\)\s*\{[\s\S]*?\n\}/m);
   assert.ok(fnMatch, "expected schedule() function in self-host/hivra-panel");
+  const harnessPath = path.join(tmpDir, "schedule-harness.sh");
   const harness = [
     "set -euo pipefail",
-    `DIR=${JSON.stringify(fakeInstallDir)}`,
-    `SELF_BIN=${JSON.stringify(panelPath)}`,
-    `CRON=${JSON.stringify(fakeCron)}`,
     'backup_schedule() { echo "17 3 * 14"; }',
     'id() { if [ "${1:-}" = "-u" ]; then echo 0; else command id "$@"; fi; }',
-    fnMatch[0].replaceAll("/etc/cron.d", cronDir),
+    fnMatch[0].replaceAll("/etc/cron.d", "$CRON_DIR"),
     "schedule",
   ].join("\n");
+  fs.writeFileSync(harnessPath, harness, { encoding: "utf8", mode: 0o700 });
 
   let failed = false;
   let stderr = "";
   try {
-    execFileSync("bash", ["-c", harness], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("bash", [harnessPath], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        DIR: fakeInstallDir,
+        SELF_BIN: panelPath,
+        CRON: fakeCron,
+        CRON_DIR: cronDir,
+      },
+    });
   } catch (err) {
     failed = true;
     stderr = String(err.stderr || "");
