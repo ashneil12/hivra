@@ -70,8 +70,8 @@ function expandIpv6(ip) {
 }
 
 export function isReservedOrPrivateAddress(host) {
-  const clean = String(host || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.$/, "");
-  if (!clean || clean === "localhost" || clean === "ip6-localhost" || clean.endsWith(".localhost")) return true;
+  const clean = String(host || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.+$/, "");
+  if (!clean || clean.includes("..") || clean === "localhost" || clean === "ip6-localhost" || clean.endsWith(".localhost")) return true;
   const family = net.isIP(clean);
   if (family === 4) return isReservedIpv4(clean);
   if (family === 6) {
@@ -92,6 +92,7 @@ export function isReservedOrPrivateAddress(host) {
       const v4 = `${h[6] >> 8}.${h[6] & 0xff}.${h[7] >> 8}.${h[7] & 0xff}`;
       if (isReservedIpv4(v4)) return true; // IPv4-translated ::ffff:0:0/96
     }
+    if (h[0] === 0x2001 && h[1] === 0x0000) return true; // Teredo 2001:0000::/32
     if (h[0] === 0x2002) return true; // 6to4 2002::/16
     if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // discard 100::/64
     if ((h[0] & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
