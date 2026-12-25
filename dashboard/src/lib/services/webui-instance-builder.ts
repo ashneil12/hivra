@@ -191,10 +191,10 @@ const WEBUI_APPROVAL_GATEWAY_TIMEOUT_SECONDS = 3600;
 // Browser sidecar (services/browser-sidecar) — Pro-tier-gated, opt-in.
 const BROWSER_SIDECAR_INTERNAL_PORT = 8789;
 const BROWSER_SIDECAR_NOVNC_PORT = 6080;
-// Pinned by digest: post-#1352 (hivra run #51276861275, Node v22.24.0 +
-// domutils 4.1.2 + sandboxed Debian Chromium >= 156.0.8078.73).
+// Pinned by digest: post-#1357 (hivra run #51750117672, CDP navigation guard +
+// sibling-container SSRF block + Node v22.24.0 + sandboxed Chromium).
 const BROWSER_SIDECAR_IMAGE =
-  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc";
+  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:3ddc8ec8184a6e143feb99588aff09738d0feca800b456c21f5ac08d27fd821e";
 const BROWSER_SIDECAR_PROD_IMAGE = BROWSER_SIDECAR_IMAGE;
 const BROWSER_SIDECAR_CANARY_IMAGE = BROWSER_SIDECAR_IMAGE;
 // Pinned multi-arch OCI index for willfarrell/autoheal (mounts docker.sock).
