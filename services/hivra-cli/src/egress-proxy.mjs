@@ -15,8 +15,16 @@ export const DEFAULT_AGENT_EGRESS_ALLOWLIST = [
 
 const STRICT_PORT_PATTERN = /^\d{1,5}$/;
 
+function stripBracketsAndTrailingDots(raw) {
+  let out = String(raw || "").trim().toLowerCase();
+  if (out.startsWith("[")) out = out.slice(1);
+  if (out.endsWith("]")) out = out.slice(0, -1);
+  while (out.endsWith(".")) out = out.slice(0, -1);
+  return out;
+}
+
 export function isDomainAllowed(hostname, allowedDomains) {
-  const clean = String(hostname || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.$/, "");
+  const clean = stripBracketsAndTrailingDots(hostname);
   if (!clean) return false;
   for (const rawPattern of allowedDomains) {
     const pattern = String(rawPattern || "").trim().toLowerCase();
@@ -70,11 +78,16 @@ function expandIpv6(ip) {
 }
 
 export function isReservedOrPrivateAddress(host) {
-  const clean = String(host || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.$/, "");
+  let clean = stripBracketsAndTrailingDots(host);
+  if (clean.includes(":")) {
+    const zoneIdx = clean.indexOf("%");
+    if (zoneIdx !== -1) clean = clean.slice(0, zoneIdx);
+    while (clean.endsWith(".")) clean = clean.slice(0, -1);
+  }
   if (!clean || clean === "localhost" || clean === "ip6-localhost" || clean.endsWith(".localhost")) return true;
   const family = net.isIP(clean);
   if (family === 4) return isReservedIpv4(clean);
-  if (family === 6) {
+  if (family === 6 || clean.includes(":")) {
     const h = expandIpv6(clean);
     if (!h) return true;
     const allZeroPrefix = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;

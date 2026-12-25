@@ -629,7 +629,7 @@ ${script.slice(start, end)}`;
             agentImage: "ghcr.io/ashneil12/vanilla-hermes-agent:latest",
           });
 
-          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:39ef9d7b0439d15b146ea9101106068ea173f656c5ffa85f1b3a060754e55c61");
+          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc");
           expect(compose).not.toContain("hermes-browser-sidecar-canary");
         }
       );
@@ -653,7 +653,7 @@ ${script.slice(start, end)}`;
           });
 
           // The -canary package is retired; canary runs the same pinned build.
-          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:39ef9d7b0439d15b146ea9101106068ea173f656c5ffa85f1b3a060754e55c61");
+          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc");
           expect(compose).not.toContain("hermes-browser-sidecar-canary");
         }
       );
@@ -684,9 +684,15 @@ ${script.slice(start, end)}`;
         image: "ghcr.io/ashneil12/hermes-webui:stable",
         agentImage: "ghcr.io/ashneil12/vanilla-hermes-agent:latest",
       });
-      // Autoheal sibling exists.
+      // Autoheal sibling exists, pinned by digest and container-hardened.
+      expect(compose.split(`- HERMES_CONTAINER_PREFIX=${baseParams.containerName}`).length - 1).toBe(3);
       expect(compose).toContain("autoheal:");
-      expect(compose).toContain("image: willfarrell/autoheal:latest");
+      expect(compose).toContain("image: willfarrell/autoheal@sha256:e395d19a28aef91e3b8f08299778c5e9ec179ec7c6fb0301fe73ca924392b24b");
+      expect(compose).not.toContain("willfarrell/autoheal:latest");
+      expect(compose).toContain("read_only: true");
+      expect(compose).toContain("cap_drop:\n      - ALL");
+      expect(compose).toContain("no-new-privileges:true");
+      expect(compose).toContain("pids_limit: 32");
       expect(compose).toContain("- AUTOHEAL_CONTAINER_LABEL=autoheal");
       expect(compose).toContain("- /var/run/docker.sock:/var/run/docker.sock");
       // Browser-sidecar carries the matching label.

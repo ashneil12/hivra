@@ -97,4 +97,18 @@ describe("browser sidecar container security", () => {
     expect(prune).toContain("'ghcr.io/ashneil12/hermes-browser-sidecar'");
     expect(prune).toContain("'ghcr.io/ashneil12/hermes-browser-sidecar-canary'");
   });
+
+  it("pins autoheal by immutable digest and hardens its container boundary", () => {
+    const compose = buildWebUICompose({ ...params, ...images, browserSidecarEnabled: true });
+    const parsed = load(compose) as { services: Record<string, Record<string, unknown>> };
+    const autoheal = parsed.services.autoheal;
+    expect(autoheal).toBeDefined();
+    expect(autoheal.image).toMatch(/^willfarrell\/autoheal@sha256:[0-9a-f]{64}$/);
+    expect(autoheal.read_only).toBe(true);
+    expect(autoheal.cap_drop).toEqual(["ALL"]);
+    expect(autoheal.security_opt).toEqual(["no-new-privileges:true"]);
+    expect(autoheal.pids_limit).toBe(32);
+    expect(autoheal.privileged).toBeUndefined();
+    expect(autoheal.cap_add).toBeUndefined();
+  });
 });

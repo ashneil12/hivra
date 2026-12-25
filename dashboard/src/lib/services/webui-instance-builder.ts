@@ -38,6 +38,7 @@ import {
   BROWSER_SIDECAR_SECCOMP_FILE,
   browserSidecarSeccompProfileJson,
   browserSidecarSecurityOpts,
+  buildAutohealServiceBlock,
 } from "@/lib/browser-sidecar/container-security";
 import { buildPlatformRegistryCredentialScrubScript } from "@/lib/services/registry-credential-scrub";
 import {
@@ -200,12 +201,12 @@ const BROWSER_SIDECAR_NOVNC_PORT = 6080;
 // and an update rollback that restores the old compose restores the old image.
 // CI (.github/workflows/browser-sidecar.yml) publishes every canary/main build
 // as an immutable sha- tag of this one package and prints the digest to pin.
-// This build: commit 9a35d3a0, Debian Chromium 156.0.8078.79 with its sandbox
-// on (CVE-2026-118306 floor 156.0.8078.73), non-root; it needs the compose
+// This build: post-#1352 (Node v22.24.0 + domutils 4.1.2 + Debian Chromium
+// sandbox ON, hivra workflow run #51276861275), non-root; it needs the compose
 // security settings in buildBrowserSidecarServiceBlock. Override via
 // HERMES_BROWSER_SIDECAR_IMAGE only for an emergency pin.
 const BROWSER_SIDECAR_IMAGE =
-  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:39ef9d7b0439d15b146ea9101106068ea173f656c5ffa85f1b3a060754e55c61";
+  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc";
 const BROWSER_SIDECAR_PROD_IMAGE = BROWSER_SIDECAR_IMAGE;
 const BROWSER_SIDECAR_CANARY_IMAGE = BROWSER_SIDECAR_IMAGE;
 
@@ -861,6 +862,7 @@ function buildBrowserSidecarServiceBlock(p: WebUIDeployParams): string {
     environment:
       - PORT=${BROWSER_SIDECAR_INTERNAL_PORT}
       - HOST=0.0.0.0
+      - HERMES_CONTAINER_PREFIX=${p.containerName}
       - LOG_LEVEL=info
       - NODE_ENV=production
       - PROFILES_DIR=/var/lib/hermes-browser/profiles
@@ -925,30 +927,7 @@ ${browserSidecarSecurityOpts(`/opt/hermes/instances/${p.instanceId}`).map((opt) 
       start_period: 30s
     init: true
 
-  # Watchdog: restarts any sibling container whose healthcheck reports
-  # unhealthy. Only labeled containers (autoheal=true) are touched; leaving
-  # webui and gateway unlabeled keeps their existing restart semantics
-  # unchanged. Tiny image (~20 MB), idle CPU, idle RAM negligible.
-  autoheal:
-    image: willfarrell/autoheal:latest
-    container_name: ${p.containerName}-autoheal
-    restart: unless-stopped
-    environment:
-      - AUTOHEAL_CONTAINER_LABEL=autoheal
-      - AUTOHEAL_INTERVAL=60
-      - AUTOHEAL_START_PERIOD=120
-      - DOCKER_SOCK=/var/run/docker.sock
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      - hermes_net
-    deploy:
-      resources:
-        limits:
-          cpus: "0.1"
-          memory: 64M
-    init: true
-`;
+${buildAutohealServiceBlock(p.containerName)}`;
 }
 
 function buildBrowserSidecarVolumeBlock(p: WebUIDeployParams): string {
@@ -1036,6 +1015,7 @@ ${agentDockerGroupAdd}    working_dir: ${WEBUI_HERMES_AGENT_DIR}
       # /home/hermes itself is root:root 0755 and ~/.local is uncreatable.
       - HOME=/home/hermes
       - HERMES_INSTANCE_ID=${p.instanceId}
+      - HERMES_CONTAINER_PREFIX=${p.containerName}
       - HERMES_AEON_GATE_URL=${aeonGateUrl}
       # Hardened dashboard "basic" provider creds, inline (not only via .env) so
       # the sidecar's recovery fallback — which relaunches the dashboard INSIDE
@@ -1968,6 +1948,7 @@ ${agentDockerGroupAdd}    # Bypass the image's s6/main-wrapper entrypoint for th
       - HERMES_HOME=/home/hermes/.hermes
       - HERMES_WRITE_SAFE_ROOT=${WEBUI_HERMES_WRITE_SAFE_ROOTS}
       - HOME=/home/hermes
+      - HERMES_CONTAINER_PREFIX=${p.containerName}
       - GATEWAY_HEALTH_URL=http://${p.containerName}-gateway:8642
       - HERMES_DASHBOARD_TUI=1
       # Do NOT set HERMES_DASHBOARD_TRUST_PROXY here. In the current agent

@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import {
   isBlockedNavigationHost,
@@ -22,7 +23,23 @@ describe("isBlockedNavigationHost", () => {
     "169.254.169.254",
     "169.254.170.2",
     "warden",
+    "gateway",
+    "agent-inst-123-gateway",
+    "agent-inst-123-autoheal",
+    "agent-inst-123-browser-sidecar",
+    "agent-inst-123",
+    "gateway.hermes_net",
+    "warden.hermes_net",
+    "agent-inst-123-gateway.hermes_net",
+    "agent-inst-123-gateway.customnet",
+    "agent-inst-123.app_default",
+    "host.docker.internal",
+    "gateway.docker.internal",
+    "host.containers.internal",
     "metadata.google.internal",
+    "printer.local",
+    "[fd00:ec2::254]",
+    "[2001:0000::1]",
     // Normalization-bypass variants Node leaves as distinct hostnames:
     "[::ffff:7f00:1]", // canonical hex form of ::ffff:127.0.0.1
     "[::ffff:127.0.0.1]",
@@ -34,6 +51,14 @@ describe("isBlockedNavigationHost", () => {
 
   it.each([
     "example.com",
+    "api-gateway.stripe.com",
+    "open-webui.com",
+    "gateway.discord.gg",
+    "gateway.ai.cloudflare.com",
+    "gateway.ipfs.io",
+    "webui.example.com",
+    "0.gravatar.com",
+    "0.tile.openstreetmap.org",
     "203.0.113.10",
     // RFC1918 is intentionally allowed (tenant-owned LAN services):
     "10.240.0.5",
@@ -43,6 +68,40 @@ describe("isBlockedNavigationHost", () => {
     "[2001:db8::1]",
   ])("allows %s", (host) => {
     expect(isBlockedNavigationHost(host)).toBe(false);
+  });
+
+  it("blocks own interface IPv4 directly and in IPv4-mapped IPv6 forms (dotted and hex)", () => {
+    let ownIpv4: string | undefined;
+    for (const entries of Object.values(networkInterfaces())) {
+      for (const entry of entries ?? []) {
+        if (entry.family === "IPv4" && !entry.internal) {
+          ownIpv4 = entry.address;
+          break;
+        }
+      }
+      if (ownIpv4) break;
+    }
+    expect(ownIpv4).toBeDefined();
+    const parts = ownIpv4!.split(".").map(Number);
+    const hexHi = ((parts[0] << 8) | parts[1]).toString(16);
+    const hexLo = ((parts[2] << 8) | parts[3]).toString(16);
+    expect(isBlockedNavigationHost(ownIpv4!)).toBe(true);
+    expect(isBlockedNavigationHost(`[::ffff:${ownIpv4!}]`)).toBe(true);
+    expect(isBlockedNavigationHost(`[::ffff:${hexHi}:${hexLo}]`)).toBe(true);
+  });
+
+  it("blocks sibling names matching HERMES_CONTAINER_PREFIX even on non-underscore networks", () => {
+    const prev = process.env.HERMES_CONTAINER_PREFIX;
+    process.env.HERMES_CONTAINER_PREFIX = "box-99";
+    try {
+      expect(isBlockedNavigationHost("box-99.customnet")).toBe(true);
+      expect(isBlockedNavigationHost("box-99-web.customnet")).toBe(true);
+      expect(isBlockedNavigationHost("box-99-acp.customnet")).toBe(true);
+      expect(isBlockedNavigationHost("example.com")).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.HERMES_CONTAINER_PREFIX;
+      else process.env.HERMES_CONTAINER_PREFIX = prev;
+    }
   });
 });
 

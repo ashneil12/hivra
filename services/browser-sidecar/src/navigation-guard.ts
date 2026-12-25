@@ -17,11 +17,13 @@
 // or the unspecified address (`http://[::]/`), which Node's URL parser leaves
 // as distinct hostnames that literal-string matching would miss.
 
+import { readFileSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { hostname as osHostname, networkInterfaces } from "node:os";
 
-const BLOCKED_HOSTS = new Set<string>([
+export const SIBLING_SERVICE_NAMES: readonly string[] = [
+  "gateway",
   "warden",
   "dashboard-sidecar",
   "autoheal",
@@ -30,6 +32,17 @@ const BLOCKED_HOSTS = new Set<string>([
   "webui",
   "hermes-webui",
   "hermes-agent",
+];
+
+export const DOCKER_INTERNAL_HOSTS: readonly string[] = [
+  "host.docker.internal",
+  "gateway.docker.internal",
+  "host.containers.internal",
+];
+
+const BLOCKED_HOSTS = new Set<string>([
+  ...SIBLING_SERVICE_NAMES,
+  ...DOCKER_INTERNAL_HOSTS,
   // Cloud / hypervisor metadata endpoints.
   "169.254.169.254",
   "metadata.google.internal",
@@ -37,30 +50,89 @@ const BLOCKED_HOSTS = new Set<string>([
   "instance-data",
 ]);
 
-function stripBrackets(host: string): string {
-  let out = host.replace(/^\[/, "").replace(/\]$/, "");
-  const zoneIdx = out.indexOf("%");
-  if (zoneIdx !== -1) out = out.slice(0, zoneIdx);
-  while (out.endsWith(".")) out = out.slice(0, -1);
-  return out;
-}
+const DOCKER_NETWORK_SUFFIXES: readonly string[] = [
+  ".internal",
+  ".local",
+  ".hermes_net",
+  ".default",
+  ".bridge",
+  ".docker",
+  ".lan",
+  ".home.arpa",
+];
 
-function getOwnInterfaceAddresses(): Set<string> {
-  const own = new Set<string>();
+function getOwnContainerPrefix(): string | null {
+  const envPrefix = process.env.HERMES_CONTAINER_PREFIX?.trim().toLowerCase();
+  if (envPrefix) return envPrefix;
   try {
     const h = osHostname().toLowerCase().trim();
-    if (h) own.add(h);
+    if (h.endsWith("-browser-sidecar") && h.length > "-browser-sidecar".length) {
+      return h.slice(0, -"-browser-sidecar".length);
+    }
+  } catch {}
+  return null;
+}
+
+function getSearchDomains(): Set<string> {
+  const domains = new Set<string>();
+  try {
+    const content = readFileSync("/etc/resolv.conf", "utf8");
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.split("#", 1)[0].trim();
+      if (!line) continue;
+      const parts = line.split(/\s+/);
+      if (parts[0] === "search" || parts[0] === "domain") {
+        for (const item of parts.slice(1)) {
+          let dom = item.trim().toLowerCase();
+          while (dom.endsWith(".")) dom = dom.slice(0, -1);
+          if (dom) domains.add(dom);
+        }
+      }
+    }
+  } catch {}
+  return domains;
+}
+
+interface OwnInterfaceInfo {
+  hostnames: Set<string>;
+  ipv4s: Set<string>;
+  ipv6Keys: Set<string>;
+}
+
+function getOwnInterfaceInfo(): OwnInterfaceInfo {
+  const hostnames = new Set<string>();
+  const ipv4s = new Set<string>();
+  const ipv6Keys = new Set<string>();
+  try {
+    const h = osHostname().toLowerCase().trim();
+    if (h) hostnames.add(h);
   } catch {}
   try {
     const ifaces = networkInterfaces();
     for (const entries of Object.values(ifaces)) {
       if (!entries) continue;
       for (const entry of entries) {
-        if (entry?.address) own.add(stripBrackets(entry.address.toLowerCase()));
+        if (!entry?.address) continue;
+        const clean = stripBrackets(entry.address.toLowerCase());
+        const family = isIP(clean);
+        if (family === 4) {
+          ipv4s.add(clean);
+        } else if (family === 6) {
+          const words = expandIpv6Words(clean);
+          if (words) ipv6Keys.add(words.join(":"));
+        }
       }
     }
   } catch {}
-  return own;
+  return { hostnames, ipv4s, ipv6Keys };
+}
+
+function stripBrackets(host: string): string {
+  let out = host.replace(/^\[/, "").replace(/\]$/, "");
+  const zoneIdx = out.indexOf("%");
+  if (zoneIdx !== -1) out = out.slice(0, zoneIdx);
+  while (out.endsWith(".")) out = out.slice(0, -1);
+  return out;
 }
 
 function expandIpv6Words(host: string): number[] | null {
@@ -90,34 +162,38 @@ function wordsToIpv4(hi: number, lo: number): string {
   return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff].join(".");
 }
 
-function isIpv4Blocked(ip: string): boolean {
+function isIpv4Blocked(ip: string, ownIpv4s?: Set<string>): boolean {
   if (ip === "127.0.0.1" || ip.startsWith("127.")) return true;
   if (ip === "0.0.0.0" || /^0\./.test(ip)) return true;
   if (/^169\.254\./.test(ip)) return true;
+  if (ownIpv4s?.has(ip)) return true;
   return false;
 }
 
-function isBlockedIpv6(host: string): boolean {
+function isBlockedIpv6(host: string, own?: OwnInterfaceInfo): boolean {
   const w = expandIpv6Words(host);
-  if (!w) return false;
+  if (!w) return true;
+  if (own?.ipv6Keys.has(w.join(":"))) return true;
   const zero0_4 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0;
   // :: and ::1
   if (zero0_4 && w[5] === 0 && w[6] === 0 && (w[7] === 0 || w[7] === 1)) return true;
   // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96, incl. WHATWG hex [::7f00:1], [::a9fe:a9fe])
   if (zero0_4 && (w[5] === 0xffff || w[5] === 0)) {
-    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]), own?.ipv4s)) return true;
   }
   // IPv4-translated SIIT (::ffff:0:0:0/96)
   if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0xffff && w[5] === 0) {
-    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]), own?.ipv4s)) return true;
   }
   // NAT64 well-known prefix (64:ff9b::/96) & local NAT64 (64:ff9b:1::/48)
   if (w[0] === 0x0064 && w[1] === 0xff9b) {
     if (w[2] === 0x0001) return true;
-    if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 && isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+    if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 && isIpv4Blocked(wordsToIpv4(w[6], w[7]), own?.ipv4s)) return true;
   }
+  // Teredo (2001:0000::/32, RFC 4380)
+  if (w[0] === 0x2001 && w[1] === 0x0000) return true;
   // 6to4 (2002::/16) embeds IPv4 in words 1..2
-  if (w[0] === 0x2002 && isIpv4Blocked(wordsToIpv4(w[1], w[2]))) return true;
+  if (w[0] === 0x2002 && isIpv4Blocked(wordsToIpv4(w[1], w[2]), own?.ipv4s)) return true;
   // Link-local fe80::/10
   if ((w[0] & 0xffc0) === 0xfe80) return true;
   // AWS IMDSv2 IPv6 fd00:ec2::254 in any compressed/expanded form
@@ -132,10 +208,39 @@ export function isBlockedNavigationHost(hostname: string): boolean {
   while (lower.endsWith(".")) lower = lower.slice(0, -1);
   if (!lower) return true;
   if (lower === "localhost" || lower.endsWith(".localhost")) return true;
-  if (isIpv4Blocked(lower)) return true;
-  if (lower.includes(":") && isBlockedIpv6(lower)) return true;
+  const own = getOwnInterfaceInfo();
+  if (isIP(lower) === 4) return isIpv4Blocked(lower, own.ipv4s);
+  if (lower.includes(":")) return isBlockedIpv6(lower, own);
   if (BLOCKED_HOSTS.has(lower)) return true;
-  if (getOwnInterfaceAddresses().has(lower)) return true;
+  if (own.hostnames.has(lower)) return true;
+  if (isIP(lower) !== 0) return false;
+  // Non-IP hostname rules (parity with agent-overlay/files/tools/venice_extras_tool.py):
+  // block single-label container/service aliases, Docker/mDNS/internal suffixes,
+  // underscore Docker-Compose network TLDs, container search-domain FQDNs, and
+  // sibling `${containerName}-<service>.<net>` names while keeping legitimate
+  // public domains (e.g. gateway.discord.gg, gateway.ai.cloudflare.com) and
+  // RFC1918 LAN IP literals allowed.
+  if (!lower.includes(".")) return true;
+  for (const suffix of DOCKER_NETWORK_SUFFIXES) {
+    if (lower.endsWith(suffix)) return true;
+  }
+  const firstDot = lower.indexOf(".");
+  const firstLabel = lower.slice(0, firstDot);
+  const restLabels = lower.slice(firstDot + 1);
+  const lastLabel = lower.slice(lower.lastIndexOf(".") + 1);
+  if (lastLabel.includes("_")) return true;
+  const ownPrefix = getOwnContainerPrefix();
+  if (ownPrefix && (firstLabel === ownPrefix || firstLabel.startsWith(`${ownPrefix}-`))) {
+    return true;
+  }
+  if (firstLabel.startsWith("agent-")) {
+    for (const svc of SIBLING_SERVICE_NAMES) {
+      if (firstLabel.endsWith(`-${svc}`)) return true;
+    }
+  }
+  if (BLOCKED_HOSTS.has(firstLabel) && getSearchDomains().has(restLabels)) {
+    return true;
+  }
   return false;
 }
 

@@ -25,3 +25,44 @@ export function browserSidecarSecurityOpts(instanceDir: string): string[] {
     "no-new-privileges:true",
   ];
 }
+
+// Multi-arch OCI index digest for willfarrell/autoheal (amd64 + arm64).
+// Pinned by digest and container-hardened because this watchdog mounts
+// /var/run/docker.sock.
+export const AUTOHEAL_IMAGE =
+  "willfarrell/autoheal@sha256:e395d19a28aef91e3b8f08299778c5e9ec179ec7c6fb0301fe73ca924392b24b";
+
+export function buildAutohealServiceBlock(containerName: string): string {
+  return `  # Watchdog: restarts any sibling container whose healthcheck reports
+  # unhealthy. Only labeled containers (autoheal=true) are touched; leaving
+  # webui and gateway unlabeled keeps their existing restart semantics
+  # unchanged. Tiny image (~20 MB), idle CPU, idle RAM negligible.
+  autoheal:
+    image: ${AUTOHEAL_IMAGE}
+    container_name: ${containerName}-autoheal
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=8m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    environment:
+      - AUTOHEAL_CONTAINER_LABEL=autoheal
+      - AUTOHEAL_INTERVAL=60
+      - AUTOHEAL_START_PERIOD=120
+      - DOCKER_SOCK=/var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - hermes_net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 64M
+    init: true
+`;
+}

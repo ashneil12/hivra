@@ -30,6 +30,10 @@ import {
   diskCacheArg,
   resolveChromiumExecutable,
 } from "./dist/browser/chromium.js";
+import {
+  buildCdpChromeGuardArgs,
+  createCdpNavigationGuardProxy,
+} from "./dist/browser/cdp-navigation-guard.js";
 import { cdpRequestRejection } from "./cdp-request-guard.mjs";
 
 // Two-port contract (matches the dashboard's webui-instance-builder):
@@ -77,6 +81,8 @@ function log(...args) {
 let chromeProc = null;
 let shuttingDown = false;
 let relaunchTimer = null;
+let guardProxy = null;
+let guardProxyPort = null;
 
 // The user-data-dir lives on a persistent volume, so a previous container's
 // Chrome leaves SingletonLock/Cookie/Socket behind. A fresh container has a new
@@ -143,6 +149,7 @@ function launchChrome() {
     "--no-first-run",
     "--no-default-browser-check",
     ...CHROMIUM_COMMON_ARGS,
+    ...buildCdpChromeGuardArgs(guardProxyPort),
     `--window-size=${SCREEN}`,
     "--window-position=0,0",
     "about:blank",
@@ -268,11 +275,29 @@ server.on("upgrade", (creq, csock, head) => {
   usock.on("close", () => csock.destroy());
 });
 
-server.listen(LISTEN_PORT, "0.0.0.0", () =>
-  log(`listening on :${LISTEN_PORT} -> ${CHROME_HOST}:${CHROME_PORT}`),
-);
+async function start() {
+  guardProxy = createCdpNavigationGuardProxy({
+    onDecision: ({ method, host, port, allowed, reason }) => {
+      if (!allowed) {
+        log(`blocked outbound ${method} ${host}:${port} (${reason})`);
+      }
+    },
+  });
+  const bound = await guardProxy.listen(0, CHROME_HOST);
+  guardProxyPort = bound.port;
+  log(`navigation guard proxy listening on ${bound.host}:${bound.port}`);
 
-launchChrome();
+  server.listen(LISTEN_PORT, "0.0.0.0", () =>
+    log(`listening on :${LISTEN_PORT} -> ${CHROME_HOST}:${CHROME_PORT}`),
+  );
+
+  launchChrome();
+}
+
+start().catch((err) => {
+  log("fatal startup error:", String(err));
+  process.exit(1);
+});
 
 function shutdownProxy(sig) {
   if (shuttingDown) return;
@@ -283,6 +308,9 @@ function shutdownProxy(sig) {
     relaunchTimer = null;
   }
   try { server.close(); } catch {}
+  if (guardProxy) {
+    void guardProxy.close().catch(() => {});
+  }
   if (chromeProc && chromeProc.exitCode === null) {
     try { chromeProc.kill("SIGTERM"); } catch {}
   }

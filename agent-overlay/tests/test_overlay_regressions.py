@@ -214,7 +214,9 @@ class TestOverlayRegressions(unittest.TestCase):
                 self.assertEqual(posts[1][1]["json"]["response_format"], "opus")
 
     def test_venice_extras_ipv6_ssrf_public_ipv6_dns_pinning_and_query_stripping(self):
-        with mock.patch.dict(sys.modules, _optional_stubs()):
+        stubs = _optional_stubs()
+        stubs.pop("requests", None)
+        with mock.patch.dict(sys.modules, stubs):
             mod = importlib.reload(importlib.import_module("tools.venice_extras_tool"))
             for bad in [
                 "http://[::127.0.0.1]/secret",
@@ -222,35 +224,47 @@ class TestOverlayRegressions(unittest.TestCase):
                 "http://[::ffff:0:169.254.169.254]/latest/",
                 "http://[64:ff9b::169.254.169.254]/latest/",
                 "http://[2002:7f00:0001::1]/secret",
+                "http://[fd00:ec2::254]/latest/meta-data/",
+                "http://[fd00:0ec2:0:0:0:0:0:0254]/latest/meta-data/",
+                "http://0.1.2.3/doc.pdf",
+                "http://[::ffff:0.1.2.3]/doc.pdf",
+                "http://[64:ff9b:1:0:0101:0101:5db8:d822]/doc.pdf",
+                "http://[2001:0:0101:0101:0:0:feff:feff]/doc.pdf",
+                "http://gateway:8642/",
+                "http://agent-inst-123-gateway.hermes_net:8642/",
+                "http://host.docker.internal/secret",
+                "http://169.254.169.254\\@192.168.1.1/latest/meta-data/",
+                "http://user:pass@93.184.216.34/doc.pdf",
             ]:
                 with self.assertRaises(mod.UnsafeURLError):
                     mod.assert_fetchable_url(bad)
             # Valid public IPv6 literal is allowed
             mod.assert_fetchable_url("https://[2606:4700:4700::1111]/doc.pdf")
-            # DNS pinning prevents rebinding TOCTOU
+            # Per-request adapter DNS pinning prevents rebinding TOCTOU without
+            # monkeypatching process-global socket.getaddrinfo
+            import requests as real_requests
+            import urllib3.util.connection as u3_conn
+
             calls = {"n": 0}
+            dialed = []
+
             def rebind_getaddrinfo(host, port, *a, **kw):
                 calls["n"] += 1
                 if calls["n"] == 1:
-                    return [(2, 1, 6, "", ("93.184.216.34", port or 443))]
-                return [(2, 1, 6, "", ("127.0.0.1", port or 443))]
-            seen_resolved = []
-            class _FakeResp:
-                status_code = 200
-                headers = {"content-type": "application/pdf"}
-                def raise_for_status(self): pass
-                def iter_content(self, chunk_size=1): yield b"PDF"
-                def close(self): pass
-            def fake_get(url, **kw):
-                seen_resolved.append(mod.socket.getaddrinfo("rebind.example.com", 443)[0][4][0])
-                return _FakeResp()
-            req_mod = types.ModuleType("requests")
-            req_mod.get = fake_get
-            with mock.patch.dict(sys.modules, {"requests": req_mod}), \
-                 mock.patch.object(mod.socket, "getaddrinfo", side_effect=rebind_getaddrinfo):
-                body, _ = mod.fetch_url_bytes("https://rebind.example.com/file.pdf")
-                self.assertEqual(body, b"PDF")
-                self.assertEqual(seen_resolved, ["93.184.216.34"])
+                    return [(2, 1, 6, "", ("93.184.216.34", port or 80))]
+                return [(2, 1, 6, "", ("127.0.0.1", port or 80))]
+
+            def fake_create_connection(address, *a, **kw):
+                self.assertIs(mod.socket.getaddrinfo, rebind_getaddrinfo)
+                dialed.append(address)
+                raise OSError("dial_intercepted")
+
+            with mock.patch.object(mod.socket, "getaddrinfo", new=rebind_getaddrinfo), \
+                 mock.patch.object(u3_conn, "create_connection", side_effect=fake_create_connection):
+                with self.assertRaises(real_requests.exceptions.ConnectionError):
+                    mod.fetch_url_bytes("http://rebind.example.com/file.pdf")
+            self.assertEqual(dialed, [("93.184.216.34", 80)])
+            self.assertEqual(calls["n"], 1)
             # text_parser strips query credentials from filename
             uploaded = {}
             def fake_post(url, **kw):
@@ -259,6 +273,7 @@ class TestOverlayRegressions(unittest.TestCase):
                     def raise_for_status(self): pass
                     def json(self): return {"text": "parsed"}
                 return _R()
+            req_mod = types.ModuleType("requests")
             req_mod.post = fake_post
             with mock.patch.dict(sys.modules, {"requests": req_mod}), \
                  mock.patch.dict("os.environ", {"VENICE_API_KEY": "k"}), \
