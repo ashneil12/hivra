@@ -430,12 +430,79 @@ test('blocks private managed-hosting paths in public or unknown repositories (fa
   assert.deepEqual(inspectPublicTree(f.root), []);
 });
 
+let cachedRepoScan = null;
+function freezeFindings(findings) {
+  return Object.freeze(findings.map((finding) => Object.freeze({ ...finding })));
+}
+
+function scanRepoOnce(root, options = {}) {
+  const allowlist = options.projectRefAllowlist ?? projectRefAllowlist;
+  // When projectRefAllowlist is empty, a single default-options inspectPublicTree scan
+  // exercises the exact CLI code path and satisfies both default and empty-allowlist checks.
+  if (allowlist.size === 0) {
+    const findings = freezeFindings(inspectPublicTree(root, options));
+    return Object.freeze({ defaultFindings: findings, unallowlistedFindings: findings });
+  }
+  const unallowlistedFindings = freezeFindings(
+    inspectPublicTree(root, { ...options, projectRefAllowlist: new Map() }),
+  );
+  const defaultFindings = Object.freeze(
+    unallowlistedFindings.filter(
+      (finding) => !(finding.category === 'database-project-ref' && allowlist.has(finding.path)),
+    ),
+  );
+  return Object.freeze({ defaultFindings, unallowlistedFindings });
+}
+
+function getCurrentRepoScan() {
+  if (cachedRepoScan === null) {
+    cachedRepoScan = scanRepoOnce(repoRoot);
+  }
+  return cachedRepoScan;
+}
+
+test('single-pass repo scan helper matches separate default and empty-allowlist scans', (t) => {
+  const f = fixture(t);
+  const ref = ['abcdefghij', 'klmnopqrst'].join('');
+  const digests = new Set([createHash('sha256').update(ref).digest('hex')]);
+  const localPath = ['', 'Users', 'alice', '.ssh', 'admin'].join('/');
+  f.write('docs/allowlisted.md', `project ${ref}\n${localPath}\n`);
+  f.write('docs/unallowlisted.md', `project ${ref}\n`);
+  f.add();
+
+  const expectedUnallowlisted = inspectPublicTree(f.root, {
+    projectRefDigests: digests,
+    projectRefAllowlist: new Map(),
+  });
+  const emptyAllowlistPass = scanRepoOnce(f.root, {
+    projectRefDigests: digests,
+    projectRefAllowlist: new Map(),
+  });
+  assert.deepEqual(emptyAllowlistPass.defaultFindings, expectedUnallowlisted);
+  assert.deepEqual(emptyAllowlistPass.unallowlistedFindings, expectedUnallowlisted);
+  const omittedAllowlistPass = scanRepoOnce(f.root, { projectRefDigests: digests });
+  assert.deepEqual(
+    omittedAllowlistPass.defaultFindings,
+    inspectPublicTree(f.root, { projectRefDigests: digests }),
+  );
+  assert.deepEqual(omittedAllowlistPass.unallowlistedFindings, expectedUnallowlisted);
+
+  const allowlist = new Map([['docs/allowlisted.md', 'fixture reason for single-pass parity']]);
+  const singlePass = scanRepoOnce(f.root, { projectRefDigests: digests, projectRefAllowlist: allowlist });
+  assert.deepEqual(
+    singlePass.defaultFindings,
+    inspectPublicTree(f.root, { projectRefDigests: digests, projectRefAllowlist: allowlist }),
+  );
+  assert.deepEqual(singlePass.unallowlistedFindings, expectedUnallowlisted);
+  assert.ok(Object.isFrozen(singlePass.defaultFindings[0]));
+});
+
 test('the current tree passes the gate', () => {
-  assert.deepEqual(inspectPublicTree(repoRoot), []);
+  assert.deepEqual(getCurrentRepoScan().defaultFindings, []);
 });
 
 test('every database project ref allowlist entry is still needed', () => {
-  const flagged = inspectPublicTree(repoRoot, { projectRefAllowlist: new Map() })
+  const flagged = getCurrentRepoScan().unallowlistedFindings
     .filter((finding) => finding.category === 'database-project-ref')
     .map((finding) => finding.path)
     .sort();
