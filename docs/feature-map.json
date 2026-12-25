@@ -14,7 +14,6 @@
         "/why-hivra",
         "/download",
         "/why-hivra/evolution",
-        "/memory",
         "/ecosystem"
       ],
       "apiRoutes": [
@@ -29,7 +28,6 @@
         "dashboard/src/app/features/__tests__/page.test.tsx",
         "dashboard/src/app/why-hivra/__tests__/page.test.tsx",
         "dashboard/src/app/download/__tests__/page.test.tsx",
-        "dashboard/src/app/memory/__tests__/page.test.tsx",
         "dashboard/src/app/ecosystem/__tests__/page.test.tsx"
       ],
       "e2eSpecs": [
@@ -663,6 +661,27 @@
       ],
       "e2eSpecs": [],
       "readOnlyExplorerSafe": false
+    },
+    {
+      "id": "public-memory-preview",
+      "name": "Hosted Cloud Memory Preview Landing",
+      "surface": "public",
+      "risk": "normal",
+      "routes": [
+        "/memory"
+      ],
+      "apiRoutes": [],
+      "owningFiles": [
+        "dashboard/src/app/memory/page.tsx"
+      ],
+      "unitTests": [
+        "dashboard/src/app/memory/__tests__/page.test.tsx"
+      ],
+      "e2eSpecs": [],
+      "readOnlyExplorerSafe": false,
+      "verificationHints": [
+        "Feature-flagged preview behind isHivraMemoryEnabled(); intentionally returns 404 when dark."
+      ]
     }
   ]
 }
