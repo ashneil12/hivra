@@ -17,7 +17,7 @@ export function selectProductionEnvValue(rows, key) {
 
 export function isAllowedCanarySupabaseHostname(hostname) {
   const host = String(hostname || "").toLowerCase();
-  if (host === "supabase.canary.hermesos.cloud") return true;
+  if (host === "supabase-canary.hermesos.cloud") return true;
   return /^[a-z0-9][a-z0-9-]*\.supabase\.co$/.test(host);
 }
 

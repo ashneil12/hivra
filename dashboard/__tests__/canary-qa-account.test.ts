@@ -74,19 +74,20 @@ describe('standing Canary QA account guards', () => {
       CANARY_SUPABASE_HOST_SHA256,
       CANARY_SELF_HOSTED_SUPABASE_HOST_SHA256,
     ]);
-    expect(assertCanaryQaSupabaseUrl('https://supabase.canary.hermesos.cloud/')).toBe(
-      'https://supabase.canary.hermesos.cloud',
+    expect(assertCanaryQaSupabaseUrl('https://supabase-canary.hermesos.cloud/')).toBe(
+      'https://supabase-canary.hermesos.cloud',
     );
+    expect(() => assertCanaryQaSupabaseUrl('https://supabase.canary.hermesos.cloud')).toThrow(/only the Canary project/);
     expect(() => assertCanaryQaSupabaseUrl('https://supabase.hivra.cloud')).toThrow(/only the Canary project/);
     expect(() => assertCanaryQaSupabaseUrl('https://supabase.familyapp.life')).toThrow(/only the Canary project/);
-    expect(() => assertCanaryQaSupabaseUrl('http://supabase.canary.hermesos.cloud')).toThrow(/only the Canary project/);
-    expect(() => assertCanaryQaSupabaseUrl('https://supabase.canary.hermesos.cloud:8443')).toThrow(
+    expect(() => assertCanaryQaSupabaseUrl('http://supabase-canary.hermesos.cloud')).toThrow(/only the Canary project/);
+    expect(() => assertCanaryQaSupabaseUrl('https://supabase-canary.hermesos.cloud:8443')).toThrow(
       /credentials or non-default port/,
     );
-    expect(() => assertCanaryQaSupabaseUrl('https://user:pass@supabase.canary.hermesos.cloud')).toThrow(
+    expect(() => assertCanaryQaSupabaseUrl('https://user:pass@supabase-canary.hermesos.cloud')).toThrow(
       /credentials or non-default port/,
     );
-    expect(() => assertCanaryQaSupabaseUrl('https://supabase.canary.hermesos.cloud/evil?a=1#b')).toThrow(
+    expect(() => assertCanaryQaSupabaseUrl('https://supabase-canary.hermesos.cloud/evil?a=1#b')).toThrow(
       /path, query, or fragment/,
     );
     expect(() => assertCanaryQaSupabaseUrl('https://some-other-project.supabase.co')).toThrow(/only the Canary project/);

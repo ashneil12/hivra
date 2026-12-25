@@ -96,7 +96,7 @@ const posthogProxyCsp = posthogProxyOrigin ? ` ${posthogProxyOrigin}` : "";
 
 // Derive exact HTTP(S) and WebSocket CSP connect-src origins from
 // NEXT_PUBLIC_SUPABASE_URL so both hosted (*.supabase.co) and self-hosted
-// (e.g. https://supabase.canary.hermesos.cloud, https://supabase.hivra.cloud)
+// (e.g. https://supabase-canary.hermesos.cloud, https://supabase.hivra.cloud)
 // endpoints are allow-listed without broad third-party wildcards.
 export function resolveSupabaseCspSources(
   rawUrl: string | undefined = process.env.NEXT_PUBLIC_SUPABASE_URL,

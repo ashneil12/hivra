@@ -41,11 +41,12 @@ export const CANARY_SUPABASE_HOST_SHA256 = '26724a739d6c5e448cb300d534c4071ee86a
 
 /**
  * SHA-256 of the canonical self-hosted Canary Supabase hostname
- * (`supabase.canary.hermesos.cloud`). Kept in the pinned allowlist alongside
+ * (`supabase-canary.hermesos.cloud`, 1-level subdomain covered by Cloudflare
+ * Universal SSL `*.hermesos.cloud`). Kept in the pinned allowlist alongside
  * the legacy hosted hash so Canary QA stays green before and after cutover.
  */
 export const CANARY_SELF_HOSTED_SUPABASE_HOST_SHA256 =
-  '16e5d3bbfbf95639b28cc149f40a3a63653086f3eae390e5c0786fb868f493c2';
+  '3868400583c1ba6dde6d55915aaa28687cd9d1e830ab07a91a5123e76d6d58fc';
 
 /** Pinned SHA-256 allowlist of accepted Canary Supabase hostnames. */
 export const CANARY_SUPABASE_HOST_SHA256_ALLOWLIST: readonly string[] = Object.freeze([

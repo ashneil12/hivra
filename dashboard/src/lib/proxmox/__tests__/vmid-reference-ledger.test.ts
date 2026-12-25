@@ -103,7 +103,7 @@ describe("cross-plane host VMID reference ledger", () => {
     // Self-hosted, IP-backed, custom-port, dot-vs-hyphen, and long hostnames
     // must all resolve to valid, distinct plane slugs (never collapsing to "supabase" or "10").
     const endpoints = [
-      "https://supabase.canary.hermesos.cloud",
+      "https://supabase-canary.hermesos.cloud",
       "https://supabase.hivra.cloud",
       "https://supabase.familyapp.life",
       "https://supabase.hivra.cloud:8443",
@@ -133,7 +133,7 @@ describe("cross-plane host VMID reference ledger", () => {
 
   it("isolates self-hosted canary and prod planes on a shared Proxmox host", () => {
     const prodPlane = resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://supabase.hivra.cloud" });
-    const canaryPlane = resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://supabase.canary.hermesos.cloud" });
+    const canaryPlane = resolveVmidReferencePlane({ NEXT_PUBLIC_SUPABASE_URL: "https://supabase-canary.hermesos.cloud" });
     expect(prodPlane).not.toBeNull();
     expect(canaryPlane).not.toBeNull();
     expect(prodPlane).not.toBe(canaryPlane);
