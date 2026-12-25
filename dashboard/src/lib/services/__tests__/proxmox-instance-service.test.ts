@@ -13,6 +13,7 @@ import {
   buildProxmoxPowerScript,
   buildProxmoxProvisionScript,
   buildProxmoxResizeScript,
+  buildProxmoxStatusBatchScript,
   buildProxmoxStatusScript,
   buildProxmoxTemplateAuditScript,
   buildProxmoxTemplatePruneScript,
@@ -2307,6 +2308,64 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     expect(script).toContain("STATUS");
   });
 
+  it("requires a valid qm list header before parsing VM rows", () => {
+    const { spawnSync } = jest.requireActual<typeof import("child_process")>("child_process");
+    const probe = (listing: string) => spawnSync("bash", ["-s"], {
+      input: `qm() { echo "$LISTING"; }\n${buildProxmoxStatusBatchScript()}`,
+      encoding: "utf8",
+      env: { NODE_ENV: "test", PATH: process.env.PATH, LISTING: listing },
+    });
+    const row = "201 example running";
+    expect(probe(` VMID NAME STATUS MEM(MB)\n${row}`).stdout).toBe("201 running\n");
+    for (const listing of ["", `ERROR\n${row}`, `VMID STATUS NAME\n${row}`]) {
+      const result = probe(listing);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe("");
+    }
+  });
+
+  it("accepts only known runtime states from a successful qm status", () => {
+    const { spawnSync } = jest.requireActual<typeof import("child_process")>("child_process");
+    const probe = (state: string) => spawnSync("bash", ["-s"], {
+      input: `qm() { echo "status: $STATE"; }\n${buildProxmoxStatusScript(201)}`,
+      encoding: "utf8",
+      env: { NODE_ENV: "test", PATH: process.env.PATH, STATE: state },
+    });
+    for (const state of ["running", "stopped", "paused", "starting", "prelaunch"]) {
+      expect(probe(state).stdout).toBe(`STATUS ${state}\n`);
+    }
+    for (const state of ["missing", "MISSING", "unknown"]) {
+      expect(probe(state).status).not.toBe(0);
+    }
+  });
+
+  it("requires a VM-specific config miss and a successful cross-check before reporting absence", () => {
+    const { spawnSync } = jest.requireActual<typeof import("child_process")>("child_process");
+    const probe = (error: string, listing = "VMID NAME STATUS") =>
+      spawnSync("bash", ["-s"], {
+        input: `qm() {
+          if [[ "$1" == list ]]; then echo "$LISTING"; return; fi
+          echo "$QM_ERROR" >&2
+          return 2
+        }
+        ${buildProxmoxStatusScript(201)}`,
+        encoding: "utf8",
+        env: { NODE_ENV: "test", PATH: process.env.PATH, QM_ERROR: error, LISTING: listing },
+      });
+    const missing = "Configuration file 'nodes/fixture/qemu-server/201.conf' does not exist";
+    expect(probe(missing).stdout).toBe("STATUS missing\n");
+    for (const result of [
+      probe("permission denied"),
+      probe("connection timed out"),
+      probe(missing.replace("201", "202")),
+      probe(missing, ""),
+      probe(missing, "VMID NAME STATUS\n201 example running"),
+    ]) {
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain("STATUS missing");
+    }
+  });
+
   it("builds a metrics script that samples real guest filesystem usage when SSH is available", () => {
     const script = buildProxmoxMetricsScript(201, {
       vmSshUser: "hermes",
@@ -2625,8 +2684,7 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     // 25-VM fleet on one host pays a single SSH round-trip.
     // buildProxmoxStatusBatchScript wraps `qm list` in awk so the SSH
     // stdout is already `<vmid> <status>` pairs by the time the parser
-    // sees it. vmid 999 intentionally absent — caller should see
-    // vmMissing=true via the absent-vmid branch.
+    // sees it. An omitted VMID does not establish that the VM is gone.
     const runHostScript = jest.fn(async () => ({
       ok: true,
       stdout: [
@@ -2653,7 +2711,32 @@ describe("resolveProxmoxGatewayUrlFromSubdomain (recovery gateway_url)", () => {
     expect(results.get(201)).toEqual({ status: "running" });
     expect(results.get(202)).toEqual({ status: "stopped" });
     expect(results.get(203)).toEqual({ status: "stopped" });
-    expect(results.get(999)).toEqual({ status: "stopped", vmMissing: true });
+    expect(results.get(999)).toEqual({ status: "error" });
+  });
+
+  it("returns a lookup error on invalid host routing without falling back to the ambient host", async () => {
+    const runHostScript = jest.fn();
+    const opts = { env: {}, hostConfig: { hostSlug: "unknown" }, runHostScript };
+    expect(await getProxmoxInstanceStatus(201, opts)).toEqual({ status: "error" });
+    expect((await getProxmoxInstanceStatusBatch([201], opts)).get(201)).toEqual({ status: "error" });
+    expect(runHostScript).not.toHaveBeenCalled();
+  });
+
+  it("rejects contradictory and malformed status output", async () => {
+    const opts = {
+      env: { PROXMOX_FIXTURENODE1_SSH_HOST: "h", PROXMOX_FIXTURENODE1_SSH_KEY_PATH: "/k", PROXMOX_FIXTURENODE1_PUBLIC_IP: "h" },
+      hostConfig: { hostSlug: "fixturenode1" },
+    };
+    for (const stdout of ["201 running\n201 stopped\n", "201 stopped unexpected", "2.01e2 stopped"]) {
+      const batch = await getProxmoxInstanceStatusBatch([201], {
+        ...opts, runHostScript: async () => ({ ok: true, stdout, stderr: "" }),
+      });
+      expect(batch.get(201)).toEqual({ status: "error" });
+    }
+    const single = await getProxmoxInstanceStatus(201, {
+      ...opts, runHostScript: async () => ({ ok: true, stdout: "STATUS missing\nSTATUS running", stderr: "" }),
+    });
+    expect(single).toEqual({ status: "error" });
   });
 
   it("getProxmoxInstanceStatusBatch returns empty map for empty input (no SSH)", async () => {
