@@ -42,19 +42,32 @@ export const DESIGN_HELP_TEXT = [
   "  hivra design list [--phase <phase>] [--limit <1-50>] [--cursor <token>] [--url <hub-url>] [--json]",
   "  hivra design status <job-id> [--url <hub-url>] [--json]",
   "  hivra design watch <job-id> [--until <phases>] [--interval <sec>] [--timeout <sec>] [--url <hub-url>] [--json]",
-  "  hivra design select <job-id> <pitch-id> [--scope theme|section|feature] [--idempotency-key <key>] [--watch] [--json]",
+  "  hivra design select <job-id> <pitch-id> [--scope theme|section|feature] [--idempotency-key <key>] [--watch] [--url <hub-url>] [--json]",
   "  hivra design iterate <job-id> [--feedback <text>] [--count 1-3] [--scope theme|section|feature]",
-  "                       [--target <slug>] [--parent <pitch-id>] [--idempotency-key <key>] [--json]",
-  "  hivra design steer <job-id> <instruction> [--idempotency-key <key>] [--json]",
-  "  hivra design rollback <job-id> <checkpoint-id> [--idempotency-key <key>] [--json]",
-  "  hivra design resume <job-id> [--idempotency-key <key>] [--json]",
-  "  hivra design export <job-id> [--out <path>] [--refresh] [--idempotency-key <key>] [--json]",
-  "  hivra design cancel <job-id> [--idempotency-key <key>] [--json]",
+  "                       [--target <slug>] [--parent <pitch-id>] [--idempotency-key <key>] [--url <hub-url>] [--json]",
+  "  hivra design steer <job-id> <instruction> [--idempotency-key <key>] [--url <hub-url>] [--json]",
+  "  hivra design rollback <job-id> <checkpoint-id> [--idempotency-key <key>] [--url <hub-url>] [--json]",
+  "  hivra design resume <job-id> [--idempotency-key <key>] [--url <hub-url>] [--json]",
+  "  hivra design export <job-id> [--out <path>] [--refresh] [--idempotency-key <key>] [--url <hub-url>] [--json]",
+  "  hivra design cancel <job-id> [--idempotency-key <key>] [--url <hub-url>] [--json]",
   "",
   "Auth & prerequisites:",
   "  - Authenticate via `hivra login` or set `HIVRA_API_KEY` (hvk_live_... with design:read / design:write).",
   "  - Requires Hivra Prime ($19/mo) or higher plus an active AI provider key in Hivra Vault.",
-  "  - Hub override: pass `--url <https://...>` or set `HIVRA_HUB_URL` (defaults to saved login or https://hivra.cloud).",
+  "  - Global hub override: pass `--url <https://...>` on any subcommand or set `HIVRA_HUB_URL`.",
+  "",
+  "Watch & exit codes:",
+  "  - `watch` / `--watch` pauses and exits 0 on `ready`, `cancelled`, and actionable pause states",
+  "    (`concepts_ready`, `awaiting_videos`, `paused_quota`).",
+  "  - Exits 1 on terminal `failed` jobs (in `--json` mode: `ok: false`, structured `error`, plus `job`",
+  "    and `reachedPhase: \"failed\"`), watch timeouts, validation errors, or API errors.",
+  "  - `--json` writes exactly one JSON object to stdout with zero progress text.",
+  "",
+  "Examples:",
+  '  hivra design create "Editorial landing page for a boutique architecture studio" --watch',
+  "  hivra design select <job-id> pitch_1 --watch",
+  "  hivra design export <job-id> --out ./studio-site.zip",
+  '  hivra design create "B2B analytics SaaS site" --selection-mode auto --watch --json',
 ].join("\n");
 
 function optionalStringFlag(flags, key) {
@@ -126,9 +139,10 @@ export function sanitizeUserMessage(raw) {
   let text = raw.replace(/\r\n/g, "\n");
   // Drop stack trace lines
   text = text.replace(/\n\s+at\s+[^\n]+/g, "");
-  // Redact bearer / Hivra API tokens
+  // Redact bearer / Hivra API & CLI login tokens
   text = text.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]");
   text = text.replace(/\bhvk_(?:live|test)_[A-Za-z0-9_-]{4,}\b/g, "hvk_[redacted]");
+  text = text.replace(/\bhvu_[A-Za-z0-9_-]{4,}\b/g, "hvu_[redacted]");
   // Strip local absolute paths (Unix & Windows)
   text = text.replace(/(?:\/(?:Users|home|opt|var|tmp|private|etc|srv|root)\/[^\s"'`),;:]+)/g, "[local-path]");
   text = text.replace(/\b[A-Za-z]:\\[^\s"'`),;:]+/g, "[local-path]");
@@ -278,11 +292,30 @@ export function normalizeDesignError(err, { hubUrl = DEFAULT_DESIGN_HUB_URL } = 
       details.vault_url || details.vaultUrl,
       "/dashboard/vault?returnTo=/dashboard/design",
     );
+    const provider =
+      typeof details.provider === "string" && details.provider.trim()
+        ? sanitizeUserMessage(details.provider.trim())
+        : null;
+    const fallbackVideoSource =
+      typeof details.fallback_video_source === "string"
+        ? details.fallback_video_source.trim().toLowerCase()
+        : typeof details.fallbackVideoSource === "string"
+          ? details.fallbackVideoSource.trim().toLowerCase()
+          : null;
+    const keyLabel = provider ? `your ${provider} API key` : "your AI provider key";
+    const manualHint =
+      fallbackVideoSource === "manual"
+        ? " Or retry with `--video-source manual` for zero video API spend."
+        : "";
     return {
       code: "missing_byok_key",
       status: status || 422,
-      message: serverMsg || "No active AI provider BYOK key is configured in your Hivra Vault for this mode.",
-      nextStep: `Add your AI provider key in Hivra Vault at ${vaultUrl}, then retry.`,
+      message:
+        serverMsg ||
+        (provider
+          ? `No active ${provider} BYOK key is configured in your Hivra Vault.`
+          : "No active AI provider BYOK key is configured in your Hivra Vault for this mode."),
+      nextStep: `Add ${keyLabel} in Hivra Vault at ${vaultUrl}, then retry.${manualHint}`,
       actionUrl: vaultUrl,
       retryable: false,
       retryAfterSeconds: null,
@@ -458,6 +491,14 @@ export function resolveDesignConnection({ flags = {}, stateDir, env = process.en
       nextStep: "Remove credentials from the URL and authenticate with `HIVRA_API_KEY` or `hivra login`.",
     });
   }
+  if (parsedUrl.protocol === "http:" && !isLoopbackHost(parsedUrl.hostname)) {
+    throw createDesignCliError({
+      code: "validation_error",
+      status: 400,
+      message: `Refusing to send Hivra credentials over plaintext http:// to non-loopback host "${sanitizeUserMessage(parsedUrl.hostname)}".`,
+      nextStep: `Use https://${sanitizeUserMessage(parsedUrl.host)} (plaintext http:// is only allowed for localhost, 127.0.0.1, or ::1).`,
+    });
+  }
 
   let token = "";
   let tokenSource = "none";
@@ -505,6 +546,11 @@ function validateJobId(jobId) {
     });
   }
   return clean;
+}
+
+function isLoopbackHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0:0:0:0:0:0:0:1";
 }
 
 function isBlockedPrivateHost(hostname) {
@@ -616,6 +662,14 @@ function validatePublicHttpUrl(raw, flagName) {
       status: 422,
       message: `--${flagName} must not contain embedded credentials.`,
       nextStep: `Remove credentials from --${flagName} and retry.`,
+    });
+  }
+  if (isBlockedPrivateHost(parsed.hostname)) {
+    throw createDesignCliError({
+      code: "invalid_redesign_url",
+      status: 422,
+      message: `--${flagName} must point to a public host (private, loopback, and metadata addresses are blocked).`,
+      nextStep: `Pass a publicly reachable website URL such as --${flagName} https://example.com.`,
     });
   }
   return trimmed;
@@ -1011,6 +1065,8 @@ export function suggestedNextCommand(job) {
     }
     case "ready":
       return `hivra design export ${id}`;
+    case "awaiting_videos":
+      return job.videoHandoff?.status === "ready_to_resume" ? `hivra design resume ${id}` : null;
     case "paused_quota":
       return `hivra design resume ${id}`;
     default:
@@ -1025,6 +1081,16 @@ export function formatJobSummaryLines(job) {
   lines.push(`Job:     ${job.id}`);
   lines.push(`Status:  ${phaseStep}${phaseLabel}`);
   lines.push(`Mode:    ${job.mode || "standard"} (selection: ${job.selectionMode || "manual"})`);
+  if (job.credits?.startAccountingState) {
+    const accounting = String(job.credits.startAccountingState);
+    const accountingSummary =
+      accounting === "released"
+        ? "released (not counted against included starts; BYOK provider usage is billed separately)"
+        : accounting === "committed"
+          ? "committed (counted against included starts; BYOK provider usage is billed separately)"
+          : accounting;
+    lines.push(`Starts:  ${accountingSummary}`);
+  }
   if (job.previewUrl) lines.push(`Preview: ${job.previewUrl}`);
   if (Array.isArray(job.nextAllowedActions) && job.nextAllowedActions.length > 0) {
     lines.push(`Actions: ${job.nextAllowedActions.join(", ")}`);
@@ -1040,6 +1106,23 @@ export function formatJobSummaryLines(job) {
       const preview = pitch.previewUrl ? ` — ${pitch.previewUrl}` : "";
       lines.push(`  ${marker} ${pitch.pitchId}: ${pitch.title || "Concept"}${preview}`);
       if (pitch.summary) lines.push(`    ${pitch.summary}`);
+    }
+  }
+  if (job.videoHandoff && typeof job.videoHandoff === "object") {
+    const uploaded = job.videoHandoff.uploadedCount ?? 0;
+    const total =
+      job.videoHandoff.totalCount ??
+      (Array.isArray(job.videoHandoff.shots) ? job.videoHandoff.shots.length : 0);
+    const vhStatus = job.videoHandoff.status || "awaiting_uploads";
+    lines.push("");
+    lines.push(`Videos:  ${uploaded}/${total} uploaded (${vhStatus})`);
+    if (Array.isArray(job.videoHandoff.shots) && job.videoHandoff.shots.length > 0) {
+      const pendingShots = job.videoHandoff.shots.filter((shot) => shot?.status !== "uploaded");
+      for (const shot of pendingShots.slice(0, 5)) {
+        const shotId = shot.shotId || shot.id || "shot";
+        const label = shot.title || shot.label || shot.prompt || "pending upload";
+        lines.push(`  - ${shotId} [${shot.status || "pending"}]: ${sanitizeUserMessage(String(label))}`);
+      }
     }
   }
   if (Array.isArray(job.checkpoints) && job.checkpoints.length > 0) {
@@ -1131,6 +1214,48 @@ function emitOutput(payload, { json, lines, stdout, stderr, isError = false }) {
   for (const line of lines) {
     stream.write(`${line}\n`);
   }
+}
+
+function emitWatchResult({ watched, idempotencyReplayed, json, stdout, stderr, hubUrl }) {
+  const basePayload = {
+    job: watched.job,
+    polls: watched.polls,
+    elapsedMs: watched.elapsedMs,
+    reachedPhase: watched.reachedPhase,
+    ...(idempotencyReplayed !== undefined ? { idempotencyReplayed } : {}),
+    ...(watched.requestId ? { requestId: watched.requestId } : {}),
+  };
+
+  if (watched.reachedPhase === "failed") {
+    const jobId = watched.job?.id || "<job-id>";
+    const normalized = normalizeDesignError(
+      createDesignCliError({
+        code: watched.job?.errorCode || "job_failed",
+        status: 500,
+        message: watched.job?.errorMessage || `Hivra Design job ${jobId} failed.`,
+        nextStep: `Inspect failure details with \`hivra design status ${jobId}\` or start a new build with \`hivra design create\`.`,
+        requestId: watched.requestId || null,
+      }),
+      { hubUrl },
+    );
+    emitOutput(
+      { ok: false, error: normalized, ...basePayload },
+      {
+        json,
+        lines: ["", ...formatJobSummaryLines(watched.job), "", ...formatDesignErrorLines(normalized)],
+        stdout,
+        stderr,
+        isError: true,
+      },
+    );
+    return 1;
+  }
+
+  emitOutput(
+    { ok: true, ...basePayload },
+    { json, lines: ["", ...formatJobSummaryLines(watched.job)], stdout, stderr },
+  );
+  return 0;
 }
 
 export async function runDesignCommand({
@@ -1327,19 +1452,14 @@ export async function runDesignCommand({
                 stdout.write(`  [${job.publicPhase}] ${job.phaseLabel || job.publicPhase}\n`);
               },
         });
-        emitOutput(
-          {
-            ok: true,
-            job: watched.job,
-            polls: watched.polls,
-            elapsedMs: watched.elapsedMs,
-            reachedPhase: watched.reachedPhase,
-            idempotencyReplayed: created.idempotencyReplayed,
-            ...(watched.requestId ? { requestId: watched.requestId } : {}),
-          },
-          { json, lines: ["", ...formatJobSummaryLines(watched.job)], stdout, stderr },
-        );
-        return 0;
+        return emitWatchResult({
+          watched,
+          idempotencyReplayed: created.idempotencyReplayed,
+          json,
+          stdout,
+          stderr,
+          hubUrl: connection.hubUrl,
+        });
       }
 
       emitOutput(
@@ -1387,18 +1507,13 @@ export async function runDesignCommand({
               stdout.write(`[${job.publicPhase}] Phase ${job.phaseIndex || "?"}/4 · ${job.phaseLabel || job.publicPhase}\n`);
             },
       });
-      emitOutput(
-        {
-          ok: true,
-          job: watched.job,
-          polls: watched.polls,
-          elapsedMs: watched.elapsedMs,
-          reachedPhase: watched.reachedPhase,
-          ...(watched.requestId ? { requestId: watched.requestId } : {}),
-        },
-        { json, lines: ["", ...formatJobSummaryLines(watched.job)], stdout, stderr },
-      );
-      return 0;
+      return emitWatchResult({
+        watched,
+        json,
+        stdout,
+        stderr,
+        hubUrl: connection.hubUrl,
+      });
     }
 
     if (action === "select" || action === "select-pitch") {
@@ -1444,19 +1559,14 @@ export async function runDesignCommand({
                 stdout.write(`  [${job.publicPhase}] ${job.phaseLabel || job.publicPhase}\n`);
               },
         });
-        emitOutput(
-          {
-            ok: true,
-            job: watched.job,
-            polls: watched.polls,
-            elapsedMs: watched.elapsedMs,
-            reachedPhase: watched.reachedPhase,
-            idempotencyReplayed: res.idempotencyReplayed,
-            ...(watched.requestId ? { requestId: watched.requestId } : {}),
-          },
-          { json, lines: ["", ...formatJobSummaryLines(watched.job)], stdout, stderr },
-        );
-        return 0;
+        return emitWatchResult({
+          watched,
+          idempotencyReplayed: res.idempotencyReplayed,
+          json,
+          stdout,
+          stderr,
+          hubUrl: connection.hubUrl,
+        });
       }
 
       emitOutput(

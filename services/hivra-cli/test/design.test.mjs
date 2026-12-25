@@ -6,7 +6,12 @@ import path from "node:path";
 import test from "node:test";
 import { runCli } from "../src/cli.mjs";
 import { saveCliConfig } from "../src/config.mjs";
-import { normalizeDesignError, sanitizeUserMessage } from "../src/design.mjs";
+import {
+  formatJobSummaryLines,
+  normalizeDesignError,
+  sanitizeUserMessage,
+  suggestedNextCommand,
+} from "../src/design.mjs";
 
 const JOB_ID = "00000000-0000-4000-8000-000000000001";
 const FAKE_TOKEN = "hivra_test_design_token_placeholder";
@@ -591,6 +596,166 @@ test("Stage 1 regressions: download SSRF/redirect blocking, missing flag value e
     // 5. Internal TypeError is NOT misclassified as network_error
     const programmingErr = normalizeDesignError(new TypeError("Cannot read properties of undefined (reading 'foo')"));
     assert.equal(programmingErr.code, "design_error");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Cold Agent-DX regressions: cleartext http:// refusal, watch failed exit 1, hvu_* redaction, video BYOK fallback, awaiting_videos/cancel output, and private redesign-url blocking", async () => {
+  const tmpDir = mkdtempSyncSafe();
+  let networkCalls = 0;
+  const failFetch = async () => {
+    networkCalls += 1;
+    throw new Error("Should not hit network");
+  };
+
+  try {
+    // 1. P0: Cleartext http:// to non-loopback hub fails closed locally without hitting the wire
+    const ioPlainHttp = makeIo();
+    const codePlainHttp = await runCli(
+      ["design", "list", "--url", "http://canary.hermesos.cloud", "--json"],
+      {
+        cliDir: tmpDir,
+        stdout: ioPlainHttp.stdout,
+        stderr: ioPlainHttp.stderr,
+        fetchImpl: failFetch,
+        env: { HIVRA_API_KEY: FAKE_TOKEN },
+      },
+    );
+    assert.equal(codePlainHttp, 1);
+    const parsedPlainHttp = JSON.parse(ioPlainHttp.getOut());
+    assert.equal(parsedPlainHttp.ok, false);
+    assert.equal(parsedPlainHttp.error.code, "validation_error");
+    assert.match(parsedPlainHttp.error.message, /plaintext http:\/\//i);
+    assert.match(parsedPlainHttp.error.nextStep, /https:\/\/canary\.hermesos\.cloud/);
+    assert.equal(networkCalls, 0);
+
+    // Loopback http:// hubs remain allowed for local dev / self-host
+    for (const localHub of ["http://127.0.0.1:3000", "http://localhost:3000", "http://[::1]:3000"]) {
+      const ioLocal = makeIo();
+      const codeLocal = await runCli(["design", "list", "--url", localHub, "--json"], {
+        cliDir: tmpDir,
+        stdout: ioLocal.stdout,
+        stderr: ioLocal.stderr,
+        fetchImpl: async () => makeResponse(200, { data: [], nextCursor: null, hasMore: false }),
+        env: { HIVRA_API_KEY: FAKE_TOKEN },
+      });
+      assert.equal(codeLocal, 0);
+      assert.equal(JSON.parse(ioLocal.getOut()).ok, true);
+    }
+
+    // 2. P1: watch landing on terminal `failed` exits 1 with ok: false, structured error, and preserved job + reachedPhase
+    const failedJob = sampleJob({
+      publicPhase: "failed",
+      phaseIndex: 3,
+      phaseLabel: "Building",
+      errorCode: "build_failed",
+      errorMessage: "Provider request failed for token hvu_secret_token_9999",
+    });
+    const failedFetch = async () => makeResponse(200, { job: failedJob }, { "x-request-id": "req_fail_watch" });
+    const ioWatchFail = makeIo();
+    const codeWatchFail = await runCli(["design", "watch", JOB_ID, "--json"], {
+      cliDir: tmpDir,
+      stdout: ioWatchFail.stdout,
+      stderr: ioWatchFail.stderr,
+      fetchImpl: failedFetch,
+      env: { HIVRA_API_KEY: FAKE_TOKEN },
+      sleepImpl: async () => {},
+    });
+    assert.equal(codeWatchFail, 1);
+    const parsedWatchFail = JSON.parse(ioWatchFail.getOut());
+    assert.equal(parsedWatchFail.ok, false);
+    assert.equal(parsedWatchFail.reachedPhase, "failed");
+    assert.equal(parsedWatchFail.job.id, JOB_ID);
+    assert.equal(parsedWatchFail.error.code, "build_failed");
+    assert.equal(parsedWatchFail.error.requestId, "req_fail_watch");
+    assert.doesNotMatch(parsedWatchFail.error.message, /hvu_secret_token_9999/);
+    assert.match(parsedWatchFail.error.message, /hvu_\[redacted\]/);
+
+    // Help text includes Watch & exit codes + copy-paste Examples
+    const ioHelp = makeIo();
+    assert.equal(await runCli(["design", "help"], { stdout: ioHelp.stdout, stderr: ioHelp.stderr, env: {} }), 0);
+    assert.match(ioHelp.getOut(), /Watch & exit codes:/);
+    assert.match(ioHelp.getOut(), /concepts_ready/);
+    assert.match(ioHelp.getOut(), /awaiting_videos/);
+    assert.match(ioHelp.getOut(), /paused_quota/);
+    assert.match(ioHelp.getOut(), /Examples:/);
+    assert.match(ioHelp.getOut(), /--selection-mode auto --watch --json/);
+
+    // 3. P1: standalone hvu_* redaction + video BYOK fallback hint + awaiting_videos & cancel summary clarity
+    const cleanHvu = sanitizeUserMessage("Auth failed for hvu_abc12345_secret and hvk_live_xyz98765");
+    assert.doesNotMatch(cleanHvu, /hvu_abc12345_secret/);
+    assert.doesNotMatch(cleanHvu, /hvk_live_xyz98765/);
+    assert.match(cleanHvu, /hvu_\[redacted\]/);
+    assert.match(cleanHvu, /hvk_\[redacted\]/);
+
+    const videoByok = normalizeDesignError(
+      {
+        status: 422,
+        code: "missing_byok_key",
+        message: "Missing OpenRouter key for video generation.",
+        details: {
+          provider: "openrouter",
+          vault_url: "/dashboard/vault?provider=openrouter",
+          fallback_video_source: "manual",
+        },
+      },
+      { hubUrl: "https://canary.hermesos.cloud" },
+    );
+    assert.match(videoByok.nextStep, /openrouter/i);
+    assert.match(videoByok.nextStep, /--video-source manual/);
+    assert.equal(videoByok.actionUrl, "https://canary.hermesos.cloud/dashboard/vault?provider=openrouter");
+
+    const awaitingJob = sampleJob({
+      publicPhase: "awaiting_videos",
+      videoHandoff: {
+        status: "awaiting_uploads",
+        uploadedCount: 1,
+        totalCount: 3,
+        shots: [
+          { shotId: "shot_1", status: "uploaded", title: "Hero intro" },
+          { shotId: "shot_2", status: "pending", title: "Product walkthrough" },
+        ],
+      },
+      credits: { startAccountingState: "committed" },
+    });
+    const awaitingLines = formatJobSummaryLines(awaitingJob).join("\n");
+    assert.match(awaitingLines, /Videos:\s+1\/3 uploaded \(awaiting_uploads\)/);
+    assert.match(awaitingLines, /shot_2 \[pending\]: Product walkthrough/);
+    assert.match(awaitingLines, /Starts:\s+committed/);
+    assert.equal(suggestedNextCommand(awaitingJob), null);
+
+    const readyToResumeJob = sampleJob({
+      publicPhase: "awaiting_videos",
+      videoHandoff: { status: "ready_to_resume", uploadedCount: 2, totalCount: 2, shots: [] },
+    });
+    assert.equal(suggestedNextCommand(readyToResumeJob), `hivra design resume ${JOB_ID}`);
+
+    const cancelledJob = sampleJob({
+      publicPhase: "cancelled",
+      credits: { startAccountingState: "released" },
+    });
+    assert.match(formatJobSummaryLines(cancelledJob).join("\n"), /Starts:\s+released/);
+
+    // 4. P2: private/loopback --redesign-url fails offline before hitting hub
+    for (const privateUrl of ["http://127.0.0.1:8080/internal", "http://169.254.169.254/latest/meta-data/"]) {
+      const ioPrivateRedesign = makeIo();
+      const codePrivateRedesign = await runCli(
+        ["design", "create", "Redesign my site", "--mode", "redesign", "--redesign-url", privateUrl, "--json"],
+        {
+          cliDir: tmpDir,
+          stdout: ioPrivateRedesign.stdout,
+          stderr: ioPrivateRedesign.stderr,
+          fetchImpl: failFetch,
+          env: { HIVRA_API_KEY: FAKE_TOKEN },
+        },
+      );
+      assert.equal(codePrivateRedesign, 1);
+      const parsedPriv = JSON.parse(ioPrivateRedesign.getOut());
+      assert.equal(parsedPriv.error.code, "invalid_redesign_url");
+      assert.equal(parsedPriv.error.status, 422);
+    }
+    assert.equal(networkCalls, 0);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
