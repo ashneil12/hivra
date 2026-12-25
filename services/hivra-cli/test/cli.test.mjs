@@ -6600,6 +6600,28 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
     assert.equal(crossHubClient.url, "https://other-hub.example");
     assert.equal(crossHubClient.token, "", "saved cli.json token must never leak to a different hub URL");
     assert.equal(crossHubClient.isConfigured(), false);
+
+    // 7. Whitespace-only url/token falls through cleanly and non-finite retryAfterSeconds falls back to header
+    const wsClient = new HubClient({
+      url: "   ",
+      cliDir: savedCliDir,
+      env: { HIVRA_HUB_URL: "https://canary.hermesos.cloud", HIVRA_API_KEY: testKey },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ error: { code: "rate_limited", message: "   ", retryAfterSeconds: -5 } }),
+          { status: 429, headers: { "content-type": "application/json", "retry-after": "9" } },
+        ),
+    });
+    assert.equal(wsClient.url, "https://canary.hermesos.cloud");
+    assert.equal(wsClient.isConfigured(), true);
+    await assert.rejects(
+      () => wsClient.request("/api/v1/sandboxes"),
+      (err) => {
+        assert.match(err.message, /failed \(429\)/);
+        assert.equal(err.retryAfterSeconds, 9);
+        return true;
+      },
+    );
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

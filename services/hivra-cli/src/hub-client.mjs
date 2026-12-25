@@ -241,7 +241,14 @@ export class HubClient {
       "";
     const savedToken = typeof saved?.token === "string" ? saved.token.trim() : "";
     const resolvedUrl = explicitUrl || envUrl || savedUrl || (envToken ? "https://hivra.cloud" : "");
-    const sameHubAsSaved = Boolean(savedUrl) && resolvedUrl.toLowerCase() === savedUrl.toLowerCase();
+    let sameHubAsSaved = false;
+    if (savedUrl && resolvedUrl) {
+      try {
+        sameHubAsSaved = new URL(resolvedUrl).origin === new URL(savedUrl).origin;
+      } catch {
+        sameHubAsSaved = resolvedUrl.toLowerCase() === savedUrl.toLowerCase();
+      }
+    }
     const resolvedToken = explicitToken || envToken || (sameHubAsSaved ? savedToken : "");
     this.url = resolvedUrl;
     this.token = resolvedToken;
@@ -269,17 +276,18 @@ export class HubClient {
     const parsed = await response.json().catch(() => ({}));
     if (!response.ok) {
       const errObj = parsed?.error && typeof parsed.error === "object" ? parsed.error : null;
-      const message =
-        (typeof errObj?.message === "string" && errObj.message) ||
-        (typeof parsed?.error === "string" && parsed.error) ||
-        (typeof parsed?.message === "string" && parsed.message) ||
-        `Hub request ${method} ${pathname} failed (${response.status}).`;
+      const candidateMsg =
+        (typeof errObj?.message === "string" && errObj.message.trim()) ||
+        (typeof parsed?.error === "string" && parsed.error.trim()) ||
+        (typeof parsed?.message === "string" && parsed.message.trim()) ||
+        "";
+      const message = candidateMsg || `Hub request ${method} ${pathname} failed (${response.status}).`;
       const err = new Error(message);
       err.status = response.status;
       err.code =
-        (typeof errObj?.code === "string" && errObj.code) ||
-        parsed?.code ||
-        parsed?.data?.code ||
+        (typeof errObj?.code === "string" && errObj.code.trim()) ||
+        (typeof parsed?.code === "string" && parsed.code.trim()) ||
+        (typeof parsed?.data?.code === "string" && parsed.data.code.trim()) ||
         null;
       err.computerId = parsed?.computerId ?? parsed?.data?.computerId ?? null;
       err.requestId =
@@ -289,10 +297,13 @@ export class HubClient {
         response.headers?.get?.("x-request-id") ||
         response.headers?.get?.("x-hivra-request-id") ||
         null;
-      err.retryAfterSeconds =
-        (typeof errObj?.retryAfterSeconds === "number" ? errObj.retryAfterSeconds : null) ??
-        (typeof parsed?.retryAfterSeconds === "number" ? parsed.retryAfterSeconds : null) ??
-        parseRetryAfterHeader(response.headers?.get?.("retry-after"));
+      const bodyRetry =
+        typeof errObj?.retryAfterSeconds === "number" && Number.isFinite(errObj.retryAfterSeconds) && errObj.retryAfterSeconds >= 0
+          ? errObj.retryAfterSeconds
+          : typeof parsed?.retryAfterSeconds === "number" && Number.isFinite(parsed.retryAfterSeconds) && parsed.retryAfterSeconds >= 0
+            ? parsed.retryAfterSeconds
+            : null;
+      err.retryAfterSeconds = bodyRetry ?? parseRetryAfterHeader(response.headers?.get?.("retry-after"));
       err.details =
         (errObj?.details && typeof errObj.details === "object" ? errObj.details : null) ||
         (parsed?.details && typeof parsed.details === "object" ? parsed.details : null) ||

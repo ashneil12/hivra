@@ -3325,8 +3325,8 @@ export async function callHubTool(
           }
           hmacKey = env[varName];
         }
-        const cfg = loadCliConfig(cliDir);
-        const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir, fetchImpl }) : null;
+        const candidateHub = new HubClient({ cliDir, env, fetchImpl });
+        const hubClient = candidateHub.isConfigured() ? candidateHub : null;
         const res = await runQaPlan({
           planInput,
           repoDir: typeof args?.repo_dir === "string" && args.repo_dir.trim() ? args.repo_dir.trim() : process.cwd(),

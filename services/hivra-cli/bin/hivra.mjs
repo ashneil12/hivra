@@ -29,7 +29,12 @@ main()
     let msg = rawMsg;
     try {
       const { SecretRedactor } = await import("../src/redactor.mjs");
-      msg = SecretRedactor.fromEnv().redactText(rawMsg);
+      const knownSecrets = [
+        process.env.HIVRA_API_KEY,
+        process.env.HIVRA_TOKEN,
+        process.env.HIVRA_OPERATOR_PASSWORD,
+      ].filter((v) => typeof v === "string" && v.length >= 6);
+      msg = new SecretRedactor(knownSecrets).redactText(rawMsg);
     } catch {
       // Fall back to raw message if redactor fails to load.
     }

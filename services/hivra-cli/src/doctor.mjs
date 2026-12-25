@@ -180,7 +180,7 @@ export async function runDoctor({
       id: "hub-auth",
       name: "Hivra Hub authentication",
       status: "fail",
-      detail: `Stored key for ${effectiveHubUrl} failed verification: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `Configured key for ${effectiveHubUrl} failed verification: ${err instanceof Error ? err.message : String(err)}`,
       fix: `Run: hivra login --url ${effectiveHubUrl}`,
     });
   }
