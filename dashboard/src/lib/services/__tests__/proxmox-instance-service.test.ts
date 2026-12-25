@@ -3933,7 +3933,7 @@ esac
           // Safe prod fallback: the webui builder reads HERMES_BROWSER_SIDECAR_IMAGE
           // from process.env; absent there, it must NOT leak the canary package into
           // prod provisioning.
-          expect(decodedDeploy).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc");
+          expect(decodedDeploy).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:3ddc8ec8184a6e143feb99588aff09738d0feca800b456c21f5ac08d27fd821e");
           // The old -canary package may appear only in the image prune list.
           expect(decodedDeploy).not.toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar-canary");
           // The sidecar's live browser view is served same-origin via /vnc/* →

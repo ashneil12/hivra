@@ -629,7 +629,7 @@ ${script.slice(start, end)}`;
             agentImage: "ghcr.io/ashneil12/vanilla-hermes-agent:latest",
           });
 
-          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc");
+          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:3ddc8ec8184a6e143feb99588aff09738d0feca800b456c21f5ac08d27fd821e");
           expect(compose).not.toContain("hermes-browser-sidecar-canary");
         }
       );
@@ -653,7 +653,7 @@ ${script.slice(start, end)}`;
           });
 
           // The -canary package is retired; canary runs the same pinned build.
-          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:1e114e5edd145f61e3d43a79de8793c079638bcbc4eeef050210f5f6918258cc");
+          expect(compose).toContain("image: ghcr.io/ashneil12/hermes-browser-sidecar@sha256:3ddc8ec8184a6e143feb99588aff09738d0feca800b456c21f5ac08d27fd821e");
           expect(compose).not.toContain("hermes-browser-sidecar-canary");
         }
       );
