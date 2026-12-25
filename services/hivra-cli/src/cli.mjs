@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
+import { DESIGN_HELP_TEXT, runDesignCommand } from "./design.mjs";
 import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
 import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
@@ -246,6 +247,9 @@ const BOOLEAN_FLAGS = new Set([
   "blind-review",
   "protected-suite",
   "mutate",
+  "include-video",
+  "watch",
+  "refresh",
 ]);
 const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect", "req", "allow", "protect", "finding", "path"]);
 const STRING_VALUE_FLAGS = new Set([
@@ -448,6 +452,7 @@ function helpText() {
     "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
     "  hivra qa <init|run|verify|cookies> [plan.json] [--checkpoint] [--json]    Tamper-Evident Multi-Surface QA Harness",
     "  hivra browser <status|goto|screenshot> [url] [--json]                     Isolated / Cloud Browser automation",
+    "  hivra design <create|list|status|watch|select|iterate|steer|rollback|resume|export|cancel> [args...] [--json]",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
     "  hivra doctor [--json]                 End-to-end health check",
@@ -673,6 +678,7 @@ const SCOPED_HELP = {
     "  hivra computers inspect <name-or-id> [--json]",
     "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
   ].join("\n"),
+  design: DESIGN_HELP_TEXT,
 };
 
 function parseAgentList(flagValue) {
@@ -685,7 +691,7 @@ function parseAgentList(flagValue) {
 
 export async function runCli(
   argv,
-  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch, cuaBackend } = {},
+  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch, cuaBackend, env = process.env, sleepImpl } = {},
 ) {
   const { positionals, flags } = parseFlags(argv);
   const json = flagBool(flags.json);
@@ -4656,6 +4662,20 @@ export async function runCli(
     return 1;
   }
 
+  if (cmd === "design") {
+    return runDesignCommand({
+      positionals,
+      flags,
+      json,
+      stateDir,
+      stdout,
+      stderr,
+      fetchImpl,
+      env,
+      sleepImpl,
+    });
+  }
+
   if (cmd === "mcp") {
     startMcpStdio({ cliDir: stateDir, homeDir, fetchImpl });
     return 0;
@@ -4687,7 +4707,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser",
+    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser", "design",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",
