@@ -4,6 +4,14 @@ import {
   getInvoiceSubscriptionId,
   getSubscriptionPeriod,
 } from "./stripe-webhook-parsers";
+import {
+  evaluateInvoicePaidLiveStatus,
+  evaluatePaymentFailedLiveStatus,
+  evaluateStaleActiveSnapshotStatus,
+  isNonActiveSubscriptionTransition,
+  isSupersededNonActiveSubscriptionEvent,
+  mapStripeSubscriptionStatus,
+} from "./stripe-webhook-status-guard";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   LEGACY_STRIPE_PRICE_IDS,
@@ -1032,24 +1040,14 @@ export class StripeWebhookService {
         }
       }
 
-      // Redelivery self-heal. The frozen webhook payload still says 'active',
-      // but if this subscription is no longer in Stripe's live active list it
-      // was canceled in a PRIOR, partially-completed duplicate-handling run
-      // that died after cancel() but before the refund and before the event was
-      // marked processed. On this redelivery the hermesSubs>1 branch above is
-      // skipped (only the survivor is active now), so without this we would
-      // (a) never issue the refund and (b) upsert a CANCELED subscription id as
-      // the active row. Confirm the cancellation with a live retrieve, re-issue
-      // the refund (idempotent via the same key — a prior success is a no-op),
-      // and refuse to write it as active.
+      // Confirm live status if an "active" snapshot is absent from Stripe's
+      // live active list (canceled duplicate redelivery or stale non-active snapshot).
       const stillActiveAtStripe = activeSubs.data.some((s) => s.id === subscription.id);
       if (!stillActiveAtStripe) {
         let liveStatus: Stripe.Subscription["status"] | null = null;
         try {
           liveStatus = (await stripe.subscriptions.retrieve(subscription.id)).status;
         } catch (retrieveErr) {
-          // Couldn't confirm — fall through to normal handling rather than
-          // skip a legitimately-active subscription on a transient error.
           log.warn("could not confirm live subscription status on redelivery; proceeding normally", {
             source: LOG_SOURCE,
             failureType: "subscription_live_status_unconfirmed",
@@ -1058,14 +1056,13 @@ export class StripeWebhookService {
             errorName: retrieveErr instanceof Error ? retrieveErr.name : typeof retrieveErr,
           });
         }
-        if (liveStatus === "canceled" || liveStatus === "incomplete_expired") {
-          log.warn("incoming subscription is a canceled duplicate (redelivery); ensuring refund + skipping active upsert", {
-            source: LOG_SOURCE,
-            failureType: "subscription_canceled_duplicate_redelivery",
-            subscriptionId: subscription.id,
-            userId,
-            liveStatus,
-          });
+        const staleDecision = evaluateStaleActiveSnapshotStatus({
+          liveStatus,
+          subscriptionId: subscription.id,
+          userId,
+        });
+        if (staleDecision.action === "refund_canceled_duplicate") {
+          log.warn(staleDecision.logMessage, { source: LOG_SOURCE, ...staleDecision.logContext });
           try {
             await this.refundDuplicateSubscriptionCharge(subscription, userId);
           } catch (refundErr) {
@@ -1076,7 +1073,11 @@ export class StripeWebhookService {
               userId,
             });
           }
-          return; // Do NOT upsert a canceled subscription as the active row.
+          return;
+        }
+        if (staleDecision.action === "skip_stale_non_active") {
+          log.warn(staleDecision.logMessage, { source: LOG_SOURCE, ...staleDecision.logContext });
+          return;
         }
       }
 
@@ -1084,24 +1085,10 @@ export class StripeWebhookService {
       await this.resumeBillingSuspendedInstances(userId);
     }
 
-    const nextStatus =
-      subscription.status === "active" || subscription.status === "trialing"
-        ? "active"
-        : subscription.status === "past_due"
-          ? "past_due"
-          : subscription.status === "incomplete"
-            ? "pending"
-            : "inactive";
+    const nextStatus = mapStripeSubscriptionStatus(subscription.status);
+    const isNonActiveTransition = isNonActiveSubscriptionTransition(subscription.status);
 
-    const isNonActiveTransition =
-      subscription.status === "past_due" ||
-      subscription.status === "canceled" ||
-      subscription.status === "unpaid";
-
-    // Read the prior row before suspending or upserting:
-    //  1. Guard against an older/abandoned non-active subscription event clobbering
-    //     a different active subscription or suspending a paying user's instances.
-    //  2. Compute the write-once free->paid conversion stamp.
+    // Read prior row to guard superseded non-active events and stamp upgraded_at once.
     const { data: priorSubRow, error: priorSubReadError } = await supabaseAdmin
       .from("hermes_subscriptions")
       .select("stripe_subscription_id, plan, status, upgraded_at")
@@ -1124,10 +1111,12 @@ export class StripeWebhookService {
         ? (priorSubRow as { stripe_subscription_id: string }).stripe_subscription_id
         : null;
     if (
-      nextStatus !== "active" &&
-      priorSubRow?.status === "active" &&
-      boundSubId &&
-      boundSubId !== subscription.id
+      isSupersededNonActiveSubscriptionEvent({
+        nextStatus,
+        priorStatus: priorSubRow?.status,
+        boundSubscriptionId: boundSubId,
+        incomingSubscriptionId: subscription.id,
+      })
     ) {
       log.info("ignoring non-active event for superseded subscription while another subscription is active", {
         source: LOG_SOURCE,
@@ -1807,26 +1796,25 @@ export class StripeWebhookService {
 
     if (!userId) return;
 
-    // A dunning email can collect an open invoice AFTER Stripe already
-    // canceled the subscription. Blanket-writing status='active' here would
-    // resurrect a canceled (or reconciler-reset free) row without a plan or
-    // subscription id attached — the user paid but got nothing. Surface it for
-    // manual reconciliation instead of half-activating.
-    if (
-      subscription.status === "canceled" ||
-      subscription.status === "incomplete_expired"
-    ) {
+    const liveInvoiceDecision = evaluateInvoicePaidLiveStatus({
+      status: subscription.status,
+      subscriptionId,
+      userId,
+      invoiceId: invoice.id,
+    });
+    if (liveInvoiceDecision.action === "error_canceled") {
       log.error(
-        "invoice.paid for a canceled subscription — manual reconciliation required",
-        new Error("invoice paid after subscription cancellation"),
-        {
-          source: LOG_SOURCE,
-          failureType: "invoice_paid_after_cancellation",
-          subscriptionId,
-          userId,
-          invoiceId: invoice.id,
-        }
+        liveInvoiceDecision.logMessage,
+        new Error(liveInvoiceDecision.errorMessage),
+        { source: LOG_SOURCE, ...liveInvoiceDecision.logContext }
       );
+      return;
+    }
+    if (liveInvoiceDecision.action === "skip_not_active") {
+      log.warn(liveInvoiceDecision.logMessage, {
+        source: LOG_SOURCE,
+        ...liveInvoiceDecision.logContext,
+      });
       return;
     }
 
@@ -1906,7 +1894,7 @@ export class StripeWebhookService {
           rowStatus: boundRow.status,
           subscriptionPlan,
         });
-      } else {
+      } else if (liveInvoiceDecision.shouldResumeCompute) {
         await this.restoreScheduledDeletions(userId);
         await this.resumeBillingSuspendedInstances(userId);
       }
@@ -1934,19 +1922,21 @@ export class StripeWebhookService {
 
     if (!userId) return;
 
-    // Final-retry cancellations emit invoice.payment_failed and
-    // customer.subscription.deleted in the same second. When this handler runs
-    // after the deleted one, the unconditional past_due write below used to
-    // resurrect the just-canceled row into the subscription-state reconciler's
-    // scan set, which then reset the payer to a free/active row with a nulled
-    // subscription id (the 2026-06→07 ghost-payer cohort). The live retrieve
-    // above already tells us the subscription is terminal — route through the
-    // canonical cancel path instead of writing past_due.
-    if (
-      subscription.status === "canceled" ||
-      subscription.status === "incomplete_expired"
-    ) {
+    const paymentFailedDecision = evaluatePaymentFailedLiveStatus({
+      status: subscription.status,
+      subscriptionId,
+      userId,
+      invoiceId: invoice.id,
+    });
+    if (paymentFailedDecision.action === "route_deleted") {
       await this.handleSubscriptionDeleted(subscription);
+      return;
+    }
+    if (paymentFailedDecision.action === "skip_already_active") {
+      log.warn(paymentFailedDecision.logMessage, {
+        source: LOG_SOURCE,
+        ...paymentFailedDecision.logContext,
+      });
       return;
     }
 

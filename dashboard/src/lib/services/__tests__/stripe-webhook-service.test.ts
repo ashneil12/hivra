@@ -1114,6 +1114,68 @@ describe("StripeWebhookService", () => {
       expect(cancelSubscription).not.toHaveBeenCalled();
     });
 
+    it.each(["past_due", "unpaid", "incomplete", "paused"])(
+      "skips stale active subscription snapshot without upserting or resuming compute when live Stripe status is %s",
+      async (liveStatus) => {
+        const stripe = getStripe();
+        (stripe.subscriptions.list as jest.Mock).mockResolvedValue({
+          data: [],
+        });
+        (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
+          id: "sub_stale_active",
+          status: liveStatus,
+        });
+        const refundsCreate = stripe.refunds.create as jest.Mock;
+        refundsCreate.mockClear();
+        const cancelSubscription = stripe.subscriptions.cancel as jest.Mock;
+        cancelSubscription.mockClear();
+        (log.warn as jest.Mock).mockClear();
+
+        let upsertCalled = false;
+        const instanceUpdates: Array<Record<string, unknown>> = [];
+        (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+          const builder = createMockBuilder();
+          if (table === "hermes_subscriptions") {
+            builder.upsert.mockImplementation(() => {
+              upsertCalled = true;
+              return Promise.resolve({ error: null });
+            });
+          }
+          if (table === "hermes_instances") {
+            builder.update.mockImplementation((payload: Record<string, unknown>) => {
+              instanceUpdates.push(payload);
+              return builder;
+            });
+          }
+          return builder;
+        });
+
+        await StripeWebhookService.handleSubscriptionChange({
+          id: "sub_stale_active",
+          customer: "cus_1",
+          status: "active", // stale frozen webhook payload
+          start_date: 1000,
+          metadata: { user_id: "user_1", plan: "operator" },
+          items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+        } as unknown as Stripe.Subscription);
+
+        expect(upsertCalled).toBe(false);
+        expect(instanceUpdates).toHaveLength(0);
+        expect(refundsCreate).not.toHaveBeenCalled();
+        expect(cancelSubscription).not.toHaveBeenCalled();
+        expect(log.warn).toHaveBeenCalledWith(
+          expect.stringContaining("no longer active in Stripe"),
+          expect.objectContaining({
+            source: "stripe-webhook-service",
+            failureType: "subscription_stale_active_snapshot_skipped",
+            subscriptionId: "sub_stale_active",
+            userId: "user_1",
+            liveStatus,
+          })
+        );
+      }
+    );
+
     it("defers duplicate-cancel via webhook redelivery when the survivor row hasn't been written yet", async () => {
       // Stripe can deliver the NEWER subscription's webhook before the
       // OLDER one. If we cancel the duplicate (newer) right away while
@@ -2342,6 +2404,7 @@ describe("StripeWebhookService", () => {
       const stripe = getStripe();
       (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
         id: "sub_ok",
+        status: "active",
         metadata: { user_id: "user_ok" },
       });
       const payloads = mockInstanceUpdateCapture(undefined, boundSubscriptionRow("sub_ok"));
@@ -2364,6 +2427,7 @@ describe("StripeWebhookService", () => {
       const stripe = getStripe();
       (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
         id: "sub_renew",
+        status: "active",
         // no plan key → skip cycle-credit grant; this test isolates the period write
         metadata: { user_id: "user_renew" },
         items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
@@ -2398,6 +2462,146 @@ describe("StripeWebhookService", () => {
         current_period_start: new Date(1000 * 1000).toISOString(),
         current_period_end: new Date(2000 * 1000).toISOString(),
       });
+    });
+
+    it.each(["past_due", "unpaid", "incomplete", "paused"])(
+      "refuses to activate, clear grace, or resume compute when live Stripe status is %s",
+      async (liveStatus) => {
+        const stripe = getStripe();
+        (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
+          id: "sub_unpaid_live",
+          status: liveStatus,
+          metadata: { user_id: "user_unpaid", plan: "operator" },
+          items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+        });
+
+        const subscriptionUpdates: Array<Record<string, unknown>> = [];
+        const instanceUpdates: Array<Record<string, unknown>> = [];
+        (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+          const builder = createMockBuilder();
+          if (table === "hermes_subscriptions") {
+            builder.maybeSingle.mockResolvedValue({
+              data: { ...boundSubscriptionRow("sub_unpaid_live"), status: "past_due", plan: "operator" },
+              error: null,
+            });
+            builder.update.mockImplementation((payload: Record<string, unknown>) => {
+              subscriptionUpdates.push(payload);
+              builder.then = (resolve: (value: unknown) => void) =>
+                resolve({ data: [{ user_id: "user_unpaid" }], error: null });
+              return builder;
+            });
+          }
+          if (table === "hermes_instances") {
+            builder.update.mockImplementation((payload: Record<string, unknown>) => {
+              instanceUpdates.push(payload);
+              return builder;
+            });
+          }
+          return builder;
+        });
+
+        await StripeWebhookService.handleInvoicePaid({
+          id: "in_old_open",
+          subscription: "sub_unpaid_live",
+        } as unknown as Stripe.Invoice);
+
+        expect(supabaseAdmin!.from).not.toHaveBeenCalled();
+        expect(subscriptionUpdates).toHaveLength(0);
+        expect(instanceUpdates).toHaveLength(0);
+        expect(log.warn).toHaveBeenCalledWith(
+          expect.stringContaining("live Stripe status is not active"),
+          expect.objectContaining({
+            failureType: "invoice_paid_subscription_not_active",
+            subscriptionId: "sub_unpaid_live",
+            subscriptionStatus: liveStatus,
+            userId: "user_unpaid",
+            invoiceId: "in_old_open",
+          })
+        );
+      }
+    );
+
+    it("does not resume billing-suspended instances on a $0 trialing invoice.paid", async () => {
+      const stripe = getStripe();
+      (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
+        id: "sub_trial",
+        status: "trialing",
+        metadata: { user_id: "user_trial", plan: "operator" },
+        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+      });
+
+      const instanceUpdates: Array<Record<string, unknown>> = [];
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") {
+          builder.maybeSingle.mockResolvedValue({
+            data: { ...boundSubscriptionRow("sub_trial"), plan: "operator" },
+            error: null,
+          });
+          builder.update.mockImplementation(() => {
+            builder.then = (resolve: (value: unknown) => void) =>
+              resolve({ data: [{ user_id: "user_trial" }], error: null });
+            return builder;
+          });
+        }
+        if (table === "hermes_instances") {
+          builder.update.mockImplementation((payload: Record<string, unknown>) => {
+            instanceUpdates.push(payload);
+            return builder;
+          });
+        }
+        return builder;
+      });
+
+      await StripeWebhookService.handleInvoicePaid({
+        id: "in_trial_zero",
+        subscription: "sub_trial",
+      } as unknown as Stripe.Invoice);
+
+      expect(instanceUpdates).toHaveLength(0);
+    });
+
+    it("ignores an out-of-order invoice.payment_failed when live Stripe subscription is already active", async () => {
+      const stripe = getStripe();
+      (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
+        id: "sub_recovered",
+        status: "active",
+        metadata: { user_id: "user_recovered", plan: "operator" },
+      });
+
+      const subscriptionUpdates: Array<Record<string, unknown>> = [];
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") {
+          builder.maybeSingle.mockResolvedValue({
+            data: { ...boundSubscriptionRow("sub_recovered"), status: "active", plan: "operator" },
+            error: null,
+          });
+          builder.update.mockImplementation((payload: Record<string, unknown>) => {
+            subscriptionUpdates.push(payload);
+            return builder;
+          });
+        }
+        return builder;
+      });
+
+      await StripeWebhookService.handlePaymentFailed({
+        id: "in_stale_failed",
+        subscription: "sub_recovered",
+      } as unknown as Stripe.Invoice);
+
+      expect(supabaseAdmin!.from).not.toHaveBeenCalled();
+      expect(subscriptionUpdates).toHaveLength(0);
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.stringContaining("already active in Stripe"),
+        expect.objectContaining({
+          failureType: "invoice_payment_failed_subscription_already_active",
+          subscriptionId: "sub_recovered",
+          subscriptionStatus: "active",
+          userId: "user_recovered",
+          invoiceId: "in_stale_failed",
+        })
+      );
     });
   });
 
