@@ -219,6 +219,7 @@ function parseRetryAfterHeader(rawHeader) {
   if (typeof rawHeader !== "string" || !rawHeader.trim()) return null;
   const trimmed = rawHeader.trim();
   if (/^\d+$/.test(trimmed)) return Number.parseInt(trimmed, 10);
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
   const ts = Date.parse(trimmed);
   if (Number.isFinite(ts)) return Math.max(1, Math.ceil((ts - Date.now()) / 1000));
   return null;
@@ -254,6 +255,7 @@ export class HubClient {
     const resolvedToken = explicitToken || envToken || (sameHubAsSaved ? savedToken : "");
     this.url = resolvedUrl;
     this.token = resolvedToken;
+    this.email = sameHubAsSaved && typeof saved?.email === "string" && saved.email.trim() ? saved.email.trim() : null;
     this.fetchImpl = fetchImpl;
   }
 

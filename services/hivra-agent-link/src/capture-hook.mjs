@@ -21,7 +21,7 @@ const MISTAKE_SIGNAL_RE = /\b(mistake|regression|rollback|reverted|fixed bug|pos
 const SECRET_PATTERNS = [
   { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, rep: "[REDACTED]" },
   { re: /\bhvra_(?:brain|otlp)_v1[._][A-Za-z0-9_.-]{8,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
-  { re: /\b(?:hvu|hvd|hvx|hvo|hvc|hvn|hvb)_[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\b(?:hvu|hvd|hvx|hvo|hvc|hvn|hvb|hvk)_[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
   { re: /\bsk-(?:or-v1-|ant-api\d*-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
   { re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
   { re: /\b(?:whsec_|glpat-)[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },

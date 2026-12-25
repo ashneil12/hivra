@@ -36,17 +36,18 @@ export function resolveInstalledEntryPath(cliPath, fallbackEntryPath = DEFAULT_C
     if (!stat.isFile() || stat.size === 0 || stat.size > 65536) return fallbackEntryPath;
     const raw = fs.readFileSync(real, "utf8");
     if (raw.includes("\0")) return fallbackEntryPath;
+    if (/^#![^\r\n]*\bnode\b/.test(raw)) return real;
 
     let parsed = null;
-    const singleQuoted = raw.match(/\b(?:exec\s+)?node\s+'((?:[^']|'\\'')+)'/);
+    const singleQuoted = raw.match(/\b(?:exec[ \t]+)?node[ \t]+'((?:[^']|'\\'')+)'/);
     if (singleQuoted) {
       parsed = singleQuoted[1].replace(/'\\''/g, "'");
     } else {
-      const doubleQuoted = raw.match(/\b(?:exec\s+)?node\s+"([^"\r\n]+)"/);
+      const doubleQuoted = raw.match(/\b(?:exec[ \t]+)?node[ \t]+"([^"\r\n]+)"/);
       if (doubleQuoted) {
         parsed = doubleQuoted[1];
       } else {
-        const unquoted = raw.match(/\b(?:exec\s+)?node\s+([^\s"'`$;&|<>]+)/);
+        const unquoted = raw.match(/\b(?:exec[ \t]+)?node[ \t]+([^\s"'`$;&|<>]+)/);
         if (unquoted) parsed = unquoted[1];
       }
     }
