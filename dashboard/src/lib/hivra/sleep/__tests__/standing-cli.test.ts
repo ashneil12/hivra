@@ -11,14 +11,18 @@ const has = (cmd: string, arg: string) => spawnSync(cmd, [arg]).status === 0;
 const run = has("python3", "--version") && has("tmux", "-V") && has("bash", "--version") ? describe : describe.skip;
 
 run("a standing coding CLI in tmux", () => {
-  const SOCK = `hivra-test-${process.pid}`;
+  let sockSeq = 0;
+  let sock = `hivra-test-${process.pid}-0`;
   const NAME = `hivrastand${process.pid}`;
-  const tmux = (...args: string[]) => spawnSync("tmux", ["-L", SOCK, ...args], { encoding: "utf8" });
+  const tmux = (...args: string[]) => spawnSync("tmux", ["-L", sock, ...args], { encoding: "utf8" });
   /** A pane whose process's command line starts with the given name, the way a CLI's does. */
   const pane = (session: string, name: string, script: string) =>
     expect(tmux("new-session", "-d", "-s", session, `exec bash -c 'exec -a ${name} bash -c "${script}"'`).status).toBe(0);
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   let outside: ChildProcess | null = null;
+  beforeEach(() => {
+    sock = `hivra-test-${process.pid}-${++sockSeq}`;
+  });
   afterEach(() => {
     tmux("kill-server");
     outside?.kill("SIGKILL");
@@ -29,10 +33,10 @@ run("a standing coding CLI in tmux", () => {
   const here = (program: string) => {
     const call = '["/usr/sbin/runuser", "-u", "bux", "--", "tmux", "-L", sock,';
     expect(program).toContain(call);
-    return program.replace(call, '["tmux", "-L", sock,').replace('("hivra-agent", "hivra-box")', `(${JSON.stringify(SOCK)},)`);
+    return program.replace(call, '["tmux", "-L", sock,').replace('("hivra-agent", "hivra-box")', `(${JSON.stringify(sock)},)`);
   };
   const exec = (program: string) => {
-    const r = spawnSync("python3", ["-I", "-B", "-c", here(program)], { encoding: "utf8", timeout: 20_000 });
+    const r = spawnSync("python3", ["-I", "-B", "-"], { input: here(program), encoding: "utf8", timeout: 20_000 });
     expect(r.status).toBe(0);
     return JSON.parse(r.stdout.slice(IDLE_PROBE_PREFIX.length)) as { cliProcesses: number; lastUsedAt: string | null; terminalAttached: boolean };
   };

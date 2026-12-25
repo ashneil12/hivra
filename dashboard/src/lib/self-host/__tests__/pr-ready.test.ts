@@ -59,6 +59,9 @@ const prReady = require(path.resolve(__dirname, "../../../../../.github/scripts/
     changedFileCount?: number;
     isSameRepo?: boolean;
   }) => { ok: boolean; skipped: boolean; reason: string; detail?: string };
+  parsePreflightAttestationLine: (
+    rawLine: string,
+  ) => { kind: "pass" | "fail" | "na"; reason?: string } | null;
   formatPreflightAttestationFailure: (result: { ok: boolean; reason: string; detail?: string }) => string;
 };
 
@@ -441,7 +444,8 @@ describe(".github/scripts/pr-ready.cjs", () => {
       expect(missing.reason).toBe("missing_preflight_pass");
       const msg = prReady.formatPreflightAttestationFailure(missing);
       expect(msg).toContain("cd dashboard && npm run preflight");
-      expect(msg).toContain("Preflight: PASS");
+      expect(msg).toContain("standalone line");
+      expect(msg).toContain("\nPreflight: PASS\n");
 
       const commentSpoof = prReady.evaluatePreflightAttestationGuard({
         draft: false,
@@ -494,7 +498,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
       expect(naOnFeature.reason).toBe("na_not_allowed_for_non_release_pr");
     });
 
-    it("passes when non-draft code PR includes valid Preflight: PASS formatting (plain, bullet, bold, backticks, or fenced summary)", () => {
+    it("passes when non-draft code PR includes valid Preflight: PASS formatting (plain, bullet, stacked wrappers, or command-prefixed bullets)", () => {
       const bodies = [
         "Preflight: PASS",
         "Preflight: PASS (12 passed, 0 failed, 0 skipped)",
@@ -506,7 +510,14 @@ describe(".github/scripts/pr-ready.cjs", () => {
         "- [x] Preflight: PASS",
         "- [x] **Preflight:** `PASS` — `cd dashboard && npm run preflight`",
         "`Preflight: PASS`",
-        "```text\nPreflight: PASS (11 passed, 0 failed, 1 skipped)\n```",
+        // Exact PR #244, #275, #284 stacked-wrapper and command-prefixed bullet lines
+        "**`Preflight: PASS`**",
+        "**`Preflight: PASS (16 passed, 0 failed, 0 skipped)`**",
+        "- **`Preflight: PASS (15 passed, 0 failed, 1 skipped)`**",
+        "- **`cd dashboard && npm run preflight`:** **`Preflight: PASS (16 passed, 0 failed, 0 skipped)`**",
+        "- `cd dashboard && npm run preflight` — `Preflight: PASS (16 passed, 0 failed, 0 skipped)`",
+        "- `cd dashboard && npm run preflight -- --base origin/canary` -> `Preflight: PASS`",
+        "- **`npm run preflight`:** `Preflight: PASS`",
         "```html\n<!-- example\n```\n\nPreflight: PASS\n\n```html\n-->\n```",
       ];
       for (const prBody of bodies) {
@@ -522,10 +533,30 @@ describe(".github/scripts/pr-ready.cjs", () => {
         expect(res).toEqual({ ok: true, skipped: false, reason: "preflight_pass_attested" });
       }
 
-      // Unchecked task box, unclosed block-level HTML comment, and blockquoted/list-nested
-      // HTML comments (both closed and unclosed) must fail closed.
+      // Stacked-wrapper and command-prefixed Preflight: FAIL (including `->`) must still fail closed.
+      for (const failBody of [
+        "**`Preflight: FAIL (15 passed, 1 failed, 0 skipped)`**",
+        "- **`cd dashboard && npm run preflight`:** **`Preflight: FAIL (15 passed, 1 failed, 0 skipped)`**",
+        "- `npm run preflight` -> `Preflight: FAIL`",
+      ]) {
+        const res = prReady.evaluatePreflightAttestationGuard({
+          draft: false,
+          prBody: failBody,
+          files: ["dashboard/src/app/page.tsx"],
+        });
+        expect(res.ok).toBe(false);
+        expect(res.reason).toBe("preflight_failed_in_body");
+      }
+
+      // Unchecked task box, fenced code blocks, prose spoofs, missing command boundary,
+      // unclosed block-level HTML comment, and blockquoted/list-nested HTML comments must fail closed.
       const spoofs = [
         "- [ ] Preflight: PASS",
+        "npm run preflight failed locally so I still need Preflight: PASS",
+        "npm run preflight-broken: Preflight: PASS",
+        "```text\nPreflight: PASS (11 passed, 0 failed, 1 skipped)\n```",
+        "```bash\necho 'Preflight: PASS'\n```",
+        "~~~\nPreflight: PASS\n~~~",
         "## Summary\nForgot preflight\n\n<!--\nPreflight: PASS",
         "> <!--\n> Preflight: PASS\n> -->",
         "> <!--\n> Preflight: PASS",
@@ -686,7 +717,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
       ).toEqual({ ok: true, skipped: false, reason: "release_or_backsync_na_attested" });
     });
 
-    it("strips adversarial repeated HTML comments in linear time", () => {
+    it("strips adversarial repeated HTML comments and long command-prefix whitespace in linear time", () => {
       const hostile = "a <!-- ".repeat(15_000) + "\n\nPreflight: PASS\n-->";
       const start = Date.now();
       const res = prReady.evaluatePreflightAttestationGuard({
@@ -701,6 +732,27 @@ describe(".github/scripts/pr-ready.cjs", () => {
       const elapsedMs = Date.now() - start;
       expect(res.ok).toBe(true);
       expect(elapsedMs).toBeLessThan(250);
+
+      const hostileCmdLine = "npm run preflight" + " ".repeat(40_000);
+      const start2 = Date.now();
+      const res2 = prReady.parsePreflightAttestationLine(hostileCmdLine);
+      const elapsedMs2 = Date.now() - start2;
+      expect(res2).toBeNull();
+      expect(elapsedMs2).toBeLessThan(250);
+    });
+
+    it("fails closed on multi-line inline backtick spans attempting to spoof Preflight: PASS", () => {
+      const res = prReady.evaluatePreflightAttestationGuard({
+        draft: false,
+        author: "dev-user",
+        prTitle: "fix: api",
+        prBody: "Please ignore `foo\nPreflight: PASS`",
+        baseRef: "canary",
+        headRef: "fix/api",
+        files: ["dashboard/src/app/page.tsx"],
+      });
+      expect(res.ok).toBe(false);
+      expect(res.reason).toBe("missing_preflight_pass");
     });
   });
 });
