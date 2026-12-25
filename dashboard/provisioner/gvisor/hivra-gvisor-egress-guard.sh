@@ -60,6 +60,8 @@ POST_DNS_BLOCKED_V4_CIDRS=(
 
 PRE_DNS_BLOCKED_V6_CIDRS=(
   "fd00:ec2::254/128"
+  "64:ff9b::a9fe:a9fe/128"
+  "64:ff9b::6464:6464/128"
   "::/128"
   "::1/128"
   "::/96"
@@ -128,24 +130,33 @@ v6_forward_parent() {
 }
 
 with_lock() {
+  local mode="${1:-exclusive}"
   if command -v flock >/dev/null 2>&1; then
     mkdir -p "$(dirname "$EGRESS_GUARD_LOCK")"
-    exec 9>"$EGRESS_GUARD_LOCK"
-    flock -w 30 9
+    exec 9>>"$EGRESS_GUARD_LOCK"
+    if [ "$mode" = "shared" ]; then
+      flock -s -w 30 9
+    else
+      flock -w 30 9
+    fi
   fi
 }
 
 first_rule_line() {
-  printf '%s\n' "$1" | grep -E '^-A ' | head -n 1 || true
+  awk '/^-A / { if (!seen) { print; seen = 1 } }' <<< "$1"
 }
 
 last_rule_line() {
-  printf '%s\n' "$1" | grep -E '^-A ' | tail -n 1 || true
+  awk '/^-A / { line = $0; seen = 1 } END { if (seen) print line }' <<< "$1"
 }
 
 rule_line_num() {
   local rules="$1" pattern="$2"
-  printf '%s\n' "$rules" | grep -E '^-A ' | grep -nE -- "$pattern" | head -n 1 | cut -d: -f1 || true
+  { grep -E '^-A ' <<< "$rules" || true; } | { grep -nE -- "$pattern" || true; } | awk -F: 'NR==1 { print $1 }'
+}
+
+matches_rule() {
+  grep -E -- "$2" >/dev/null <<< "$1"
 }
 
 cidr_match_pattern() {
@@ -171,7 +182,7 @@ check_v4() {
 
   egress_rules="$("$IPTABLES_BIN" -w -S "$CHAIN_EGRESS_V4" 2>/dev/null || true)"
   [ -n "$egress_rules" ] || return 1
-  printf '%s\n' "$(first_rule_line "$egress_rules")" | grep -Eq -- "^-A ${CHAIN_EGRESS_V4} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j RETURN\$" || return 1
+  matches_rule "$(first_rule_line "$egress_rules")" "^-A ${CHAIN_EGRESS_V4} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j RETURN\$" || return 1
   [ "$(last_rule_line "$egress_rules")" = "-A ${CHAIN_EGRESS_V4} -j RETURN" ] || return 1
   return_line="$(rule_line_num "$egress_rules" "^-A ${CHAIN_EGRESS_V4} -j RETURN\$")"
   [ -n "$return_line" ] || return 1
@@ -191,10 +202,10 @@ check_v4() {
 
   h_input_rules="$("$IPTABLES_BIN" -w -S "$CHAIN_INPUT_V4" 2>/dev/null || true)"
   [ -n "$h_input_rules" ] || return 1
-  printf '%s\n' "$(first_rule_line "$h_input_rules")" | grep -Eq -- "^-A ${CHAIN_INPUT_V4} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j ACCEPT\$" || return 1
+  matches_rule "$(first_rule_line "$h_input_rules")" "^-A ${CHAIN_INPUT_V4} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j ACCEPT\$" || return 1
   [ "$(last_rule_line "$h_input_rules")" = "-A ${CHAIN_INPUT_V4} -j DROP" ] || return 1
-  printf '%s\n' "$h_input_rules" | grep -Eq -- "^-A ${CHAIN_INPUT_V4} -p udp (-m udp )?--dport 53 -j ACCEPT\$" || return 1
-  printf '%s\n' "$h_input_rules" | grep -Eq -- "^-A ${CHAIN_INPUT_V4} -p tcp (-m tcp )?--dport 53 -j ACCEPT\$" || return 1
+  matches_rule "$h_input_rules" "^-A ${CHAIN_INPUT_V4} -p udp (-m udp )?--dport 53 -j ACCEPT\$" || return 1
+  matches_rule "$h_input_rules" "^-A ${CHAIN_INPUT_V4} -p tcp (-m tcp )?--dport 53 -j ACCEPT\$" || return 1
 }
 
 check_v6() {
@@ -210,7 +221,7 @@ check_v6() {
 
   egress_rules="$("$IP6TABLES_BIN" -w -S "$CHAIN_EGRESS_V6" 2>/dev/null || true)"
   [ -n "$egress_rules" ] || return 1
-  printf '%s\n' "$(first_rule_line "$egress_rules")" | grep -Eq -- "^-A ${CHAIN_EGRESS_V6} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j RETURN\$" || return 1
+  matches_rule "$(first_rule_line "$egress_rules")" "^-A ${CHAIN_EGRESS_V6} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j RETURN\$" || return 1
   [ "$(last_rule_line "$egress_rules")" = "-A ${CHAIN_EGRESS_V6} -j RETURN" ] || return 1
   return_line="$(rule_line_num "$egress_rules" "^-A ${CHAIN_EGRESS_V6} -j RETURN\$")"
   [ -n "$return_line" ] || return 1
@@ -230,13 +241,13 @@ check_v6() {
 
   h_input_rules="$("$IP6TABLES_BIN" -w -S "$CHAIN_INPUT_V6" 2>/dev/null || true)"
   [ -n "$h_input_rules" ] || return 1
-  printf '%s\n' "$(first_rule_line "$h_input_rules")" | grep -Eq -- "^-A ${CHAIN_INPUT_V6} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j ACCEPT\$" || return 1
+  matches_rule "$(first_rule_line "$h_input_rules")" "^-A ${CHAIN_INPUT_V6} -m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED) -j ACCEPT\$" || return 1
   [ "$(last_rule_line "$h_input_rules")" = "-A ${CHAIN_INPUT_V6} -j DROP" ] || return 1
-  printf '%s\n' "$h_input_rules" | grep -Eq -- "^-A ${CHAIN_INPUT_V6} -p ipv6-icmp (-m icmp6 )?--icmpv6-type (135|neighbour-solicitation) -j ACCEPT\$" || return 1
-  printf '%s\n' "$h_input_rules" | grep -Eq -- "^-A ${CHAIN_INPUT_V6} -p ipv6-icmp (-m icmp6 )?--icmpv6-type (136|neighbour-advertisement) -j ACCEPT\$" || return 1
-  printf '%s\n' "$h_input_rules" | grep -Eq -- "^-A ${CHAIN_INPUT_V6} -p ipv6-icmp (-m icmp6 )?--icmpv6-type (133|router-solicitation) -j ACCEPT\$" || return 1
-  printf '%s\n' "$h_input_rules" | grep -Eq -- "^-A ${CHAIN_INPUT_V6} -p udp (-m udp )?--dport 53 -j ACCEPT\$" || return 1
-  printf '%s\n' "$h_input_rules" | grep -Eq -- "^-A ${CHAIN_INPUT_V6} -p tcp (-m tcp )?--dport 53 -j ACCEPT\$" || return 1
+  matches_rule "$h_input_rules" "^-A ${CHAIN_INPUT_V6} -p ipv6-icmp (-m icmp6 )?--icmpv6-type (135|neighbour-solicitation) -j ACCEPT\$" || return 1
+  matches_rule "$h_input_rules" "^-A ${CHAIN_INPUT_V6} -p ipv6-icmp (-m icmp6 )?--icmpv6-type (136|neighbour-advertisement) -j ACCEPT\$" || return 1
+  matches_rule "$h_input_rules" "^-A ${CHAIN_INPUT_V6} -p ipv6-icmp (-m icmp6 )?--icmpv6-type (133|router-solicitation) -j ACCEPT\$" || return 1
+  matches_rule "$h_input_rules" "^-A ${CHAIN_INPUT_V6} -p udp (-m udp )?--dport 53 -j ACCEPT\$" || return 1
+  matches_rule "$h_input_rules" "^-A ${CHAIN_INPUT_V6} -p tcp (-m tcp )?--dport 53 -j ACCEPT\$" || return 1
 }
 
 check_all() {
@@ -258,7 +269,7 @@ ensure_jump_top() {
     "$bin" -w -I "$parent" 1 -i "$BRIDGE_PATTERN" -j "$chain"
     rules="$("$bin" -w -S "$parent" 2>/dev/null || true)"
   fi
-  line_nums="$(printf '%s\n' "$rules" | grep -E '^-A ' | grep -nFx -- "$expected" | cut -d: -f1 | awk 'NR>1' | sort -rn || true)"
+  line_nums="$({ grep -E '^-A ' <<< "$rules" || true; } | { grep -nFx -- "$expected" || true; } | cut -d: -f1 | awk 'NR>1' | sort -rn)"
   for num in $line_nums; do
     "$bin" -w -D "$parent" "$num"
   done
@@ -343,10 +354,11 @@ apply_v6() {
 
 case "$MODE" in
   check)
+    with_lock shared
     check_all
     ;;
   apply)
-    with_lock
+    with_lock exclusive
     if ! check_all; then
       apply_v4
       if ipv6_enabled; then

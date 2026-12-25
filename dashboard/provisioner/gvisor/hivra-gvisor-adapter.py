@@ -786,15 +786,22 @@ def recover_update(request):
     """Settle an update that was interrupted between its two renames: keep a
     complete new container, or put the previous one back. Nothing else may
     run on a sandbox while a previous container is still set aside."""
-    name = names(request)[0]
+    name, _, network = names(request)
     previous = inspect_container(previous_name(request), request, required=False)
     if previous is None:
         return
-    current = docker("inspect", name, check=False)
-    if current.returncode == 0:
-        inspect_container(name, request)
+    if inspect_container(name, request, required=False) is not None:
         docker("rm", "-f", previous_name(request))
     else:
+        if not inspect_resource("network", network, request):
+            labels = expected_labels(request)
+            label_args = [value for pair in labels.items() for value in ("--label", f"{pair[0]}={pair[1]}")]
+            docker("network", "create", "--driver", "bridge",
+                   "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
+                   *label_args, network)
+        attached_networks = (previous.get("NetworkSettings") or {}).get("Networks")
+        if not isinstance(attached_networks, dict) or network not in attached_networks:
+            docker("network", "connect", network, previous_name(request))
         docker("rename", previous_name(request), name)
     if inspect_container(previous_name(request), request, required=False) is not None:
         fail("An interrupted gVisor update could not be settled")
@@ -832,34 +839,22 @@ def update(request):
     if running:
         docker("stop", "--time", "20", name)
     docker("rename", name, previous_name(request))
-    disconnected_network = False
-    removed_network = False
-    label_args = []
     try:
         if not network_has_guarded_bridge(network, request):
             labels = expected_labels(request)
             label_args = [value for pair in labels.items() for value in ("--label", f"{pair[0]}={pair[1]}")]
             docker("network", "disconnect", network, previous_name(request))
-            disconnected_network = True
             docker("network", "rm", network)
-            removed_network = True
             docker("network", "create", "--driver", "bridge",
                    "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
                    *label_args, network)
-            removed_network = False
         create_container(request, cpu, memory, pull_options=pull_options)
         if running:
             docker("start", name)
         inspect_container(name, request)
     except BaseException:
         docker("rm", "-f", name, check=False)
-        if removed_network:
-            docker("network", "create", "--driver", "bridge",
-                   "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
-                   *label_args, network, check=False)
-        if disconnected_network:
-            docker("network", "connect", network, previous_name(request), check=False)
-        docker("rename", previous_name(request), name)
+        recover_update(request)
         if running:
             docker("start", name, check=False)
         raise

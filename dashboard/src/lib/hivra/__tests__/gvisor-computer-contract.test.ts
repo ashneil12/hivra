@@ -242,11 +242,16 @@ esac
       expect(v4Egress).toContain(`-d ${cgnatCidr} -j DROP`);
       expect(v4Egress[v4Egress.length - 1]).toBe("-j RETURN");
       expect(v6Egress).toContain("-d fd00:ec2::254/128 -j DROP");
+      expect(v6Egress).toContain("-d 64:ff9b::a9fe:a9fe/128 -j DROP");
+      expect(v6Egress).toContain("-d 64:ff9b::6464:6464/128 -j DROP");
       expect(v6Egress).toContain("-d ::/96 -j DROP");
       expect(v6Egress).toContain("-d 64:ff9b::a9fe:0/112 -j DROP");
       expect(v6Egress).toContain("-d 2001::/32 -j DROP");
       expect(v6Egress).toContain("-d fc00::/7 -j DROP");
       expect(v6Egress[v6Egress.length - 1]).toBe("-j RETURN");
+      const v6DnsIdx = v6Egress.findIndex((rule) => rule.includes("--dport 53 -j RETURN"));
+      expect(v6DnsIdx).toBeGreaterThan(v6Egress.indexOf("-d 64:ff9b::a9fe:a9fe/128 -j DROP"));
+      expect(v6DnsIdx).toBeGreaterThan(v6Egress.indexOf("-d 64:ff9b::6464:6464/128 -j DROP"));
 
       // Re-applying is idempotent (no duplicate jumps or rules).
       expect(runGuard("--apply").status).toBe(0);
@@ -270,15 +275,59 @@ esac
       expect(runGuard("--apply").status).toBe(0);
       expect(runGuard("--check").status).toBe(0);
 
-      // Ordering guard: moving IMDS or MagicDNS drop below DNS fails --check.
+      // Ordering guard: moving IMDS drop below DNS (while keeping `-j RETURN` last) fails --check.
+      const v4WithoutImds = v4Egress.filter((r) => r !== "-d 169.254.169.254/32 -j DROP");
       const reordered = [
-        ...v4Egress.filter((r) => r !== "-d 169.254.169.254/32 -j DROP"),
+        ...v4WithoutImds.slice(0, -1),
         "-d 169.254.169.254/32 -j DROP",
+        v4WithoutImds[v4WithoutImds.length - 1],
       ];
       writeFileSync(path.join(dirV4, "HIVRA-GVISOR-EGRESS"), `${reordered.join("\n")}\n`);
       expect(runGuard("--check").status).not.toBe(0);
       expect(runGuard("--apply").status).toBe(0);
       expect(runGuard("--check").status).toBe(0);
+
+      // IPv6 NAT64 IMDS pre-DNS ordering guard (keeping `-j RETURN` last).
+      const v6WithoutNat64Imds = v6Egress.filter((r) => r !== "-d 64:ff9b::a9fe:a9fe/128 -j DROP");
+      const reorderedV6 = [
+        ...v6WithoutNat64Imds.slice(0, -1),
+        "-d 64:ff9b::a9fe:a9fe/128 -j DROP",
+        v6WithoutNat64Imds[v6WithoutNat64Imds.length - 1],
+      ];
+      writeFileSync(path.join(dirV6, "HIVRA-GVISOR-EGRESS6"), `${reorderedV6.join("\n")}\n`);
+      expect(runGuard("--check").status).not.toBe(0);
+      expect(runGuard("--apply").status).toBe(0);
+      expect(runGuard("--check").status).toBe(0);
+
+      // Shared lock guard: --check waits for an in-progress --apply exclusive lock instead of observing a transient rebuild barrier.
+      if (spawnSync("sh", ["-c", "command -v flock >/dev/null 2>&1"]).status === 0) {
+        const savedEgress = readFileSync(path.join(dirV4, "HIVRA-GVISOR-EGRESS"), "utf8");
+        const holder = spawnSync(
+          "bash",
+          [
+            "--noprofile",
+            "--norc",
+            "-c",
+            `set -euo pipefail
+exec 9>>"$1"
+flock 9
+printf '%s\\n' '-j DROP' > "$2"
+(exec 9>&-; bash "$3" --check) &
+check_pid=$!
+sleep 0.25
+printf '%s' "$4" > "$2"
+flock -u 9
+wait "$check_pid"`,
+            "--",
+            lockFile,
+            path.join(dirV4, "HIVRA-GVISOR-EGRESS"),
+            guardPath,
+            savedEgress,
+          ],
+          { encoding: "utf8", env, timeout: 15_000 },
+        );
+        expect({ status: holder.status, stderr: holder.stderr }).toEqual({ status: 0, stderr: "" });
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
