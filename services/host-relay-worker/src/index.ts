@@ -15,6 +15,9 @@ import { DurableObject } from "cloudflare:workers";
 export interface Env {
   HOST_RELAY: DurableObjectNamespace<HostRelay>;
   HOST_RELAY_SECRET?: string;
+  HOST_RELAY_ROTATION_SECRET?: string;
+  HOST_RELAY_ROTATION_START?: string;
+  HOST_RELAY_ROTATION_END?: string;
 }
 
 const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -78,6 +81,17 @@ function sameString(left: string, right: string): boolean {
   let diff = 0;
   for (let index = 0; index < left.length; index += 1) diff |= left.charCodeAt(index) ^ right.charCodeAt(index);
   return diff === 0;
+}
+
+// Keep the original binding authoritative until operators explicitly promote
+// the replacement. An incomplete rollout must never disable existing clients.
+function rotationSecret(env: Env): string | null {
+  const { HOST_RELAY_ROTATION_SECRET: key, HOST_RELAY_ROTATION_START: start, HOST_RELAY_ROTATION_END: end } = env;
+  if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key) || key === env.HOST_RELAY_SECRET) return null;
+  if (typeof start !== "string" || typeof end !== "string" || !/^\d{10}$/.test(start) || !/^\d{10}$/.test(end)) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (now < Number(start) || now >= Number(end) || Number(end) - Number(start) > 7 * 86400) return null;
+  return key;
 }
 
 /** The secret a connector holds; derived, so the relay stores nothing per host. */
@@ -184,6 +198,20 @@ export class HostRelay extends DurableObject<Env> {
     return this.acceptStream(request, master, connectionId, match[3]);
   }
 
+  // Check both signatures before selecting a result. All successful requests
+  // still use the same revocation floor, ticket ledger and session limits.
+  private async authenticates(master: string, supplied: string, derive: (key: string) => Promise<string>): Promise<boolean> {
+    const next = rotationSecret(this.env);
+    const primary = sameString(supplied, await derive(master));
+    if (!next) return primary;
+    const secondary = sameString(supplied, await derive(next));
+    return primary || secondary;
+  }
+
+  private authorizedAdmin(request: Request, master: string): Promise<boolean> {
+    return this.authenticates(master, request.headers.get("authorization") ?? "", async (key) => `Bearer ${await adminToken(key)}`);
+  }
+
   private cachedMinGeneration: number | null = null;
 
   private async minGeneration(): Promise<number> {
@@ -201,14 +229,14 @@ export class HostRelay extends DurableObject<Env> {
     if (!Number.isSafeInteger(timestamp) || Math.abs(Date.now() / 1000 - timestamp) > CLOCK_SKEW_SECONDS) return null;
     if (!/^[0-9a-f]{64}$/.test(signature)) return null;
     if (generation < await this.minGeneration()) return null;
-    const expected = await connectorSignature(await connectorSecret(master, connectionId, generation), kind, connectionId, streamId, timestamp);
-    return sameString(expected, signature) ? generation : null;
+    const valid = await this.authenticates(master, signature, async (key) =>
+      connectorSignature(await connectorSecret(key, connectionId, generation), kind, connectionId, streamId, timestamp));
+    return valid ? generation : null;
   }
 
   private async revoke(request: Request, master: string): Promise<Response> {
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
-    const authorization = request.headers.get("authorization") ?? "";
-    if (!sameString(authorization, `Bearer ${await adminToken(master)}`)) return json(401, { error: "unauthorized" });
+    if (!(await this.authorizedAdmin(request, master))) return json(401, { error: "unauthorized" });
     let minGeneration: unknown;
     try {
       const parsed = await request.json();
@@ -253,7 +281,7 @@ export class HostRelay extends DurableObject<Env> {
   /** Whether the machine's connector is connected now, for Hivra's control plane. */
   private async status(request: Request, master: string): Promise<Response> {
     if (request.method !== "GET") return json(405, { error: "method_not_allowed" });
-    if (!sameString(request.headers.get("authorization") ?? "", `Bearer ${await adminToken(master)}`)) {
+    if (!(await this.authorizedAdmin(request, master))) {
       return json(401, { error: "unauthorized" });
     }
     const agent = this.liveAgent();
@@ -273,7 +301,7 @@ export class HostRelay extends DurableObject<Env> {
    */
   private async execute(request: Request, master: string): Promise<Response> {
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
-    if (!sameString(request.headers.get("authorization") ?? "", `Bearer ${await adminToken(master)}`)) {
+    if (!(await this.authorizedAdmin(request, master))) {
       return json(401, { error: "unauthorized" });
     }
     const text = await request.text();
@@ -338,8 +366,8 @@ export class HostRelay extends DurableObject<Env> {
   private async acceptClient(request: Request, master: string, connectionId: string): Promise<Response> {
     const ticket = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(request.headers.get("authorization") ?? "");
     if (!ticket) return json(401, { error: "unauthorized" });
-    const expected = base64url(await hmac(await ticketKey(master), ticket[1]));
-    if (!sameString(expected, ticket[2])) return json(401, { error: "unauthorized" });
+    const valid = await this.authenticates(master, ticket[2], async (key) => base64url(await hmac(await ticketKey(key), ticket[1])));
+    if (!valid) return json(401, { error: "unauthorized" });
     let payload: { aud?: unknown; exp?: unknown; jti?: unknown };
     try {
       payload = JSON.parse(fromBase64url(ticket[1]) ?? "") as typeof payload;

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,9 +20,9 @@ const CONNECTOR = fileURLToPath(new URL('../../host-connector/hivra_connector.py
 const hmacHex = (key, message) => createHmac('sha256', key).update(message).digest('hex');
 const python = spawnSync('python3', ['--version']).status === 0;
 
-function ticket() {
+function ticket(master) {
   const body = Buffer.from(JSON.stringify({ aud: HOST, exp: Math.floor(Date.now() / 1000) + 60, jti: randomBytes(18).toString('base64url') })).toString('base64url');
-  return `${body}.${createHmac('sha256', hmacHex(SECRET, 'client-ticket|v1')).update(body).digest('base64url')}`;
+  return `${body}.${createHmac('sha256', hmacHex(master, 'client-ticket|v1')).update(body).digest('base64url')}`;
 }
 
 async function until(check, label, ms = 10_000) {
@@ -35,7 +35,23 @@ async function until(check, label, ms = 10_000) {
   }
 }
 
-test('a client reaches the machine\'s local SSH port through the real connector, and revocation stops it', { skip: !python && 'python3 is not installed', timeout: 60_000 }, async (t) => {
+const options = { skip: !python && 'python3 is not installed', timeout: 60_000 };
+
+test('a client reaches the machine through the real connector and revocation stops it', options, (t) =>
+  exercise(t, SECRET, { HOST_RELAY_SECRET: SECRET }));
+
+test('the incoming dashboard can reach and revoke an existing Python connector during rotation', options, (t) => {
+  const master = randomBytes(32).toString('hex');
+  const now = Math.floor(Date.now() / 1000);
+  return exercise(t, master, {
+    HOST_RELAY_SECRET: SECRET,
+    HOST_RELAY_ROTATION_SECRET: master,
+    HOST_RELAY_ROTATION_START: String(now - 10),
+    HOST_RELAY_ROTATION_END: String(now + 300),
+  });
+});
+
+async function exercise(t, master, bindings) {
   const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const mf = new Miniflare({
     ...convertV4MiniflareOptions({
@@ -46,7 +62,7 @@ test('a client reaches the machine\'s local SSH port through the real connector,
       cf: false,
       host: '127.0.0.1',
       port: 0,
-      bindings: { HOST_RELAY_SECRET: SECRET },
+      bindings,
       durableObjects: { HOST_RELAY: { className: 'HostRelay', useSQLite: true } },
       log: new Log(LogLevel.NONE),
     }),
@@ -64,6 +80,7 @@ test('a client reaches the machine\'s local SSH port through the real connector,
   t.after(() => sshd.close());
 
   const dir = mkdtempSync(path.join(tmpdir(), 'hivra-connector-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const configPath = path.join(dir, 'config.json');
   writeFileSync(configPath, JSON.stringify({
     relay: relayUrl,
@@ -79,7 +96,7 @@ test('a client reaches the machine\'s local SSH port through the real connector,
   t.after(() => connector.kill());
   await until(() => stderr.includes('connected to Hivra'), `connector to connect (${stderr})`);
 
-  const client = new WebSocket(`${relayUrl}/v1/hosts/${HOST}/client`, { headers: { authorization: `Bearer ${ticket()}` } });
+  const client = new WebSocket(`${relayUrl}/v1/hosts/${HOST}/client`, { headers: { authorization: `Bearer ${ticket(master)}` } });
   const received = [];
   client.on('message', (data) => received.push(Buffer.from(data).toString()));
   await new Promise((resolve, reject) => { client.once('open', resolve); client.once('error', reject); });
@@ -96,9 +113,9 @@ test('a client reaches the machine\'s local SSH port through the real connector,
 
   const revoked = await fetch(`${relayUrl.replace(/^ws/, 'http')}/v1/hosts/${HOST}/revoke`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${hmacHex(SECRET, 'admin|v1')}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${hmacHex(master, 'admin|v1')}`, 'content-type': 'application/json' },
     body: JSON.stringify({ minGeneration: 2 }),
   });
   assert.equal(revoked.status, 200);
   assert.equal(await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve('still running'), 10_000))]), 3);
-});
+}
