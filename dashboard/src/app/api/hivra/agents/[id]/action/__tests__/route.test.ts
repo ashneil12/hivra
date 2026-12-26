@@ -50,6 +50,7 @@ let mockLifecycleUpdateError: unknown;
 let mockContinueOperationResult: boolean;
 let mockAgentLookupError: unknown = null;
 let mockRenameError: unknown = null;
+let mockUpdateEqCalls: Array<[string, unknown]> = [];
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
@@ -131,6 +132,7 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     mockLifecycleUpdateError = null;
     mockAgentLookupError = null;
     mockRenameError = null;
+    mockUpdateEqCalls = [];
     mockContinueOperationResult = true;
     mockProviderRateLimit.mockReset().mockReturnValue(null);
     mockMutateGvisorComputer.mockReset();
@@ -262,13 +264,16 @@ describe("POST /api/hivra/agents/[id]/action", () => {
         update: jest.fn((payload: Record<string, unknown>) => {
           const updated = { ...mockAgent, ...payload };
           type UpdateChain = {
-            eq: () => UpdateChain;
+            eq: (col: string, val: unknown) => UpdateChain;
             select: () => UpdateChain;
             single: () => Promise<{ data: typeof updated | null; error: unknown }>;
             then: (resolve: (value: { data: typeof updated; error: unknown }) => void) => void;
           };
           const chain: UpdateChain = {
-            eq: jest.fn(() => chain),
+            eq: jest.fn((col: string, val: unknown) => {
+              mockUpdateEqCalls.push([col, val]);
+              return chain;
+            }),
             select: jest.fn(() => chain),
             single: jest.fn(async () =>
               mockRenameError ? { data: null, error: mockRenameError } : { data: updated, error: null }),
@@ -2024,6 +2029,22 @@ read_activity_credential "$1"`,
       mockRenameError = { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" };
       const response = await POST(actionRequest({ action: "rename", name: "Renamed" }), { params: Promise.resolve({ id: "agent-1" }) });
       expect(response.status).toBe(409);
+    });
+
+    it("scopes the rename update mutation to both id and authenticated user_id", async () => {
+      const response = await POST(actionRequest({ action: "rename", name: "Renamed" }), { params: Promise.resolve({ id: "agent-1" }) });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        success: true,
+        data: {
+          name: "Renamed",
+          agent: expect.objectContaining({ id: "agent-1", name: "Renamed" }),
+        },
+      });
+      expect(mockUpdateEqCalls).toEqual([
+        ["id", "agent-1"],
+        ["user_id", "user-free"],
+      ]);
     });
   });
 });

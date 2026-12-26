@@ -190,7 +190,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const { data: updated, error: renameError } = await supabaseAdmin
         .from("hivra_agents")
         .update({ name })
-        .eq("id", agent.id)
+        .eq("id", agent.id).eq("user_id", userId)
         .select()
         .single();
       // Zero rows (PGRST116) means the agent was removed during the request. Never

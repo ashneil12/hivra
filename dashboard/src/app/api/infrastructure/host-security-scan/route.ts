@@ -1,6 +1,7 @@
 import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { parseStaleServiceReport, planStaleServiceRestart } from "@/lib/infrastructure/stale-services";
 import { log as logger } from "@/lib/logger";
 import { readBoundedText } from "@/lib/mcp/bounded-body";
@@ -36,6 +37,14 @@ async function resolveUserId(request: NextRequest): Promise<string | null> {
 async function handlePOST(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const rateLimited = enforceAuthenticatedRouteRateLimit(request, {
+    routeKey: "infrastructure_host_security_scan",
+    userId,
+    limit: 15,
+    windowMs: 60_000,
+  });
+  if (rateLimited) return rateLimited;
 
   const raw = await readBoundedText(request, 65_536);
   if (!raw.ok) return NextResponse.json({ error: raw.error }, { status: raw.status });
