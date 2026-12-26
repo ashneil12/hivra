@@ -45,9 +45,12 @@ hivra design status <job-id>
 hivra design select <job-id> <pitch-id> --watch
 hivra design export <job-id> --out ./site.zip
 
-# 6. Cloud sandboxes & spare-laptop Host Mode (2-command onboarding + remote bootstrap)
-hivra computers launch --name subagent-1 --cpu 2 --ram 4
-hivra exec --computer subagent-1 "uname -a"
+# 6. Isolated cloud sandboxes & spare-laptop Host Mode
+hivra sandbox new --preset ubuntu-dev --name dev-sandbox --size small
+hivra sandbox ls
+hivra sandbox exec dev-sandbox -- python3 --version
+hivra sandbox attach dev-sandbox
+hivra sandbox stop dev-sandbox && hivra sandbox rm dev-sandbox
 hivra host up --lid-closed --bg                         # spare laptop: enable Host Mode
 hivra host bootstrap <spare-laptop-name>                 # main laptop: isolate, jail, register AI models & verify
 
