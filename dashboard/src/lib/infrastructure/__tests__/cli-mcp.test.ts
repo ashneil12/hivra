@@ -139,7 +139,7 @@ describe("cli-mcp handler & /api/cli/mcp route", () => {
       resolved: {
         userId: "user_1",
         authMethod: "cli_token" as const,
-        scopes: ["computers:read", "computers:manage"],
+        scopes: ["computers:read", "computers:manage", "computers:exec"],
         tokenId: "tok_1",
       },
       hubUrl: "https://hivra.cloud",
@@ -259,7 +259,7 @@ describe("cli-mcp handler & /api/cli/mcp route", () => {
       "Pro Hermes",
       "tasks",
       { restart: true },
-      { allowNameLookup: true },
+      { allowNameLookup: true, canExecuteCommands: true },
     );
     expect((updated?.result as { isError?: boolean }).isError).toBeUndefined();
 
@@ -497,6 +497,116 @@ describe("cli-mcp handler & /api/cli/mcp route", () => {
           expectedConnectionRevision: 3,
         },
       }),
+    );
+  });
+
+  it("blocks computers:manage-only MCP tokens from setting custom service startCommand without computers:exec", async () => {
+    mockCreateCustomServiceForUser.mockClear();
+    mockUpdateCustomServiceForUser.mockClear();
+
+    const manageOnlyCtx = {
+      resolved: {
+        userId: "user_1",
+        authMethod: "cli_token" as const,
+        scopes: ["computers:manage"],
+        tokenId: "tok_manage",
+      },
+      hubUrl: "https://hivra.cloud",
+    };
+
+    const createDenied = await handleCliMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 60,
+        method: "tools/call",
+        params: {
+          name: "hivra_create_custom_service",
+          arguments: {
+            instance: "Pro Hermes",
+            name: "Probe",
+            slug: "probe",
+            port: 8100,
+            startCommand: "python3 server.py",
+          },
+        },
+      },
+      manageOnlyCtx,
+    );
+    expect((createDenied?.result as { isError?: boolean }).isError).toBe(true);
+    expect(
+      JSON.parse(((createDenied?.result as { content: { text: string }[] }).content[0]).text),
+    ).toMatchObject({
+      code: "insufficient_scope",
+      error: expect.stringMatching(/computers:exec/),
+    });
+    expect(mockCreateCustomServiceForUser).not.toHaveBeenCalled();
+
+    const updateDenied = await handleCliMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 61,
+        method: "tools/call",
+        params: {
+          name: "hivra_update_custom_service",
+          arguments: {
+            instance: "Pro Hermes",
+            service: "probe",
+            startCommand: "python3 server.py",
+          },
+        },
+      },
+      manageOnlyCtx,
+    );
+    expect((updateDenied?.result as { isError?: boolean }).isError).toBe(true);
+    expect(
+      JSON.parse(((updateDenied?.result as { content: { text: string }[] }).content[0]).text),
+    ).toMatchObject({
+      code: "insufficient_scope",
+    });
+    expect(mockUpdateCustomServiceForUser).not.toHaveBeenCalled();
+
+    mockCreateCustomServiceForUser.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        service: { id: "svc-exec", slug: "probe", name: "Probe", port: 8100 },
+        authToken: "hsvc_" + "d".repeat(64),
+        endpointUrl: "https://pro.hermesos.cloud/services/probe",
+        supervisorUpgraded: false,
+        starterScaffolded: "none",
+      },
+    });
+    const execAllowed = await handleCliMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 62,
+        method: "tools/call",
+        params: {
+          name: "hivra_create_custom_service",
+          arguments: {
+            instance: "Pro Hermes",
+            name: "Probe",
+            slug: "probe",
+            port: 8100,
+            startCommand: "python3 server.py",
+          },
+        },
+      },
+      {
+        resolved: {
+          userId: "user_1",
+          authMethod: "cli_token",
+          scopes: ["computers:manage", "computers:exec"],
+          tokenId: "tok_exec",
+        },
+        hubUrl: "https://hivra.cloud",
+      },
+    );
+    expect((execAllowed?.result as { isError?: boolean }).isError).toBeUndefined();
+    expect(mockCreateCustomServiceForUser).toHaveBeenCalledWith(
+      "user_1",
+      "Pro Hermes",
+      expect.objectContaining({ startCommand: "python3 server.py" }),
+      { allowNameLookup: true, canExecuteCommands: true },
     );
   });
 });

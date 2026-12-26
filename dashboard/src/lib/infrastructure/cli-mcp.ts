@@ -279,11 +279,28 @@ async function callCliMcpTool(
         if (!parsed.success) {
           return toolResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments." }, true);
         }
+        const canExecuteCommands = hasCliScope(context.resolved, "computers:exec");
+        if (
+          !canExecuteCommands &&
+          typeof parsed.data.startCommand === "string" &&
+          parsed.data.startCommand.trim().length > 0
+        ) {
+          return toolResult(
+            {
+              error: "Token lacks required scope: computers:exec to configure a custom service startCommand.",
+              code: "insufficient_scope",
+            },
+            true,
+          );
+        }
         const { instance, ...serviceInput } = parsed.data;
         const res = await createCustomServiceForUser(context.resolved.userId, instance, serviceInput, {
           allowNameLookup: true,
+          canExecuteCommands,
         });
-        return res.ok ? toolResult(res.data) : toolResult({ error: res.error }, true);
+        return res.ok
+          ? toolResult(res.data)
+          : toolResult({ error: res.error, ...(res.code ? { code: res.code } : {}) }, true);
       }
 
       case "hivra_update_custom_service": {
@@ -301,14 +318,30 @@ async function callCliMcpTool(
             true,
           );
         }
+        const canExecuteCommands = hasCliScope(context.resolved, "computers:exec");
+        if (
+          !canExecuteCommands &&
+          typeof validatedPatch.data.startCommand === "string" &&
+          validatedPatch.data.startCommand.trim().length > 0
+        ) {
+          return toolResult(
+            {
+              error: "Token lacks required scope: computers:exec to configure a custom service startCommand.",
+              code: "insufficient_scope",
+            },
+            true,
+          );
+        }
         const res = await updateCustomServiceForUser(
           context.resolved.userId,
           instance,
           service,
           validatedPatch.data,
-          { allowNameLookup: true },
+          { allowNameLookup: true, canExecuteCommands },
         );
-        return res.ok ? toolResult(res.data) : toolResult({ error: res.error }, true);
+        return res.ok
+          ? toolResult(res.data)
+          : toolResult({ error: res.error, ...(res.code ? { code: res.code } : {}) }, true);
       }
 
       case "hivra_delete_custom_service": {

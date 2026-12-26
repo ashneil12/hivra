@@ -106,12 +106,31 @@ export async function POST(
       );
     }
 
+    const canExecuteCommands = hasCliScope(resolved, "computers:exec");
+    if (
+      !canExecuteCommands &&
+      typeof parsed.data.startCommand === "string" &&
+      parsed.data.startCommand.trim().length > 0
+    ) {
+      return noStore(
+        apiError(
+          "Token lacks computers:exec scope to configure a custom service startCommand.",
+          403,
+          undefined,
+          { code: "insufficient_scope" },
+        ),
+      );
+    }
+
     const { id } = await context.params;
     const result = await createCustomServiceForUser(resolved.userId, id, parsed.data, {
       allowNameLookup: true,
+      canExecuteCommands,
     });
     if (!result.ok) {
-      return noStore(apiError(result.error, result.status));
+      return noStore(
+        apiError(result.error, result.status, undefined, result.code ? { code: result.code } : undefined),
+      );
     }
 
     return noStore(apiSuccess(result.data, 201));
