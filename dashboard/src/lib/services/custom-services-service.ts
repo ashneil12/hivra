@@ -126,7 +126,16 @@ export interface PublicHermesInstanceSummary {
 
 export type ServiceResult<T> =
   | { ok: true; data: T }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; code?: string };
+
+function execScopeDenied(action: string): ServiceResult<never> {
+  return {
+    ok: false,
+    status: 403,
+    code: "insufficient_scope",
+    error: `Token lacks required scope: computers:exec to ${action}.`,
+  };
+}
 
 const PUBLIC_INSTANCE_SELECT = [
   "id",
@@ -431,7 +440,11 @@ export async function createCustomServiceForUser(
   userId: string,
   instanceIdOrName: string,
   input: CreateCustomServiceInput,
-  options: { allowNameLookup?: boolean; verifyDelayMs?: number } = {},
+  options: {
+    allowNameLookup?: boolean;
+    verifyDelayMs?: number;
+    canExecuteCommands?: boolean;
+  } = {},
 ): Promise<
   ServiceResult<{
     service: CustomServicePublicWithUrl;
@@ -463,6 +476,9 @@ export async function createCustomServiceForUser(
   const validation = validateCustomServiceInput(input, existing, { workspaceRoot });
   if (!validation.ok) {
     return { ok: false, status: 400, error: validation.error };
+  }
+  if (options.canExecuteCommands === false && Boolean(validation.value.startCommand)) {
+    return execScopeDenied("configure a custom service startCommand");
   }
 
   const { stored, token } = createStoredCustomService(validation.value);
@@ -567,7 +583,7 @@ export async function updateCustomServiceForUser(
   instanceIdOrName: string,
   serviceIdOrSlug: string,
   input: UpdateCustomServiceInput,
-  options: { allowNameLookup?: boolean } = {},
+  options: { allowNameLookup?: boolean; canExecuteCommands?: boolean } = {},
 ): Promise<
   ServiceResult<{
     service: CustomServicePublicWithUrl;
@@ -629,6 +645,23 @@ export async function updateCustomServiceForUser(
   });
   if (!validation.ok) {
     return { ok: false, status: 400, error: validation.error };
+  }
+  if (options.canExecuteCommands === false) {
+    if (input.startCommand !== undefined && Boolean(validation.value.startCommand)) {
+      return execScopeDenied("configure a custom service startCommand");
+    }
+    if (Boolean(validation.value.startCommand)) {
+      if (!targetService.enabled && validation.value.enabled) {
+        return execScopeDenied("enable a custom service with a startCommand");
+      }
+      const existingWorkingDir = targetService.workingDir ?? workspaceRoot;
+      if (input.workingDir !== undefined && validation.value.workingDir !== existingWorkingDir) {
+        return execScopeDenied("change workingDir on a custom service with a startCommand");
+      }
+      if (input.slug !== undefined && validation.value.slug !== targetService.slug) {
+        return execScopeDenied("change slug on a custom service with a startCommand");
+      }
+    }
   }
 
   let rotatedToken: string | undefined;
