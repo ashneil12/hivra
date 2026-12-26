@@ -20,6 +20,10 @@ run("a standing coding CLI in tmux", () => {
     expect(tmux("new-session", "-d", "-s", session, `exec bash -c 'exec -a ${name} bash -c "${script}"'`).status).toBe(0);
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   let outside: ChildProcess | null = null;
+  beforeAll(() => {
+    expect(IDLE_PROBE_PROGRAM).toContain('("claude", "codex")');
+    expect(IDLE_PROBE_PROGRAM).toContain("(claude|codex)");
+  });
   beforeEach(() => {
     sock = `hivra-test-${process.pid}-${++sockSeq}`;
   });
@@ -43,7 +47,12 @@ run("a standing coding CLI in tmux", () => {
   const base = probeProfileFor("claude-code", { cpu: null });
   const profile: ProbeProfile = { ...base, profile: { ...base.profile, busy: [{ cmd: `(^|/)${NAME}( |$)` }] } };
   const programs: [string, string][] = [
-    ["plain", IDLE_PROBE_PROGRAM.replace("(claude|codex)", `(${NAME})`)],
+    [
+      "plain",
+      IDLE_PROBE_PROGRAM
+        .replace('("claude", "codex")', `(${JSON.stringify(NAME)},)`)
+        .replace("(claude|codex)", `(${NAME})`),
+    ],
     ["profile", idleProbeProgramFor({ profile })],
   ];
 
