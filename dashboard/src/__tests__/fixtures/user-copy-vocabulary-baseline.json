@@ -1,4 +1,7 @@
 {
+  "app/changelog/changelog-content.ts": {
+    "instance": 1
+  },
   "app/dashboard/agent/[id]/page.tsx": {
     "runtime": 3
   },
@@ -28,6 +31,9 @@
     "instance": 1,
     "runtime": 1
   },
+  "app/dashboard/wallet/agent-wallet-data.ts": {
+    "instance": 1
+  },
   "app/privacy/page.tsx": {
     "instance": 5,
     "runtime": 2
@@ -37,6 +43,9 @@
   },
   "app/sandboxes/page.tsx": {
     "gVisor": 3
+  },
+  "app/security/security-content.ts": {
+    "instance": 1
   },
   "app/terms/page.tsx": {
     "instance": 1
@@ -76,7 +85,8 @@
     "instance": 3
   },
   "components/hivra/BuzzConnectionsPage.tsx": {
-    "runtime": 2
+    "runtime": 2,
+    "substrate": 1
   },
   "components/hivra/GvisorComputerManage.tsx": {
     "gVisor": 5,

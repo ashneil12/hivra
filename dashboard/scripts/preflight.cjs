@@ -9,8 +9,14 @@
  */
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+
+const GITLEAKS_CHANGED_FILES_FIX_HINT =
+  'Fix-hint: Replace high-entropy literals (e.g. 16-hex tokens) with low-entropy placeholders (such as "test-placeholder") or assemble synthetic fixtures dynamically at runtime. If already committed, amend or squash it out of branch history before pushing.';
+const GITLEAKS_COMMITS_FIX_HINT =
+  "Fix-hint: A secret or high-entropy literal exists in branch commit history. Amend or squash the offending commit instead of stacking a removal commit on top.";
 
 const DASHBOARD_DIR = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(DASHBOARD_DIR, "..");
@@ -171,6 +177,63 @@ function collectChangedWorkflowFiles(repoRoot, baseRef, options = {}) {
     .map((p) => String(p || "").trim().replace(/\\/g, "/"))
     .filter((p) => /^\.github\/workflows\/.+\.ya?ml$/i.test(p))
     .sort();
+}
+
+function runGitleaksChangedFiles(options) {
+  const {
+    repoRoot,
+    baseRef,
+    gitleaksConfig,
+    gitleaksIgnore,
+    changedFiles,
+    env,
+    spawnFn = spawnSync,
+    stdio = "inherit",
+  } = options;
+  const files = Array.isArray(changedFiles)
+    ? changedFiles
+    : collectChangedRepoFiles(repoRoot, baseRef, ".", { includeDeleted: false });
+  const resolvedRoot = path.resolve(repoRoot);
+  const copyTargets = [];
+  for (const rawRel of files) {
+    const rel = String(rawRel || "").trim().replace(/\\/g, "/");
+    if (!rel || rel.startsWith("/") || rel.split("/").includes("..")) continue;
+    const srcPath = path.resolve(resolvedRoot, rel);
+    if (!srcPath.startsWith(`${resolvedRoot}${path.sep}`)) continue;
+    let stat;
+    try {
+      stat = fs.lstatSync(srcPath);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile()) continue;
+    copyTargets.push({ rel, srcPath });
+  }
+  if (copyTargets.length === 0) {
+    return { status: 0 };
+  }
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-preflight-gitleaks-"));
+  try {
+    for (const { rel, srcPath } of copyTargets) {
+      const dstPath = path.join(tempDir, rel);
+      fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+      fs.copyFileSync(srcPath, dstPath);
+    }
+    const dirArgs = ["dir", ".", "--config", gitleaksConfig];
+    if (gitleaksIgnore && fs.existsSync(gitleaksIgnore)) {
+      dirArgs.push("--gitleaks-ignore-path", gitleaksIgnore);
+    }
+    dirArgs.push("--redact=100", "--max-archive-depth", "2", "--max-decode-depth", "3");
+    return spawnFn("gitleaks", dirArgs, {
+      cwd: tempDir,
+      stdio,
+      env,
+      shell: false,
+    });
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 function hasBinary(bin) {
@@ -412,7 +475,8 @@ function buildPreflightPlan(options = {}) {
     });
   }
 
-  // Diff-scoped gitleaks: scan commits since baseRef (when present) AND uncommitted working-tree changes
+  // Diff-scoped gitleaks: scan commits since baseRef (when present), all changed+untracked
+  // files via `gitleaks dir` (matching CI Current tree safety verbatim), AND staged/worktree diffs.
   const gitleaksConfig = path.join(repoRoot, ".gitleaks.toml");
   const gitleaksIgnore = path.join(repoRoot, ".gitleaksignore");
   const gitleaksInstalled =
@@ -445,8 +509,24 @@ function buildPreflightPlan(options = {}) {
         cwd: repoRoot,
         shell: false,
         optional: false,
+        fixHint: GITLEAKS_COMMITS_FIX_HINT,
       });
     }
+    steps.push({
+      name: "gitleaks:changed-files",
+      optional: false,
+      fixHint: GITLEAKS_CHANGED_FILES_FIX_HINT,
+      run: ({ env: stepEnv, spawnFn }) =>
+        runGitleaksChangedFiles({
+          repoRoot,
+          baseRef,
+          gitleaksConfig,
+          gitleaksIgnore,
+          changedFiles: options.changedRepoFiles,
+          env: stepEnv,
+          spawnFn,
+        }),
+    });
     const stagedArgs = ["protect", "--staged", "--config", gitleaksConfig];
     if (fs.existsSync(gitleaksIgnore)) {
       stagedArgs.push("--gitleaks-ignore-path", gitleaksIgnore);
@@ -459,6 +539,7 @@ function buildPreflightPlan(options = {}) {
       cwd: repoRoot,
       shell: false,
       optional: false,
+      fixHint: GITLEAKS_CHANGED_FILES_FIX_HINT,
     });
     const worktreeArgs = ["protect", "--config", gitleaksConfig];
     if (fs.existsSync(gitleaksIgnore)) {
@@ -472,6 +553,7 @@ function buildPreflightPlan(options = {}) {
       cwd: repoRoot,
       shell: false,
       optional: false,
+      fixHint: GITLEAKS_CHANGED_FILES_FIX_HINT,
     });
   }
 
@@ -547,12 +629,15 @@ function runPreflight(argv = process.argv.slice(2), overrides = {}) {
     console.log(`--- Running ${step.name} ---`);
     const started = Date.now();
     const stepEnv = step.env ? { ...childEnv, ...step.env } : childEnv;
-    const res = spawnFn(step.cmd, step.args, {
-      cwd: step.cwd,
-      stdio: "inherit",
-      env: stepEnv,
-      shell: Boolean(step.shell),
-    });
+    const res =
+      typeof step.run === "function"
+        ? step.run({ env: stepEnv, spawnFn })
+        : spawnFn(step.cmd, step.args, {
+            cwd: step.cwd,
+            stdio: "inherit",
+            env: stepEnv,
+            shell: Boolean(step.shell),
+          });
     const elapsedMs = Date.now() - started;
 
     if (res.error || res.status !== 0) {
@@ -563,7 +648,11 @@ function runPreflight(argv = process.argv.slice(2), overrides = {}) {
           ? `signal ${res.signal}`
           : `exit ${res.status}`;
       results.push({ name: step.name, status: "FAIL", elapsedMs, reason });
-      console.error(`[FAIL] ${step.name} (${(elapsedMs / 1000).toFixed(1)}s) — ${reason}\n`);
+      console.error(`[FAIL] ${step.name} (${(elapsedMs / 1000).toFixed(1)}s) — ${reason}`);
+      if (step.fixHint) {
+        console.error(`${step.fixHint}`);
+      }
+      console.error("");
       if (opts.failFast) break;
     } else {
       results.push({ name: step.name, status: "PASS", elapsedMs });
@@ -597,16 +686,20 @@ if (require.main === module) {
 }
 
 module.exports = {
+  GITLEAKS_CHANGED_FILES_FIX_HINT,
+  GITLEAKS_COMMITS_FIX_HINT,
   USAGE_TEXT,
   appendNodeOption,
   buildPreflightPlan,
   collectChangedDashboardSrcFiles,
+  collectChangedRepoFiles,
   collectChangedWorkflowFiles,
   parseArgs,
   resolveBaseRef,
   resolveCommitSha,
   resolveJestRunner,
   resolveNpmRunner,
+  runGitleaksChangedFiles,
   runPreflight,
   sanitizedGitEnv,
 };
