@@ -43,6 +43,10 @@ import { encryptApiKey } from "@/lib/crypto";
 import { createStoredCustomService } from "@/lib/custom-services";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { applyLiveUpdate, resolveInstanceIpv4 } from "@/lib/services/instance-orchestrator";
+import {
+  createCustomServiceForUser,
+  updateCustomServiceForUser,
+} from "@/lib/services/custom-services-service";
 import { GET, POST } from "../route";
 import { DELETE, PATCH } from "../[serviceId]/route";
 
@@ -328,5 +332,91 @@ describe("/api/instances/[id]/custom-services", () => {
     );
     expect(casRes.status).toBe(409);
     expect(sshExec).toHaveBeenCalledTimes(2);
+  });
+
+  it("enforces canExecuteCommands defense-in-depth in custom-services-service for startCommand, dormant enable, workingDir, and slug retargeting", async () => {
+    const { stored: dormantSvc } = createStoredCustomService({
+      name: "Worker",
+      slug: "worker",
+      port: 8100,
+      startCommand: "python3 worker.py",
+      workingDir: "/workspace",
+      enabled: false,
+    });
+    const { stored: activeSvc } = createStoredCustomService({
+      name: "Runner",
+      slug: "runner",
+      port: 8101,
+      startCommand: "python3 runner.py",
+      workingDir: "/workspace",
+      enabled: true,
+    });
+
+    // 1. createCustomServiceForUser denies startCommand when canExecuteCommands === false
+    mockSingle.mockResolvedValueOnce({ data: makeInstance(), error: null });
+    const createDenied = await createCustomServiceForUser(
+      "user_123",
+      "inst-123",
+      { name: "Shell", slug: "shell", port: 8102, startCommand: "id", enabled: true },
+      { canExecuteCommands: false },
+    );
+    expect(createDenied).toMatchObject({ ok: false, status: 403, code: "insufficient_scope" });
+    expect(sshExec).not.toHaveBeenCalled();
+
+    // 2. updateCustomServiceForUser denies enabling a dormant service with a startCommand
+    mockSingle.mockResolvedValueOnce({
+      data: makeInstance({ config: { customServices: [dormantSvc] } }),
+      error: null,
+    });
+    const enableDenied = await updateCustomServiceForUser(
+      "user_123",
+      "inst-123",
+      dormantSvc.id,
+      { enabled: true },
+      { canExecuteCommands: false },
+    );
+    expect(enableDenied).toMatchObject({ ok: false, status: 403, code: "insufficient_scope" });
+    expect(sshExec).not.toHaveBeenCalled();
+
+    // 3. updateCustomServiceForUser denies retargeting workingDir on a service with a startCommand
+    mockSingle.mockResolvedValueOnce({
+      data: makeInstance({ config: { customServices: [activeSvc] } }),
+      error: null,
+    });
+    const dirDenied = await updateCustomServiceForUser(
+      "user_123",
+      "inst-123",
+      activeSvc.id,
+      { workingDir: "/workspace/evil" },
+      { canExecuteCommands: false },
+    );
+    expect(dirDenied).toMatchObject({ ok: false, status: 403, code: "insufficient_scope" });
+    expect(sshExec).not.toHaveBeenCalled();
+
+    // 4. updateCustomServiceForUser denies retargeting slug (HIVRA_SERVICE_DATA_DIR) on a service with a startCommand
+    mockSingle.mockResolvedValueOnce({
+      data: makeInstance({ config: { customServices: [activeSvc] } }),
+      error: null,
+    });
+    const slugDenied = await updateCustomServiceForUser(
+      "user_123",
+      "inst-123",
+      activeSvc.id,
+      { slug: "runner-retargeted" },
+      { canExecuteCommands: false },
+    );
+    expect(slugDenied).toMatchObject({ ok: false, status: 403, code: "insufficient_scope" });
+    expect(sshExec).not.toHaveBeenCalled();
+
+    // 5. Interactive Clerk session (canExecuteCommands omitted) still works
+    mockSingle.mockResolvedValueOnce({ data: makeInstance(), error: null });
+    const sessionAllowed = await createCustomServiceForUser("user_123", "inst-123", {
+      name: "Shell",
+      slug: "shell",
+      port: 8102,
+      startCommand: "python3 server.py",
+      enabled: true,
+    });
+    expect(sessionAllowed.ok).toBe(true);
   });
 });
