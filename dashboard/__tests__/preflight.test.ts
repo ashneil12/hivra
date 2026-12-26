@@ -1,12 +1,15 @@
 /** @jest-environment node */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import {
   buildPreflightPlan,
   parseArgs,
   resolveBaseRef,
   resolveJestRunner,
   resolveNpmRunner,
+  runGitleaksChangedFiles,
   runPreflight,
   sanitizedGitEnv,
 } from "../scripts/preflight.cjs";
@@ -132,6 +135,7 @@ describe("unified npm run preflight runner (public repo parity)", () => {
         "token-geo-surfaces",
         "user-copy-vocabulary",
         "verify:formal",
+        "gitleaks:changed-files",
         "gitleaks:staged",
         "gitleaks:working-tree",
         "lint",
@@ -152,6 +156,7 @@ describe("unified npm run preflight runner (public repo parity)", () => {
     expect(nonOptional).toContain("check-supabase-migration-hygiene");
     expect(nonOptional).toContain("token-geo-surfaces");
     expect(nonOptional).toContain("verify:formal");
+    expect(nonOptional).toContain("gitleaks:changed-files");
     expect(nonOptional).toContain("gitleaks:staged");
     expect(nonOptional).toContain("gitleaks:working-tree");
     expect(nonOptional).toContain("lint");
@@ -354,6 +359,130 @@ describe("unified npm run preflight runner (public repo parity)", () => {
     } finally {
       logSpy.mockRestore();
       errSpy.mockRestore();
+    }
+  });
+
+  it("catches high-entropy secrets in untracked files via gitleaks:changed-files before git add/commit and passes with a low-entropy placeholder (#965)", () => {
+    const gitleaksConfig = path.join(REPO_ROOT, ".gitleaks.toml");
+    const gitleaksIgnore = path.join(REPO_ROOT, ".gitleaksignore");
+    expect(fs.existsSync(gitleaksConfig)).toBe(true);
+
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-preflight-untracked-"));
+    try {
+      const git = (args: string[]) => {
+        const res = spawnSync("git", args, {
+          cwd: tempRepo,
+          env: sanitizedGitEnv() as NodeJS.ProcessEnv,
+          encoding: "utf8",
+        });
+        expect(res.status).toBe(0);
+      };
+
+      git(["init", "-b", "main"]);
+      git(["config", "user.name", "Hivra Test"]);
+      git(["config", "user.email", "test@example.com"]);
+      fs.copyFileSync(gitleaksConfig, path.join(tempRepo, ".gitleaks.toml"));
+      if (fs.existsSync(gitleaksIgnore)) {
+        fs.copyFileSync(gitleaksIgnore, path.join(tempRepo, ".gitleaksignore"));
+      }
+      fs.writeFileSync(path.join(tempRepo, "README.md"), "# fixture\n");
+      git(["add", "."]);
+      git(["commit", "-m", "init"]);
+
+      // Create an UNTRACKED test file containing the exact 16-hex token pattern that
+      // escaped PR #315 preflight (assembled dynamically so this test file stays clean).
+      const relUntracked = "dashboard/src/lib/__tests__/untracked-secret.test.ts";
+      const untrackedFile = path.join(tempRepo, relUntracked);
+      fs.mkdirSync(path.dirname(untrackedFile), { recursive: true });
+      const sixteenHex = ["01234567", "89abcdef"].join("");
+      fs.writeFileSync(untrackedFile, `const token = "${sixteenHex}";\n`);
+
+      // Always verify repo-relative temp mirroring + verbatim CI gitleaks dir flags
+      // even in environments without a preinstalled gitleaks binary.
+      let observedCmd = "";
+      let observedArgs: string[] = [];
+      let mirroredExisted = false;
+      let capturedTempDir = "";
+      const mockRes = runGitleaksChangedFiles({
+        repoRoot: tempRepo,
+        baseRef: "HEAD",
+        gitleaksConfig: path.join(tempRepo, ".gitleaks.toml"),
+        gitleaksIgnore: path.join(tempRepo, ".gitleaksignore"),
+        spawnFn: (cmd: string, args: string[], opts?: { cwd?: string }) => {
+          observedCmd = cmd;
+          observedArgs = args;
+          capturedTempDir = opts?.cwd || "";
+          mirroredExisted = fs.existsSync(path.join(capturedTempDir, relUntracked));
+          return { status: 1 };
+        },
+      });
+      expect(mockRes.status).toBe(1);
+      expect(observedCmd).toBe("gitleaks");
+      expect(observedArgs).toEqual(
+        expect.arrayContaining([
+          "dir",
+          ".",
+          "--config",
+          "--redact=100",
+          "--max-archive-depth",
+          "2",
+          "--max-decode-depth",
+          "3",
+        ])
+      );
+      expect(mirroredExisted).toBe(true);
+      expect(fs.existsSync(capturedTempDir)).toBe(false);
+
+      // When gitleaks is installed, run the real binary end-to-end against the untracked file.
+      const gitleaksCheck = spawnSync("gitleaks", ["version"], { encoding: "utf8" });
+      if (gitleaksCheck.status === 0) {
+        const failRes = runGitleaksChangedFiles({
+          repoRoot: tempRepo,
+          baseRef: "HEAD",
+          gitleaksConfig: path.join(tempRepo, ".gitleaks.toml"),
+          gitleaksIgnore: path.join(tempRepo, ".gitleaksignore"),
+          stdio: "pipe",
+        });
+        expect(failRes.status).not.toBe(0);
+
+        const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+        const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+        try {
+          const plan = buildPreflightPlan({
+            dashboardDir: DASHBOARD_DIR,
+            repoRoot: tempRepo,
+            base: "HEAD",
+            env: {},
+            hasGitleaks: true,
+          });
+          const changedStep = plan.steps.find((s) => s.name === "gitleaks:changed-files");
+          expect(changedStep).toBeDefined();
+          const code = runPreflight([], {
+            env: {},
+            plan: { baseRef: "HEAD", steps: changedStep ? [changedStep] : [] },
+          });
+          expect(code).toBe(1);
+          const stderrText = errSpy.mock.calls.map((c) => c.join(" ")).join("\n");
+          expect(stderrText).toMatch(/low-entropy placeholders/i);
+          expect(stderrText).toMatch(/amend or squash/i);
+        } finally {
+          logSpy.mockRestore();
+          errSpy.mockRestore();
+        }
+
+        // Replacing with a low-entropy placeholder passes cleanly
+        fs.writeFileSync(untrackedFile, 'const token = "test-placeholder";\n');
+        const passRes = runGitleaksChangedFiles({
+          repoRoot: tempRepo,
+          baseRef: "HEAD",
+          gitleaksConfig: path.join(tempRepo, ".gitleaks.toml"),
+          gitleaksIgnore: path.join(tempRepo, ".gitleaksignore"),
+          stdio: "pipe",
+        });
+        expect(passRes.status).toBe(0);
+      }
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
     }
   });
 });

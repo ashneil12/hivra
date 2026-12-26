@@ -1,3 +1,13 @@
+const {
+  BANNED_TERMS,
+  COPY_ATTRIBUTES,
+  NON_COPY_ATTRIBUTES,
+  NON_COPY_CALLS,
+  isSentenceCopy,
+  loadUserCopyBaseline,
+  toBaselineRelPath,
+} = require("./user-copy-vocabulary-shared.cjs");
+
 const DOMAIN_LITERAL_RE =
   /^(?:https?:\/\/)?(?:\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|cloud|dev|app|co|gov|edu|example|local|internal)$/i;
 
@@ -554,6 +564,178 @@ const noPublicSerializerLeaks = {
   },
 };
 
+function getJsxAttributeName(attr) {
+  if (!attr || !attr.name) return "";
+  if (attr.name.type === "JSXIdentifier") return attr.name.name;
+  if (attr.name.type === "JSXNamespacedName") {
+    return `${attr.name.namespace.name}:${attr.name.name.name}`;
+  }
+  return "";
+}
+
+function getCallText(node) {
+  const prefix = node.type === "NewExpression" ? "new " : "";
+  const callee = node.callee;
+  if (!callee) return "";
+  if (callee.type === "Identifier") return `${prefix}${callee.name}`;
+  if (
+    callee.type === "MemberExpression" &&
+    callee.object?.type === "Identifier" &&
+    callee.property?.type === "Identifier"
+  ) {
+    return `${prefix}${callee.object.name}.${callee.property.name}`;
+  }
+  return "";
+}
+
+function isTypeScriptTypeNode(node) {
+  if (!node || typeof node.type !== "string" || !node.type.startsWith("TS")) return false;
+  if (
+    node.type === "TSAsExpression" ||
+    node.type === "TSSatisfiesExpression" ||
+    node.type === "TSTypeAssertion" ||
+    node.type === "TSNonNullExpression"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isExcludedUserCopyNode(node) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (
+      parent.type === "ImportDeclaration" ||
+      parent.type === "ExportNamedDeclaration" ||
+      parent.type === "ExportAllDeclaration"
+    ) {
+      if (parent.source === node) return true;
+      if (parent.type === "ImportDeclaration") return true;
+    }
+    if (parent.type === "JSXAttribute") {
+      const name = getJsxAttributeName(parent);
+      if (NON_COPY_ATTRIBUTES.test(name)) return true;
+      return false;
+    }
+    if (
+      (parent.type === "CallExpression" || parent.type === "NewExpression") &&
+      NON_COPY_CALLS.test(getCallText(parent))
+    ) {
+      return true;
+    }
+    if (
+      parent.type === "BinaryExpression" &&
+      ["===", "!==", "==", "!="].includes(parent.operator)
+    ) {
+      return true;
+    }
+    if (parent.type === "SwitchCase" && parent.test === node) return true;
+    if (
+      parent.type === "MemberExpression" &&
+      parent.computed &&
+      parent.property === node
+    ) {
+      return true;
+    }
+    if (isTypeScriptTypeNode(parent)) return true;
+  }
+  return false;
+}
+
+const noBannedUserCopy = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Disallow banned internal/release-stage vocabulary in user-facing UI copy beyond the shrink-only baseline",
+    },
+    schema: [],
+  },
+  create(context) {
+    const extracted = [];
+
+    function inspectStringNode(node, value) {
+      if (typeof value !== "string" || !/[A-Za-z]/.test(value)) return;
+      if (isExcludedUserCopyNode(node)) return;
+      const parent = node.parent;
+      const attribute =
+        parent?.type === "JSXAttribute"
+          ? parent
+          : parent?.type === "JSXExpressionContainer" &&
+              parent.parent?.type === "JSXAttribute"
+            ? parent.parent
+            : null;
+      const inJsxChild =
+        parent?.type === "JSXExpressionContainer" && !attribute;
+      const namedCopy =
+        attribute !== null && COPY_ATTRIBUTES.test(getJsxAttributeName(attribute));
+      if (namedCopy || inJsxChild || (!attribute && isSentenceCopy(value))) {
+        extracted.push({ node, text: value });
+      }
+    }
+
+    return {
+      JSXText(node) {
+        const text = String(node.value || "").replace(/\s+/g, " ").trim();
+        if (text && /[A-Za-z]/.test(text)) {
+          extracted.push({ node, text });
+        }
+      },
+      Literal(node) {
+        if (typeof node.value === "string") {
+          inspectStringNode(node, node.value);
+        }
+      },
+      TemplateLiteral(node) {
+        const text = (node.quasis || [])
+          .map((q) => q.value?.cooked ?? "")
+          .join(" ");
+        inspectStringNode(node, text);
+      },
+      "Program:exit"() {
+        if (extracted.length === 0) return;
+        const baseline = loadUserCopyBaseline();
+        const relPath = toBaselineRelPath(context.filename || context.getFilename());
+        const fileBaseline = baseline[relPath] || {};
+
+        for (const entry of BANNED_TERMS) {
+          let total = 0;
+          const offendingNodes = [];
+          const allowed = fileBaseline[entry.term] ?? 0;
+          for (const item of extracted) {
+            entry.pattern.lastIndex = 0;
+            const matches = item.text.match(entry.pattern);
+            if (!matches || matches.length === 0) continue;
+            const prevTotal = total;
+            total += matches.length;
+            if (total > allowed && prevTotal <= allowed) {
+              offendingNodes.push(item.node);
+            } else if (prevTotal > allowed) {
+              offendingNodes.push(item.node);
+            }
+          }
+          if (total > allowed) {
+            for (const offendingNode of offendingNodes) {
+              context.report({
+                node: offendingNode,
+                message:
+                  'Banned user-facing term "' +
+                  entry.term +
+                  '" (' +
+                  total +
+                  " in file, baseline " +
+                  allowed +
+                  "). Say " +
+                  entry.instead +
+                  " instead.",
+              });
+            }
+          }
+        }
+      },
+    };
+  },
+};
+
 const hivraGuardsPlugin = {
   rules: {
     "no-polynomial-trim-regex": noPolynomialTrimRegex,
@@ -562,6 +744,7 @@ const hivraGuardsPlugin = {
     "no-bypassed-payer-guard": noBypassedPayerGuard,
     "no-unhygienic-test-fixtures": noUnhygienicTestFixtures,
     "no-public-serializer-leaks": noPublicSerializerLeaks,
+    "no-banned-user-copy": noBannedUserCopy,
   },
 };
 

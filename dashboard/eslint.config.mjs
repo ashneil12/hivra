@@ -127,6 +127,25 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    files: [
+      "**/src/components/**/*.ts",
+      "**/src/components/**/*.tsx",
+      "**/src/app/**/*.ts",
+      "**/src/app/**/*.tsx",
+    ],
+    ignores: [
+      "**/src/app/api/**",
+      "**/__tests__/**",
+      "**/__mocks__/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/*.d.ts",
+    ],
+    rules: {
+      "hivra/no-banned-user-copy": "error",
+    },
+  },
+  {
     files: ["**/*.cjs"],
     rules: {
       "@typescript-eslint/no-require-imports": "off",

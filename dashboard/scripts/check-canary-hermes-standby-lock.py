@@ -101,18 +101,60 @@ def verify():
     print("Competing claim and paid placement serialized; exact replay kept 12 GiB free.")
 
 
+def probe_postgres_tcp():
+    return docker(
+        "exec", NAME,
+        "psql", "-h", "127.0.0.1", "-p", "5432", "-X", "-qAt", "-U", "postgres",
+        "-v", "ON_ERROR_STOP=1", "-c", "select 1;",
+        check=False,
+    )
+
+
+def wait_for_postgres_ready(
+    probe=probe_postgres_tcp,
+    sleep_fn=time.sleep,
+    monotonic_fn=time.monotonic,
+    timeout_seconds=30.0,
+    poll_interval=0.25,
+    required_consecutive=2,
+):
+    """Wait for the final post-init Postgres server to answer live TCP queries.
+
+    postgres:16-alpine runs a temporary Unix-socket-only server during initdb
+    (`listen_addresses=''`) and then restarts into the final TCP server. Bare
+    `pg_isready` (Unix socket) can succeed during the temporary server right
+    before it shuts down, causing the next `psql` call to fail with exit 2.
+    Probing `SELECT 1` over TCP (127.0.0.1:5432) and requiring consecutive
+    healthy responses eliminates the init-restart race while failing fast on
+    persistent errors once the bounded deadline expires.
+    """
+    deadline = monotonic_fn() + timeout_seconds
+    consecutive = 0
+    last_result = None
+    while True:
+        result = probe()
+        last_result = result
+        if result.returncode == 0 and (result.stdout or "").strip() == "1":
+            consecutive += 1
+            if consecutive >= required_consecutive:
+                return
+        else:
+            consecutive = 0
+        if monotonic_fn() >= deadline:
+            rc = getattr(last_result, "returncode", "unknown")
+            err = (getattr(last_result, "stderr", "") or "").strip()
+            detail = f" (last exit={rc}: {err})" if err else f" (last exit={rc})"
+            raise RuntimeError(f"disposable Postgres did not become ready{detail}")
+        sleep_fn(poll_interval)
+
+
 if __name__ == "__main__":
     docker(
         "run", "-d", "--rm", "--name", NAME, "--network", "none", "--tmpfs", "/var/lib/postgresql/data",
         "-e", "POSTGRES_HOST_AUTH_METHOD=trust", IMAGE,
     )
     try:
-        for _ in range(30):
-            if docker("exec", NAME, "pg_isready", "-U", "postgres", check=False).returncode == 0:
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError("disposable Postgres did not become ready")
+        wait_for_postgres_ready()
         verify()
     finally:
         docker("rm", "-f", NAME, check=False)

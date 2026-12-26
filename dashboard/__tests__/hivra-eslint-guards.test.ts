@@ -297,4 +297,31 @@ describe("hivra custom ESLint guards catch real past mistakes", () => {
     );
     expect(okMsgs).toHaveLength(0);
   });
+
+  it("catches banned user-facing vocabulary in both .tsx and .ts UI copy modules with glossary fix-hints (replays PR #306/#307, #948)", () => {
+    const tsxMsgs = lintCode(
+      'export function Strip() { return <button aria-label="Sandbox runtime preset">Choose runtime</button>; }',
+      "hivra/no-banned-user-copy",
+      "src/components/dashboard/SandboxQuickLaunchStrip.tsx"
+    );
+    expect(tsxMsgs.length).toBeGreaterThanOrEqual(1);
+    expect(tsxMsgs[0].message).toContain('"runtime"');
+    expect(tsxMsgs[0].message).toContain("Say agent instead.");
+
+    const tsCopyModuleMsgs = lintCode(
+      'export const PRESETS = [{ id: "hermes", description: "Autonomous Hermes agent runtime with tools." }];',
+      "hivra/no-banned-user-copy",
+      "src/components/dashboard/command-center/command-center-types.ts"
+    );
+    expect(tsCopyModuleMsgs).toHaveLength(1);
+    expect(tsCopyModuleMsgs[0].message).toContain('"runtime"');
+    expect(tsCopyModuleMsgs[0].message).toContain("Say agent instead.");
+
+    const okCleanCopy = lintCode(
+      'export const PRESETS = [{ id: "runtime", description: "Autonomous Hermes agent with tools." }]; export function Check({ kind }: { kind: string }) { if (kind === "runtime") { log.info("runtime check"); } return <div className="runtime-card">Choose agent</div>; }',
+      "hivra/no-banned-user-copy",
+      "src/components/dashboard/SandboxQuickLaunchStrip.tsx"
+    );
+    expect(okCleanCopy).toHaveLength(0);
+  });
 });

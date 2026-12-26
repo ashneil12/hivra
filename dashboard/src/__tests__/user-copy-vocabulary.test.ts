@@ -12,37 +12,21 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import sharedVocabulary from "../../eslint-rules/user-copy-vocabulary-shared.cjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const SCAN = ["components", "app"].map((dir) => path.join(ROOT, dir));
 const BASELINE_PATH = path.join(__dirname, "fixtures", "user-copy-vocabulary-baseline.json");
 
 /** Each term, what to say instead, and the pattern that finds it in user copy. */
-export const BANNED_TERMS: Array<{ term: string; instead: string; pattern: RegExp }> = [
-  { term: "Canary", instead: "product language (\"early access\", \"Preview\")", pattern: /\bcanary\b/gi },
-  { term: "self-managed", instead: "My cloud / My server", pattern: /\bself[- ]managed\b/gi },
-  { term: "customer-owned", instead: "My cloud / My server", pattern: /\bcustomer[- ]owned\b/gi },
-  { term: "Command Center", instead: "Home", pattern: /\bcommand center\b/gi },
-  { term: "Box Terminal", instead: "Computer terminal", pattern: /\bbox terminal\b/gi },
-  { term: "the box", instead: "the computer", pattern: /\b(?:the|your|this|each) box(?:es)?\b/gi },
-  { term: "New resource", instead: "agent or computer", pattern: /\bnew resource\b/gi },
-  { term: "Hermes runtimes", instead: "agents", pattern: /\bhermes runtimes?\b/gi },
-  { term: "instance", instead: "agent or computer", pattern: /\binstances?\b/gi },
-  { term: "runtime", instead: "agent", pattern: /\bruntimes?\b/gi },
-  { term: "escape hatch", instead: "plain description of the action", pattern: /\bescape hatch\b/gi },
-  { term: "balloon floor", instead: "\"Guaranteed\" / \"Can burst to\"", pattern: /\bballoon floor\b/gi },
-  { term: "Available alpha", instead: "\"Preview\"", pattern: /\bavailable alpha\b/gi },
-  { term: "gVisor", instead: "\"isolated cloud sandbox\"", pattern: /\bgvisor\b/gi },
-  { term: "runsc", instead: "\"isolated cloud sandbox\"", pattern: /\brunsc\b/gi },
-  { term: "Web Craft Studio", instead: "\"Hivra Design\"", pattern: /\bweb\s+craft\s+studio\b/gi },
-  { term: "8B-12B", instead: "approved model/plan copy", pattern: /\b8b\s*[-–—]\s*12b\b/gi },
-];
+export const BANNED_TERMS: Array<{ term: string; instead: string; pattern: RegExp }> =
+  sharedVocabulary.BANNED_TERMS;
 
 /** Attributes whose string values people read. */
-const COPY_ATTRIBUTES = /^(?:aria-label|aria-description|title|placeholder|alt|label|description|hint|message|summary|heading|subtitle|eyebrow|text|body|cta|helperText|emptyText|tooltip|caption|confirmLabel|cancelLabel)$/;
+const COPY_ATTRIBUTES: RegExp = sharedVocabulary.COPY_ATTRIBUTES;
 /** Attributes and calls that never carry copy. */
-const NON_COPY_ATTRIBUTES = /^(?:className|class|style|key|href|src|id|type|role|name|value|htmlFor|target|rel|method|action|as|variant|size|tone|mode|kind|testId)$|^data-/;
-const NON_COPY_CALLS = /^(?:log\.\w+|console\.\w+|require|import|fetch|new URL|URL|searchParams\.\w+|router\.\w+|redirect|jest\.\w+|expect)$/;
+const NON_COPY_ATTRIBUTES: RegExp = sharedVocabulary.NON_COPY_ATTRIBUTES;
+const NON_COPY_CALLS: RegExp = sharedVocabulary.NON_COPY_CALLS;
 
 function sourceFiles(dir: string, found: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -50,7 +34,12 @@ function sourceFiles(dir: string, found: string[] = []): string[] {
     if (statSync(full).isDirectory()) {
       if (entry === "__tests__" || entry === "api" || entry === "node_modules") continue;
       sourceFiles(full, found);
-    } else if (entry.endsWith(".tsx") && !entry.endsWith(".test.tsx")) {
+    } else if (
+      (entry.endsWith(".tsx") || entry.endsWith(".ts")) &&
+      !entry.endsWith(".test.tsx") &&
+      !entry.endsWith(".test.ts") &&
+      !entry.endsWith(".d.ts")
+    ) {
       found.push(full);
     }
   }
@@ -64,7 +53,8 @@ function calleeText(node: ts.CallExpression | ts.NewExpression, source: ts.Sourc
 
 /** The strings in one file that a person could read on screen. */
 export function userCopy(sourceText: string, fileName = "file.tsx"): string[] {
-  const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const scriptKind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, scriptKind);
   const copy: string[] = [];
 
   const stringValue = (node: ts.Node): string | null => {
@@ -148,6 +138,24 @@ describe("user copy extraction", () => {
     expect(copy).toEqual(expect.arrayContaining(["Runs on your self-managed host.", "Open Box Terminal", "Canary ready", "New resource", "Hermes runtimes here"]));
     expect(copy.join(" | ")).not.toMatch(/customer-owned host|canary gate hit|box terminal"|canary ready"/);
     expect(copy).not.toContain("self-managed");
+  });
+
+  it("extracts banned user-facing sentences from .ts UI copy modules (replays PR #307 command-center-types.ts)", () => {
+    const tsModule = `
+      export const PRESETS = [
+        {
+          id: "hermes",
+          label: "Hermes",
+          description: "Autonomous Hermes agent runtime with memory and tools.",
+        },
+      ] as const;
+      export function debugMode(kind: string) {
+        if (kind === "runtime") log.info("runtime started");
+      }
+    `;
+    const copy = userCopy(tsModule, "components/dashboard/command-center/command-center-types.ts");
+    expect(copy).toContain("Autonomous Hermes agent runtime with memory and tools.");
+    expect(countTerms(copy)).toEqual({ runtime: 1 });
   });
 });
 
