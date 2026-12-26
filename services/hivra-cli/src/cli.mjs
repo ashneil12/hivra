@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
 import { DESIGN_HELP_TEXT, runDesignCommand } from "./design.mjs";
+import { SANDBOX_HELP_TEXT, runSandboxCommand } from "./sandbox.mjs";
 import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
 import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
@@ -250,8 +251,13 @@ const BOOLEAN_FLAGS = new Set([
   "include-video",
   "watch",
   "refresh",
+  "claude",
+  "codex",
+  "attach",
+  "no-shallow",
+  "no-refresh",
 ]);
-const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect", "req", "allow", "protect", "finding", "path"]);
+const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect", "req", "allow", "protect", "finding", "path", "expose", "ports"]);
 const STRING_VALUE_FLAGS = new Set([
   "body",
   "slug",
@@ -277,6 +283,8 @@ const STRING_VALUE_FLAGS = new Set([
   "finding",
   "path",
   "cmd",
+  "command",
+  "stdin",
   "verdict",
   "ban",
   "receipt",
@@ -338,6 +346,9 @@ function remoteCommandStartIndex(positionals, flags) {
   if (cmd === "fleet" && sub === "dispatch") {
     return 2;
   }
+  if ((cmd === "sandbox" || cmd === "sandboxes") && sub === "exec") {
+    return 3;
+  }
   return Infinity;
 }
 
@@ -371,10 +382,13 @@ export function parseFlags(argv) {
       const body = token.slice(2);
       const eqIdx = body.indexOf("=");
       const isMemNonCheckpoint = positionals[0] === "mem" && positionals[1] !== "checkpoint";
+      const isSandboxCmd = positionals[0] === "sandbox" || positionals[0] === "sandboxes";
+      const isRepeatable = (k) =>
+        (REPEATABLE_STRING_FLAGS.has(k) && !isMemNonCheckpoint) || (isSandboxCmd && k === "env");
       if (eqIdx !== -1) {
         const key = body.slice(0, eqIdx);
         const val = body.slice(eqIdx + 1);
-        if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
+        if (isRepeatable(key)) {
           if (Array.isArray(flags[key])) flags[key].push(val);
           else if (typeof flags[key] === "string") flags[key] = [flags[key], val];
           else flags[key] = val;
@@ -394,7 +408,7 @@ export function parseFlags(argv) {
           }
         } else if (next === undefined || (next.startsWith("--") && !STRING_VALUE_FLAGS.has(key))) {
           flags[key] = true;
-        } else if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
+        } else if (isRepeatable(key)) {
           if (Array.isArray(flags[key])) flags[key].push(next);
           else if (typeof flags[key] === "string") flags[key] = [flags[key], next];
           else flags[key] = next;
@@ -452,6 +466,7 @@ function helpText() {
     "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
     "  hivra qa <init|run|verify|cookies> [plan.json] [--checkpoint] [--json]    Tamper-Evident Multi-Surface QA Harness",
     "  hivra browser <status|goto|screenshot> [url] [--json]                     Isolated / Cloud Browser automation",
+    "  hivra sandbox <new|ls|inspect|attach|exec|ports|start|stop|rm> [args...] [--json]",
     "  hivra design <create|list|status|watch|select|iterate|steer|rollback|resume|export|cancel> [args...] [--json]",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
@@ -679,6 +694,8 @@ const SCOPED_HELP = {
     "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
   ].join("\n"),
   design: DESIGN_HELP_TEXT,
+  sandbox: SANDBOX_HELP_TEXT,
+  sandboxes: SANDBOX_HELP_TEXT,
 };
 
 function parseAgentList(flagValue) {
@@ -691,7 +708,7 @@ function parseAgentList(flagValue) {
 
 export async function runCli(
   argv,
-  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch, cuaBackend, env = process.env, sleepImpl } = {},
+  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch, cuaBackend, env = process.env, sleepImpl, openBrowserImpl } = {},
 ) {
   const { positionals, flags } = parseFlags(argv);
   const json = flagBool(flags.json);
@@ -4661,6 +4678,20 @@ export async function runCli(
     return 1;
   }
 
+  if (cmd === "sandbox" || cmd === "sandboxes") {
+    return runSandboxCommand({
+      positionals,
+      flags,
+      json,
+      stateDir,
+      stdout,
+      stderr,
+      fetchImpl,
+      env,
+      ...(openBrowserImpl ? { openBrowserImpl } : {}),
+    });
+  }
+
   if (cmd === "design") {
     return runDesignCommand({
       positionals,
@@ -4706,7 +4737,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser", "design",
+    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser", "sandbox", "sandboxes", "design",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",

@@ -199,7 +199,7 @@ export async function runDoctor({
         detail: `${computers.length} cloud computer(s), ${onlineHosts.length}/${hosts.length} home host(s) online.`,
         fix:
           computers.length === 0 && onlineHosts.length === 0
-            ? "Run: hivra computers launch --name dev-sandbox  OR  hivra host enable --lid-closed"
+            ? "Run: hivra sandbox new --preset ubuntu-dev --name dev-sandbox  OR  hivra host enable --lid-closed"
             : null,
         meta: {
           cloudComputers: computers.length,
