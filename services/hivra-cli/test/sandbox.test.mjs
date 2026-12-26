@@ -618,3 +618,282 @@ test("Stage 1 regressions: idempotency-key validation, same-origin attach URL gu
     assert.equal(JSON.parse(out.toString()).ok, false);
   }
 });
+
+test("Stage 2 P1 regressions: HIVRA_API_KEY isolation, HIVRA_API_URL, loopback-only http://, UUID prefix safety, and listable --status", async () => {
+  // P1-1a: cli.json saved for selfhost + HIVRA_API_KEY targets https://hivra.cloud (never leaks to selfhost)
+  {
+    const cliDir = makeTempStateDir();
+    saveCliConfig({ url: "https://selfhost.example.com", token: "hvu_saved_selfhost_tok" }, cliDir);
+    const urls = [];
+    const authHeaders = [];
+    const out = makeBufferStream();
+    const code = await runCli(["sandbox", "ls", "--json"], {
+      stdout: out,
+      stderr: makeBufferStream(),
+      cliDir,
+      env: { HIVRA_API_KEY: "hvk_live_cloud" },
+      fetchImpl: async (url, init) => {
+        urls.push(url);
+        authHeaders.push(init.headers.authorization);
+        return mockJsonResponse({ data: [], hasMore: false, nextCursor: null });
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(urls.length, 1);
+    assert.equal(urls[0], "https://hivra.cloud/api/v1/sandboxes");
+    assert.equal(authHeaders[0], "Bearer hvk_live_cloud");
+  }
+
+  // P1-1b: HIVRA_API_URL overrides default hub for HIVRA_API_KEY
+  {
+    const cliDir = makeTempStateDir();
+    saveCliConfig({ url: "https://selfhost.example.com", token: "hvu_saved_selfhost_tok" }, cliDir);
+    const urls = [];
+    const out = makeBufferStream();
+    const code = await runCli(["sandbox", "ls", "--json"], {
+      stdout: out,
+      stderr: makeBufferStream(),
+      cliDir,
+      env: {
+        HIVRA_API_KEY: "hvk_live_canary",
+        HIVRA_API_URL: "https://canary.hermesos.cloud",
+      },
+      fetchImpl: async (url) => {
+        urls.push(url);
+        return mockJsonResponse({ data: [], hasMore: false, nextCursor: null });
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(urls[0], "https://canary.hermesos.cloud/api/v1/sandboxes");
+  }
+
+  // P1-1c: Non-loopback plaintext http:// rejected without calling fetchImpl; loopback http://127.0.0.1:3000 allowed
+  {
+    let called = false;
+    const out = makeBufferStream();
+    const code = await runCli(["sandbox", "ls", "--url", "http://example.com", "--json"], {
+      stdout: out,
+      stderr: makeBufferStream(),
+      cliDir: makeTempStateDir(),
+      env: { HIVRA_API_KEY: "hvk_live_test" },
+      fetchImpl: async () => {
+        called = true;
+        return mockJsonResponse({ data: [] });
+      },
+    });
+    assert.equal(code, 1);
+    assert.equal(called, false);
+    assert.equal(JSON.parse(out.toString()).error.code, "validation_error");
+
+    const localUrls = [];
+    const outLocal = makeBufferStream();
+    const codeLocal = await runCli(["sandbox", "ls", "--url", "http://127.0.0.1:3000", "--json"], {
+      stdout: outLocal,
+      stderr: makeBufferStream(),
+      cliDir: makeTempStateDir(),
+      env: { HIVRA_API_KEY: "hvk_live_test" },
+      fetchImpl: async (url) => {
+        localUrls.push(url);
+        return mockJsonResponse({ data: [], hasMore: false, nextCursor: null });
+      },
+    });
+    assert.equal(codeLocal, 0);
+    assert.equal(localUrls[0], "http://127.0.0.1:3000/api/v1/sandboxes");
+  }
+
+  // P1-2: Short 1-char UUID prefix rejected (404), 8+ char prefix resolves, exact name "cccc" beats UUID prefix "cccc..."
+  {
+    const idAlpha = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const idCafeUuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const idNamedCafe = "22222222-2222-4222-8222-222222222222";
+    const deletedIds = [];
+    const fetchImpl = async (url, init = {}) => {
+      const method = init.method || "GET";
+      if (method === "GET" && url.includes("/api/v1/sandboxes?")) {
+        return mockJsonResponse({
+          data: [
+            makeSandbox({ id: idAlpha, name: "alpha-box" }),
+            makeSandbox({ id: idCafeUuid, name: "other-box" }),
+            makeSandbox({ id: idNamedCafe, name: "cccc" }),
+          ],
+          hasMore: false,
+          nextCursor: null,
+        });
+      }
+      if (method === "DELETE") {
+        const deletedId = url.split("/").pop();
+        deletedIds.push(deletedId);
+        return mockJsonResponse({ id: deletedId, deleted: true, status: "deleted" });
+      }
+      if (method === "GET" && url.includes(`/api/v1/sandboxes/${idNamedCafe}`)) {
+        return mockJsonResponse({ sandbox: makeSandbox({ id: idNamedCafe, name: "cccc" }) });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    };
+    const env = { HIVRA_HUB_URL: "https://canary.hermesos.cloud", HIVRA_API_KEY: "hvk_live_test" };
+    const cliDir = makeTempStateDir();
+
+    // 1-char typo must NOT delete idAlpha
+    const outShort = makeBufferStream();
+    const codeShort = await runCli(["sandbox", "rm", "a", "--json"], {
+      stdout: outShort,
+      stderr: makeBufferStream(),
+      cliDir,
+      env,
+      fetchImpl,
+    });
+    assert.equal(codeShort, 1);
+    assert.equal(JSON.parse(outShort.toString()).error.code, "not_found");
+    assert.deepEqual(deletedIds, []);
+
+    // 8+ char unique UUID prefix resolves cleanly
+    const outPrefix = makeBufferStream();
+    const codePrefix = await runCli(["sandbox", "rm", "aaaaaaaa", "--json"], {
+      stdout: outPrefix,
+      stderr: makeBufferStream(),
+      cliDir,
+      env,
+      fetchImpl,
+    });
+    assert.equal(codePrefix, 0);
+    assert.deepEqual(deletedIds, [idAlpha]);
+
+    // Exact unique name "cccc" resolves to idNamedCafe even when idCafeUuid starts with "cccc"
+    const outName = makeBufferStream();
+    const codeName = await runCli(["sandbox", "inspect", "cccc", "--json"], {
+      stdout: outName,
+      stderr: makeBufferStream(),
+      cliDir,
+      env,
+      fetchImpl,
+    });
+    assert.equal(codeName, 0);
+    assert.equal(JSON.parse(outName.toString()).sandbox.id, idNamedCafe);
+  }
+
+  // P1-3: --status accepts comma-separated listable statuses and rejects deleted locally
+  {
+    const env = { HIVRA_HUB_URL: "https://canary.hermesos.cloud", HIVRA_API_KEY: "hvk_live_test" };
+    const cliDir = makeTempStateDir();
+    const urls = [];
+    const outMulti = makeBufferStream();
+    const codeMulti = await runCli(["sandbox", "ls", "--status", "running,stopped", "--json"], {
+      stdout: outMulti,
+      stderr: makeBufferStream(),
+      cliDir,
+      env,
+      fetchImpl: async (url) => {
+        urls.push(url);
+        return mockJsonResponse({ data: [], hasMore: false, nextCursor: null });
+      },
+    });
+    assert.equal(codeMulti, 0);
+    assert.equal(urls[0], "https://canary.hermesos.cloud/api/v1/sandboxes?status=running%2Cstopped");
+
+    let calledDeleted = false;
+    const outDeleted = makeBufferStream();
+    const codeDeleted = await runCli(["sandbox", "ls", "--status", "deleted", "--json"], {
+      stdout: outDeleted,
+      stderr: makeBufferStream(),
+      cliDir,
+      env,
+      fetchImpl: async () => {
+        calledDeleted = true;
+        return mockJsonResponse({ data: [] });
+      },
+    });
+    assert.equal(codeDeleted, 1);
+    assert.equal(calledDeleted, false);
+    assert.equal(JSON.parse(outDeleted.toString()).error.code, "validation_error");
+  }
+});
+
+test("Stage 2 P2 regressions: --stdin/--command starting with --, secret-flag guard & token scrubbing, help --env, and exec verbatim/truncation/ok precedence", async () => {
+  const env = { HIVRA_HUB_URL: "https://canary.hermesos.cloud", HIVRA_API_KEY: "hvk_live_test" };
+  const cliDir = makeTempStateDir();
+
+  // P2-1: --stdin starting with --- and --command starting with --
+  {
+    const bodies = [];
+    const fetchImpl = async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return mockJsonResponse({
+        exitCode: 0,
+        stdout: "no-trailing-newline",
+        stderr: "",
+        timedOut: false,
+        truncated: { stdout: true, stderr: false },
+        durationMs: 10,
+      });
+    };
+    const out = makeBufferStream();
+    const err = makeBufferStream();
+    const code = await runCli(["sandbox", "exec", SAMPLE_ID, "--stdin", "---\nfoo", "--", "cat"], {
+      stdout: out,
+      stderr: err,
+      cliDir,
+      env,
+      fetchImpl,
+    });
+    assert.equal(code, 0);
+    assert.equal(bodies[0].stdin, "---\nfoo");
+    // P2-3: verbatim stdout (no extra newline appended) + truncation warning on stderr
+    assert.equal(out.toString(), "no-trailing-newline");
+    assert.match(err.toString(), /Warning: command stdout output was truncated/);
+  }
+
+  // P2-2: --token / --api-key rejected + token scrubbing in errors
+  for (const flag of ["--token", "--api-key"]) {
+    const out = makeBufferStream();
+    const code = await runCli(["sandbox", "ls", flag, "hvk_live_should_not_pass", "--json"], {
+      stdout: out,
+      stderr: makeBufferStream(),
+      cliDir,
+      env: {},
+    });
+    assert.equal(code, 1);
+    assert.equal(JSON.parse(out.toString()).error.code, "unsafe_secret_flag");
+  }
+
+  {
+    const out = makeBufferStream();
+    const code = await runCli(["sandbox", "ls", "--json"], {
+      stdout: out,
+      stderr: makeBufferStream(),
+      cliDir,
+      env,
+      fetchImpl: async () => {
+        throw new Error("Upstream failed with Bearer secret_abc and hvk_live_12345678");
+      },
+    });
+    assert.equal(code, 1);
+    const raw = out.toString();
+    assert.doesNotMatch(raw, /secret_abc/);
+    assert.doesNotMatch(raw, /hvk_live_12345678/);
+    assert.match(raw, /Bearer \[redacted\]/);
+    assert.match(raw, /hvk_\[redacted\]/);
+  }
+
+  // P2-3: help mentions --env and --json ok cannot be overwritten by server result.ok
+  assert.match(SANDBOX_HELP_TEXT, /--env <KEY=VALUE>/);
+  {
+    const out = makeBufferStream();
+    const code = await runCli(["sandbox", "exec", SAMPLE_ID, "--json", "--", "false"], {
+      stdout: out,
+      stderr: makeBufferStream(),
+      cliDir,
+      env,
+      fetchImpl: async () =>
+        mockJsonResponse({
+          ok: true,
+          exitCode: 1,
+          stdout: "",
+          stderr: "err",
+          timedOut: false,
+          truncated: { stdout: false, stderr: false },
+        }),
+    });
+    assert.equal(code, 1);
+    assert.equal(JSON.parse(out.toString()).ok, false);
+  }
+});

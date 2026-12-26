@@ -283,6 +283,8 @@ const STRING_VALUE_FLAGS = new Set([
   "finding",
   "path",
   "cmd",
+  "command",
+  "stdin",
   "verdict",
   "ban",
   "receipt",

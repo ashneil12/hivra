@@ -17,13 +17,17 @@ export const SANDBOX_PRESETS = Object.freeze([
 
 export const SANDBOX_SIZES = Object.freeze(["micro", "small", "medium", "large"]);
 
-export const SANDBOX_STATUSES = Object.freeze([
+export const SANDBOX_LISTABLE_STATUSES = Object.freeze([
   "creating",
   "starting",
   "running",
   "stopping",
   "stopped",
   "error",
+]);
+
+export const SANDBOX_STATUSES = Object.freeze([
+  ...SANDBOX_LISTABLE_STATUSES,
   "deleted",
 ]);
 
@@ -33,6 +37,7 @@ export const SANDBOX_ALLOWED_EXPOSE_PORTS = Object.freeze([
 
 const ALLOWED_EXPOSE_PORT_SET = new Set(SANDBOX_ALLOWED_EXPOSE_PORTS);
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PREFIX_REGEX = /^[0-9a-f-]{8,}$/i;
 const GITHUB_SHORTHAND_REGEX = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const PUBLIC_GIT_HOSTNAME_REGEX =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -62,11 +67,11 @@ export const SANDBOX_HELP_TEXT = [
   "                    [--expose <port> | --ports <p1,p2>] [--target <uuid>]",
   "                    [--idle-timeout <sec>] [--idempotency-key <key>] [--attach]",
   "                    [--url <hub-url>] [--json]",
-  "  hivra sandbox ls [--status <status>] [--limit <1-100>] [--cursor <token>] [--url <hub-url>] [--json]",
+  "  hivra sandbox ls [--status <s1,s2>] [--limit <1-100>] [--cursor <token>] [--url <hub-url>] [--json]",
   "  hivra sandbox inspect <sandbox-id-or-name> [--no-refresh] [--url <hub-url>] [--json]",
   "  hivra sandbox attach <sandbox-id-or-name> [--no-browser] [--url <hub-url>] [--json]",
   "  hivra sandbox exec <sandbox-id-or-name> [--cwd <path>] [--timeout <1-60>] [--stdin <text>]",
-  "                     [--command <shell-cmd>] [--url <hub-url>] [--json] [--] <cmd...>",
+  "                     [--env <KEY=VALUE>]... [--command <shell-cmd>] [--url <hub-url>] [--json] [--] <cmd...>",
   "  hivra sandbox ports <sandbox-id-or-name> [--url <hub-url>] [--json]",
   "  hivra sandbox start <sandbox-id-or-name> [--url <hub-url>] [--json]",
   "  hivra sandbox stop <sandbox-id-or-name> [--url <hub-url>] [--json]",
@@ -95,6 +100,29 @@ export const SANDBOX_HELP_TEXT = [
   "  hivra sandbox stop dev-sandbox && hivra sandbox rm dev-sandbox",
 ].join("\n");
 
+function sanitizeSandboxMessage(raw) {
+  if (typeof raw !== "string") return "";
+  let text = raw.replace(/\r\n/g, "\n");
+  text = text.replace(/\n\s+at\s+[^\n]+/g, "");
+  text = text.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]");
+  text = text.replace(/\bhvk_(?:live|test)_[A-Za-z0-9_-]{4,}\b/g, "hvk_[redacted]");
+  text = text.replace(/\bhvu_[A-Za-z0-9_-]{4,}\b/g, "hvu_[redacted]");
+  text = text.replace(
+    /(^|[\s"'([:=])(?:\/(?:Users|home|opt|var|tmp|private|etc|srv|root)\/[^\s"'`),;:]+)/g,
+    "$1[local-path]",
+  );
+  text = text.replace(/\b[A-Za-z]:\\[^\s"'`),;:]+/g, "[local-path]");
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function isLoopbackHost(hostname) {
+  const normalized = String(hostname || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
+}
+
 function createSandboxCliError({
   code = "sandbox_error",
   status = 400,
@@ -106,7 +134,7 @@ function createSandboxCliError({
   supportedPresets = null,
   nextStep = null,
 }) {
-  const err = new Error(message);
+  const err = new Error(sanitizeSandboxMessage(message) || "Sandbox request failed.");
   err.isSandboxCliError = true;
   err.code = code;
   err.status = status;
@@ -117,7 +145,7 @@ function createSandboxCliError({
   if (Array.isArray(supportedPresets) && supportedPresets.length > 0) {
     err.supportedPresets = supportedPresets;
   }
-  err.nextStep = nextStep;
+  err.nextStep = nextStep ? sanitizeSandboxMessage(nextStep) : null;
   return err;
 }
 
@@ -277,13 +305,33 @@ function validateHubUrl(rawUrl) {
       message: "Hub URL must not contain credentials, query parameters, or fragments.",
     });
   }
+  if (parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) {
+    throw createSandboxCliError({
+      code: "validation_error",
+      status: 400,
+      message: `Refusing to send Hivra credentials over plaintext http:// to non-loopback host "${parsed.hostname}".`,
+      nextStep: `Use https://${parsed.host} (plaintext http:// is only allowed for localhost, 127.0.0.1, or ::1).`,
+    });
+  }
   return stripTrailingSlashes(parsed.toString());
 }
 
 export function resolveSandboxHubConnection({ flags = {}, stateDir, env = process.env } = {}) {
+  if (flags.token !== undefined || flags["api-key"] !== undefined) {
+    throw createSandboxCliError({
+      code: "unsafe_secret_flag",
+      status: 400,
+      message:
+        "Passing API keys via CLI flags is disabled so credentials never leak into shell history or process lists.",
+      nextStep: "Set the `HIVRA_API_KEY` environment variable or run `hivra login` instead.",
+    });
+  }
+
   const saved = loadCliConfig(stateDir);
   const explicitUrl = optionalStringFlag(flags, "url") || "";
-  const envUrl =
+  const envApiUrl =
+    (typeof env?.HIVRA_API_URL === "string" && env.HIVRA_API_URL.trim()) || "";
+  const envHubUrl =
     (typeof env?.HIVRA_HUB_URL === "string" && env.HIVRA_HUB_URL.trim()) ||
     (typeof env?.HIVRA_URL === "string" && env.HIVRA_URL.trim()) ||
     "";
@@ -296,7 +344,9 @@ export function resolveSandboxHubConnection({ flags = {}, stateDir, env = proces
   const savedToken = typeof saved?.token === "string" ? saved.token.trim() : "";
 
   const resolvedUrl = validateHubUrl(
-    explicitUrl || envUrl || savedUrl || (envToken ? DEFAULT_SANDBOX_HUB_URL : ""),
+    envToken
+      ? explicitUrl || envApiUrl || envHubUrl || DEFAULT_SANDBOX_HUB_URL
+      : explicitUrl || envApiUrl || envHubUrl || savedUrl || "",
   );
 
   let sameHubAsSaved = false;
@@ -732,7 +782,9 @@ async function resolveSandboxIdOrThrow({ hubUrl, token, idOrName, fetchImpl }) {
   }
 
   const lower = needle.toLowerCase();
-  const matches = [];
+  const allowUuidPrefix = UUID_PREFIX_REGEX.test(lower);
+  const exactNameMatches = [];
+  const uuidPrefixMatches = [];
   let cursor = null;
   for (let page = 0; page < 5; page += 1) {
     const qs = new URLSearchParams({ limit: "100" });
@@ -746,16 +798,17 @@ async function resolveSandboxIdOrThrow({ hubUrl, token, idOrName, fetchImpl }) {
     const list = Array.isArray(res.data?.data) ? res.data.data : [];
     for (const item of list) {
       if (!item || typeof item.id !== "string") continue;
-      if (
-        (typeof item.name === "string" && item.name.toLowerCase() === lower) ||
-        item.id.toLowerCase().startsWith(lower)
-      ) {
-        matches.push(item);
+      if (typeof item.name === "string" && item.name.toLowerCase() === lower) {
+        exactNameMatches.push(item);
+      } else if (allowUuidPrefix && item.id.toLowerCase().startsWith(lower)) {
+        uuidPrefixMatches.push(item);
       }
     }
     if (!res.data?.hasMore || !res.data?.nextCursor) break;
     cursor = String(res.data.nextCursor);
   }
+
+  const matches = exactNameMatches.length > 0 ? exactNameMatches : uuidPrefixMatches;
 
   if (matches.length === 0) {
     throw createSandboxCliError({
@@ -803,18 +856,20 @@ function formatSandboxSummaryLines(sandbox, { heading = null } = {}) {
 }
 
 function formatSandboxError(err, { json, stdout, stderr }) {
+  const cleanMessage = sanitizeSandboxMessage(err?.message || String(err)) || "Sandbox request failed.";
+  const cleanNextStep = err?.nextStep ? sanitizeSandboxMessage(err.nextStep) : null;
   const payload = {
     ok: false,
     error: {
       status: err.status ?? 1,
       code: err.code || "sandbox_error",
-      message: err.message || String(err),
+      message: cleanMessage,
       retryable: Boolean(err.retryable),
       ...(err.requestId ? { requestId: err.requestId } : {}),
       ...(err.retryAfterSeconds != null ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
       ...(err.supportedPresets ? { supportedPresets: err.supportedPresets } : {}),
       ...(err.details ? { details: err.details } : {}),
-      ...(err.nextStep ? { nextStep: err.nextStep } : {}),
+      ...(cleanNextStep ? { nextStep: cleanNextStep } : {}),
     },
   };
   if (json) {
@@ -825,8 +880,8 @@ function formatSandboxError(err, { json, stdout, stderr }) {
   if (Array.isArray(err.supportedPresets) && err.supportedPresets.length > 0) {
     stderr.write(`Supported presets: ${err.supportedPresets.join(", ")}\n`);
   }
-  if (err.nextStep) {
-    stderr.write(`Next step: ${err.nextStep}\n`);
+  if (cleanNextStep) {
+    stderr.write(`Next step: ${cleanNextStep}\n`);
   }
   if (err.requestId) {
     stderr.write(`Request ID: ${err.requestId}\n`);
@@ -992,13 +1047,32 @@ export async function runSandboxCommand({
     }
 
     if (action === "ls") {
-      const status = optionalStringFlag(flags, "status")?.toLowerCase();
-      if (status !== undefined && !SANDBOX_STATUSES.includes(status)) {
-        throw createSandboxCliError({
-          code: "validation_error",
-          status: 400,
-          message: `Invalid --status "${status}". Expected one of: ${SANDBOX_STATUSES.join(", ")}.`,
-        });
+      const rawStatus = optionalStringFlag(flags, "status");
+      let status;
+      if (rawStatus !== undefined) {
+        const tokens = rawStatus
+          .split(",")
+          .map((part) => part.trim().toLowerCase())
+          .filter(Boolean);
+        if (tokens.length === 0) {
+          throw createSandboxCliError({
+            code: "validation_error",
+            status: 400,
+            message: `Invalid --status "${rawStatus}". Expected one or more of: ${SANDBOX_LISTABLE_STATUSES.join(", ")}.`,
+          });
+        }
+        const unique = [];
+        for (const tokenStatus of tokens) {
+          if (!SANDBOX_LISTABLE_STATUSES.includes(tokenStatus)) {
+            throw createSandboxCliError({
+              code: "validation_error",
+              status: 400,
+              message: `Invalid --status "${tokenStatus}". Expected one or more of: ${SANDBOX_LISTABLE_STATUSES.join(", ")}.`,
+            });
+          }
+          if (!unique.includes(tokenStatus)) unique.push(tokenStatus);
+        }
+        status = unique.join(",");
       }
       const limit = parseIntInRange(flags.limit, "limit", { min: 1, max: 100 });
       const cursor = optionalStringFlag(flags, "cursor");
@@ -1265,13 +1339,19 @@ export async function runSandboxCommand({
       const timedOut = Boolean(result.timedOut);
 
       if (json) {
-        stdout.write(`${JSON.stringify({ ok: exitCode === 0 && !timedOut, sandboxId: id, ...result })}\n`);
+        stdout.write(`${JSON.stringify({ ...result, ok: exitCode === 0 && !timedOut, sandboxId: id })}\n`);
       } else {
         if (typeof result.stdout === "string" && result.stdout.length > 0) {
-          stdout.write(result.stdout.endsWith("\n") ? result.stdout : `${result.stdout}\n`);
+          stdout.write(result.stdout);
         }
         if (typeof result.stderr === "string" && result.stderr.length > 0) {
-          stderr.write(result.stderr.endsWith("\n") ? result.stderr : `${result.stderr}\n`);
+          stderr.write(result.stderr);
+        }
+        const truncStreams = [];
+        if (result.truncated?.stdout) truncStreams.push("stdout");
+        if (result.truncated?.stderr) truncStreams.push("stderr");
+        if (truncStreams.length > 0) {
+          stderr.write(`[hivra] Warning: command ${truncStreams.join(" and ")} output was truncated.\n`);
         }
         if (timedOut) {
           stderr.write(`Command timed out.\n`);
