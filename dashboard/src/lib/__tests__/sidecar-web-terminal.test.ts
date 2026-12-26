@@ -766,9 +766,71 @@ describe("actual native process cleanup program", () => {
   });
 
   const linuxNonRoot = process.platform === "linux" && process.getuid?.() !== 0 ? it : it.skip;
-  linuxNonRoot("kills real tagged child and descendant processes while an unrelated process survives", () => {
-    const source = `import json,os,signal,subprocess,sys,time
+
+  // Production runs DESKTOP_TERMINAL_PROCESS_CODE inside one container's PID
+  // namespace. On shared multi-runner CI hosts (e.g. concurrent hivra-ci-runner
+  // slots sharing uid/gid 1001), foreign sibling python3 processes share /proc
+  // and may be non-dumpable. Keep DESKTOP_TERMINAL_PROCESS_CODE strictly
+  // fail-closed and emulate a single-container /proc view in this test harness
+  // via PR_SET_CHILD_SUBREAPER plus filtering os.listdir("/proc") to the
+  // harness process tree; every kernel syscall (stat, pidfd_open, /proc reads,
+  // pidfd_send_signal) still runs unmodified against the real kernel.
+  const SCOPED_CLEANUP_WRAPPER = String.raw`import os,sys
+scope_root=int(os.environ["TEST_SCOPE_ROOT"])
 code=os.environ["TEST_NATIVE_CODE"]
+real_listdir=os.listdir
+def proc_ppid(pid_name):
+ try:
+  with open("/proc/"+pid_name+"/stat","rb") as source:
+   raw=source.read(4096)
+  return int(raw[raw.rindex(b")")+2:].split()[1])
+ except (OSError,ValueError,IndexError):
+  return None
+def scoped_listdir(path="."):
+ entries=real_listdir(path)
+ if path!="/proc":
+  return entries
+ ppids={}
+ for name in entries:
+  if name.isdecimal():
+   ppid=proc_ppid(name)
+   if ppid is not None:
+    ppids[int(name)]=ppid
+ self_pid=os.getpid()
+ kept=[]
+ for name in entries:
+  if not name.isdecimal():
+   kept.append(name)
+   continue
+  pid=int(name)
+  if pid==scope_root or pid==self_pid:
+   kept.append(name)
+   continue
+  cur=pid
+  seen=set()
+  while cur in ppids and cur not in seen and len(seen)<64:
+   if cur==scope_root:
+    kept.append(name)
+    break
+   seen.add(cur)
+   cur=ppids[cur]
+  else:
+   if cur==scope_root:
+    kept.append(name)
+ return kept
+os.listdir=scoped_listdir
+sys.argv=["native-cleanup"]+sys.argv[1:]
+exec(compile(code,"native-cleanup","exec"),{})
+`;
+
+  linuxNonRoot("kills real tagged child and descendant processes while unrelated and non-dumpable sibling processes survive", () => {
+    const harnessSource = `import ctypes,json,os,signal,subprocess,sys,time
+libc=ctypes.CDLL(None,use_errno=True)
+libc.prctl.argtypes=[ctypes.c_int,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong]
+libc.prctl.restype=ctypes.c_int
+assert libc.prctl(36,1,0,0,0)==0, "PR_SET_CHILD_SUBREAPER failed"
+code=os.environ["TEST_NATIVE_CODE"]
+wrapper=os.environ["TEST_SCOPED_WRAPPER"]
 marker=os.environ["TEST_MARKER"]
 worker="import os,signal,subprocess,sys,time; signal.alarm(6); p=subprocess.Popen([sys.executable,'-I','-S','-c','import time; time.sleep(6)']); print(p.pid,flush=True); time.sleep(6)"
 tagged=subprocess.Popen([sys.executable,"-I","-S","-u","-c",worker],env={"PATH":"/usr/bin:/bin","HIVRA_DESKTOP_TERMINAL_ID":marker},stdout=subprocess.PIPE,text=True)
@@ -778,41 +840,137 @@ try:
  # Terminal preflight anchor: this harness started before its tagged children.
  with open("/proc/self/stat","rb") as f: raw=f.read()
  anchor=raw[raw.rindex(b")")+2:].split()[19].decode()
- result=subprocess.run([sys.executable,"-I","-S","-c",code,"--cleanup",marker,str(os.getuid()),anchor],capture_output=True,text=True,timeout=4)
+ print("ANCHOR:"+anchor,flush=True)
+ assert sys.stdin.readline().strip()=="GO"
+ result=subprocess.run(
+  [sys.executable,"-I","-S","-c",wrapper,"--cleanup",marker,str(os.getuid()),anchor],
+  env={"PATH":"/usr/bin:/bin","TEST_NATIVE_CODE":code,"TEST_SCOPE_ROOT":str(os.getpid())},
+  capture_output=True,text=True,timeout=4,
+ )
  if result.returncode!=0 or json.loads(result.stdout)["clean"] is not True:
-  # The probe fails closed on any same-uid process it cannot inspect. Name
-  # those processes so a host-environment cause is distinguishable from a
-  # probe regression.
-  blocked=[]
-  for name in os.listdir("/proc"):
-   if not name.isdecimal(): continue
-   try:
-    if os.stat("/proc/"+name).st_uid!=os.getuid(): continue
-    open("/proc/"+name+"/environ","rb").close()
-   except PermissionError:
-    try:
-     with open("/proc/"+name+"/status") as f: status=[line.strip() for line in f if line.startswith(("Name:","Uid:","Gid:"))]
-    except OSError: status=[]
-    blocked.append([name]+status)
-   except (FileNotFoundError,ProcessLookupError): pass
-  raise AssertionError(result.stdout.strip()+" self_gid="+str(os.getgid())+" uninspectable="+json.dumps(blocked))
+  raise AssertionError(result.stdout.strip()+" stderr="+result.stderr.strip()+" self_gid="+str(os.getgid()))
  tagged.wait(timeout=1)
  assert unrelated.poll() is None
  try:
   with open("/proc/"+str(descendant)+"/stat") as f: assert f.read().split(") ",1)[1][0]=="Z"
  except FileNotFoundError: pass
- print("REAL_PIDFD_CLEANUP_OK")
+ print("REAL_PIDFD_CLEANUP_OK",flush=True)
 finally:
  for process in (tagged,unrelated):
   if process.poll() is None: process.kill()
   process.wait(timeout=1)
+ while True:
+  try:
+   reaped,_=os.waitpid(-1,os.WNOHANG)
+   if reaped==0: break
+  except ChildProcessError:
+   break
 `;
-    const result = spawnSync(PYTHON, ["-I", "-S", "-c", source], {
-      env: { NODE_ENV: "test", PATH: "/usr/bin:/bin", TEST_NATIVE_CODE: DESKTOP_TERMINAL_PROCESS_CODE, TEST_MARKER: PROCESS_MARKER },
-      encoding: "utf8", timeout: 8000,
+    const outerSource = `import os,subprocess,sys
+harness=subprocess.Popen(
+ [sys.executable,"-I","-S","-u","-c",os.environ["TEST_HARNESS"]],
+ env={
+  "PATH":"/usr/bin:/bin",
+  "TEST_NATIVE_CODE":os.environ["TEST_NATIVE_CODE"],
+  "TEST_SCOPED_WRAPPER":os.environ["TEST_SCOPED_WRAPPER"],
+  "TEST_MARKER":os.environ["TEST_MARKER"],
+ },
+ stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+)
+sibling=None
+try:
+ anchor_line=harness.stdout.readline().strip()
+ assert anchor_line.startswith("ANCHOR:"), f"unexpected harness line: {anchor_line!r}"
+ anchor=int(anchor_line.split(":",1)[1])
+ # Spawn a real post-anchor sibling python3 process sharing our uid/gid that
+ # marks itself non-dumpable (PR_SET_DUMPABLE=0), reproducing a concurrent
+ # hivra-ci-runner slot whose /proc/<pid>/environ returns PermissionError.
+ sibling_code='import ctypes,signal,time; signal.alarm(8); libc=ctypes.CDLL(None,use_errno=True); libc.prctl.argtypes=[ctypes.c_int,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong]; libc.prctl.restype=ctypes.c_int; assert libc.prctl(4,0,0,0,0)==0; print("SIBLING_READY",flush=True); time.sleep(8)'
+ sibling=subprocess.Popen([sys.executable,"-I","-S","-u","-c",sibling_code],stdout=subprocess.PIPE,text=True)
+ assert sibling.stdout.readline().strip()=="SIBLING_READY"
+ with open("/proc/"+str(sibling.pid)+"/stat","rb") as f: raw=f.read()
+ sibling_start=int(raw[raw.rindex(b")")+2:].split()[19])
+ assert sibling_start>=anchor, f"expected post-anchor sibling: {sibling_start} < {anchor}"
+ uninspectable=False
+ try:
+  open("/proc/"+str(sibling.pid)+"/environ","rb").close()
+ except PermissionError:
+  uninspectable=True
+ assert uninspectable, "expected sibling /proc/<pid>/environ to raise PermissionError"
+ harness.stdin.write("GO\\n")
+ harness.stdin.flush()
+ out,err=harness.communicate(timeout=6)
+ assert harness.returncode==0, f"harness failed rc={harness.returncode} out={out!r} err={err!r}"
+ assert out.strip()=="REAL_PIDFD_CLEANUP_OK", out
+ assert sibling.poll() is None, "sibling process must not be signaled"
+ print("REAL_PIDFD_CLEANUP_OK")
+finally:
+ if sibling is not None:
+  if sibling.poll() is None: sibling.kill()
+  sibling.wait(timeout=1)
+ if harness.poll() is None:
+  harness.kill()
+  harness.wait(timeout=1)
+`;
+    const result = spawnSync(PYTHON, ["-I", "-S", "-c", outerSource], {
+      env: {
+        NODE_ENV: "test",
+        PATH: "/usr/bin:/bin",
+        TEST_NATIVE_CODE: DESKTOP_TERMINAL_PROCESS_CODE,
+        TEST_SCOPED_WRAPPER: SCOPED_CLEANUP_WRAPPER,
+        TEST_HARNESS: harnessSource,
+        TEST_MARKER: PROCESS_MARKER,
+      },
+      encoding: "utf8", timeout: 10000,
     });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe("REAL_PIDFD_CLEANUP_OK");
+  });
+
+  linuxNonRoot("fails closed when a real post-anchor descendant inside the terminal tree becomes non-dumpable", () => {
+    const source = `import ctypes,json,os,subprocess,sys
+libc=ctypes.CDLL(None,use_errno=True)
+libc.prctl.argtypes=[ctypes.c_int,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong]
+libc.prctl.restype=ctypes.c_int
+assert libc.prctl(36,1,0,0,0)==0, "PR_SET_CHILD_SUBREAPER failed"
+with open("/proc/self/stat","rb") as f: raw=f.read()
+anchor=raw[raw.rindex(b")")+2:].split()[19].decode()
+child_code='import ctypes,signal,time; signal.alarm(8); libc=ctypes.CDLL(None,use_errno=True); libc.prctl.argtypes=[ctypes.c_int,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong]; libc.prctl.restype=ctypes.c_int; assert libc.prctl(4,0,0,0,0)==0; print("CHILD_READY",flush=True); time.sleep(8)'
+child=subprocess.Popen([sys.executable,"-I","-S","-u","-c",child_code],stdout=subprocess.PIPE,text=True)
+try:
+ assert child.stdout.readline().strip()=="CHILD_READY"
+ uninspectable=False
+ try:
+  open("/proc/"+str(child.pid)+"/environ","rb").close()
+ except PermissionError:
+  uninspectable=True
+ assert uninspectable, "expected descendant /proc/<pid>/environ to raise PermissionError"
+ result=subprocess.run(
+  [sys.executable,"-I","-S","-c",os.environ["TEST_SCOPED_WRAPPER"],"--cleanup",os.environ["TEST_MARKER"],str(os.getuid()),anchor],
+  env={"PATH":"/usr/bin:/bin","TEST_NATIVE_CODE":os.environ["TEST_NATIVE_CODE"],"TEST_SCOPE_ROOT":str(os.getpid())},
+  capture_output=True,text=True,timeout=4,
+ )
+ assert result.returncode==1, f"expected fail-closed exit 1, got {result.returncode} out={result.stdout!r} err={result.stderr!r}"
+ assert json.loads(result.stdout)=={"clean":False,"error":"native_terminal_process_check_failed"}, result.stdout
+ assert child.poll() is None, "uninspectable descendant must not be killed without confirmed ownership"
+ print("DESCENDANT_FAIL_CLOSED_OK")
+finally:
+ if child.poll() is None: child.kill()
+ child.wait(timeout=1)
+`;
+    const result = spawnSync(PYTHON, ["-I", "-S", "-c", source], {
+      env: {
+        NODE_ENV: "test",
+        PATH: "/usr/bin:/bin",
+        TEST_NATIVE_CODE: DESKTOP_TERMINAL_PROCESS_CODE,
+        TEST_SCOPED_WRAPPER: SCOPED_CLEANUP_WRAPPER,
+        TEST_MARKER: PROCESS_MARKER,
+      },
+      encoding: "utf8", timeout: 10000,
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe("DESCENDANT_FAIL_CLOSED_OK");
   });
 });
