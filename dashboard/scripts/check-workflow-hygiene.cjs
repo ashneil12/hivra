@@ -76,6 +76,12 @@ const ALLOWLIST = Object.freeze({
           "Publishes the self-host Docker image to GHCR on main pushes, tags, and workflow_dispatch.",
       }),
     }),
+    "skill-release.yml": Object.freeze({
+      "job:package-and-release": Object.freeze({
+        contents:
+          "Creates versioned GitHub Releases and uploads public skill ZIP bundles and SHA256SUMS on manual workflow_dispatch.",
+      }),
+    }),
   }),
 });
 
