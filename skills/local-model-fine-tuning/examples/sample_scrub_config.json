@@ -1,0 +1,55 @@
+{
+  "case_sensitive": false,
+  "companies": [
+    "Brightstar Logistics Ltd",
+    "Oakridge Financial Partners",
+    "Silverline Engineering Group",
+    "Harbourfront Health Clinics"
+  ],
+  "clients": [
+    "Vanguard Retail Holdings",
+    "Cromwell Legal LLP"
+  ],
+  "people": [
+    "Sarah Jenkins",
+    "David Al-Mansoor",
+    "Rachel O'Connor",
+    "Thomas Lind"
+  ],
+  "roles": [
+    "Head of European Payroll",
+    "Chief Risk Officer (EMEA)"
+  ],
+  "addresses": [
+    "22 Bishopsgate Walk, Manchester",
+    "88 Victoria Wharf, Birmingham"
+  ],
+  "custom_terms": [
+    "Project Falcon"
+  ],
+  "custom_regex": [
+    {
+      "name": "account_id",
+      "pattern": "\\bACC-\\d{4,6}\\b",
+      "replacement": "[REDACTED_ACCOUNT_ID]"
+    },
+    {
+      "name": "matter_code",
+      "pattern": "\\bMAT-20\\d{2}-\\d{3,5}\\b",
+      "replacement": "[REDACTED_MATTER_CODE]"
+    }
+  ],
+  "builtin_patterns": [
+    "email",
+    "url",
+    "iban",
+    "uk_ni",
+    "us_ssn",
+    "payment_card",
+    "ipv4",
+    "uk_postcode",
+    "phone"
+  ],
+  "shift_dates": true,
+  "scale_currency": true
+}
