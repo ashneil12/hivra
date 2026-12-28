@@ -41,7 +41,18 @@ async function adapterDigest() {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function preflightScript(expectedAdapterSha: string, expectedBundleSha: string) {
+async function egressGuardDigest() {
+  const bytes = await readFile(path.join(process.cwd(), "provisioner", "gvisor", "hivra-gvisor-egress-guard.sh"));
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function preflightScript(expectedAdapterSha: string, expectedBundleSha: string, expectedEgressGuardSha: string | null) {
+  const egressGuardCheck = expectedEgressGuardSha
+    ? `[ "$(stat -c '%U:%G:%a' /opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard)" = 'root:root:700' ]
+[ "$(sha256sum /opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard | awk '{print $1}')" = '${expectedEgressGuardSha}' ]
+/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard --check
+`
+    : "";
   return `#!/usr/bin/env bash
 set -euo pipefail
 export LC_ALL=C
@@ -54,7 +65,7 @@ command -v runsc >/dev/null
 systemctl is-active --quiet docker
 [ "$(stat -c '%U:%G:%a' /opt/hivra/gvisor-adapter/hivra-gvisor-adapter)" = 'root:root:700' ]
 [ "$(sha256sum /opt/hivra/gvisor-adapter/hivra-gvisor-adapter | awk '{print $1}')" = '${expectedAdapterSha}' ]
-[ "$(stat -c '%U:%G:%a' /opt/hivra/gvisor-adapter/bundle.sha256)" = 'root:root:600' ]
+${egressGuardCheck}[ "$(stat -c '%U:%G:%a' /opt/hivra/gvisor-adapter/bundle.sha256)" = 'root:root:600' ]
 [ "$(stat -c '%U:%G:%a' /opt/hivra/gvisor-adapter/runsc.sha256)" = 'root:root:600' ]
 [ "$(stat -c '%U:%G:%a' /opt/hivra/gvisor-adapter/gvisor-bin.sha256)" = 'root:root:600' ]
 [ "$(stat -c '%U:%G:%a' /usr/local/bin/gvisor-bin)" = 'root:root:755' ]
@@ -91,11 +102,17 @@ async function probeGvisorTarget(userId: string, connection: LoadedInfrastructur
     sshPrivilege: connection.endpoint.sshPrivilege, sshHostKeyType: connection.endpoint.sshHostKeyType }, destination);
   const currentSha = await adapterDigest();
   const sha = expectedBoundAdapterSha ?? currentSha;
-  if (sha !== currentSha && !HIVRA_GVISOR_PREVIOUS_ADAPTERS.some(entry =>
-    entry.version === HIVRA_GVISOR_ADAPTER_VERSION && entry.sha256 === sha)) {
+  const previousAdapter = sha === currentSha
+    ? null
+    : HIVRA_GVISOR_PREVIOUS_ADAPTERS.find(entry =>
+        entry.version === HIVRA_GVISOR_ADAPTER_VERSION && entry.sha256 === sha) ?? null;
+  if (sha !== currentSha && !previousAdapter) {
     throw new GvisorTargetError("remote_failed", "The managed gVisor adapter is not a recognized release.");
   }
-  const result = await runProxmoxHostScript(preflightScript(sha, expectedBundleSha), env, { timeoutMs: 60_000, maxOutputBytes: 16 * 1024 });
+  const expectedEgressGuardSha = sha === currentSha
+    ? await egressGuardDigest()
+    : (previousAdapter && "egressGuardSha256" in previousAdapter ? previousAdapter.egressGuardSha256 : null);
+  const result = await runProxmoxHostScript(preflightScript(sha, expectedBundleSha, expectedEgressGuardSha), env, { timeoutMs: 60_000, maxOutputBytes: 16 * 1024 });
   if (!result.ok) throw new GvisorTargetError("remote_failed", "The gVisor adapter did not pass its strict readiness check.");
   const line = result.stdout.split("\n").find(value => value.startsWith(MARKER));
   let report: { adapterVersion: string; adapterSha256: string; bundleSha256: string; runscSha256: string; cpu: number; memoryMb: number; memoryAvailableMb: number; storageTotalBytes: number;

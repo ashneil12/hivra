@@ -15,8 +15,25 @@ export const DEFAULT_AGENT_EGRESS_ALLOWLIST = [
 
 const STRICT_PORT_PATTERN = /^\d{1,5}$/;
 
+function normalizeHostForAddressCheck(rawHost) {
+  let clean = String(rawHost || "").trim().toLowerCase();
+  while (clean.endsWith(".")) clean = clean.slice(0, -1);
+  if (clean.startsWith("[") && clean.endsWith("]")) {
+    clean = clean.slice(1, -1);
+  }
+  const zoneIdx = clean.indexOf("%");
+  if (zoneIdx !== -1 && clean.includes(":")) {
+    clean = clean.slice(0, zoneIdx);
+  }
+  while (clean.endsWith(".")) clean = clean.slice(0, -1);
+  return clean;
+}
+
 export function isDomainAllowed(hostname, allowedDomains) {
-  const clean = String(hostname || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.$/, "");
+  let clean = String(hostname || "").trim().toLowerCase();
+  if (clean.includes("%") || clean.endsWith("..")) return false;
+  if (clean.startsWith("[") && clean.endsWith("]")) clean = clean.slice(1, -1);
+  if (clean.endsWith(".")) clean = clean.slice(0, -1);
   if (!clean) return false;
   for (const rawPattern of allowedDomains) {
     const pattern = String(rawPattern || "").trim().toLowerCase();
@@ -70,7 +87,7 @@ function expandIpv6(ip) {
 }
 
 export function isReservedOrPrivateAddress(host) {
-  const clean = String(host || "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.+$/, "");
+  const clean = normalizeHostForAddressCheck(host);
   if (!clean || clean.includes("..") || clean === "localhost" || clean === "ip6-localhost" || clean.endsWith(".localhost")) return true;
   const family = net.isIP(clean);
   if (family === 4) return isReservedIpv4(clean);
@@ -92,7 +109,7 @@ export function isReservedOrPrivateAddress(host) {
       const v4 = `${h[6] >> 8}.${h[6] & 0xff}.${h[7] >> 8}.${h[7] & 0xff}`;
       if (isReservedIpv4(v4)) return true; // IPv4-translated ::ffff:0:0/96
     }
-    if (h[0] === 0x2001 && h[1] === 0x0000) return true; // Teredo 2001:0000::/32
+    if (h[0] === 0x2001 && h[1] === 0x0000) return true; // Teredo 2001:0000::/32 (RFC 4380)
     if (h[0] === 0x2002) return true; // 6to4 2002::/16
     if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // discard 100::/64
     if ((h[0] & 0xfe00) === 0xfc00) return true; // ULA fc00::/7

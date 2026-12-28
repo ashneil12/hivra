@@ -112,6 +112,7 @@ function preparationFailureMessage(stage: HivraGvisorPrepareStage | null): strin
     "asset-installation": "The pinned gVisor runtime files could not be installed.",
     "runtime-registration": "Docker did not confirm the exact runsc runtime path within 30 seconds of its configuration reload.",
     "sidecar-validation": "The installed gVisor runtime sidecars did not pass their pinned identity checks.",
+    "network-egress-guard": "The sandbox private-network egress firewall rules could not be applied or verified on this host.",
     "image-pull": "The pinned Linux application image could not be downloaded.",
     "sandbox-smoke-test": "The prepared gVisor runtime did not pass its isolated sandbox test.",
   };
@@ -377,13 +378,12 @@ export async function prepareGvisorHost(userId: string, connectionId: string) {
     sshHostFingerprintSha256: connection.endpoint.sshHostFingerprintSha256!, sshPrivateKey: connection.credentials.sshPrivateKey,
     sshPrivilege: connection.endpoint.sshPrivilege, sshHostKeyType: connection.endpoint.sshHostKeyType }, destination);
   const root = path.join(process.cwd(), "provisioner", "gvisor");
-  const [prepare, adapter, xfsWorkspace, storageProbe] = await Promise.all(
-    ["prepare-gvisor-host.sh", "hivra-gvisor-adapter.py", "hivra-gvisor-xfs-workspace.py", "hivra-gvisor-storage-probe.py"]
+  const [prepare, adapter, xfsWorkspace, storageProbe, egressGuard] = await Promise.all(
+    ["prepare-gvisor-host.sh", "hivra-gvisor-adapter.py", "hivra-gvisor-xfs-workspace.py", "hivra-gvisor-storage-probe.py", "hivra-gvisor-egress-guard.sh"]
       .map(file => readFile(path.join(root, file))),
   );
-  const adapterSha = createHash("sha256").update(adapter).digest("hex");
-  const xfsWorkspaceSha = createHash("sha256").update(xfsWorkspace).digest("hex");
-  const storageProbeSha = createHash("sha256").update(storageProbe).digest("hex");
+  const [adapterSha, xfsWorkspaceSha, storageProbeSha, egressGuardSha] = [adapter, xfsWorkspace, storageProbe, egressGuard]
+    .map(bytes => createHash("sha256").update(bytes).digest("hex"));
   const script = prepare.toString("utf8");
   const runId = randomUUID();
   const startedAt = new Date().toISOString();
@@ -392,7 +392,7 @@ export async function prepareGvisorHost(userId: string, connectionId: string) {
   }
   try {
     const previous = HIVRA_GVISOR_PREVIOUS_ADAPTERS.map(entry => entry.sha256).join(" ");
-    const remote = await runProxmoxHostScript(`export HIVRA_GVISOR_BUNDLE_URL='${HIVRA_GVISOR_BUNDLE_URL}'\nexport HIVRA_GVISOR_BUNDLE_SHA256='${HIVRA_GVISOR_BUNDLE_SHA256}'\nexport HIVRA_GVISOR_ADAPTER_SHA256='${adapterSha}'\nexport HIVRA_GVISOR_PREVIOUS_ADAPTER_SHA256S='${previous}'\nexport HIVRA_GVISOR_ADAPTER_SOURCE='${adapter.toString("base64")}'\nexport HIVRA_GVISOR_XFS_WORKSPACE_SHA256='${xfsWorkspaceSha}'\nexport HIVRA_GVISOR_XFS_WORKSPACE_SOURCE='${xfsWorkspace.toString("base64")}'\nexport HIVRA_GVISOR_STORAGE_PROBE_SHA256='${storageProbeSha}'\nexport HIVRA_GVISOR_STORAGE_PROBE_SOURCE='${storageProbe.toString("base64")}'\n${script}`, env, {
+    const remote = await runProxmoxHostScript(`export HIVRA_GVISOR_BUNDLE_URL='${HIVRA_GVISOR_BUNDLE_URL}'\nexport HIVRA_GVISOR_BUNDLE_SHA256='${HIVRA_GVISOR_BUNDLE_SHA256}'\nexport HIVRA_GVISOR_ADAPTER_SHA256='${adapterSha}'\nexport HIVRA_GVISOR_PREVIOUS_ADAPTER_SHA256S='${previous}'\nexport HIVRA_GVISOR_ADAPTER_SOURCE='${adapter.toString("base64")}'\nexport HIVRA_GVISOR_XFS_WORKSPACE_SHA256='${xfsWorkspaceSha}'\nexport HIVRA_GVISOR_XFS_WORKSPACE_SOURCE='${xfsWorkspace.toString("base64")}'\nexport HIVRA_GVISOR_STORAGE_PROBE_SHA256='${storageProbeSha}'\nexport HIVRA_GVISOR_STORAGE_PROBE_SOURCE='${storageProbe.toString("base64")}'\nexport HIVRA_GVISOR_EGRESS_GUARD_SHA256='${egressGuardSha}'\nexport HIVRA_GVISOR_EGRESS_GUARD_SOURCE='${egressGuard.toString("base64")}'\n${script}`, env, {
       // Prepare installs packages: under sudo it runs without the remote
       // TERM/KILL limit, so apt and dpkg are never killed mid-install.
       timeoutMs: 360_000, maxOutputBytes: 64 * 1024, remoteLimit: "none",

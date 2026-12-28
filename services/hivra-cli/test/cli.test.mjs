@@ -773,12 +773,16 @@ test("sandbox-network validates /24 RFC1918 subnets, avoids LAN collisions, plan
     HIVRA_SECRET: "secret",
     OPENAI_API_KEY: "sk-secret",
     AWS_SECRET_ACCESS_KEY: "aws-secret",
+    CLERK_SECRET_KEY: "clerk-secret",
+    BETTER_AUTH_SECRET: "better-auth-secret",
   }, { SAFE_FLAG: "1" });
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.SAFE_FLAG, "1");
   assert.equal(env.HIVRA_SECRET, undefined);
   assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(env.CLERK_SECRET_KEY, undefined);
+  assert.equal(env.BETTER_AUTH_SECRET, undefined);
 });
 
 test("assertWithinWorkspace defeats traversal and symlink escapes; buildIsolatedDockerExecArgs hardens container", () => {
@@ -4672,11 +4676,25 @@ test("Wave 1B regressions: symlink escapes, egress proxy HTTP port & IPv6 SSRF, 
     assert.equal(envClean.GOOD, "ok");
     assert.equal(envClean.BAD, undefined);
 
-    // 3. egress-proxy.mjs: IPv6 SSRF extensions + HTTP non-80 port block
+    // 3. egress-proxy.mjs: IPv6 SSRF extensions + trailing-dot/zone normalization + HTTP non-80 port block
+    const { isDomainAllowed } = await import("../src/egress-proxy.mjs");
     assert.equal(isReservedOrPrivateAddress("::ffff:0:127.0.0.1"), true);
+    assert.equal(isReservedOrPrivateAddress("2001:0000::1"), true);
+    assert.equal(isReservedOrPrivateAddress("2001::4136:e378:8000:63bf:3fff:fdd2"), true);
+    assert.equal(isReservedOrPrivateAddress("2001:4860:4860::8888"), false);
     assert.equal(isReservedOrPrivateAddress("2002:7f00:0001::1"), true);
     assert.equal(isReservedOrPrivateAddress("fec0::1"), true);
     assert.equal(isReservedOrPrivateAddress("100::1"), true);
+    assert.equal(isReservedOrPrivateAddress("localhost.."), true);
+    assert.equal(isReservedOrPrivateAddress("127.0.0.1.."), true);
+    assert.equal(isReservedOrPrivateAddress("169.254.169.254..."), true);
+    assert.equal(isReservedOrPrivateAddress("fe80::1%eth0"), true);
+    assert.equal(isReservedOrPrivateAddress("[fe80::1%25eth0]"), true);
+    assert.equal(isReservedOrPrivateAddress("::1%lo"), true);
+    assert.equal(isReservedOrPrivateAddress("[fd00:ec2::254%eth0]."), true);
+    assert.equal(isDomainAllowed("github.com.", ["github.com"]), true);
+    assert.equal(isDomainAllowed("github.com..", ["github.com"]), false);
+    assert.equal(isDomainAllowed("github.com%eth0", ["github.com"]), false);
     const proxy = createEgressAllowlistProxy({ allowedDomains: ["example.com"], allowedHttpPorts: [80] });
     const addr = await proxy.listen(0, "127.0.0.1");
     try {
