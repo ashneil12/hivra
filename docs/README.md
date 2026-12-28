@@ -10,7 +10,6 @@ none of them overrides that file on availability.
 - [Self-host quickstart](self-host/QUICKSTART.md)
 - [Operator keys](self-host/OPERATOR-KEYS.md)
 - [Dashboard development](../dashboard/README.md)
-- [macOS application](../apps/macos/HivraMac/README.md)
 - [Windows and Linux desktop application](../apps/desktop/HivraDesktop/README.md)
 - [Complete Agent Handbook & Setup Guide](../HIVRA_AGENT_GUIDE.md) (also served at `/agent-guide.md`)
 - [Hivra CLI, Host Mode, and MCP server](../services/hivra-cli/README.md) and [Hivra Hub skill](../skills/hivra-hub/SKILL.md)
@@ -27,7 +26,6 @@ shipped.
 - [Agent-computer design](superpowers/specs/2026-08-24-hivra-agent-computers-design.md)
 - [Open-source boundary](OPEN-SOURCE-BOUNDARY.md)
 - [Security model](SECURITY-MODEL.md) and [vulnerability reporting](../SECURITY.md)
-- [Litepaper](../LITEPAPER.md) and [white paper](../WHITEPAPER.md)
 - Design specifications in [`superpowers/specs/`](superpowers/specs/). Each is
   the target contract as of the date in its name.
 
