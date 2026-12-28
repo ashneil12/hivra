@@ -97,7 +97,7 @@ Projects are optional. A user can select an agent and begin a conversation direc
 - `self-host/` — 1-command Docker Compose self-host stack (`install.sh`, Caddy, PostgreSQL 17, PostgREST, and migration bootstrap).
 - `services/` — `@hivra/cli` (PKCE login, Host Mode daemon, stdio MCP server) and Cloudflare Workers (`lite-agent-worker`, `memory-worker`).
 - `apps/` — native desktop clients (`apps/macos/HivraMac` and `apps/desktop/HivraDesktop`).
-- `skills/` — public user and coding-agent skills (`hivra-hub`, `hivra-self-host`).
+- `skills/` — public user and coding-agent skills (`hivra-hub`, `hivra-self-host`, [`local-model-fine-tuning`](skills/local-model-fine-tuning/README.md)).
 - `docs/` — current specifications, architecture, security, operational plans, and historical technical documents.
 - `scripts/` — repository-owned operational and verification scripts.
 - `contracts/` — existing smart-contract workspace; not the target agent-computer API contract layer.

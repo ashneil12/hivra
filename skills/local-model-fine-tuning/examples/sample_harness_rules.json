@@ -1,0 +1,27 @@
+{
+  "json_required": false,
+  "min_words": 20,
+  "max_words": 250,
+  "required_sections": [
+    "## Summary",
+    "## Key Checks",
+    "## Next Step"
+  ],
+  "banned_characters": [
+    "—",
+    "–"
+  ],
+  "banned_phrases": [
+    "game-changer",
+    "delve",
+    "unlock",
+    "seamless",
+    "guaranteed 100% compliant"
+  ],
+  "check_source_grounding": true,
+  "grounding_id_patterns": [
+    "\\bACC-\\d{4,6}\\b",
+    "\\bMAT-20\\d{2}-\\d{3,5}\\b"
+  ],
+  "allowed_ungrounded_tokens": []
+}
