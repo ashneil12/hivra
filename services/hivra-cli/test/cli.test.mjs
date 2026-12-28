@@ -776,12 +776,16 @@ test("sandbox-network validates /24 RFC1918 subnets, avoids LAN collisions, plan
     HIVRA_SECRET: "secret",
     OPENAI_API_KEY: "sk-secret",
     AWS_SECRET_ACCESS_KEY: "aws-secret",
+    CLERK_SECRET_KEY: "clerk-secret",
+    BETTER_AUTH_SECRET: "better-auth-secret",
   }, { SAFE_FLAG: "1" });
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.SAFE_FLAG, "1");
   assert.equal(env.HIVRA_SECRET, undefined);
   assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(env.CLERK_SECRET_KEY, undefined);
+  assert.equal(env.BETTER_AUTH_SECRET, undefined);
 });
 
 test("assertWithinWorkspace defeats traversal and symlink escapes; buildIsolatedDockerExecArgs hardens container", () => {

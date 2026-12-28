@@ -18,6 +18,7 @@ const SENSITIVE_ENV_PREFIXES = [
   "STRIPE_",
   "SUPABASE_",
   "CLERK_",
+  "BETTER_AUTH_",
   "VENICE_",
   "GH_TOKEN",
   "GITHUB_TOKEN",
