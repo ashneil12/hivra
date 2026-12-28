@@ -38,6 +38,7 @@ Contains Hivra's commercial business and hosted-operations moat:
 - **Marketing & editorial site (`hivra-web`):** standalone app serving `hivra.cloud` homepage, `/blog`, `/pricing`, `/compare`, `/features`, `/why-hivra`, `/about`, `/security`, `/changelog`, `/reserve`, `/token`, `/tokenomics`, `LITEPAPER.md`, `WHITEPAPER.md`, `TOKENOMICS.md`
 - **Hosted SaaS adapters:** Clerk authentication, Stripe subscriptions & webhooks, Apple IAP, Hivra Cloud managed compute pool, Bankr wallet tooling, PostHog/Venice proxies
 - **Managed fleet operations (`hivra-ops`):** `fleet-*.ts`, `canary-*.ts`, `ops:*` scripts, announcement broadcasts, and production cutover runbooks
+<!-- instructions-drift:ignore-next-line: lists private hivra-cloud-only path -->
 - **Desktop UX (`apps/macos/HivraMac`):** native macOS application (free download) connecting seamlessly to both Hivra Cloud and any local or self-hosted Hivra installation
 
 ### Zero-Downtime Cutover Sequence
