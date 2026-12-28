@@ -96,11 +96,35 @@ class TestOverlayRegressions(unittest.TestCase):
             mod = importlib.reload(importlib.import_module("tools.venice_extras_tool"))
             for bad in [
                 "http://warden.hermes_net:8080/keys",
+                "http://gateway.hermes_net:8080/",
+                "http://agent-inst-123-gateway.hermes_net:8080/",
+                "http://gateway.customnet:8080/",
+                "http://agent-inst-123-gateway.customnet:8080/",
+                "http://agent-inst-123-warden.customnet:7070/",
                 "http://browser-sidecar.internal/health",
+                "http://host.docker.internal/admin",
+                "http://gateway.docker.internal/admin",
+                "http://gateway:8080/",
                 "http://db/secret",
+                "http://0.0.0.1/secret",
+                "http://[::ffff:0.0.0.1]/secret",
             ]:
                 with self.assertRaises(mod.UnsafeURLError):
                     mod.assert_fetchable_url(bad)
+
+            # Public domains whose leftmost label matches a sibling service name must stay allowed
+            with mock.patch.object(
+                mod.socket,
+                "getaddrinfo",
+                return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+            ):
+                for public_url in [
+                    "https://webui.example.com/a.pdf",
+                    "https://warden.cloudflare.com/a.pdf",
+                    "https://gateway.stripe.com/a.pdf",
+                    "https://gateway.pinata.cloud/ipfs/QmTest.pdf",
+                ]:
+                    mod.assert_fetchable_url(public_url)
 
             with mock.patch.dict("os.environ", {"VENICE_API_KEY": "test-key"}):
                 out = json.loads(mod.crypto_rpc_tool(network="../../admin", method="eth_blockNumber"))
@@ -214,43 +238,105 @@ class TestOverlayRegressions(unittest.TestCase):
                 self.assertEqual(posts[1][1]["json"]["response_format"], "opus")
 
     def test_venice_extras_ipv6_ssrf_public_ipv6_dns_pinning_and_query_stripping(self):
-        with mock.patch.dict(sys.modules, _optional_stubs()):
+        import http.server
+        import threading
+        import requests as real_requests  # noqa: PLC0415
+
+        stubs = _optional_stubs()
+        stubs.pop("requests", None)
+        with mock.patch.dict(sys.modules, stubs):
             mod = importlib.reload(importlib.import_module("tools.venice_extras_tool"))
             for bad in [
                 "http://[::127.0.0.1]/secret",
                 "http://[::169.254.169.254]/latest/meta-data/",
                 "http://[::ffff:0:169.254.169.254]/latest/",
                 "http://[64:ff9b::169.254.169.254]/latest/",
+                "http://[64:ff9b:1::5db8:d822]/latest/",
                 "http://[2002:7f00:0001::1]/secret",
+                "http://[fd00:ec2::254]/latest/meta-data/",
+                "http://[fd00:0ec2:0000:0000:0000:0000:0000:0254]/latest/meta-data/",
+                "http://[fd00:ec2::254%25eth0]/latest/meta-data/",
             ]:
                 with self.assertRaises(mod.UnsafeURLError):
                     mod.assert_fetchable_url(bad)
+            # DNS resolution to AWS IPv6 IMDS must also be blocked
+            with mock.patch.object(
+                mod.socket,
+                "getaddrinfo",
+                return_value=[(10, 1, 6, "", ("fd00:ec2::254", 443, 0, 0))],
+            ):
+                with self.assertRaises(mod.UnsafeURLError):
+                    mod.assert_fetchable_url("https://imds-v6.example.com/meta")
             # Valid public IPv6 literal is allowed
             mod.assert_fetchable_url("https://[2606:4700:4700::1111]/doc.pdf")
-            # DNS pinning prevents rebinding TOCTOU
-            calls = {"n": 0}
-            def rebind_getaddrinfo(host, port, *a, **kw):
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    return [(2, 1, 6, "", ("93.184.216.34", port or 443))]
-                return [(2, 1, 6, "", ("127.0.0.1", port or 443))]
-            seen_resolved = []
-            class _FakeResp:
-                status_code = 200
-                headers = {"content-type": "application/pdf"}
-                def raise_for_status(self): pass
-                def iter_content(self, chunk_size=1): yield b"PDF"
-                def close(self): pass
-            def fake_get(url, **kw):
-                seen_resolved.append(mod.socket.getaddrinfo("rebind.example.com", 443)[0][4][0])
-                return _FakeResp()
-            req_mod = types.ModuleType("requests")
-            req_mod.get = fake_get
-            with mock.patch.dict(sys.modules, {"requests": req_mod}), \
-                 mock.patch.object(mod.socket, "getaddrinfo", side_effect=rebind_getaddrinfo):
-                body, _ = mod.fetch_url_bytes("https://rebind.example.com/file.pdf")
-                self.assertEqual(body, b"PDF")
-                self.assertEqual(seen_resolved, ["93.184.216.34"])
+            # End-to-end pinned Session adapter test against a real local HTTP server:
+            # proves (1) global socket.getaddrinfo is never mutated and called only once,
+            # (2) HTTP_PROXY/HTTPS_PROXY env vars cannot bypass pinning (trust_env=False),
+            # (3) proxy_manager_for fails closed, and (4) IDNA Unicode hostnames work.
+            received_hosts = []
+
+            class _Handler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    received_hosts.append(self.headers.get("Host"))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/pdf")
+                    self.end_headers()
+                    self.wfile.write(b"PDF")
+                def log_message(self, fmt, *args):
+                    pass
+
+            srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+            srv_port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                calls = {"n": 0}
+                def rebind_getaddrinfo(host, port, *a, **kw):
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        return [(2, 1, 6, "", ("192.168.1.20", port or srv_port))]
+                    raise AssertionError("getaddrinfo must not be called a second time during pinned fetch")
+
+                real_connect_pinned = mod._connect_pinned_socket
+                dialed_addrs = []
+                def redirect_test_connect(validated_infos, port, timeout, source_address=None, socket_options=None):
+                    # Verify global socket.getaddrinfo was NOT monkeypatched during HTTPAdapter.send()
+                    self.assertIs(mod.socket.getaddrinfo, rebind_getaddrinfo)
+                    dialed_addrs.append((validated_infos[0][4][0], port))
+                    # Dial the local test HTTP server instead of unreachable 192.168.1.20
+                    return real_connect_pinned(
+                        [(2, 1, 6, "", ("127.0.0.1", srv_port))],
+                        srv_port,
+                        timeout,
+                        source_address,
+                        socket_options,
+                    )
+
+                with mock.patch.dict(
+                    "os.environ",
+                    {"HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"},
+                ), mock.patch.object(mod.socket, "getaddrinfo", side_effect=rebind_getaddrinfo), \
+                     mock.patch.object(mod, "_connect_pinned_socket", side_effect=redirect_test_connect):
+                    mod.socket.getaddrinfo = rebind_getaddrinfo
+                    body, ctype = mod.fetch_url_bytes(f"http://rebind.example.com:{srv_port}/file.pdf")
+                    self.assertEqual(body, b"PDF")
+                    self.assertEqual(ctype, "application/pdf")
+                    self.assertEqual(calls["n"], 1)
+                    self.assertEqual(dialed_addrs, [("192.168.1.20", srv_port)])
+
+                    # IDNA Unicode hostname resolves and passes punycode host check end-to-end
+                    calls["n"] = 0
+                    body_idna, _ = mod.fetch_url_bytes(f"http://bücher.example.com:{srv_port}/doc.pdf")
+                    self.assertEqual(body_idna, b"PDF")
+                    self.assertEqual(calls["n"], 1)
+
+                # Explicit proxy_manager_for must fail closed even if proxies= is passed directly
+                adapter = mod._build_pinned_http_adapter("rebind.example.com", [(2, 1, 6, "", ("192.168.1.20", 80))])
+                with self.assertRaises(mod.UnsafeURLError):
+                    adapter.proxy_manager_for("http://127.0.0.1:8080")
+            finally:
+                srv.shutdown()
+                srv.server_close()
             # text_parser strips query credentials from filename
             uploaded = {}
             def fake_post(url, **kw):
@@ -259,6 +345,7 @@ class TestOverlayRegressions(unittest.TestCase):
                     def raise_for_status(self): pass
                     def json(self): return {"text": "parsed"}
                 return _R()
+            req_mod = types.ModuleType("requests")
             req_mod.post = fake_post
             with mock.patch.dict(sys.modules, {"requests": req_mod}), \
                  mock.patch.dict("os.environ", {"VENICE_API_KEY": "k"}), \

@@ -3,6 +3,7 @@ jest.mock("node:dns", () => ({
 }));
 
 import { lookup } from "node:dns";
+import { resolveEnvProxyConfig } from "@/lib/outbound-proxy";
 import { directSslipSafeFetch, directSslipSafeLookup, ssrfSafeFetch, ssrfSafeLookup } from "@/lib/ssrf-safe-fetch";
 import { reservedAddressReason } from "@/lib/url-safety";
 
@@ -194,5 +195,80 @@ describe("redirect handling", () => {
       await expect(ssrfSafeFetch(target)).rejects.toThrow(/ssrf_blocked/);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("env proxy delegation (NODE_USE_ENV_PROXY=1)", () => {
+  const envKeys = ["NODE_USE_ENV_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"] as const;
+  let savedEnv: Record<string, string | undefined>;
+
+  beforeEach(() => {
+    savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    for (const k of envKeys) delete process.env[k];
+  });
+
+  afterEach(() => {
+    for (const k of envKeys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    jest.restoreAllMocks();
+  });
+
+  it("matches undici EnvHttpProxyAgent env precedence and empty-string shadowing", () => {
+    expect(resolveEnvProxyConfig({ NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://provider-gate:8181" })).toEqual({
+      httpProxy: undefined,
+      httpsProxy: "http://provider-gate:8181",
+      cacheKey: "\0http://provider-gate:8181",
+    });
+    expect(resolveEnvProxyConfig({ NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://provider-gate:8181", https_proxy: "" })).toBeNull();
+    expect(resolveEnvProxyConfig({ NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://upper:8181", https_proxy: "http://lower:8181" })?.httpsProxy).toBe("http://lower:8181");
+    expect(resolveEnvProxyConfig({ NODE_USE_ENV_PROXY: " 1 ", HTTPS_PROXY: "http://provider-gate:8181" })).toBeNull();
+    expect(resolveEnvProxyConfig({ NODE_USE_ENV_PROXY: "0", HTTPS_PROXY: "http://provider-gate:8181" })).toBeNull();
+  });
+
+  it("uses EnvHttpProxyAgent when NODE_USE_ENV_PROXY=1 + HTTPS_PROXY, re-keys on proxy change, and preserves SSRF URL/redirect/sslip invariants", async () => {
+    process.env.NODE_USE_ENV_PROXY = "1";
+    process.env.HTTPS_PROXY = "http://provider-gate:8181";
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue({ status: 200 } as Response);
+
+    await ssrfSafeFetch("https://gbrain.example.com/status");
+    const call1 = fetchSpy.mock.calls[0][1] as { dispatcher?: { constructor?: { name?: string } }; redirect?: string };
+    expect(call1.dispatcher?.constructor?.name).toBe("EnvHttpProxyAgent");
+    expect(call1.redirect).toBe("manual");
+
+    process.env.HTTPS_PROXY = "http://provider-gate-2:8181";
+    await ssrfSafeFetch("https://box-example.example.com/health");
+    const call2 = fetchSpy.mock.calls[1][1] as { dispatcher?: { constructor?: { name?: string } } };
+    expect(call2.dispatcher?.constructor?.name).toBe("EnvHttpProxyAgent");
+    expect(call2.dispatcher).not.toBe(call1.dispatcher);
+
+    await directSslipSafeFetch("https://93-184-216-34.sslip.io/health");
+    const call3 = fetchSpy.mock.calls[2][1] as { dispatcher?: { constructor?: { name?: string } } };
+    expect(call3.dispatcher?.constructor?.name).toBe("Agent");
+
+    await ssrfSafeFetch("http://10.240.0.1/health", {}, { allowPrivateNetwork: true });
+    await ssrfSafeFetch("http://192.168.1.1:11434/api/tags", {}, { allowPrivateNetwork: true });
+    await ssrfSafeFetch("https://[2001:db8::1]/dns-query", {}, { allowPrivateNetwork: true });
+    expect((fetchSpy.mock.calls[3][1] as { dispatcher?: { constructor?: { name?: string } } }).dispatcher?.constructor?.name).toBe("Agent");
+    expect((fetchSpy.mock.calls[4][1] as { dispatcher?: { constructor?: { name?: string } } }).dispatcher?.constructor?.name).toBe("Agent");
+    expect((fetchSpy.mock.calls[5][1] as { dispatcher?: { constructor?: { name?: string } } }).dispatcher?.constructor?.name).toBe("EnvHttpProxyAgent");
+
+    await expect(ssrfSafeFetch("http://169.254.169.254/latest/meta-data/")).rejects.toThrow(/ssrf_blocked/);
+    await expect(ssrfSafeFetch("https://user:pass@gbrain.example.com/")).rejects.toThrow(/ssrf_blocked/);
+    await expect(ssrfSafeFetch("https://gbrain.example.com/", { redirect: "follow" })).rejects.toThrow(/ssrf_blocked/);
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+  });
+
+  it("ignores caller-supplied dispatcher even when NODE_USE_ENV_PROXY=1", async () => {
+    process.env.NODE_USE_ENV_PROXY = "1";
+    process.env.HTTPS_PROXY = "http://provider-gate:8181";
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue({ status: 200 } as Response);
+    const rogue = { fake: true };
+
+    await ssrfSafeFetch("https://gbrain.example.com/", { dispatcher: rogue } as unknown as RequestInit);
+    const init = fetchSpy.mock.calls[0][1] as { dispatcher?: unknown };
+    expect(init.dispatcher).not.toBe(rogue);
+    expect((init.dispatcher as { constructor?: { name?: string } })?.constructor?.name).toBe("EnvHttpProxyAgent");
   });
 });

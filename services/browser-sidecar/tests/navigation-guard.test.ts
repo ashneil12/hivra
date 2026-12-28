@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   isBlockedNavigationHost,
+  isBlockedNavigationHostWithOwnAddresses,
   assertNavigationAllowed,
   BlockedNavigationError,
   gotoWithNavigationGuard,
@@ -22,18 +23,69 @@ describe("isBlockedNavigationHost", () => {
     "169.254.169.254",
     "169.254.170.2",
     "warden",
+    "gateway",
+    "autoheal",
+    "official-dashboard",
+    "dashboard-sidecar",
+    "browser-sidecar",
+    "agent-inst-123-gateway",
+    "agent-inst-123-warden",
+    "agent-inst-123-autoheal",
+    "agent-inst-123-official-dashboard",
+    "agent-inst-123-browser-sidecar",
+    "gateway.hermes_net",
+    "warden.hermes_net",
+    "agent-inst-123-gateway.hermes_net",
+    "agent-inst-123-warden.proj_hermes_net",
+    "gateway.app-net",
+    "warden.default",
+    "warden.customnet",
+    "agent-inst-123-gateway.customnet",
+    "host.docker.internal",
+    "gateway.docker.internal",
     "metadata.google.internal",
+    "anything.internal",
+    "printer.local",
+    "service.docker",
+    "singlelabel",
     // Normalization-bypass variants Node leaves as distinct hostnames:
     "[::ffff:7f00:1]", // canonical hex form of ::ffff:127.0.0.1
     "[::ffff:127.0.0.1]",
     "[::ffff:a9fe:a9fe]", // ::ffff:169.254.169.254
     "[::ffff:169.254.169.254]",
+    "[fd00:ec2::254]",
+    "[2001:0000:4136:e378:8000:63bf:5601:5601]", // Teredo embedding 169.254.169.254
+    "[2001:0000:a9fe:a9fe::1]", // Teredo server IPv4 / 2001:0000::/32 blocked outright
+    "localhost..",
   ])("blocks %s", (host) => {
     expect(isBlockedNavigationHost(host)).toBe(true);
   });
 
+  it("blocks IPv4-mapped, compatible, SIIT, NAT64, 6to4, and expanded IPv6 forms of own interface addresses", () => {
+    const own = new Set(["172.18.0.5", "fd12:3456::5"]);
+    for (const host of [
+      "172.18.0.5",
+      "[::ffff:ac12:5]",
+      "[::ffff:172.18.0.5]",
+      "[::172.18.0.5]",
+      "[::ffff:0:172.18.0.5]",
+      "[64:ff9b::ac12:5]",
+      "[2002:ac12:0005::1]",
+      "[fd12:3456:0000:0000:0000:0000:0000:0005]",
+    ]) {
+      expect(isBlockedNavigationHostWithOwnAddresses(host, own)).toBe(true);
+    }
+    // Distinct RFC1918 sibling LAN IP remains allowed.
+    expect(isBlockedNavigationHostWithOwnAddresses("172.18.0.99", own)).toBe(false);
+    expect(isBlockedNavigationHostWithOwnAddresses("[::ffff:172.18.0.99]", own)).toBe(false);
+  });
+
   it.each([
     "example.com",
+    "gateway.example.com",
+    "gateway.stripe.com",
+    "gateway.com",
+    "webui.io",
     "203.0.113.10",
     // RFC1918 is intentionally allowed (tenant-owned LAN services):
     "10.240.0.5",

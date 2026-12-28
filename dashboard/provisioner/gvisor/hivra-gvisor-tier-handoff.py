@@ -128,7 +128,7 @@ def restore(adapter, request, identity, operation_record, unpack):
             or item["HostConfig"]["Memory"] != request["memoryMb"] * 1024 * 1024):
         raise ValueError("Destination execution limits did not match")
     adapter.docker("exec", "--user", "65534:65534", "--workdir", "/workspace", name,
-                   "/usr/local/bin/python3", "-c", "import os; assert os.access('.', os.R_OK | os.W_OK)",
+                   "/usr/local/bin/python3", "-I", "-B", "-c", "import os; assert os.access('.', os.R_OK | os.W_OK)",
                    timeout=4)
     return adapter.status(request, emit=False)
 

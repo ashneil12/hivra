@@ -123,3 +123,18 @@ A failed check leaves the old evidence in place to expire. Check
 `ops_cron_heartbeats` and the ops events for the cron before putting the
 candidate into service. A changed host or runtime needs operator
 requalification, not a manual timestamp update.
+
+## Sandbox private-range egress guard
+
+Each gVisor sandbox bridge uses the deterministic interface prefix `hgv-`
+(`hgv-<11 hex>`). Host preparation installs the pinned, root-owned script
+`/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard` (`0700`) and enables
+`hivra-gvisor-egress-guard.service` (`PartOf=docker.service`) to enforce
+host-side `DOCKER-USER` and `INPUT` drop rules blocking cloud metadata
+(`169.254.169.254`, `fd00:ec2::254`), RFC1918 LANs, sibling Docker bridges,
+Tailscale CGNAT and MagicDNS (RFC 6598), link-local,
+and IPv6 transition/NAT64 private ranges while keeping public internet egress
+and upstream DNS working. Existing sandboxes created on earlier adapters
+migrate onto `hgv-*` bridges in place during **Update**. Host preflight and
+managed refresh verify both the guard digest and `--check` on current-adapter
+targets.
