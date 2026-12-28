@@ -225,6 +225,32 @@ function parseRetryAfterHeader(rawHeader) {
   return null;
 }
 
+function resolveAuthRecoveryHint({ status, code, token, tokenSource }) {
+  const normalizedCode = typeof code === "string" ? code.trim().toLowerCase() : "";
+  const isAuthFailure =
+    status === 401 ||
+    normalizedCode === "key_revoked" ||
+    normalizedCode === "key_expired" ||
+    normalizedCode === "invalid_api_key" ||
+    normalizedCode === "unauthorized";
+  if (!isAuthFailure) return null;
+  const cleanToken = typeof token === "string" ? token.trim() : "";
+  if (tokenSource === "env:HIVRA_API_KEY" || /^hvk_/i.test(cleanToken)) {
+    return "Rotate or update HIVRA_API_KEY.";
+  }
+  return "Run `hivra login` to reconnect.";
+}
+
+function appendAuthRecoveryHint(message, hint) {
+  if (!hint) return message;
+  if (hint.includes("HIVRA_API_KEY") && /\bHIVRA_API_KEY\b/.test(message)) return message;
+  if (hint.includes("hivra login") && /\bhivra\s+login\b/i.test(message)) return message;
+  const trimmed = String(message || "").trim();
+  if (!trimmed) return hint;
+  const separator = /[.!?]$/.test(trimmed) ? " " : ". ";
+  return `${trimmed}${separator}${hint}`;
+}
+
 export class HubClient {
   constructor({ url, token, cliDir, env = process.env, fetchImpl = globalThis.fetch } = {}) {
     const saved = loadCliConfig(cliDir);
@@ -236,10 +262,9 @@ export class HubClient {
     );
     const savedUrl = stripTrailingSlashes(saved?.url || "");
     const explicitToken = typeof token === "string" ? token.trim() : "";
-    const envToken =
-      (typeof env?.HIVRA_API_KEY === "string" && env.HIVRA_API_KEY.trim()) ||
-      (typeof env?.HIVRA_TOKEN === "string" && env.HIVRA_TOKEN.trim()) ||
-      "";
+    const envApiKey = typeof env?.HIVRA_API_KEY === "string" ? env.HIVRA_API_KEY.trim() : "";
+    const envFallbackToken = typeof env?.HIVRA_TOKEN === "string" ? env.HIVRA_TOKEN.trim() : "";
+    const envToken = envApiKey || envFallbackToken;
     const savedToken = typeof saved?.token === "string" ? saved.token.trim() : "";
     const resolvedUrl = explicitUrl || envUrl || savedUrl || (envToken ? "https://hivra.cloud" : "");
     let sameHubAsSaved = false;
@@ -253,8 +278,18 @@ export class HubClient {
       }
     }
     const resolvedToken = explicitToken || envToken || (sameHubAsSaved ? savedToken : "");
+    const tokenSource = explicitToken
+      ? "explicit"
+      : envApiKey
+        ? "env:HIVRA_API_KEY"
+        : envFallbackToken
+          ? "env:HIVRA_TOKEN"
+          : sameHubAsSaved && savedToken
+            ? "saved"
+            : null;
     this.url = resolvedUrl;
     this.token = resolvedToken;
+    this.tokenSource = tokenSource;
     this.email = sameHubAsSaved && typeof saved?.email === "string" && saved.email.trim() ? saved.email.trim() : null;
     this.fetchImpl = fetchImpl;
   }
@@ -285,14 +320,21 @@ export class HubClient {
         (typeof parsed?.error === "string" && parsed.error.trim()) ||
         (typeof parsed?.message === "string" && parsed.message.trim()) ||
         "";
-      const message = candidateMsg || `Hub request ${method} ${pathname} failed (${response.status}).`;
-      const err = new Error(message);
-      err.status = response.status;
-      err.code =
+      const code =
         (typeof errObj?.code === "string" && errObj.code.trim()) ||
         (typeof parsed?.code === "string" && parsed.code.trim()) ||
         (typeof parsed?.data?.code === "string" && parsed.data.code.trim()) ||
         null;
+      const baseMessage = candidateMsg || `Hub request ${method} ${pathname} failed (${response.status}).`;
+      const recoveryHint = resolveAuthRecoveryHint({
+        status: response.status,
+        code,
+        token: this.token,
+        tokenSource: this.tokenSource,
+      });
+      const err = new Error(appendAuthRecoveryHint(baseMessage, recoveryHint));
+      err.status = response.status;
+      err.code = code;
       err.computerId = parsed?.computerId ?? parsed?.data?.computerId ?? null;
       err.requestId =
         errObj?.requestId ||
@@ -870,7 +912,28 @@ export class HubClient {
       return parsed;
     }
     if (!response.ok) {
-      throw new Error(parsed?.error || `Shared Memory auto-enroll failed (HTTP ${response.status}).`);
+      const errObj = parsed?.error && typeof parsed.error === "object" ? parsed.error : null;
+      const candidateMsg =
+        (typeof errObj?.message === "string" && errObj.message.trim()) ||
+        (typeof parsed?.error === "string" && parsed.error.trim()) ||
+        (typeof parsed?.message === "string" && parsed.message.trim()) ||
+        "";
+      const code =
+        (typeof errObj?.code === "string" && errObj.code.trim()) ||
+        (typeof parsed?.code === "string" && parsed.code.trim()) ||
+        (typeof parsed?.data?.code === "string" && parsed.data.code.trim()) ||
+        null;
+      const baseMessage = candidateMsg || `Shared Memory auto-enroll failed (HTTP ${response.status}).`;
+      const recoveryHint = resolveAuthRecoveryHint({
+        status: response.status,
+        code,
+        token: this.token,
+        tokenSource: this.tokenSource,
+      });
+      const err = new Error(appendAuthRecoveryHint(baseMessage, recoveryHint));
+      err.status = response.status;
+      err.code = code;
+      throw err;
     }
     return parsed?.data ?? parsed;
   }

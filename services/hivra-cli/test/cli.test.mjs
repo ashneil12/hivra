@@ -6591,7 +6591,7 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
     await assert.rejects(
       () => v1ErrClient.request("/api/v1/auth/me"),
       (err) => {
-        assert.equal(err.message, "Invalid or expired Hivra API key.");
+        assert.equal(err.message, "Invalid or expired Hivra API key. Rotate or update HIVRA_API_KEY.");
         assert.notEqual(err.message, "[object Object]");
         assert.equal(err.status, 401);
         assert.equal(err.code, "unauthorized");
@@ -6870,6 +6870,127 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
         },
       );
     }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("HubClient 401 / key_revoked errors append token-aware recovery hints without leaking secrets", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-revoked-hint-"));
+  try {
+    const { HubClient } = await import("../src/hub-client.mjs");
+    const { saveCliConfig } = await import("../src/config.mjs");
+
+    const userToken = ["hvu", "revoked_user_session_secret_9876"].join("_");
+    const apiKey = ["hvk", "live", "revoked_api_key_secret_5432"].join("_");
+
+    // 1. Saved login session (hvu_*) receiving 401 key_revoked -> hints `hivra login`
+    const savedCliDir = path.join(tmp, "saved-cli");
+    saveCliConfig({ url: "https://hivra.cloud", token: userToken, email: "operator@example.com" }, savedCliDir);
+    const userClient = new HubClient({
+      cliDir: savedCliDir,
+      env: {},
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "key_revoked",
+              message: "CLI session token has been revoked.",
+              requestId: "req_revoked_hvu",
+              details: { reason: "revoked_by_user" },
+            },
+          }),
+          {
+            status: 401,
+            headers: { "content-type": "application/json", "x-request-id": "req_revoked_hvu" },
+          },
+        ),
+    });
+    await assert.rejects(
+      () => userClient.request("/api/cli/computers"),
+      (err) => {
+        assert.equal(err.status, 401);
+        assert.equal(err.code, "key_revoked");
+        assert.equal(err.requestId, "req_revoked_hvu");
+        assert.equal(err.details?.reason, "revoked_by_user");
+        assert.equal(err.message, "CLI session token has been revoked. Run `hivra login` to reconnect.");
+        assert.ok(!err.message.includes(userToken), "must never echo the user token");
+        return true;
+      },
+    );
+
+    // 2. Explicit HIVRA_API_KEY (hvk_live_*) receiving 401 key_revoked -> hints HIVRA_API_KEY rotation
+    const envApiClient = new HubClient({
+      cliDir: path.join(tmp, "no-config"),
+      env: {
+        HIVRA_HUB_URL: "https://hivra.cloud",
+        HIVRA_API_KEY: apiKey,
+      },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "key_revoked",
+              message: "API key has been revoked",
+              requestId: "req_revoked_hvk",
+              details: { scope: "sandboxes:read" },
+            },
+          }),
+          {
+            status: 401,
+            headers: { "content-type": "application/json", "x-request-id": "req_revoked_hvk" },
+          },
+        ),
+    });
+    await assert.rejects(
+      () => envApiClient.request("/api/v1/sandboxes"),
+      (err) => {
+        assert.equal(err.status, 401);
+        assert.equal(err.code, "key_revoked");
+        assert.equal(err.requestId, "req_revoked_hvk");
+        assert.equal(err.details?.scope, "sandboxes:read");
+        assert.equal(err.message, "API key has been revoked. Rotate or update HIVRA_API_KEY.");
+        assert.ok(!err.message.includes(apiKey), "must never echo the API key");
+        return true;
+      },
+    );
+
+    // 3. Does not duplicate hint if server message already includes recovery guidance, and ignores non-401 errors
+    const alreadyHintedClient = new HubClient({
+      cliDir: savedCliDir,
+      env: {},
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: "Session expired. Run `hivra login` again." }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    await assert.rejects(
+      () => alreadyHintedClient.request("/api/cli/computers"),
+      (err) => {
+        assert.equal(err.message, "Session expired. Run `hivra login` again.");
+        return true;
+      },
+    );
+
+    const nonAuthClient = new HubClient({
+      cliDir: savedCliDir,
+      env: {},
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { code: "forbidden", message: "Missing scope." } }), {
+          status: 403,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    await assert.rejects(
+      () => nonAuthClient.request("/api/cli/computers"),
+      (err) => {
+        assert.equal(err.status, 403);
+        assert.equal(err.code, "forbidden");
+        assert.equal(err.message, "Missing scope.");
+        return true;
+      },
+    );
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
