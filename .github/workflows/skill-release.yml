@@ -1,0 +1,196 @@
+name: Skill release
+
+# Packages, tests, and optionally publishes a public skill under skills/<skill>/
+# as a versioned GitHub Release ZIP (ready to upload as-is to Claude Desktop /
+# Claude.ai or unpack into Claude Code / Codex / Cursor / Antigravity).
+#
+# Manual workflow_dispatch runs default to a dry-run (publish=false) that
+# uploads release artifacts for inspection without mutating GitHub Releases.
+
+on:
+  workflow_dispatch:
+    inputs:
+      skill:
+        description: 'Skill folder name under skills/ (e.g. local-model-fine-tuning)'
+        type: string
+        required: true
+        default: local-model-fine-tuning
+      version:
+        description: 'Release version without leading v (e.g. 1.0)'
+        type: string
+        required: true
+        default: '1.0'
+      publish:
+        description: 'Publish to GitHub Releases (false = dry-run artifacts only)'
+        type: boolean
+        default: false
+      prerelease:
+        description: 'Mark published GitHub Release as pre-release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skill-release-${{ inputs.skill }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  package-and-release:
+    name: Package and publish skill bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs and run skill checks
+        shell: bash
+        env:
+          SKILL_NAME: ${{ inputs.skill }}
+          SKILL_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SKILL_NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::Invalid skill name: $SKILL_NAME" >&2
+            exit 1
+          fi
+          if [[ ! "$SKILL_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid version: $SKILL_VERSION" >&2
+            exit 1
+          fi
+          if [[ ! -f "skills/$SKILL_NAME/SKILL.md" ]]; then
+            echo "::error::Missing skills/$SKILL_NAME/SKILL.md" >&2
+            exit 1
+          fi
+
+          if [[ -f "skills/$SKILL_NAME/tests/test_skill_scripts.py" ]]; then
+            python3 -I -B "skills/$SKILL_NAME/tests/test_skill_scripts.py" -v
+          fi
+
+          node scripts/release/public-tree-hygiene.mjs
+
+      - name: Build deterministic skill ZIP and SHA256SUMS
+        shell: bash
+        env:
+          SKILL_NAME: ${{ inputs.skill }}
+          SKILL_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/skill-release-assets"
+          mkdir -p "$out"
+          zip_name="${SKILL_NAME}-v${SKILL_VERSION}.zip"
+          zip_path="$out/$zip_name"
+
+          python3 -I -B - "$SKILL_NAME" "$zip_path" <<'PY'
+          import hashlib
+          import os
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          skill_name = sys.argv[1]
+          zip_path = Path(sys.argv[2])
+          skill_dir = Path("skills") / skill_name
+
+          files = sorted(
+              p for p in skill_dir.rglob("*")
+              if p.is_file()
+              and "__pycache__" not in p.parts
+              and p.suffix != ".pyc"
+              and p.name != ".DS_Store"
+          )
+          if not files:
+              raise SystemExit(f"No files found under {skill_dir}")
+
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for file_path in files:
+                  rel = file_path.relative_to(skill_dir.parent).as_posix()
+                  info = zipfile.ZipInfo(rel, date_time=(2026, 12, 28, 0, 0, 0))
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  mode = 0o755 if os.access(file_path, os.X_OK) else 0o644
+                  info.external_attr = (0o100000 | mode) << 16
+                  zf.writestr(info, file_path.read_bytes())
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              bad = zf.testzip()
+              if bad is not None:
+                  raise SystemExit(f"Corrupt ZIP entry: {bad}")
+              names = zf.namelist()
+              if f"{skill_name}/SKILL.md" not in names:
+                  raise SystemExit(f"Missing {skill_name}/SKILL.md in ZIP")
+              if any("__pycache__" in n or n.endswith(".pyc") for n in names):
+                  raise SystemExit("Unexpected Python bytecode in ZIP")
+
+          digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+          print(f"Built {zip_path.name}: {len(files)} files, {zip_path.stat().st_size} bytes, sha256={digest}")
+          PY
+
+          (cd "$out" && sha256sum "$zip_name" > SHA256SUMS.txt)
+          cat "$out/SHA256SUMS.txt"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: skill-${{ inputs.skill }}-v${{ inputs.version }}
+          path: ${{ runner.temp }}/skill-release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: inputs.publish == true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SKILL_NAME: ${{ inputs.skill }}
+          SKILL_VERSION: ${{ inputs.version }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/skill-release-assets"
+          tag="skill-${SKILL_NAME}-v${SKILL_VERSION}"
+          zip_name="${SKILL_NAME}-v${SKILL_VERSION}.zip"
+          zip_sha="$(awk '{print $1}' "$out/SHA256SUMS.txt")"
+
+          notes=$(cat <<EOF
+          Public Agent Skill bundle for \`skills/${SKILL_NAME}\` (v${SKILL_VERSION}, Apache-2.0).
+
+          - **Claude Desktop / Claude.ai:** Download \`${zip_name}\` and upload it as-is under **Settings > Capabilities > Skills** (no re-zipping required).
+          - **Claude Code / Codex / Cursor / Antigravity:** Unzip and copy \`${SKILL_NAME}/\` into your skills folder, or browse the source directly at \`https://github.com/${GITHUB_REPOSITORY}/tree/main/skills/${SKILL_NAME}\`.
+
+          | Asset | SHA-256 |
+          | --- | --- |
+          | \`${zip_name}\` | \`${zip_sha}\` |
+          EOF
+          )
+
+          prerelease_args=()
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            prerelease_args+=(--prerelease)
+          fi
+
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --target "$GITHUB_SHA" \
+              --repo "$GITHUB_REPOSITORY" \
+              --latest=false \
+              "${prerelease_args[@]}" \
+              --title "Hivra Skill: ${SKILL_NAME} v${SKILL_VERSION}" \
+              --notes "$notes"
+          else
+            gh release edit "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Hivra Skill: ${SKILL_NAME} v${SKILL_VERSION}" \
+              --notes "$notes"
+          fi
+
+          gh release upload "$tag" \
+            "$out/$zip_name" \
+            "$out/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

@@ -408,7 +408,13 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
   ], 'the PR governance workflow only uses the reviewed checkout action');
   // 61: three pinned checkouts for the contract fixtures, one for the session daemon.
-  assert.equal(actionCount, 61, 'review the complete workflow action inventory when it changes');
+  // 63: skill-release.yml adds one pinned actions/checkout and one pinned actions/upload-artifact
+  // (publishing uses the preinstalled gh CLI, no extra action).
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/skill-release.yml'), 'skill-release.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
+  ], 'the skill release workflow only uses the reviewed checkout and upload-artifact actions');
+  assert.equal(actionCount, 63, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {
