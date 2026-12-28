@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   checkInstructionsDrift,
+  extractMarkdownLinks,
   parseStrictIsoDate,
   parseWorkflowMetadata,
 } from './check-instructions-drift.mjs';
@@ -74,6 +75,57 @@ describe('parseWorkflowMetadata', () => {
       id: 'lint',
       name: null,
     });
+  });
+
+  it('tracks YAML block-scalar indentation so heredocs in run: | cannot overwrite workflow name or drop jobs', () => {
+    const yaml = [
+      'name: Real Workflow',
+      'on: [push]',
+      'jobs:',
+      '  first:',
+      '    name: First Job',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Emit fixture',
+      '        run: |',
+      '          cat <<EOF > fixture.yml',
+      '          name: Fake Workflow Name',
+      '          jobs:',
+      '            ghost:',
+      '              name: Ghost Job',
+      '          EOF',
+      '  second:',
+      '    name: Second Job',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: >-',
+      '          echo "name: Also Fake"',
+    ].join('\n');
+
+    const meta = parseWorkflowMetadata('heredoc.yml', yaml);
+    assert.equal(meta.name, 'Real Workflow');
+    assert.deepEqual([...meta.jobs.keys()], ['first', 'second']);
+    assert.deepEqual(meta.jobs.get('first'), { id: 'first', name: 'First Job' });
+    assert.deepEqual(meta.jobs.get('second'), { id: 'second', name: 'Second Job' });
+  });
+});
+
+describe('extractMarkdownLinks', () => {
+  it('runs in linear time on adversarial unclosed brackets and parens', () => {
+    const t0 = performance.now();
+    assert.deepEqual(extractMarkdownLinks('['.repeat(50_000)), []);
+    assert.deepEqual(extractMarkdownLinks('[a]('.repeat(10_000)), []);
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 500, `Expected <500ms, took ${elapsedMs.toFixed(1)}ms`);
+  });
+
+  it('extracts links with nested parens and skips inline code spans', () => {
+    const line = 'See `[ignored](docs/NO.md)` and [Guide](docs/guide_(v1).md "title") and [`[code]`](docs/OK.md).';
+    const links = extractMarkdownLinks(line);
+    assert.deepEqual(
+      links.map((l) => l.target),
+      ['docs/guide_(v1).md', 'docs/OK.md']
+    );
   });
 });
 
@@ -292,6 +344,109 @@ describe('checkInstructionsDrift fixtures', () => {
       assert.equal(result.status, 'fail');
       assert.equal(result.violations.length, 1);
       assert.equal(result.violations[0].rule, 'unclosed-ignore-block');
+    } finally {
+      cleanupDir(root);
+    }
+  });
+
+  it('rejects symlink containment escapes out of --root and handles @include pointing to a directory without EISDIR', () => {
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hivra-drift-outside-'));
+    const outsideFile = path.join(outsideDir, 'secret.md');
+    const outsideScript = path.join(outsideDir, 'escape.mjs');
+    const outsideHook = path.join(outsideDir, 'pre-commit');
+    const outsideWorkflow = path.join(outsideDir, 'escape.yml');
+    fs.writeFileSync(outsideFile, '# Outside Secret\n`scripts/missing-outside.mjs`\n', 'utf8');
+    fs.writeFileSync(outsideScript, '// outside\n', 'utf8');
+    fs.writeFileSync(outsideHook, '#!/bin/sh\nexit 0\n', 'utf8');
+    fs.writeFileSync(outsideWorkflow, 'name: Escape\njobs:\n  x:\n    runs-on: ubuntu-latest\n', 'utf8');
+
+    const root = makeFixtureRepo({
+      'CLAUDE.md': '@AGENTS.md\n@escape-include.md\n@dir-include.md\n',
+      'AGENTS.md': [
+        '# Instructions',
+        '- Link via symlinked parent dir: [Outside](docs/linked/secret.md).',
+        '- Inline code via symlinked parent dir: `docs/linked/secret.md`.',
+        '- Direct symlinked script: `scripts/escape.mjs`.',
+        '- Direct symlinked hook: `.githooks/pre-commit`.',
+        '- Direct symlinked workflow: `.github/workflows/escape.yml`.',
+      ].join('\n'),
+    });
+
+    try {
+      // 1. @include symlink escape
+      fs.symlinkSync(outsideFile, path.join(root, 'escape-include.md'));
+      // 2. @include pointing to a directory (must report missing-include, never throw EISDIR)
+      fs.mkdirSync(path.join(root, 'dir-include.md'));
+      // 3. Parent-dir symlink escape (used by both markdown link and inline code)
+      fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+      fs.symlinkSync(outsideDir, path.join(root, 'docs', 'linked'));
+      // 4. validateRepoPathToken symlink escapes (script, hook, workflow)
+      fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+      fs.symlinkSync(outsideScript, path.join(root, 'scripts', 'escape.mjs'));
+      fs.mkdirSync(path.join(root, '.githooks'), { recursive: true });
+      fs.symlinkSync(outsideHook, path.join(root, '.githooks', 'pre-commit'));
+      fs.mkdirSync(path.join(root, '.github', 'workflows'), { recursive: true });
+      fs.symlinkSync(outsideWorkflow, path.join(root, '.github', 'workflows', 'escape.yml'));
+
+      const result = checkInstructionsDrift({ root, today: '2026-12-28' });
+      assert.equal(result.status, 'fail');
+      const pairs = result.violations.map((v) => `${v.rule}:${v.ref}`);
+      assert.ok(pairs.includes('missing-include:@escape-include.md'), JSON.stringify(pairs));
+      assert.ok(pairs.includes('missing-include:@dir-include.md'), JSON.stringify(pairs));
+      assert.ok(pairs.includes('missing-path:docs/linked/secret.md'), JSON.stringify(pairs));
+      assert.ok(pairs.includes('missing-path:scripts/escape.mjs'), JSON.stringify(pairs));
+      assert.ok(pairs.includes('stale-hook-ref:.githooks/pre-commit'), JSON.stringify(pairs));
+      assert.ok(pairs.includes('stale-workflow-ref:.github/workflows/escape.yml'), JSON.stringify(pairs));
+      // Must never traverse into escaped outside file
+      assert.equal(result.checkedFiles.includes('escape-include.md'), false);
+      assert.equal(result.checkedFiles.includes('docs/linked/secret.md'), false);
+    } finally {
+      cleanupDir(root);
+      cleanupDir(outsideDir);
+    }
+  });
+
+  it('rejects future last-verified dates beyond 1-day UTC skew tolerance and handles URI schemes, scoped paths, inline ignore comments, unclosed ---, non-shell fences, and subshells', () => {
+    const root = makeFixtureRepo({
+      'AGENTS.md': [
+        '---',
+        '# Unclosed leading horizontal rule (not frontmatter) must still be scanned',
+        '<!-- last-verified: 2026-12-29 -->',
+        '<!-- last-verified: 2026-12-30 -->',
+        '- URI schemes skipped: [A](vbscript:msgbox(1)) [B](javascript:void(0)) [C](custom+proto://example).',
+        '- Scoped script path fallback: `cd dashboard && node scripts/check-foo.cjs`.',
+        '- Inline backtick ignore mention must not open block: use `<!-- instructions-drift:ignore-start -->` in docs.',
+        '- Multi-comment ignore line: <!-- note --> `scripts/missing-multi.mjs` <!-- instructions-drift:ignore-line -->',
+        '- Subshell scope isolation:',
+        '```bash',
+        '(cd dashboard && npm run build)',
+        'npm run root-check',
+        '```',
+        '- Non-shell fences skip yarn prose:',
+        '```text',
+        'yarn not-a-script-in-prose',
+        '```',
+        '```diff',
+        'yarn also-not-a-script',
+        '```',
+      ].join('\n'),
+      'package.json': JSON.stringify({
+        name: 'fixture-root',
+        scripts: { 'root-check': 'echo ok' },
+      }),
+      'dashboard/package.json': JSON.stringify({
+        name: 'fixture-dashboard',
+        scripts: { build: 'echo build' },
+      }),
+      'dashboard/scripts/check-foo.cjs': '// ok\n',
+    });
+
+    try {
+      const result = checkInstructionsDrift({ root, today: '2026-12-28', maxAgeDays: 180 });
+      assert.equal(result.status, 'fail');
+      assert.equal(result.violations.length, 1, JSON.stringify(result.violations, null, 2));
+      assert.equal(result.violations[0].rule, 'future-last-verified');
+      assert.equal(result.violations[0].ref, '2026-12-30');
     } finally {
       cleanupDir(root);
     }

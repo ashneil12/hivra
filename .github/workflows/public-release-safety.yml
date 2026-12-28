@@ -35,11 +35,6 @@ jobs:
       - name: Every test file is run by CI or exempted with a reason
         run: node dashboard/scripts/check-test-wiring.cjs
 
-      - name: Guard against silent instructions drift in docs and runbooks
-        run: |
-          node --test scripts/release/check-instructions-drift.test.mjs
-          node scripts/release/check-instructions-drift.mjs
-
       - name: Tests use standing accounts only
         run: |
           node --test dashboard/scripts/check-standing-accounts.test.cjs
@@ -56,6 +51,11 @@ jobs:
 
       - name: Reject tracked secrets, generated output, and scan bypasses
         run: node --test scripts/release/asset-provenance-evidence.test.mjs scripts/release/check-dashboard-public-artifact.test.mjs scripts/release/credential-reconciliation-evidence.test.mjs scripts/release/gitleaks-format-probe.test.mjs scripts/release/notice-source-offer-evidence.test.mjs scripts/release/public-release-metadata.test.mjs scripts/release/public-source-approval.test.mjs scripts/release/public-source-candidate.test.mjs scripts/release/public-tree-hygiene.test.mjs scripts/release/runtime-distribution-boundary.test.mjs scripts/release/source-third-party-provenance.test.mjs dashboard/scripts/test-public-source-bootstrap-e2e.test.mjs dashboard/scripts/test-self-host-recovery-e2e.test.mjs && python3 -I -B dashboard/scripts/test-runtime-receipt.py && python3 -I -B scripts/release/test_gitleaks_config.py && node scripts/release/public-tree-hygiene.mjs
+
+      - name: Guard against silent instructions drift in docs and runbooks
+        run: |
+          node --test scripts/release/check-instructions-drift.test.mjs
+          node scripts/release/check-instructions-drift.mjs
 
       # The export must never change a published token or app icon URL. The
       # end-to-end export test needs Pillow and skips without it.

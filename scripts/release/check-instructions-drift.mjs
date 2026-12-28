@@ -215,9 +215,10 @@ export function parseWorkflowMetadata(filename, yamlText) {
   let currentJobId = null;
   let jobPropIndent = -1;
   let inJobSteps = false;
+  let blockScalarParentIndent = -1;
 
   for (const rawLine of lines) {
-    if (!rawLine.trim() || rawLine.trimStart().startsWith('#')) {
+    if (!rawLine.trim()) {
       continue;
     }
 
@@ -227,13 +228,34 @@ export function parseWorkflowMetadata(filename, yamlText) {
     }
     const trimmed = rawLine.slice(indent);
 
+    if (blockScalarParentIndent !== -1) {
+      if (indent > blockScalarParentIndent) {
+        continue;
+      }
+      blockScalarParentIndent = -1;
+    }
+
+    if (trimmed.startsWith('#')) {
+      continue;
+    }
+
+    let startsBlockScalar = false;
+    const colonIdxForBlock = trimmed.indexOf(':');
+    if (colonIdxForBlock > 0) {
+      const rhs = stripInlineYamlComment(trimmed.slice(colonIdxForBlock + 1));
+      if (/^[|>](?:[+-]\d*|\d+[+-]?)?$/.test(rhs)) {
+        startsBlockScalar = true;
+        blockScalarParentIndent = indent;
+      }
+    }
+
     if (indent === 0) {
       inJobs = false;
       currentJobId = null;
       jobPropIndent = -1;
       inJobSteps = false;
 
-      if (trimmed.startsWith('name:')) {
+      if (trimmed.startsWith('name:') && !startsBlockScalar) {
         const val = unquoteYamlScalar(stripInlineYamlComment(trimmed.slice(5)));
         if (val) workflowName = val;
       } else if (trimmed === 'jobs:' || trimmed.startsWith('jobs:')) {
@@ -271,7 +293,7 @@ export function parseWorkflowMetadata(filename, yamlText) {
       }
       if (indent === jobPropIndent) {
         inJobSteps = trimmed === 'steps:' || trimmed.startsWith('steps:');
-        if (trimmed.startsWith('name:')) {
+        if (trimmed.startsWith('name:') && !startsBlockScalar) {
           const val = unquoteYamlScalar(stripInlineYamlComment(trimmed.slice(5)));
           if (val) {
             jobs.get(currentJobId).name = val;
@@ -290,34 +312,68 @@ export function parseWorkflowMetadata(filename, yamlText) {
   };
 }
 
-function loadWorkflows(repoRoot) {
+function isInsideRealRoot(realRepoRoot, realTarget) {
+  const rel = path.relative(realRepoRoot, realTarget);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function inspectContainedPath(realRepoRoot, absPath) {
+  let lstat;
+  try {
+    lstat = fs.lstatSync(absPath);
+  } catch {
+    return { exists: false, contained: false, isFile: false, isDirectory: false, realPath: null };
+  }
+  let realPath;
+  try {
+    realPath = fs.realpathSync(absPath);
+  } catch {
+    return { exists: false, contained: false, isFile: false, isDirectory: false, realPath: null };
+  }
+  if (!isInsideRealRoot(realRepoRoot, realPath)) {
+    return { exists: true, contained: false, isFile: false, isDirectory: false, realPath };
+  }
+  let stat = lstat;
+  if (lstat.isSymbolicLink()) {
+    try {
+      stat = fs.statSync(realPath);
+    } catch {
+      return { exists: false, contained: false, isFile: false, isDirectory: false, realPath: null };
+    }
+  }
+  return {
+    exists: true,
+    contained: true,
+    isFile: stat.isFile(),
+    isDirectory: stat.isDirectory(),
+    realPath,
+  };
+}
+
+function loadWorkflows(repoRoot, realRepoRoot) {
   const workflowsDir = path.join(repoRoot, '.github', 'workflows');
   const workflows = new Map();
-  if (!fs.existsSync(workflowsDir)) {
+  const dirInfo = inspectContainedPath(realRepoRoot, workflowsDir);
+  if (!dirInfo.contained || !dirInfo.isDirectory) {
     return workflows;
   }
-  const entries = fs.readdirSync(workflowsDir).sort();
+  const entries = fs.readdirSync(dirInfo.realPath).sort();
   for (const entry of entries) {
     if (!entry.endsWith('.yml') && !entry.endsWith('.yaml')) {
       continue;
     }
     const fullPath = path.join(workflowsDir, entry);
-    let stat;
-    try {
-      stat = fs.lstatSync(fullPath);
-    } catch {
+    const info = inspectContainedPath(realRepoRoot, fullPath);
+    if (!info.contained || !info.isFile) {
       continue;
     }
-    if (!stat.isFile()) {
-      continue;
-    }
-    const text = fs.readFileSync(fullPath, 'utf8');
+    const text = fs.readFileSync(info.realPath, 'utf8');
     workflows.set(entry, parseWorkflowMetadata(entry, text));
   }
   return workflows;
 }
 
-function loadPackageJsons(repoRoot) {
+function loadPackageJsons(repoRoot, realRepoRoot) {
   const packages = new Map();
 
   function walk(absDir, relDir, depth) {
@@ -331,8 +387,10 @@ function loadPackageJsons(repoRoot) {
     for (const entry of entries) {
       if (entry.isFile() && entry.name === 'package.json') {
         const pkgPath = path.join(absDir, 'package.json');
+        const info = inspectContainedPath(realRepoRoot, pkgPath);
+        if (!info.contained || !info.isFile) continue;
         try {
-          const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+          const parsed = JSON.parse(fs.readFileSync(info.realPath, 'utf8'));
           const scripts = new Set(
             parsed && typeof parsed.scripts === 'object' && parsed.scripts !== null
               ? Object.keys(parsed.scripts)
@@ -386,22 +444,12 @@ function hasPlaceholderToken(raw) {
 }
 
 function isExternalOrNonRepoTarget(target) {
-  const lower = target.toLowerCase();
-  if (
-    lower.startsWith('http://') ||
-    lower.startsWith('https://') ||
-    lower.startsWith('mailto:') ||
-    lower.startsWith('tel:') ||
-    lower.startsWith('data:') ||
-    lower.startsWith('javascript:') ||
-    lower.startsWith('hivra://') ||
-    lower.startsWith('file://') ||
-    lower.startsWith('#')
-  ) {
+  // Leading hash is an in-page fragment; leading slash denotes web/API routes (e.g. /pricing, /api/ops).
+  if (target.startsWith('#') || target.startsWith('/')) {
     return true;
   }
-  // Leading slash in markdown docs denotes web/API routes (e.g. /pricing, /api/ops).
-  if (target.startsWith('/')) {
+  // Skip any RFC 3986 URI scheme generically (http:, https:, mailto:, tel:, data:, javascript:, vbscript:, hivra:, file:, etc.).
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) {
     return true;
   }
   return false;
@@ -444,8 +492,9 @@ function resolveInsideRepo(repoRoot, fromFileRel, rawRelTarget) {
   return { relPath: toPosixPath(relBack), absPath };
 }
 
-function extractInlineCodeSpans(line) {
+function findClosedCodeSpans(line) {
   const spans = [];
+  const unmatchedTicks = new Set();
   let i = 0;
   while (i < line.length) {
     if (line[i] !== '`') {
@@ -457,6 +506,10 @@ function extractInlineCodeSpans(line) {
       tickCount += 1;
     }
     const contentStart = i + tickCount;
+    if (unmatchedTicks.has(tickCount)) {
+      i = contentStart;
+      continue;
+    }
     let j = contentStart;
     let foundClose = -1;
     while (j < line.length) {
@@ -475,78 +528,93 @@ function extractInlineCodeSpans(line) {
       }
     }
     if (foundClose !== -1) {
-      spans.push(line.slice(contentStart, foundClose));
+      spans.push({
+        start: i,
+        contentStart,
+        contentEnd: foundClose,
+        end: foundClose + tickCount,
+      });
       i = foundClose + tickCount;
     } else {
+      unmatchedTicks.add(tickCount);
       i = contentStart;
     }
   }
   return spans;
 }
 
-function extractMarkdownLinks(line) {
-  const links = [];
-  let i = 0;
-  while (i < line.length) {
-    if (line[i] === '`') {
-      // Skip inline code spans so `[a](b)` inside backticks isn't parsed as a link.
-      let ticks = 0;
-      while (i + ticks < line.length && line[i + ticks] === '`') ticks += 1;
-      let j = i + ticks;
-      let closed = false;
-      while (j < line.length) {
-        if (line[j] === '`') {
-          let c = 0;
-          while (j + c < line.length && line[j + c] === '`') c += 1;
-          if (c === ticks) {
-            i = j + c;
-            closed = true;
-            break;
-          }
-          j += c;
-        } else {
-          j += 1;
-        }
+function extractInlineCodeSpans(line) {
+  return findClosedCodeSpans(line).map((s) => line.slice(s.contentStart, s.contentEnd));
+}
+
+function stripInlineCodeSpans(line) {
+  const spans = findClosedCodeSpans(line);
+  if (spans.length === 0) return line;
+  let out = '';
+  let cursor = 0;
+  for (const s of spans) {
+    out += line.slice(cursor, s.start);
+    cursor = s.end;
+  }
+  out += line.slice(cursor);
+  return out;
+}
+
+export function extractMarkdownLinks(line) {
+  const n = line.length;
+  const codeSpanEnd = new Int32Array(n).fill(-1);
+  for (const s of findClosedCodeSpans(line)) {
+    codeSpanEnd[s.start] = s.end;
+  }
+
+  // Single O(n) pass to match `[`/`]` and `(`/`)` outside inline code spans and escapes.
+  const matchingBracket = new Int32Array(n).fill(-1);
+  const matchingParen = new Int32Array(n).fill(-1);
+  const bracketStack = [];
+  const parenStack = [];
+
+  for (let i = 0; i < n; ) {
+    if (codeSpanEnd[i] !== -1) {
+      i = codeSpanEnd[i];
+      continue;
+    }
+    const ch = line[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '[') {
+      bracketStack.push(i);
+    } else if (ch === ']') {
+      if (bracketStack.length > 0) {
+        matchingBracket[bracketStack.pop()] = i;
       }
-      if (!closed) i += ticks;
+    } else if (ch === '(') {
+      parenStack.push(i);
+    } else if (ch === ')') {
+      if (parenStack.length > 0) {
+        matchingParen[parenStack.pop()] = i;
+      }
+    }
+    i += 1;
+  }
+
+  const links = [];
+  for (let i = 0; i < n; ) {
+    if (codeSpanEnd[i] !== -1) {
+      i = codeSpanEnd[i];
+      continue;
+    }
+    if (line[i] === '\\') {
+      i += 2;
       continue;
     }
     if (line[i] === '[') {
-      const isImage = i > 0 && line[i - 1] === '!';
-      let closeBracket = -1;
-      let depth = 0;
-      for (let j = i; j < line.length; j += 1) {
-        if (line[j] === '\\') {
-          j += 1;
-          continue;
-        }
-        if (line[j] === '[') depth += 1;
-        else if (line[j] === ']') {
-          depth -= 1;
-          if (depth === 0) {
-            closeBracket = j;
-            break;
-          }
-        }
-      }
-      if (closeBracket !== -1 && line[closeBracket + 1] === '(') {
-        let closeParen = -1;
-        let pDepth = 0;
-        for (let k = closeBracket + 1; k < line.length; k += 1) {
-          if (line[k] === '\\') {
-            k += 1;
-            continue;
-          }
-          if (line[k] === '(') pDepth += 1;
-          else if (line[k] === ')') {
-            pDepth -= 1;
-            if (pDepth === 0) {
-              closeParen = k;
-              break;
-            }
-          }
-        }
+      const closeBracket = matchingBracket[i];
+      if (closeBracket !== -1 && closeBracket + 1 < n && line[closeBracket + 1] === '(') {
+        const closeParen = matchingParen[closeBracket + 1];
         if (closeParen !== -1) {
+          const isImage = i > 0 && line[i - 1] === '!';
           const text = line.slice(i + 1, closeBracket);
           let rawTarget = line.slice(closeBracket + 2, closeParen).trim();
           // Strip optional title: `(path "title")`
@@ -648,6 +716,26 @@ function normalizeScopeDir(baseScope, cdTarget) {
   return joined;
 }
 
+const NON_SHELL_FENCE_LANGS = new Set([
+  'text',
+  'txt',
+  'plain',
+  'markdown',
+  'md',
+  'diff',
+  'patch',
+  'json',
+  'jsonc',
+  'yaml',
+  'yml',
+  'toml',
+  'xml',
+  'html',
+  'css',
+  'sql',
+  'mermaid',
+]);
+
 /**
  * Parse a shell command string (from inline code or a fenced code line) for
  * `cd <dir>` transitions and `npm run <script>` / `pnpm run <script>` / `yarn [run] <script>`.
@@ -655,13 +743,14 @@ function normalizeScopeDir(baseScope, cdTarget) {
 function extractPackageScriptCalls(commandText, initialScope, defaultScope, options = {}) {
   const calls = [];
   const isInlineSpan = options.isInlineSpan === true;
+  const skipYarn = options.skipYarn === true;
 
   // Split by shell command separators while keeping order.
   const segments = commandText.split(/&&|\|\||;/);
   let hasCdInSpan = false;
   if (isInlineSpan) {
     for (const seg of segments) {
-      const firstWord = seg.trim().split(/\s+/)[0];
+      const firstWord = stripLeadingChars(seg.trim().split(/\s+/)[0] || '', new Set(['(']));
       if (firstWord === 'cd') {
         hasCdInSpan = true;
         break;
@@ -669,115 +758,125 @@ function extractPackageScriptCalls(commandText, initialScope, defaultScope, opti
     }
   }
   let currentScope = isInlineSpan && hasCdInSpan ? defaultScope : initialScope;
+  let lastActiveScope = currentScope;
+  const subshellScopeStack = [];
 
   for (const seg of segments) {
-    const tokens = seg
-      .trim()
+    const rawSeg = seg.trim();
+    if (!rawSeg) continue;
+
+    // Count leading `(` (subshell open) and trailing `)` (subshell close) on this segment.
+    let leadingOpens = 0;
+    while (leadingOpens < rawSeg.length && rawSeg[leadingOpens] === '(') {
+      leadingOpens += 1;
+    }
+    let trailingCloses = 0;
+    while (trailingCloses < rawSeg.length - leadingOpens && rawSeg[rawSeg.length - 1 - trailingCloses] === ')') {
+      trailingCloses += 1;
+    }
+
+    for (let o = 0; o < leadingOpens; o += 1) {
+      subshellScopeStack.push(currentScope);
+    }
+
+    const tokens = rawSeg
       .split(/\s+/)
       .map((t) => stripTrailingChars(stripLeadingChars(t, new Set(['"', "'", '('])), new Set(['"', "'", ')'])))
       .filter(Boolean);
 
-    if (tokens.length === 0) continue;
-
-    // Skip leading env assignments (FOO=bar)
-    let idx = 0;
-    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) {
-      idx += 1;
-    }
-    if (idx >= tokens.length) continue;
-
-    const cmd = tokens[idx];
-    if (cmd === 'cd' && idx + 1 < tokens.length) {
-      const next = normalizeScopeDir(currentScope, tokens[idx + 1]);
-      if (next !== null) {
-        currentScope = next;
-      }
-      continue;
-    }
-
-    if (cmd === 'npm' || cmd === 'pnpm' || cmd === 'yarn') {
-      let callScope = currentScope;
-      let cursor = idx + 1;
-
-      // Consume package-manager scope flags before the subcommand.
-      while (cursor < tokens.length && tokens[cursor].startsWith('-')) {
-        const flag = tokens[cursor];
-        if (
-          (flag === '--prefix' || flag === '-C' || flag === '--dir' || flag === '--cwd') &&
-          cursor + 1 < tokens.length
-        ) {
-          const scoped = normalizeScopeDir(defaultScope, tokens[cursor + 1]);
-          if (scoped !== null) callScope = scoped;
-          cursor += 2;
-        } else if (flag.startsWith('--prefix=')) {
-          const scoped = normalizeScopeDir(defaultScope, flag.slice('--prefix='.length));
-          if (scoped !== null) callScope = scoped;
-          cursor += 1;
-        } else if (flag.startsWith('--dir=')) {
-          const scoped = normalizeScopeDir(defaultScope, flag.slice('--dir='.length));
-          if (scoped !== null) callScope = scoped;
-          cursor += 1;
-        } else if (flag.startsWith('--cwd=')) {
-          const scoped = normalizeScopeDir(defaultScope, flag.slice('--cwd='.length));
-          if (scoped !== null) callScope = scoped;
-          cursor += 1;
-        } else {
-          cursor += 1;
-        }
+    if (tokens.length > 0) {
+      // Skip leading env assignments (FOO=bar)
+      let idx = 0;
+      while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) {
+        idx += 1;
       }
 
-      if (cursor >= tokens.length) continue;
+      if (idx < tokens.length) {
+        const cmd = tokens[idx];
+        if (cmd === 'cd' && idx + 1 < tokens.length) {
+          const next = normalizeScopeDir(currentScope, tokens[idx + 1]);
+          if (next !== null) {
+            currentScope = next;
+            lastActiveScope = next;
+          }
+        } else if (cmd === 'npm' || cmd === 'pnpm' || (cmd === 'yarn' && !skipYarn)) {
+          let callScope = currentScope;
+          let cursor = idx + 1;
 
-      let scriptName = null;
-      if (cmd === 'npm' || cmd === 'pnpm') {
-        if (tokens[cursor] === 'run' || tokens[cursor] === 'run-script') {
-          cursor += 1;
+          // Consume package-manager scope flags before the subcommand.
           while (cursor < tokens.length && tokens[cursor].startsWith('-')) {
-            cursor += 1;
+            const flag = tokens[cursor];
+            if (
+              (flag === '--prefix' || flag === '-C' || flag === '--dir' || flag === '--cwd') &&
+              cursor + 1 < tokens.length
+            ) {
+              const scoped = normalizeScopeDir(defaultScope, tokens[cursor + 1]);
+              if (scoped !== null) callScope = scoped;
+              cursor += 2;
+            } else if (flag.startsWith('--prefix=')) {
+              const scoped = normalizeScopeDir(defaultScope, flag.slice('--prefix='.length));
+              if (scoped !== null) callScope = scoped;
+              cursor += 1;
+            } else if (flag.startsWith('--dir=')) {
+              const scoped = normalizeScopeDir(defaultScope, flag.slice('--dir='.length));
+              if (scoped !== null) callScope = scoped;
+              cursor += 1;
+            } else if (flag.startsWith('--cwd=')) {
+              const scoped = normalizeScopeDir(defaultScope, flag.slice('--cwd='.length));
+              if (scoped !== null) callScope = scoped;
+              cursor += 1;
+            } else {
+              cursor += 1;
+            }
           }
+
           if (cursor < tokens.length) {
-            scriptName = tokens[cursor];
+            let scriptName = null;
+            if (cmd === 'npm' || cmd === 'pnpm') {
+              if (tokens[cursor] === 'run' || tokens[cursor] === 'run-script') {
+                cursor += 1;
+                while (cursor < tokens.length && tokens[cursor].startsWith('-')) {
+                  cursor += 1;
+                }
+                if (cursor < tokens.length) {
+                  scriptName = tokens[cursor];
+                }
+              }
+            } else if (cmd === 'yarn') {
+              if (tokens[cursor] === 'run') {
+                cursor += 1;
+                if (cursor < tokens.length) {
+                  scriptName = tokens[cursor];
+                }
+              } else if (!YARN_BUILTINS.has(tokens[cursor]) && !tokens[cursor].startsWith('-')) {
+                scriptName = tokens[cursor];
+              }
+            }
+
+            if (scriptName && !hasPlaceholderToken(scriptName) && scriptName !== '--') {
+              calls.push({
+                manager: cmd,
+                script: scriptName,
+                scope: callScope,
+              });
+            }
           }
-        }
-      } else if (cmd === 'yarn') {
-        if (tokens[cursor] === 'run') {
-          cursor += 1;
-          if (cursor < tokens.length) {
-            scriptName = tokens[cursor];
-          }
-        } else if (!YARN_BUILTINS.has(tokens[cursor]) && !tokens[cursor].startsWith('-')) {
-          scriptName = tokens[cursor];
         }
       }
+    }
 
-      if (scriptName && !hasPlaceholderToken(scriptName) && scriptName !== '--') {
-        calls.push({
-          manager: cmd,
-          script: scriptName,
-          scope: callScope,
-        });
+    for (let c = 0; c < trailingCloses; c += 1) {
+      if (subshellScopeStack.length > 0) {
+        currentScope = subshellScopeStack.pop();
       }
     }
   }
 
-  return { calls, endScope: currentScope };
+  return { calls, endScope: currentScope, activeScope: lastActiveScope };
 }
 
 function extractLastVerifiedMarker(line, inFrontmatter) {
   const trimmed = line.trim();
-
-  // HTML comment: <!-- last-verified: YYYY-MM-DD -->
-  const commentStart = trimmed.indexOf('<!--');
-  if (commentStart !== -1) {
-    const commentEnd = trimmed.indexOf('-->', commentStart + 4);
-    if (commentEnd !== -1) {
-      const inner = trimmed.slice(commentStart + 4, commentEnd).trim();
-      if (/^last-verified\s*:/i.test(inner)) {
-        const colonIdx = inner.indexOf(':');
-        return inner.slice(colonIdx + 1).trim();
-      }
-    }
-  }
 
   if (inFrontmatter) {
     if (/^last-verified\s*:/i.test(trimmed)) {
@@ -787,8 +886,24 @@ function extractLastVerifiedMarker(line, inFrontmatter) {
     return null;
   }
 
+  // HTML comments outside inline code spans: <!-- last-verified: YYYY-MM-DD -->
+  const stripped = stripInlineCodeSpans(trimmed);
+  let cursor = 0;
+  while (cursor < stripped.length) {
+    const commentStart = stripped.indexOf('<!--', cursor);
+    if (commentStart === -1) break;
+    const commentEnd = stripped.indexOf('-->', commentStart + 4);
+    if (commentEnd === -1) break;
+    const inner = stripped.slice(commentStart + 4, commentEnd).trim();
+    if (/^last-verified\s*:/i.test(inner)) {
+      const colonIdx = inner.indexOf(':');
+      return inner.slice(colonIdx + 1).trim();
+    }
+    cursor = commentEnd + 3;
+  }
+
   // Markdown metadata line: `last-verified: ...`, `- last-verified: ...`, `> last-verified: ...`, `**last-verified:** ...`
-  let normalized = trimmed;
+  let normalized = stripped.trim();
   if (normalized.startsWith('- ') || normalized.startsWith('* ') || normalized.startsWith('> ')) {
     normalized = normalized.slice(2).trim();
   }
@@ -801,25 +916,30 @@ function extractLastVerifiedMarker(line, inFrontmatter) {
 }
 
 function parseIgnoreDirective(line) {
-  const trimmed = line.trim();
-  const idx = trimmed.indexOf('<!--');
-  if (idx === -1) return null;
-  const end = trimmed.indexOf('-->', idx + 4);
-  if (end === -1) return null;
-  const inner = trimmed.slice(idx + 4, end).trim();
-  if (!inner.startsWith('instructions-drift:')) return null;
-  const directive = inner.slice('instructions-drift:'.length).trim();
-  if (directive === 'ignore-next-line' || directive.startsWith('ignore-next-line:') || directive.startsWith('ignore-next-line ')) {
-    return 'ignore-next-line';
-  }
-  if (directive === 'ignore-line' || directive.startsWith('ignore-line:') || directive.startsWith('ignore-line ')) {
-    return 'ignore-line';
-  }
-  if (directive === 'ignore-start' || directive.startsWith('ignore-start:') || directive.startsWith('ignore-start ')) {
-    return 'ignore-start';
-  }
-  if (directive === 'ignore-end' || directive.startsWith('ignore-end:') || directive.startsWith('ignore-end ')) {
-    return 'ignore-end';
+  const stripped = stripInlineCodeSpans(line);
+  let cursor = 0;
+  while (cursor < stripped.length) {
+    const idx = stripped.indexOf('<!--', cursor);
+    if (idx === -1) break;
+    const end = stripped.indexOf('-->', idx + 4);
+    if (end === -1) break;
+    const inner = stripped.slice(idx + 4, end).trim();
+    if (inner.startsWith('instructions-drift:')) {
+      const directive = inner.slice('instructions-drift:'.length).trim();
+      if (directive === 'ignore-next-line' || directive.startsWith('ignore-next-line:') || directive.startsWith('ignore-next-line ')) {
+        return 'ignore-next-line';
+      }
+      if (directive === 'ignore-line' || directive.startsWith('ignore-line:') || directive.startsWith('ignore-line ')) {
+        return 'ignore-line';
+      }
+      if (directive === 'ignore-start' || directive.startsWith('ignore-start:') || directive.startsWith('ignore-start ')) {
+        return 'ignore-start';
+      }
+      if (directive === 'ignore-end' || directive.startsWith('ignore-end:') || directive.startsWith('ignore-end ')) {
+        return 'ignore-end';
+      }
+    }
+    cursor = end + 3;
   }
   return null;
 }
@@ -884,6 +1004,7 @@ export function checkInstructionsDrift(options = {}) {
   if (!fs.existsSync(repoRoot) || !fs.statSync(repoRoot).isDirectory()) {
     throw new Error(`Repository root directory does not exist: ${repoRoot}`);
   }
+  const realRepoRoot = fs.realpathSync(repoRoot);
   const maxAgeDays = options.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS;
   const todayStr = options.today || new Date().toISOString().slice(0, 10);
   const parsedToday = parseStrictIsoDate(todayStr);
@@ -894,8 +1015,8 @@ export function checkInstructionsDrift(options = {}) {
     throw new Error(`Invalid --max-age-days "${maxAgeDays}" (expected non-negative integer).`);
   }
 
-  const workflows = loadWorkflows(repoRoot);
-  const packages = loadPackageJsons(repoRoot);
+  const workflows = loadWorkflows(repoRoot, realRepoRoot);
+  const packages = loadPackageJsons(repoRoot, realRepoRoot);
   const violations = [];
   const checkedFiles = [];
   const verifiedMarkers = [];
@@ -905,7 +1026,8 @@ export function checkInstructionsDrift(options = {}) {
 
   for (const entry of ENTRY_FILES) {
     const abs = path.join(repoRoot, entry);
-    if (fs.existsSync(abs) && fs.lstatSync(abs).isFile()) {
+    const info = inspectContainedPath(realRepoRoot, abs);
+    if (info.contained && info.isFile) {
       queue.push({ relPath: entry, depth: 0 });
       visited.add(entry);
     }
@@ -914,17 +1036,29 @@ export function checkInstructionsDrift(options = {}) {
   while (queue.length > 0 && checkedFiles.length < MAX_FILES_TO_SCAN) {
     const { relPath: fileRel, depth } = queue.shift();
     const absPath = path.join(repoRoot, fileRel);
-    if (!fs.existsSync(absPath)) continue;
+    const fileInfo = inspectContainedPath(realRepoRoot, absPath);
+    if (!fileInfo.contained || !fileInfo.isFile) continue;
 
     checkedFiles.push(fileRel);
-    const content = fs.readFileSync(absPath, 'utf8');
+    const content = fs.readFileSync(fileInfo.realPath, 'utf8');
     const lines = content.split(/\r?\n/);
 
     const fileDefaultScope = defaultPackageScopeForFile(fileRel, packages);
 
-    let inFrontmatter = lines.length > 0 && lines[0].trim() === '---';
+    let hasClosingFrontmatter = false;
+    if (lines.length > 0 && lines[0].trim() === '---') {
+      for (let k = 1; k < lines.length; k += 1) {
+        const t = lines[k].trim();
+        if (t === '---' || t === '...') {
+          hasClosingFrontmatter = true;
+          break;
+        }
+      }
+    }
+    let inFrontmatter = hasClosingFrontmatter;
     let inCodeFence = false;
     let fenceMarker = '';
+    let inNonShellFence = false;
     let fenceScope = fileDefaultScope;
     let ignoreBlockDepth = 0;
     let ignoreBlockStartLine = -1;
@@ -981,12 +1115,15 @@ export function checkInstructionsDrift(options = {}) {
       if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
         const marker = trimmed.slice(0, 3);
         if (!inCodeFence) {
+          const fenceLang = trimmed.slice(3).trim().split(/\s+/)[0].toLowerCase();
           inCodeFence = true;
           fenceMarker = marker;
+          inNonShellFence = NON_SHELL_FENCE_LANGS.has(fenceLang);
           fenceScope = fileDefaultScope;
         } else if (marker === fenceMarker) {
           inCodeFence = false;
           fenceMarker = '';
+          inNonShellFence = false;
           fenceScope = fileDefaultScope;
         }
         continue;
@@ -998,7 +1135,9 @@ export function checkInstructionsDrift(options = {}) {
 
       if (inCodeFence) {
         // Inside fenced code blocks: validate npm/pnpm/yarn scripts and explicit .github/workflows/ or .githooks/ paths.
-        const { calls, endScope } = extractPackageScriptCalls(trimmed, fenceScope, fileDefaultScope);
+        const { calls, endScope, activeScope } = extractPackageScriptCalls(trimmed, fenceScope, fileDefaultScope, {
+          skipYarn: inNonShellFence,
+        });
         fenceScope = endScope;
         for (const call of calls) {
           validatePackageScriptCall(call, packages, fileRel, lineNum, violations);
@@ -1007,7 +1146,7 @@ export function checkInstructionsDrift(options = {}) {
         const codeTokens = extractRepoPathTokensFromCode(trimmed);
         for (const tok of codeTokens) {
           if (tok.normalized.startsWith('.github/workflows/') || tok.normalized.startsWith('.githooks/')) {
-            validateRepoPathToken(tok.normalized, repoRoot, workflows, fileRel, lineNum, violations);
+            validateRepoPathToken(tok.normalized, repoRoot, realRepoRoot, workflows, fileRel, lineNum, violations, activeScope);
           }
         }
         continue;
@@ -1023,13 +1162,20 @@ export function checkInstructionsDrift(options = {}) {
       if (/^@[A-Za-z0-9._/-]+\.md$/.test(trimmed)) {
         const includeTarget = trimmed.slice(1);
         const resolved = resolveInsideRepo(repoRoot, fileRel, includeTarget);
-        if (!resolved || !fs.existsSync(resolved.absPath)) {
+        const includeInfo = resolved ? inspectContainedPath(realRepoRoot, resolved.absPath) : null;
+        if (!resolved || !includeInfo.exists || !includeInfo.contained || !includeInfo.isFile) {
+          let message = `Included instruction file "${includeTarget}" does not exist.`;
+          if (!resolved || (includeInfo && includeInfo.exists && !includeInfo.contained)) {
+            message = `Included instruction file "${includeTarget}" resolves outside the repository root.`;
+          } else if (includeInfo && includeInfo.contained && !includeInfo.isFile) {
+            message = `Included instruction path "${includeTarget}" is not a regular file.`;
+          }
           violations.push({
             rule: 'missing-include',
             file: fileRel,
             line: lineNum,
             ref: trimmed,
-            message: `Included instruction file "${includeTarget}" does not exist.`,
+            message,
           });
         } else if (!visited.has(resolved.relPath) && !isSkippedForTraversal(resolved.relPath)) {
           visited.add(resolved.relPath);
@@ -1059,13 +1205,16 @@ export function checkInstructionsDrift(options = {}) {
           continue;
         }
 
-        if (!fs.existsSync(resolved.absPath)) {
+        const linkInfo = inspectContainedPath(realRepoRoot, resolved.absPath);
+        if (!linkInfo.exists || !linkInfo.contained) {
           violations.push({
             rule: 'missing-path',
             file: fileRel,
             line: lineNum,
             ref: link.target,
-            message: `Linked path "${resolved.relPath}" does not exist.`,
+            message: !linkInfo.contained && linkInfo.exists
+              ? `Markdown link "${link.target}" resolves outside the repository root.`
+              : `Linked path "${resolved.relPath}" does not exist.`,
           });
           continue;
         }
@@ -1080,7 +1229,7 @@ export function checkInstructionsDrift(options = {}) {
           resolved.relPath.endsWith('.md') &&
           !visited.has(resolved.relPath) &&
           !isSkippedForTraversal(resolved.relPath) &&
-          fs.lstatSync(resolved.absPath).isFile()
+          linkInfo.isFile
         ) {
           visited.add(resolved.relPath);
           queue.push({ relPath: resolved.relPath, depth: depth + 1 });
@@ -1095,7 +1244,7 @@ export function checkInstructionsDrift(options = {}) {
         if (!trimmedSpan) continue;
 
         // Check npm/pnpm/yarn script calls in inline code
-        const { calls, endScope } = extractPackageScriptCalls(trimmedSpan, lineScope, fileDefaultScope, {
+        const { calls, endScope, activeScope } = extractPackageScriptCalls(trimmedSpan, lineScope, fileDefaultScope, {
           isInlineSpan: true,
         });
         lineScope = endScope;
@@ -1106,22 +1255,30 @@ export function checkInstructionsDrift(options = {}) {
         // Check repo-relative paths in inline code
         const tokens = extractRepoPathTokensFromCode(trimmedSpan);
         for (const tok of tokens) {
-          const exists = validateRepoPathToken(tok.normalized, repoRoot, workflows, fileRel, lineNum, violations);
-          if (exists) {
-            if (tok.normalized.startsWith('.github/workflows/') && /\.ya?ml$/i.test(tok.normalized)) {
-              workflowFilesOnLine.push(path.posix.basename(tok.normalized));
+          const check = validateRepoPathToken(
+            tok.normalized,
+            repoRoot,
+            realRepoRoot,
+            workflows,
+            fileRel,
+            lineNum,
+            violations,
+            activeScope
+          );
+          if (check.ok) {
+            if (check.relPath.startsWith('.github/workflows/') && /\.ya?ml$/i.test(check.relPath)) {
+              workflowFilesOnLine.push(path.posix.basename(check.relPath));
             }
             if (
               depth < MAX_TRAVERSAL_DEPTH &&
-              tok.normalized.endsWith('.md') &&
-              !visited.has(tok.normalized) &&
-              !isSkippedForTraversal(tok.normalized)
+              check.relPath.endsWith('.md') &&
+              !visited.has(check.relPath) &&
+              !isSkippedForTraversal(check.relPath) &&
+              check.info &&
+              check.info.isFile
             ) {
-              const absTarget = path.join(repoRoot, tok.normalized);
-              if (fs.existsSync(absTarget) && fs.lstatSync(absTarget).isFile()) {
-                visited.add(tok.normalized);
-                queue.push({ relPath: tok.normalized, depth: depth + 1 });
-              }
+              visited.add(check.relPath);
+              queue.push({ relPath: check.relPath, depth: depth + 1 });
             }
           }
         }
@@ -1133,18 +1290,21 @@ export function checkInstructionsDrift(options = {}) {
           !hasPlaceholderToken(trimmedSpan)
         ) {
           const absTarget = path.join(repoRoot, trimmedSpan);
-          if (!fs.existsSync(absTarget)) {
+          const rootDocInfo = inspectContainedPath(realRepoRoot, absTarget);
+          if (!rootDocInfo.exists || !rootDocInfo.contained) {
             violations.push({
               rule: 'missing-path',
               file: fileRel,
               line: lineNum,
               ref: trimmedSpan,
-              message: `Referenced root markdown file "${trimmedSpan}" does not exist.`,
+              message: !rootDocInfo.contained && rootDocInfo.exists
+                ? `Referenced root markdown file "${trimmedSpan}" resolves outside the repository root.`
+                : `Referenced root markdown file "${trimmedSpan}" does not exist.`,
             });
           } else if (
             !visited.has(trimmedSpan) &&
             !isSkippedForTraversal(trimmedSpan) &&
-            fs.lstatSync(absTarget).isFile()
+            rootDocInfo.isFile
           ) {
             visited.add(trimmedSpan);
             queue.push({ relPath: trimmedSpan, depth: depth + 1 });
@@ -1182,7 +1342,7 @@ export function checkInstructionsDrift(options = {}) {
   };
 }
 
-function validateRepoPathToken(normalizedPath, repoRoot, workflows, fileRel, lineNum, violations) {
+function validateRepoPathToken(normalizedPath, repoRoot, realRepoRoot, workflows, fileRel, lineNum, violations, scope = '') {
   const absPath = path.resolve(repoRoot, normalizedPath);
   const relBack = path.relative(repoRoot, absPath);
   if (relBack.startsWith('..') || path.isAbsolute(relBack)) {
@@ -1193,7 +1353,7 @@ function validateRepoPathToken(normalizedPath, repoRoot, workflows, fileRel, lin
       ref: normalizedPath,
       message: `Path "${normalizedPath}" resolves outside the repository root.`,
     });
-    return false;
+    return { ok: false, relPath: normalizedPath, info: null };
   }
 
   if (normalizedPath.startsWith('.github/workflows/') && /\.ya?ml$/i.test(normalizedPath)) {
@@ -1206,36 +1366,78 @@ function validateRepoPathToken(normalizedPath, repoRoot, workflows, fileRel, lin
         ref: normalizedPath,
         message: `Referenced GitHub Actions workflow "${normalizedPath}" does not exist.`,
       });
-      return false;
+      return { ok: false, relPath: normalizedPath, info: null };
     }
-    return true;
+    const info = inspectContainedPath(realRepoRoot, absPath);
+    if (!info.contained || !info.isFile) {
+      violations.push({
+        rule: 'stale-workflow-ref',
+        file: fileRel,
+        line: lineNum,
+        ref: normalizedPath,
+        message: `Referenced GitHub Actions workflow "${normalizedPath}" resolves outside the repository root.`,
+      });
+      return { ok: false, relPath: normalizedPath, info: null };
+    }
+    return { ok: true, relPath: toPosixPath(relBack), info };
   }
 
   if (normalizedPath.startsWith('.githooks/')) {
-    if (!fs.existsSync(absPath)) {
+    const info = inspectContainedPath(realRepoRoot, absPath);
+    if (!info.exists || !info.contained) {
       violations.push({
         rule: 'stale-hook-ref',
         file: fileRel,
         line: lineNum,
         ref: normalizedPath,
-        message: `Referenced git hook "${normalizedPath}" does not exist.`,
+        message: !info.contained && info.exists
+          ? `Referenced git hook "${normalizedPath}" resolves outside the repository root.`
+          : `Referenced git hook "${normalizedPath}" does not exist.`,
       });
-      return false;
+      return { ok: false, relPath: normalizedPath, info: null };
     }
-    return true;
+    return { ok: true, relPath: toPosixPath(relBack), info };
   }
 
-  if (!fs.existsSync(absPath)) {
+  const info = inspectContainedPath(realRepoRoot, absPath);
+  if (info.exists && info.contained) {
+    return { ok: true, relPath: toPosixPath(relBack), info };
+  }
+  if (info.exists && !info.contained) {
     violations.push({
       rule: 'missing-path',
       file: fileRel,
       line: lineNum,
       ref: normalizedPath,
-      message: `Referenced path "${normalizedPath}" does not exist.`,
+      message: `Referenced path "${normalizedPath}" resolves outside the repository root.`,
     });
-    return false;
+    return { ok: false, relPath: normalizedPath, info: null };
   }
-  return true;
+
+  // If a cd-derived scope is active (e.g. `cd dashboard && node scripts/check-foo.cjs`),
+  // fall back to `<scope>/<token>` before flagging missing `<repoRoot>/<token>`.
+  if (scope && !normalizedPath.startsWith(`${scope}/`)) {
+    const scopedRel = path.posix.normalize(path.posix.join(scope, normalizedPath));
+    if (!scopedRel.startsWith('..') && !path.posix.isAbsolute(scopedRel)) {
+      const scopedAbs = path.resolve(repoRoot, scopedRel);
+      const scopedRelBack = path.relative(repoRoot, scopedAbs);
+      if (!scopedRelBack.startsWith('..') && !path.isAbsolute(scopedRelBack)) {
+        const scopedInfo = inspectContainedPath(realRepoRoot, scopedAbs);
+        if (scopedInfo.exists && scopedInfo.contained) {
+          return { ok: true, relPath: toPosixPath(scopedRelBack), info: scopedInfo };
+        }
+      }
+    }
+  }
+
+  violations.push({
+    rule: 'missing-path',
+    file: fileRel,
+    line: lineNum,
+    ref: normalizedPath,
+    message: `Referenced path "${normalizedPath}" does not exist.`,
+  });
+  return { ok: false, relPath: normalizedPath, info: null };
 }
 
 function validatePackageScriptCall(call, packages, fileRel, lineNum, violations) {
@@ -1280,7 +1482,15 @@ function validateFreshnessMarker(rawDate, fileRel, lineNum, parsedToday, maxAgeD
     date: parsed.iso,
     ageDays,
   });
-  if (ageDays > maxAgeDays) {
+  if (ageDays < -1) {
+    violations.push({
+      rule: 'future-last-verified',
+      file: fileRel,
+      line: lineNum,
+      ref: parsed.iso,
+      message: `last-verified date ${parsed.iso} is in the future (${Math.abs(ageDays)} days ahead of ${parsedToday.iso}).`,
+    });
+  } else if (ageDays > maxAgeDays) {
     violations.push({
       rule: 'stale-last-verified',
       file: fileRel,
