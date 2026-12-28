@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -135,7 +135,7 @@ describe("gVisor Computer contract", () => {
     expect(result.status).toBe(0);
   });
 
-  it("enforces and verifies private-range and metadata egress blocks for hgv-+ bridges (IPv4 + IPv6)", () => {
+  it("enforces and verifies private-range and metadata egress blocks for hgv-+ bridges (IPv4 + IPv6)", async () => {
     const guardPath = path.join(process.cwd(), "provisioner", "gvisor", "hivra-gvisor-egress-guard.sh");
     const tmp = mkdtempSync(path.join(tmpdir(), "hivra-egress-guard-"));
     try {
@@ -204,7 +204,12 @@ esac
       chmodSync(fakeIp6tables, 0o755);
 
       // Seed Docker's built-in chains.
-      spawnSync("sh", ["-c", `mkdir -p '${dirV4}' '${dirV6}' && : > '${dirV4}/DOCKER-USER' && : > '${dirV4}/INPUT' && : > '${dirV4}/FORWARD' && : > '${dirV6}/DOCKER-USER' && : > '${dirV6}/INPUT' && : > '${dirV6}/FORWARD'`]);
+      for (const chainDir of [dirV4, dirV6]) {
+        mkdirSync(chainDir, { recursive: true });
+        for (const chain of ["DOCKER-USER", "INPUT", "FORWARD"]) {
+          writeFileSync(path.join(chainDir, chain), "");
+        }
+      }
 
       const readChain = (dir: string, chain: string) =>
         readFileSync(path.join(dir, chain), "utf8").split("\n").filter(Boolean);
@@ -303,38 +308,59 @@ esac
       expect(runGuard("--check").status).toBe(0);
 
       // Shared lock guard: --check waits for an in-progress --apply exclusive lock instead of observing a transient rebuild barrier.
-      if (spawnSync("sh", ["-c", "command -v flock >/dev/null 2>&1"]).status === 0) {
-        const savedEgress = readFileSync(path.join(dirV4, "HIVRA-GVISOR-EGRESS"), "utf8");
-        const holder = spawnSync(
-          "bash",
+      if (spawnSync("flock", ["--version"]).status === 0) {
+        const egressChainFile = path.join(dirV4, "HIVRA-GVISOR-EGRESS");
+        const savedEgress = readFileSync(egressChainFile, "utf8");
+        const holder = spawn(
+          "flock",
           [
-            "--noprofile",
-            "--norc",
-            "-c",
-            `set -euo pipefail
-exec 9>>"$1"
-flock 9
-printf '%s\\n' '-j DROP' > "$2"
-(exec 9>&-; bash "$3" --check) &
-check_pid=$!
-sleep 0.25
-printf '%s' "$4" > "$2"
-flock -u 9
-wait "$check_pid"`,
-            "--",
+            "-x",
             lockFile,
-            path.join(dirV4, "HIVRA-GVISOR-EGRESS"),
-            guardPath,
-            savedEgress,
+            process.execPath,
+            "-e",
+            "process.stdout.write('LOCKED\\n'); process.stdin.resume(); process.stdin.on('end', () => process.exit(0));",
           ],
-          { encoding: "utf8", env, timeout: 15_000 },
+          { stdio: ["pipe", "pipe", "pipe"] },
         );
-        expect({ status: holder.status, stderr: holder.stderr }).toEqual({ status: 0, stderr: "" });
+        try {
+          await new Promise<void>((resolve, reject) => {
+            holder.once("error", reject);
+            holder.stdout.on("data", (chunk) => {
+              if (chunk.toString("utf8").includes("LOCKED")) resolve();
+            });
+          });
+          writeFileSync(egressChainFile, "-j DROP\n");
+          const checker = spawn("bash", [guardPath, "--check"], { env });
+          let checkerExited = false;
+          let checkerStderr = "";
+          checker.stderr.on("data", (chunk) => {
+            checkerStderr += chunk.toString("utf8");
+          });
+          const checkerExit = new Promise<number | null>((resolve, reject) => {
+            checker.once("error", reject);
+            checker.once("close", (code) => {
+              checkerExited = true;
+              resolve(code);
+            });
+          });
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          expect(checkerExited).toBe(false);
+          writeFileSync(egressChainFile, savedEgress);
+          holder.stdin.end();
+          const [checkerCode, holderCode] = await Promise.all([
+            checkerExit,
+            new Promise<number | null>((resolve) => holder.once("close", resolve)),
+          ]);
+          expect({ status: checkerCode, stderr: checkerStderr }).toEqual({ status: 0, stderr: "" });
+          expect(holderCode).toBe(0);
+        } finally {
+          holder.kill();
+        }
       }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   it("isolates the guest Python exec supervisor (-I -B) and preserves the prior admitted adapter digest for zero-downtime rollover", () => {
     const gvisorDir = path.join(process.cwd(), "provisioner", "gvisor");
