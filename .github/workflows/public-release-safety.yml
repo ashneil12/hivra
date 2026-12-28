@@ -57,7 +57,7 @@ jobs:
       - name: Guard the brand export overwrite rule
         run: python3 -B docs/brand/test_export_brand_assets.py
 
-      - name: Guard public skill helper scripts and zero-leak hygiene
+      - name: Verify public local-model-fine-tuning skill scripts
         run: python3 -I -B skills/local-model-fine-tuning/tests/test_skill_scripts.py
 
       - name: Verify the dedicated GBrain runner lifecycle
