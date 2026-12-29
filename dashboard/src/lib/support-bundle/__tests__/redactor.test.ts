@@ -59,5 +59,10 @@ describe("SecretRedactor", () => {
     expect(redactor.redactText(`tok=${fakeOAuth} Basic ${fakeBasic}`)).toBe(`tok=${REDACTED_MASK} Basic ${REDACTED_MASK}`);
     expect(redactor.redactText(fakeQuery)).toBe(`https://panel.example.com/cb?token=${REDACTED_MASK}&ok=1`);
     expect(redactor.redactText(fakeJson)).toContain(`"Authorization":"${REDACTED_MASK}"`);
+    const fakeBgLive = ["hbg", "live", "Ab3Cd5Ef7Gh9Jk2Mn4Pq6Rs8Tu0VwXyZ1234"].join("_");
+    const fakeBgCanary = ["hbg", "canary", "Zy9Xw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0FeDcBa"].join("_");
+    expect(redactor.redactText(`grant=${fakeBgLive} canary=${fakeBgCanary}`)).toBe(
+      `grant=${REDACTED_MASK} canary=${REDACTED_MASK}`,
+    );
   });
 });

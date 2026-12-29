@@ -15,6 +15,46 @@ export interface OpenBaoClientOptions {
 
 const OPENBAO_MOUNT_SEGMENT_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 const OPENBAO_PATH_SEGMENT_PATTERN = /^[a-zA-Z0-9._:@+-]{1,128}$/;
+const OPENBAO_TRANSIT_KEY_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+const OPENBAO_TRANSIT_CIPHERTEXT_PATTERN = /^vault:v[1-9][0-9]*:[A-Za-z0-9+/=]{16,4096}$/;
+const TRANSIT_DEK_BYTES = 64;
+
+function normalizeOpenBaoTransitKeyName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!OPENBAO_TRANSIT_KEY_PATTERN.test(trimmed)) {
+    throw new ProviderError({
+      provider: "OpenBao",
+      code: "request_failed",
+      message: "Invalid OpenBao Transit key name.",
+    });
+  }
+  return encodeURIComponent(trimmed);
+}
+
+function validateTransitCiphertext(ciphertext: string): string {
+  const trimmed = String(ciphertext ?? "").trim();
+  if (!OPENBAO_TRANSIT_CIPHERTEXT_PATTERN.test(trimmed)) {
+    throw new ProviderError({
+      provider: "OpenBao",
+      code: "request_failed",
+      message: "Invalid OpenBao Transit ciphertext format.",
+    });
+  }
+  return trimmed;
+}
+
+function encodeTransitContext(context?: string): string | undefined {
+  if (context === undefined) return undefined;
+  const trimmed = context.trim();
+  if (!trimmed || trimmed.length > 512) {
+    throw new ProviderError({
+      provider: "OpenBao",
+      code: "request_failed",
+      message: "Invalid OpenBao Transit key derivation context.",
+    });
+  }
+  return Buffer.from(trimmed, "utf8").toString("base64");
+}
 
 function normalizeOpenBaoMount(raw: string, fallback: string): string {
   const trimmed = stripTrailingSlashesLinear(raw.trim().replace(/^\/+/, ""));
@@ -188,5 +228,178 @@ export class OpenBaoClient {
       { "X-Vault-Token": vaultToken },
     );
     return Array.isArray(res.data?.keys) ? res.data.keys : [];
+  }
+
+  /**
+   * Ensures a per-tenant non-exportable Transit KEK exists (`aes256-gcm96`).
+   */
+  async ensureTransitKey(
+    transitMount: string,
+    keyName: string,
+    vaultToken: string,
+    options: { derived?: boolean; type?: "aes256-gcm96" | "chacha20-poly1305" } = {},
+  ): Promise<{ mount: string; keyName: string; keyRef: string }> {
+    const cleanMount = normalizeOpenBaoMount(transitMount, "transit");
+    const encodedKey = normalizeOpenBaoTransitKeyName(keyName);
+    await this.http.request(
+      "POST",
+      `/${cleanMount}/keys/${encodedKey}`,
+      {
+        type: options.type ?? "aes256-gcm96",
+        derived: options.derived === true,
+        exportable: false,
+        allow_plaintext_backup: false,
+      },
+      { "X-Vault-Token": vaultToken },
+    );
+    return {
+      mount: cleanMount,
+      keyName: keyName.trim(),
+      keyRef: `${cleanMount}/keys/${keyName.trim()}`,
+    };
+  }
+
+  /**
+   * Wraps a 512-bit (64-byte) LUKS2 DEK using OpenBao Transit.
+   * Plaintext DEKs are strictly validated and never embedded in error messages.
+   */
+  async wrapDek(
+    transitMount: string,
+    keyName: string,
+    dek: Buffer,
+    vaultToken: string,
+    options: { context?: string } = {},
+  ): Promise<{ ciphertext: string; keyVersion: number | null }> {
+    if (!Buffer.isBuffer(dek) || dek.length !== TRANSIT_DEK_BYTES) {
+      throw new ProviderError({
+        provider: "OpenBao",
+        code: "request_failed",
+        message: `LUKS2 DEK must be exactly ${TRANSIT_DEK_BYTES} bytes.`,
+      });
+    }
+    const cleanMount = normalizeOpenBaoMount(transitMount, "transit");
+    const encodedKey = normalizeOpenBaoTransitKeyName(keyName);
+    const encodedContext = encodeTransitContext(options.context);
+    const body: Record<string, unknown> = {
+      plaintext: dek.toString("base64"),
+      ...(encodedContext ? { context: encodedContext } : {}),
+    };
+    const res = await this.http.request<{
+      data?: { ciphertext?: string; key_version?: number };
+    }>("POST", `/${cleanMount}/encrypt/${encodedKey}`, body, {
+      "X-Vault-Token": vaultToken,
+    });
+    const ciphertext = res.data?.ciphertext;
+    if (typeof ciphertext !== "string" || !OPENBAO_TRANSIT_CIPHERTEXT_PATTERN.test(ciphertext)) {
+      throw new ProviderError({
+        provider: "OpenBao",
+        code: "invalid_response",
+        message: "OpenBao Transit encrypt did not return a valid vault ciphertext.",
+      });
+    }
+    return {
+      ciphertext,
+      keyVersion: typeof res.data?.key_version === "number" ? res.data.key_version : null,
+    };
+  }
+
+  /**
+   * Unwraps a Transit-wrapped 512-bit (64-byte) LUKS2 DEK.
+   * Callers MUST zeroize the returned Buffer immediately after sealing/unlock.
+   */
+  async unwrapDek(
+    transitMount: string,
+    keyName: string,
+    ciphertext: string,
+    vaultToken: string,
+    options: { context?: string } = {},
+  ): Promise<Buffer> {
+    const cleanMount = normalizeOpenBaoMount(transitMount, "transit");
+    const encodedKey = normalizeOpenBaoTransitKeyName(keyName);
+    const validCiphertext = validateTransitCiphertext(ciphertext);
+    const encodedContext = encodeTransitContext(options.context);
+    const body: Record<string, unknown> = {
+      ciphertext: validCiphertext,
+      ...(encodedContext ? { context: encodedContext } : {}),
+    };
+    const res = await this.http.request<{
+      data?: { plaintext?: string };
+    }>("POST", `/${cleanMount}/decrypt/${encodedKey}`, body, {
+      "X-Vault-Token": vaultToken,
+    });
+    const encodedPlaintext = res.data?.plaintext;
+    if (typeof encodedPlaintext !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(encodedPlaintext)) {
+      throw new ProviderError({
+        provider: "OpenBao",
+        code: "invalid_response",
+        message: "OpenBao Transit decrypt did not return valid 512-bit plaintext key material.",
+      });
+    }
+    const dek = Buffer.from(encodedPlaintext, "base64");
+    if (dek.length !== TRANSIT_DEK_BYTES) {
+      dek.fill(0);
+      throw new ProviderError({
+        provider: "OpenBao",
+        code: "invalid_response",
+        message: `Unwrapped LUKS2 DEK has unexpected length (expected ${TRANSIT_DEK_BYTES} bytes).`,
+      });
+    }
+    return dek;
+  }
+
+  /**
+   * Re-wraps an existing Transit ciphertext under the latest KEK version without
+   * exposing plaintext DEK material to the control plane.
+   */
+  async rewrapDek(
+    transitMount: string,
+    keyName: string,
+    ciphertext: string,
+    vaultToken: string,
+    options: { context?: string } = {},
+  ): Promise<{ ciphertext: string; keyVersion: number | null }> {
+    const cleanMount = normalizeOpenBaoMount(transitMount, "transit");
+    const encodedKey = normalizeOpenBaoTransitKeyName(keyName);
+    const validCiphertext = validateTransitCiphertext(ciphertext);
+    const encodedContext = encodeTransitContext(options.context);
+    const body: Record<string, unknown> = {
+      ciphertext: validCiphertext,
+      ...(encodedContext ? { context: encodedContext } : {}),
+    };
+    const res = await this.http.request<{
+      data?: { ciphertext?: string; key_version?: number };
+    }>("POST", `/${cleanMount}/rewrap/${encodedKey}`, body, {
+      "X-Vault-Token": vaultToken,
+    });
+    const rewrapped = res.data?.ciphertext;
+    if (typeof rewrapped !== "string" || !OPENBAO_TRANSIT_CIPHERTEXT_PATTERN.test(rewrapped)) {
+      throw new ProviderError({
+        provider: "OpenBao",
+        code: "invalid_response",
+        message: "OpenBao Transit rewrap did not return a valid vault ciphertext.",
+      });
+    }
+    return {
+      ciphertext: rewrapped,
+      keyVersion: typeof res.data?.key_version === "number" ? res.data.key_version : null,
+    };
+  }
+
+  /**
+   * Rotates a per-tenant Transit KEK to a new key version.
+   */
+  async rotateTransitKey(
+    transitMount: string,
+    keyName: string,
+    vaultToken: string,
+  ): Promise<void> {
+    const cleanMount = normalizeOpenBaoMount(transitMount, "transit");
+    const encodedKey = normalizeOpenBaoTransitKeyName(keyName);
+    await this.http.request(
+      "POST",
+      `/${cleanMount}/keys/${encodedKey}/rotate`,
+      {},
+      { "X-Vault-Token": vaultToken },
+    );
   }
 }

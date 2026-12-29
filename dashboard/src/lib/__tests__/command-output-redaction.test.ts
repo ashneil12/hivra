@@ -255,12 +255,16 @@ describe("redactSensitiveCommandOutput", () => {
         `x%20hbe1_${body(43)}`,
         `workspace hws1_${body(43)}`,
         `cli hvu_${"a".repeat(64)}`,
+        `breakglass hbg_live_${body(48)}`,
+        `canary hbg_canary_${body(48)}`,
       ].join("\n");
 
       expect(redactSensitiveCommandOutput(raw, 1000)).toBe([
         "x%20[REDACTED]",
         "workspace [REDACTED]",
         "cli [REDACTED]",
+        "breakglass [REDACTED]",
+        "canary [REDACTED]",
       ].join("\n"));
     });
   });

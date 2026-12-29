@@ -46,6 +46,20 @@ regex = '''\bsb_secret_[A-Za-z0-9_-]{20,}'''
 entropy = 3.0
 keywords = ["sb_secret_"]
 
+[[rules]]
+id = "hivra-break-glass-token"
+description = "Hivra temporary break-glass access token: hbg_live_ or hbg_canary_ plus 32+ base64url characters"
+regex = '''\bhbg_(?:live|canary)_[A-Za-z0-9_-]{32,}\b'''
+entropy = 3.5
+keywords = ["hbg_live_", "hbg_canary_"]
+
+[[rules]]
+id = "hivra-owner-workload-token"
+description = "Hivra guest owner workload token: hwo_<base64url>.<base64url>"
+regex = '''\bhwo_[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}\b'''
+entropy = 3.5
+keywords = ["hwo_"]
+
 # Reviewed false positives. There are no line-number pins: a line pin binds a
 # path, a rule and a line but not the matched value, so a real credential pasted
 # on a pinned line would inherit it, and every edit above the line breaks it.

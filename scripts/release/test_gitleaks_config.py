@@ -39,6 +39,8 @@ EXPECTED_RULE_IDS = {
     "hivra-managed-venice-proxy-key",
     "hivra-activity-collector-token",
     "hivra-server-enrollment-code",
+    "hivra-break-glass-token",
+    "hivra-owner-workload-token",
     "bankr-api-key",
     "supabase-secret-key",
 }
@@ -124,9 +126,12 @@ class RuleSet(unittest.TestCase):
                 "hivra-managed-venice-proxy-key": "hven_live_" + b64url(32),
                 "hivra-activity-collector-token": f"hvra_otlp_v1.{b64url(24)}.{b64url(32)}",
                 "hivra-server-enrollment-code": "hse1_" + base32_lower(32),
+                "hivra-break-glass-token": "hbg_live_" + b64url(48),
+                "hivra-owner-workload-token": f"hwo_{b64url(24)}.{b64url(48)}",
                 "bankr-api-key": "bk_" + alnum(40),
                 "supabase-secret-key": "sb_secret_" + b64url(30),
             }
+            canary_bg = "hbg_canary_" + b64url(48)
             samples_ptr = "bk_ptr_" + alnum(40)
             # The shapes the repo's own fixtures use: prefix, short id, underscore, secret.
             bankr_shapes = ["bk_usr_" + alnum(8) + "_" + alnum(32), "bk_ptr_" + alnum(8) + "_" + alnum(32),
@@ -136,6 +141,8 @@ class RuleSet(unittest.TestCase):
                     with self.subTest(rule=rule_id, template=template):
                         self.assertTrue(detects(rule_id, template.format(t=token)))
             self.assertTrue(detects("bankr-api-key", f"key {samples_ptr}"))
+            self.assertTrue(detects("hivra-break-glass-token", f'const grant = "{canary_bg}";'))
+            self.assertTrue(detects("hivra-break-glass-token", f"see {canary_bg} here"))
             for shape in bankr_shapes:
                 with self.subTest(rule="bankr-api-key", shape=shape[:12]):
                     self.assertTrue(detects("bankr-api-key", f'const key = "{shape}";'))
@@ -159,6 +166,18 @@ class RuleSet(unittest.TestCase):
                 "hse1_" + "a" * 32,
                 "hse1_" + base32_lower(31),
                 "hse1_" + "A1" * 16,  # outside the lowercase base32 alphabet
+            ],
+            "hivra-break-glass-token": [
+                "hbg_live_short",
+                "hbg_canary_short",
+                "hbg_live_" + "A" * 48,
+                "hbg_canary_" + "ab" * 24,
+                "xhbg_live_" + b64url(48),
+            ],
+            "hivra-owner-workload-token": [
+                "hwo_short.short",
+                "hwo_" + "A" * 24 + "." + "A" * 48,
+                "xhwo_" + b64url(24) + "." + b64url(48),
             ],
             "bankr-api-key": [
                 "bk_usr_abcd1234_usersecretvalue000",
