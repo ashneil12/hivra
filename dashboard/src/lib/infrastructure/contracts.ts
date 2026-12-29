@@ -1393,28 +1393,16 @@ export const GvisorDeploymentTargetDtoSchema = z.object({
     kind: z.literal("gvisor"),
     launchReady: z.boolean(),
     hostIdentityDigest: z.string().regex(/^[0-9a-f]{64}$/),
-    adapter: z.object({
-      version: z.enum(["2026.09.15.1", "2026.10.20.1"]),
-      sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    }).strict(),
-    runtime: z.object({
-      path: z.literal("/usr/local/bin/runsc"),
-      sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    }).strict(),
-    runtimeCompatibility: z.object({
-      contractVersion: z.literal(1),
-      supportedWorkloadKinds: z.tuple([z.literal("linux-terminal")]),
-    }).strict(),
+    adapter: z.object({ version: z.enum(["2026.09.15.1", "2026.10.20.1"]), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
+    runtime: z.object({ path: z.literal("/usr/local/bin/runsc"), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
+    runtimeCompatibility: z.object({ contractVersion: z.literal(1), supportedWorkloadKinds: z.tuple([z.literal("linux-terminal")]) }).strict(),
     resourcePolicy: z.object({
       reservationEqualsMaximum: z.literal(true),
       aggregateAdmission: z.literal("serialized-host-headroom-v1"),
       cpuOvercommitRatio: z.number().min(1).max(4).multipleOf(0.25).optional(),
       memoryOvercommitRatio: z.literal(1).optional(),
     }).strict(),
-    access: z.object({
-      terminal: z.literal("owner-gated-command-v1"),
-      publicPorts: z.literal(false),
-    }).strict(),
+    access: z.object({ terminal: z.literal("owner-gated-command-v1"), publicPorts: z.literal(false) }).strict(),
     desktop: z.literal(false),
     windows: z.literal(false),
   }).strict(),

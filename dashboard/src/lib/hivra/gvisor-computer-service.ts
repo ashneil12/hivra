@@ -7,10 +7,17 @@ import { z } from "zod";
 import type { ManagedGvisorAuthority } from "./managed-gvisor-authority";
 import { claudeSandboxPilot } from "./claude-sandbox-pilot";
 import {
-  managedGvisorCpuOvercommitRatio,
   managedGvisorDiskAdmissionEnabled,
   managedGvisorIdlePilotConfig,
 } from "./managed-gvisor-launch-config";
+import {
+  GVISOR_ADAPTER_PATH,
+  preparationFailureMessage,
+  preparationFailureStage,
+  previousAdapter,
+  previousAdapterLacksDiskAdmission,
+  resolveDispatchCpuOvercommitRatio,
+} from "./gvisor-computer-dispatch-helpers";
 import { isCanonicalGitCanaryDeployment } from "./canonical-git-canary";
 import { GvisorTierArchive, GvisorTierHandoff, gvisorTierIdleHours, gvisorTierKey, gvisorTierPilot } from "./gvisor-tier-handoff";
 
@@ -32,18 +39,16 @@ import { runProxmoxHostScript, runProxmoxHostScriptWithStdin } from "@/lib/servi
 import {
   GvisorComputerReceiptSchema, GvisorComputerRequestSchema, GvisorExecReceiptSchema,
   HIVRA_GVISOR_ADAPTER_VERSION, HIVRA_GVISOR_BUNDLE_SHA256, HIVRA_GVISOR_BUNDLE_URL, HIVRA_GVISOR_PREVIOUS_ADAPTERS,
-  HIVRA_GVISOR_SELF_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO,
-  isGvisorPendingBoundObservation, isGvisorPreflightFresh, isHivraGvisorPrepareStage, isValidGvisorCpuOvercommitRatio,
+  isGvisorPendingBoundObservation, isGvisorPreflightFresh, isValidGvisorCpuOvercommitRatio,
   type GvisorComputerReceipt, type GvisorComputerRequest, type HivraGvisorPrepareStage,
 } from "./gvisor-computer-contract";
 
-const ADAPTER = "/opt/hivra/gvisor-adapter/hivra-gvisor-adapter";
+const ADAPTER = GVISOR_ADAPTER_PATH;
 const RESULT = "HIVRA_GVISOR_V1 ";
 const EXEC_RESULT = "HIVRA_GVISOR_EXEC_V1 ";
 const EXEC_MAX_WIRE_OUTPUT_BYTES = 800 * 1024;
 const TIER_RESULT = "HIVRA_GVISOR_TIER_V1 ";
 const ADMISSION_RESULT = "HIVRA_GVISOR_ADMISSION_V1 ";
-const PREPARE_FAILURE = "HIVRA_GVISOR_PREPARE_FAILED_V1 ";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DiskAdmissionResult = z.object({
   version: z.literal(1),
@@ -98,49 +103,12 @@ export class GvisorPreparationError extends GvisorComputerError {
   }
 }
 
-function preparationFailureStage(stdout: string, stderr: string): HivraGvisorPrepareStage | null {
-  const stage = `${stdout}\n${stderr}`.split("\n")
-    .find(line => line.startsWith(PREPARE_FAILURE))
-    ?.slice(PREPARE_FAILURE.length).trim();
-  return isHivraGvisorPrepareStage(stage) ? stage : null;
-}
-
-function preparationFailureMessage(stage: HivraGvisorPrepareStage | null): string {
-  const messages: Record<HivraGvisorPrepareStage, string> = {
-    "host-eligibility": "The host no longer meets the supported gVisor preparation requirements.",
-    prerequisites: "The required Docker and installation tools could not be prepared on this host.",
-    "bundle-download": "The pinned gVisor bundle could not be downloaded.",
-    "bundle-checksum": "The downloaded gVisor bundle did not match its pinned checksum.",
-    "bundle-validation": "The pinned gVisor bundle did not contain the expected safe runtime files.",
-    "installed-adapter-check": "The host has a Linux Sandbox adapter Hivra does not recognize. Existing runtime files were not replaced.",
-    "installed-identity-check": "The host has a conflicting gVisor runtime identity. Existing runtime files were not replaced.",
-    "asset-installation": "The pinned gVisor runtime files could not be installed.",
-    "runtime-registration": "Docker did not confirm the exact runsc runtime path within 30 seconds of its configuration reload.",
-    "sidecar-validation": "The installed gVisor runtime sidecars did not pass their pinned identity checks.",
-    "network-egress-guard": "The sandbox private-network egress firewall rules could not be applied or verified on this host.",
-    "image-pull": "The pinned Linux application image could not be downloaded.",
-    "sandbox-smoke-test": "The prepared gVisor runtime did not pass its isolated sandbox test.",
-  };
-  return stage ? messages[stage] : "The gVisor host preparation could not be confirmed.";
-}
-
 type GvisorBinding = Pick<GvisorAgent, "infrastructure_connection_id" | "infrastructure_connection_revision"
   | "deployment_target_id" | "gvisor_adapter_sha256" | "gvisor_runtime_sha256"> & {
     gvisor_adapter_version?: string;
     gvisor_claude_terminal_image?: string | null;
     hostIdentityDigest?: string;
   };
-
-/** One of Hivra's own earlier adapter releases, by its exact identity. */
-function previousAdapter(version: unknown, sha256: unknown): boolean {
-  return HIVRA_GVISOR_PREVIOUS_ADAPTERS.some(entry => entry.version === version && entry.sha256 === sha256);
-}
-
-/** Earlier adapter releases that predate managed requireDiskAdmission support. */
-function previousAdapterLacksDiskAdmission(version: unknown, sha256: unknown): boolean {
-  return HIVRA_GVISOR_PREVIOUS_ADAPTERS.some(entry => entry.version === version && entry.sha256 === sha256
-    && !("supportsDiskAdmission" in entry && entry.supportsDiskAdmission === true));
-}
 
 async function executionAuthority(userId: string, targetId: string, binding?: GvisorBinding,
   operation?: GvisorComputerRequest["operation"], exactManaged = false) {
@@ -246,33 +214,8 @@ identity_fail() { printf 'HIVRA_GVISOR_IDENTITY_MISMATCH\\n' >&2; exit 1; }
 ${runAdapter}`;
 }
 
-function resolveDispatchCpuOvercommitRatio(
-  authority: Awaited<ReturnType<typeof executionAuthority>>,
-  exactManaged: boolean,
-  env: NodeJS.ProcessEnv = process.env,
-): number | undefined {
-  const adapter = authority.target.capabilities.adapter as { version?: unknown; sha256?: unknown } | undefined;
-  // Prior admitted adapters have a strict stdin key allowlist and do not accept
-  // cpuOvercommitRatio; omit it so hosts on earlier releases keep working at 1:1
-  // with zero downtime until prepared with the current adapter.
-  if (previousAdapter(adapter?.version, adapter?.sha256)) {
-    return undefined;
-  }
-  if (exactManaged) {
-    const ratio = managedGvisorCpuOvercommitRatio(env);
-    if (ratio === null) {
-      throw new GvisorComputerError("not_ready", "The managed gVisor CPU overcommit policy is invalid.");
-    }
-    return ratio;
-  }
-  const policyRatio = resolveProxmoxHostCapacityPolicy(authority.connection.configuration?.capacityPolicy)?.cpuCeilingDensity;
-  if (isValidGvisorCpuOvercommitRatio(policyRatio)) {
-    return policyRatio;
-  }
-  const targetRatio = (authority.target.capabilities.resourcePolicy as { cpuOvercommitRatio?: unknown } | undefined)?.cpuOvercommitRatio;
-  return isValidGvisorCpuOvercommitRatio(targetRatio)
-    ? targetRatio
-    : HIVRA_GVISOR_SELF_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO;
+function failInvalidManagedCpuOvercommitPolicy(): never {
+  throw new GvisorComputerError("not_ready", "The managed gVisor CPU overcommit policy is invalid.");
 }
 
 async function invokeOnTarget(userId: string, targetId: string, request: GvisorComputerRequest, binding?: GvisorBinding,
@@ -285,7 +228,9 @@ async function invokeOnTarget(userId: string, targetId: string, request: GvisorC
     && (request.operation === "create" || request.operation === "start");
   const isAdmissionOp = request.operation === "create" || request.operation === "start"
     || request.operation === "resize" || request.operation === "update";
-  const cpuOvercommitRatio = isAdmissionOp ? resolveDispatchCpuOvercommitRatio(authority, exactManaged) : undefined;
+  const cpuOvercommitRatio = isAdmissionOp
+    ? resolveDispatchCpuOvercommitRatio(authority, exactManaged, failInvalidManagedCpuOvercommitPolicy)
+    : undefined;
   const parsed = GvisorComputerRequestSchema.parse(isAdmissionOp
     ? { ...request, hostMemoryReserveMb: resolveProxmoxHostCapacityPolicy(authority.connection.configuration?.capacityPolicy).hostMemoryReserveMb,
       ...(cpuOvercommitRatio !== undefined ? { cpuOvercommitRatio } : {}),
@@ -689,7 +634,9 @@ async function invokeTier(agent: GvisorAgent, row: GvisorTierHandoff,
   const acknowledgement = `HIVRA_GVISOR_TIER_ACK ${randomUUID()}`;
   const guard = identityGuard(row.adapter_sha256, row.runtime_sha256, `'${ADAPTER}'
 printf '%s\\n' '${acknowledgement}'`);
-  const tierCpuOvercommitRatio = restore ? resolveDispatchCpuOvercommitRatio(authority, true) : undefined;
+  const tierCpuOvercommitRatio = restore
+    ? resolveDispatchCpuOvercommitRatio(authority, true, failInvalidManagedCpuOvercommitPolicy)
+    : undefined;
   const response = await runProxmoxHostScriptWithStdin(guard, JSON.stringify({
     operation, ownerHash: ownerHash(agent.user_id), computerId: agent.id, sandboxId,
     ...(restore ? { cpu: Number(agent.cpu), memoryMb: Math.round(Number(agent.ram) * 1024),
