@@ -445,4 +445,173 @@ describe("hivra-accessd — Real Daemon Process, Instant Kill & Tamper-Evident A
       await new Promise<void>((resolve) => keepaliveServer.close(() => resolve()));
     }
   });
+
+  it("preserves valid grant JTIs across graceful SIGTERM restart, coalesces concurrent revocations to one audit entry, and blocks NUL argv or non-system executables", async () => {
+    const cp = makeEd25519Pair();
+    const instanceId = randomUUID();
+    const tenantId = "user_resilience_1";
+
+    const stateDir = path.join(tmpDir, "resilience-state");
+    const workspaceDir = path.join(tmpDir, "resilience-ws");
+    const logDir = path.join(tmpDir, "resilience-logs");
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    fs.mkdirSync(logDir, { recursive: true });
+
+    const baseEnv = {
+      HIVRA_INSTANCE_ID: instanceId,
+      HIVRA_TENANT_ID: tenantId,
+      HIVRA_ACCESSD_STATE_DIR: stateDir,
+      HIVRA_WORKSPACE_DIR: workspaceDir,
+      HIVRA_LOG_DIR: logDir,
+      HIVRA_CP_PUBLIC_KEY_PEM: cp.publicKeyPem,
+      HIVRA_ENV: "canary",
+      HIVRA_KILL_GRACE_MS: "250",
+    };
+
+    const proc1 = await startAccessdProcess(baseEnv);
+    let survivingGrantToken: string;
+    try {
+      const survivingGrant = mintBreakGlassToken({
+        environment: "canary",
+        tenantId,
+        targetType: "sandbox",
+        targetId: instanceId,
+        guestPubkeySha256: proc1.guestPubkeySha256,
+        grantee: { type: "hivra_support", label: "Support", actorId: "staff_2" },
+        scopes: ["exec:bounded", "logs:read"],
+        reason: "Graceful restart resilience test",
+        ttlSeconds: 600,
+        controlPlanePrivateKeyPem: cp.privateKeyPem,
+      });
+      survivingGrantToken = survivingGrant.token;
+
+      // Reject NUL byte in argv with audited 400 (never unaudited 500)
+      const nulArgvRes = await fetch(`${proc1.baseUrl}/v1/exec`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${survivingGrantToken}` },
+        body: JSON.stringify({ argv: ["echo", "bad\u0000arg"] }),
+      });
+      expect(nulArgvRes.status).toBe(400);
+      expect(await nulArgvRes.json()).toEqual({ error: "invalid_argv" });
+
+      // Reject arbitrary non-system / relative executables with 403
+      const badExecRes = await fetch(`${proc1.baseUrl}/v1/exec`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${survivingGrantToken}` },
+        body: JSON.stringify({ argv: ["/tmp/evil-binary", "arg"] }),
+      });
+      expect(badExecRes.status).toBe(403);
+      expect(await badExecRes.json()).toEqual({ error: "executable_not_allowed" });
+
+      // Reject invalid non-positive timeoutMs cleanly
+      const badTimeoutRes = await fetch(`${proc1.baseUrl}/v1/exec`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${survivingGrantToken}` },
+        body: JSON.stringify({ argv: ["echo", "hi"], timeoutMs: -5 }),
+      });
+      expect(badTimeoutRes.status).toBe(400);
+      expect(await badTimeoutRes.json()).toEqual({ error: "invalid_timeout" });
+
+      // Start an active exec under survivingGrant, then trigger graceful SIGTERM restart
+      const inFlightExec = fetch(`${proc1.baseUrl}/v1/exec`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${survivingGrantToken}` },
+        body: JSON.stringify({ argv: ["sleep", "30"], timeoutMs: 20_000 }),
+      }).catch(() => null);
+      await new Promise((r) => setTimeout(r, 150));
+
+      const stopStarted = Date.now();
+      await proc1.stop();
+      expect(Date.now() - stopStarted).toBeLessThan(2_500);
+      await inFlightExec;
+    } finally {
+      await proc1.stop();
+    }
+
+    // Restart daemon: survivingGrant MUST still be valid (not burned by daemon_shutdown)
+    const proc2 = await startAccessdProcess(baseEnv);
+    try {
+      const afterRestartExec = await fetch(`${proc2.baseUrl}/v1/exec`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${survivingGrantToken}` },
+        body: JSON.stringify({ argv: ["echo", "still-valid"] }),
+      });
+      expect(afterRestartExec.status).toBe(200);
+      const afterRestartBody = await afterRestartExec.json();
+      expect(afterRestartBody.stdout.trim()).toBe("still-valid");
+
+      // Concurrent revocations on an active grant coalesce and append exactly ONE grant_revoked entry
+      const raceGrant = mintBreakGlassToken({
+        environment: "canary",
+        tenantId,
+        targetType: "sandbox",
+        targetId: instanceId,
+        guestPubkeySha256: proc2.guestPubkeySha256,
+        grantee: { type: "hivra_support", label: "Support", actorId: "staff_2" },
+        scopes: ["exec:bounded"],
+        reason: "Concurrent revocation race test",
+        ttlSeconds: 600,
+        controlPlanePrivateKeyPem: cp.privateKeyPem,
+      });
+
+      const sleepReq = fetch(`${proc2.baseUrl}/v1/exec`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${raceGrant.token}` },
+        body: JSON.stringify({ argv: ["sleep", "30"], timeoutMs: 20_000 }),
+      });
+      await new Promise((r) => setTimeout(r, 150));
+
+      const revokedAt = new Date().toISOString();
+      const revokeSig = signRevocation({
+        grantId: raceGrant.payload.grantId,
+        instanceId,
+        jti: raceGrant.payload.jti,
+        revokedAt,
+        privateKeyPem: cp.privateKeyPem,
+      });
+      const revokeBody = JSON.stringify({
+        grantId: raceGrant.payload.grantId,
+        jti: raceGrant.payload.jti,
+        revokedAt,
+        signature: revokeSig,
+      });
+
+      const [r1, r2, r3] = await Promise.all([
+        fetch(`${proc2.baseUrl}/v1/revocations`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: revokeBody,
+        }),
+        fetch(`${proc2.baseUrl}/v1/revocations`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: revokeBody,
+        }),
+        fetch(`${proc2.baseUrl}/v1/revocations`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: revokeBody,
+        }),
+      ]);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      expect(r3.status).toBe(200);
+      await sleepReq;
+
+      const auditRes = await fetch(`${proc2.baseUrl}/v1/audit-log`, {
+        headers: { Authorization: `Bearer ${survivingGrantToken}` },
+      }).then((r) => r.json());
+      const chainResult = verifyAuditChain(auditRes.entries, auditRes.guestPublicKeyPem, {
+        expectedInstanceId: instanceId,
+      });
+      expect(chainResult.valid).toBe(true);
+      const revokeEntries = auditRes.entries.filter(
+        (entry: { channel: string; grantId: string | null }) =>
+          entry.channel === "grant_revoked" && entry.grantId === raceGrant.payload.grantId,
+      );
+      expect(revokeEntries).toHaveLength(1);
+    } finally {
+      await proc2.stop();
+    }
+  });
 });

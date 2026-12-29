@@ -113,6 +113,9 @@ describe("Encrypted Sandboxes — Break-Glass Token Security (Negative Tests)", 
     expect(minted.token.startsWith("hbg_canary_")).toBe(true);
     expect(BREAK_GLASS_TOKEN_PATTERN.test(minted.token)).toBe(true);
     expect(minted.tokenSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(minted.payload.grantId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
     expect(minted.ownerKeySigSha256).toBeNull();
 
     const verified = verifyBreakGlassToken({

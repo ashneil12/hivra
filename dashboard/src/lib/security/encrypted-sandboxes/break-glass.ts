@@ -259,7 +259,7 @@ export function mintBreakGlassToken(input: MintBreakGlassTokenInput): MintedBrea
 
   const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
   const jti = input.jti ?? randomUUID();
-  const grantId = input.grantId ?? `bg_${jti}`;
+  const grantId = input.grantId ?? randomUUID();
   const signerMode: BreakGlassSignerMode = input.ownerPrivateKeyPem ? "owner_key_and_cp" : "cp_signed";
 
   const candidate: BreakGlassTokenPayload = {

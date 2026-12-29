@@ -22,6 +22,8 @@ export const CUSTOM_RULE_IDS = [
   'hivra-server-enrollment-code',
   'bankr-api-key',
   'supabase-secret-key',
+  'hivra-break-glass-token',
+  'hivra-owner-workload-token',
 ];
 
 const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -42,6 +44,8 @@ export function generateProbeTokens(random = randomBytes) {
     'hivra-server-enrollment-code': `hse1_${fromAlphabet(BASE32, 32, random)}`,
     'bankr-api-key': `bk_${fromAlphabet(ALNUM, 40, random)}`,
     'supabase-secret-key': `sb_secret_${base64url(30, random)}`,
+    'hivra-break-glass-token': `hbg_live_${base64url(36, random)}`,
+    'hivra-owner-workload-token': `hwo_${base64url(18, random)}.${base64url(36, random)}`,
   };
 }
 
@@ -55,9 +59,16 @@ export function probeFiles(tokens) {
       `const a = "${t['hivra-activity-collector-token']}";`,
       `const b = "${t['bankr-api-key']}";`,
       `let c = \`${t['supabase-secret-key']}\`;`,
+      `const d = "${t['hivra-break-glass-token']}";`,
+      `const e = "${t['hivra-owner-workload-token']}";`,
       '',
     ].join('\n'),
-    'list.json': `${JSON.stringify([t['bankr-api-key'], t['hivra-managed-venice-proxy-key']])}\n`,
+    'list.json': `${JSON.stringify([
+      t['bankr-api-key'],
+      t['hivra-managed-venice-proxy-key'],
+      t['hivra-break-glass-token'],
+      t['hivra-owner-workload-token'],
+    ])}\n`,
   };
 }
 

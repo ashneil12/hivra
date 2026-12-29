@@ -41,6 +41,7 @@ const MAX_FILE_READ_BYTES = 256 * 1024;
 const MAX_LOG_READ_BYTES = 128 * 1024;
 const DEFAULT_KILL_GRACE_MS = 3_000;
 const DEFAULT_KEEPALIVE_INTERVAL_MS = 30_000;
+const EXEC_WATCHDOG_INTERVAL_MS = 100; // Constant interval watchdog (CodeQL-safe)
 const KEEPALIVE_MAX_AGE_SECONDS = 60;
 const MIN_BREAK_GLASS_TTL_SECONDS = 300;
 const MAX_BREAK_GLASS_TTL_SECONDS = 14_400;
@@ -69,6 +70,15 @@ const IP_DISPLAY_FLAGS = new Set(["-4", "-6", "-br", "-j"]);
 const IP_SHOW_OBJECTS = new Set(["addr", "route", "link", "neigh"]);
 const SS_READONLY_FLAGS = new Set(["-t", "-u", "-l", "-n", "-a", "-4", "-6"]);
 const GETENT_HOST_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/;
+const SYSTEM_BIN_DIRS = Object.freeze([
+  "/usr/local/sbin",
+  "/usr/local/bin",
+  "/usr/sbin",
+  "/usr/bin",
+  "/sbin",
+  "/bin",
+]);
+const EXEC_BASENAME_PATTERN = /^[A-Za-z0-9._+-]{1,64}$/;
 
 const SENSITIVE_FILE_SEGMENTS = new Set([
   ".ssh",
@@ -221,6 +231,54 @@ function readRegularFileBounded(filePath, maxBytes) {
 }
 
 /**
+ * Resolves a command name (or absolute path inside SYSTEM_BIN_DIRS) strictly
+ * against entries present in read-only system binary directories.
+ * Prevents executing arbitrary dropped binaries from workspace/tmp or relative paths,
+ * and returns a directory-listing-derived path with no direct user-string taint.
+ */
+function resolveSystemExecutable(rawProgram) {
+  if (typeof rawProgram !== "string" || !rawProgram || rawProgram.includes("\0")) {
+    return null;
+  }
+  let searchDirs = SYSTEM_BIN_DIRS;
+  let candidateName = rawProgram;
+  if (rawProgram.includes("/")) {
+    const normalized = path.posix.normalize(rawProgram);
+    const dir = path.posix.dirname(normalized);
+    const base = path.posix.basename(normalized);
+    const matchedDir = SYSTEM_BIN_DIRS.find((allowedDir) => allowedDir === dir);
+    if (!matchedDir) {
+      return null;
+    }
+    searchDirs = [matchedDir];
+    candidateName = base;
+  }
+  if (candidateName === "." || candidateName === ".." || !EXEC_BASENAME_PATTERN.test(candidateName)) {
+    return null;
+  }
+  for (const dir of searchDirs) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir);
+    } catch {
+      continue;
+    }
+    const matchedEntry = entries.find((entry) => entry === candidateName);
+    if (!matchedEntry) continue;
+    const resolvedPath = path.posix.join(dir, matchedEntry);
+    try {
+      const stat = fs.statSync(resolvedPath);
+      if (!stat.isFile()) continue;
+      fs.accessSync(resolvedPath, fs.constants.X_OK);
+      return resolvedPath;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+/**
  * Strict read-only subcommand/flag validator for `network:diag`.
  * Prevents arbitrary file reads (`ip -batch`, `ss -F`, `getent shadow`) and
  * command execution (`ip netns exec`) or network mutation (`ip link/route set`).
@@ -230,29 +288,50 @@ export function validateNetworkDiagCommand(program, rawArgs) {
   if (program === "ip") {
     let idx = 0;
     const seenFlags = new Set();
+    const safeFlags = [];
     while (idx < args.length && IP_DISPLAY_FLAGS.has(args[idx])) {
       if (seenFlags.has(args[idx])) return { ok: false, reason: "duplicate_flag" };
       seenFlags.add(args[idx]);
+      for (const allowedFlag of IP_DISPLAY_FLAGS) {
+        if (allowedFlag === args[idx]) {
+          safeFlags.push(allowedFlag);
+          break;
+        }
+      }
       idx += 1;
     }
     const remaining = args.slice(idx);
     if (remaining.length !== 2 || !IP_SHOW_OBJECTS.has(remaining[0]) || remaining[1] !== "show") {
       return { ok: false, reason: "ip_subcommand_not_allowlisted" };
     }
-    return { ok: true, argv: ["ip", ...args] };
+    let safeObject = null;
+    for (const allowedObj of IP_SHOW_OBJECTS) {
+      if (allowedObj === remaining[0]) {
+        safeObject = allowedObj;
+        break;
+      }
+    }
+    return { ok: true, argv: ["ip", ...safeFlags, safeObject, "show"] };
   }
   if (program === "ss") {
     if (args.length === 0 || args.length > SS_READONLY_FLAGS.size) {
       return { ok: false, reason: "ss_args_not_allowlisted" };
     }
     const seen = new Set();
+    const safeFlags = [];
     for (const flag of args) {
       if (!SS_READONLY_FLAGS.has(flag) || seen.has(flag)) {
         return { ok: false, reason: "ss_flag_not_allowlisted" };
       }
       seen.add(flag);
+      for (const allowedFlag of SS_READONLY_FLAGS) {
+        if (allowedFlag === flag) {
+          safeFlags.push(allowedFlag);
+          break;
+        }
+      }
     }
-    return { ok: true, argv: ["ss", ...args] };
+    return { ok: true, argv: ["ss", ...safeFlags] };
   }
   if (program === "getent") {
     if (
@@ -262,7 +341,8 @@ export function validateNetworkDiagCommand(program, rawArgs) {
     ) {
       return { ok: false, reason: "getent_args_not_allowlisted" };
     }
-    return { ok: true, argv: ["getent", args[0], args[1]] };
+    const safeDb = args[0] === "hosts" ? "hosts" : "ahosts";
+    return { ok: true, argv: ["getent", safeDb, args[1]] };
   }
   return { ok: false, reason: "program_not_allowlisted" };
 }
@@ -311,12 +391,13 @@ function readJsonBody(req) {
   });
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, closeConnection = false) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    ...(closeConnection ? { Connection: "close" } : {}),
   });
   res.end(body);
 }
@@ -444,6 +525,9 @@ export function createHivraAccessDaemon(config) {
   }
 
   const activeGrants = new Map(); // grantId -> { jti, exp, children: Set, keepaliveTimer, expiryTimer }
+  const inFlightTerminations = new Map(); // grantId -> Promise<{ killedPids: number, idempotent: boolean }>
+  let closing = false;
+  const respondJson = (res, status, payload) => sendJson(res, status, payload, closing);
   const killGraceMs = config.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const keepaliveIntervalMs = config.keepaliveIntervalMs ?? DEFAULT_KEEPALIVE_INTERVAL_MS;
   const nowSecondsFn = config.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
@@ -781,59 +865,106 @@ export function createHivraAccessDaemon(config) {
     }
   }
 
-  async function terminateGrantProcesses(grantId, reason, jti = null) {
+  async function terminateGrantProcesses(grantId, reason, jti = null, options = {}) {
+    const persistRevocation = options.persistRevocation !== false;
     const alreadyRevoked = Boolean(jti && revokedJtis.has(jti));
-    const state = activeGrants.get(grantId);
-    if (alreadyRevoked && !state) {
-      return { killedPids: 0, idempotent: true };
-    }
-    if (jti && UUID_PATTERN.test(jti) && !alreadyRevoked) {
+    let newlyPersistedRevocation = false;
+    if (persistRevocation && jti && UUID_PATTERN.test(jti) && !alreadyRevoked) {
       revokedJtis.add(jti);
       persistRevokedJtis();
+      newlyPersistedRevocation = true;
     }
-    let killedPids = 0;
-    if (state) {
-      clearGrantTimers(state);
-      const children = [...state.children];
-      const waiters = [];
-      for (const child of children) {
-        if (isChildRunning(child)) {
-          killedPids += 1;
-          signalChildGroup(child, "SIGTERM");
-          waiters.push(
-            new Promise((resolve) => {
-              let settled = false;
-              const done = () => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(forceKillTimer);
-                resolve();
-              };
-              child.once("exit", done);
-              child.once("error", done);
-              const forceKillTimer = setTimeout(() => {
-                if (isChildRunning(child)) {
-                  signalChildGroup(child, "SIGKILL");
-                }
-                setTimeout(done, 50).unref();
-              }, killGraceMs);
-            }),
-          );
-        }
+
+    const existingTermination = inFlightTerminations.get(grantId);
+    if (existingTermination) {
+      const result = await existingTermination;
+      if (newlyPersistedRevocation) {
+        appendAudit("system", "grant_revoked", { grantId, jti, reason, killedPids: 0 }, grantId);
+        return { killedPids: result.killedPids, idempotent: false };
       }
-      await Promise.all(waiters);
-      activeGrants.delete(grantId);
+      return { killedPids: result.killedPids, idempotent: true };
     }
-    appendAudit("system", "grant_revoked", { grantId, jti, reason, killedPids }, grantId);
-    return { killedPids, idempotent: false };
+
+    const state = activeGrants.get(grantId);
+    if (persistRevocation && alreadyRevoked && !state) {
+      return { killedPids: 0, idempotent: true };
+    }
+    if (!persistRevocation && !state) {
+      return { killedPids: 0, idempotent: true };
+    }
+
+    // Claim and remove active grant state synchronously before awaiting child exit so
+    // concurrent revocations, expirations, or shutdowns never double-signal or double-audit.
+    if (state) {
+      activeGrants.delete(grantId);
+      clearGrantTimers(state);
+    }
+
+    const terminationPromise = (async () => {
+      let killedPids = 0;
+      if (state) {
+        const children = [...state.children];
+        const waiters = [];
+        for (const child of children) {
+          if (isChildRunning(child)) {
+            killedPids += 1;
+            signalChildGroup(child, "SIGTERM");
+            waiters.push(
+              new Promise((resolve) => {
+                let settled = false;
+                const done = () => {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(forceKillTimer);
+                  resolve();
+                };
+                child.once("exit", done);
+                child.once("error", done);
+                const forceKillTimer = setTimeout(() => {
+                  if (isChildRunning(child)) {
+                    signalChildGroup(child, "SIGKILL");
+                  }
+                  setTimeout(done, 50).unref();
+                }, killGraceMs);
+              }),
+            );
+          }
+        }
+        await Promise.all(waiters);
+      }
+      const auditChannel = persistRevocation ? "grant_revoked" : "grant_terminated";
+      appendAudit(
+        "system",
+        auditChannel,
+        { grantId, jti, reason, killedPids, persistedRevocation: persistRevocation },
+        grantId,
+      );
+      return { killedPids, idempotent: false };
+    })();
+
+    inFlightTerminations.set(grantId, terminationPromise);
+    try {
+      return await terminationPromise;
+    } finally {
+      if (inFlightTerminations.get(grantId) === terminationPromise) {
+        inFlightTerminations.delete(grantId);
+      }
+    }
   }
 
   function registerGrantChild(grantId, jti, exp, child) {
+    if (revokedJtis.has(jti)) {
+      signalChildGroup(child, "SIGKILL");
+      return;
+    }
     let state = activeGrants.get(grantId);
     if (!state) {
       state = { jti, exp, children: new Set(), keepaliveTimer: null, expiryTimer: null };
       activeGrants.set(grantId, state);
-      const remainingMs = Math.max(50, (exp - nowSecondsFn()) * 1000);
+      const remainingMs = Math.min(
+        Math.max(50, (exp - nowSecondsFn()) * 1000),
+        MAX_BREAK_GLASS_TTL_SECONDS * 1000,
+      );
       state.expiryTimer = setTimeout(() => {
         terminateGrantProcesses(grantId, "grant_expired", jti).catch(() => {});
       }, remainingMs);
@@ -859,7 +990,7 @@ export function createHivraAccessDaemon(config) {
       if (cleaned) return;
       cleaned = true;
       const current = activeGrants.get(grantId);
-      if (!current) return;
+      if (!current || current !== state) return;
       current.children.delete(child);
       if (current.children.size === 0) {
         clearGrantTimers(current);
@@ -870,7 +1001,7 @@ export function createHivraAccessDaemon(config) {
     child.once("error", cleanup);
   }
 
-  function runBoundedProcess(command, args, auth, channel, rawTimeoutMs = 15_000) {
+  function runBoundedProcess(resolvedExecutable, args, auth, channel, rawTimeoutMs = 15_000) {
     return new Promise((resolve) => {
       const grantId = auth.actorClass === "break_glass" ? auth.payload.grantId : null;
       if (grantId) {
@@ -901,7 +1032,7 @@ export function createHivraAccessDaemon(config) {
         ...(execGid !== undefined ? { gid: execGid } : {}),
       };
 
-      const child = spawn(command, args, spawnOpts);
+      const child = spawn(resolvedExecutable, args, spawnOpts);
       if (grantId) {
         registerGrantChild(grantId, auth.payload.jti, auth.payload.exp, child);
       }
@@ -924,27 +1055,35 @@ export function createHivraAccessDaemon(config) {
         }
       });
 
-      let forceKillTimer = null;
-      const timer = setTimeout(() => {
-        signalChildGroup(child, "SIGTERM");
-        forceKillTimer = setTimeout(() => {
+      // Constant-interval deadline watchdog avoids user-controlled timer durations.
+      const deadlineMs = Date.now() + effectiveTimeoutMs;
+      const graceMs = Math.min(killGraceMs, 1_000);
+      let sigtermSentAtMs = null;
+      const watchdog = setInterval(() => {
+        const nowMs = Date.now();
+        if (sigtermSentAtMs === null) {
+          if (nowMs >= deadlineMs) {
+            sigtermSentAtMs = nowMs;
+            signalChildGroup(child, "SIGTERM");
+          }
+        } else if (nowMs - sigtermSentAtMs >= graceMs) {
           if (isChildRunning(child)) {
             signalChildGroup(child, "SIGKILL");
           }
-        }, Math.min(killGraceMs, 1000));
-        forceKillTimer.unref();
-      }, effectiveTimeoutMs);
+          clearInterval(watchdog);
+        }
+      }, EXEC_WATCHDOG_INTERVAL_MS);
+      watchdog.unref();
 
       let settled = false;
       child.once("error", (err) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        if (forceKillTimer) clearTimeout(forceKillTimer);
+        clearInterval(watchdog);
         appendAudit(
           auth.actorClass,
           channel,
-          { argv: [command, ...args], spawnError: err.code ?? "spawn_failed" },
+          { argv: [resolvedExecutable, ...args], spawnError: err.code ?? "spawn_failed" },
           grantId,
         );
         resolve({ status: 400, body: { error: "exec_failed", code: err.code ?? "spawn_failed" } });
@@ -953,8 +1092,7 @@ export function createHivraAccessDaemon(config) {
       child.once("close", (exitCode, signal) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        if (forceKillTimer) clearTimeout(forceKillTimer);
+        clearInterval(watchdog);
         // Ensure no backgrounded grandchild survives in the detached process group.
         signalChildGroup(child, "SIGKILL");
         const stdout = Buffer.concat(stdoutChunks).toString("utf8");
@@ -965,7 +1103,7 @@ export function createHivraAccessDaemon(config) {
           stdoutSha256: sha256Hex(stdout),
           stderrSha256: sha256Hex(stderr),
         };
-        appendAudit(auth.actorClass, channel, { argv: [command, ...args], ...receipt }, grantId);
+        appendAudit(auth.actorClass, channel, { argv: [resolvedExecutable, ...args], ...receipt }, grantId);
         resolve({ status: 200, body: { ...receipt, stdout, stderr } });
       });
     });
@@ -976,7 +1114,7 @@ export function createHivraAccessDaemon(config) {
     const method = req.method ?? "GET";
 
     if (method === "GET" && url.pathname === "/v1/health") {
-      sendJson(res, 200, {
+      respondJson(res, 200, {
         status: "ok",
         instanceId: config.instanceId,
         guestPubkeySha256,
@@ -988,7 +1126,7 @@ export function createHivraAccessDaemon(config) {
     }
 
     if (method === "GET" && url.pathname === "/v1/lockdown-receipt") {
-      sendJson(res, 200, {
+      respondJson(res, 200, {
         guestPublicKeyPem,
         receipt: buildLockdownReceipt(),
       });
@@ -998,12 +1136,12 @@ export function createHivraAccessDaemon(config) {
     if (method === "GET" && url.pathname === "/v1/audit-log") {
       const auth = authenticateRequest(req, null);
       if (!auth.ok) {
-        sendJson(res, auth.status, { error: auth.code });
+        respondJson(res, auth.status, { error: auth.code });
         return;
       }
       if (auth.actorClass === "break_glass" && !auth.payload.scopes.includes("logs:read")) {
         appendAudit("denied", "audit-log", { reason: "scope_denied" }, auth.payload.grantId);
-        sendJson(res, 403, { error: "scope_denied" });
+        respondJson(res, 403, { error: "scope_denied" });
         return;
       }
       const sinceSeqRaw = Number(url.searchParams.get("sinceSeq") ?? "0");
@@ -1014,7 +1152,7 @@ export function createHivraAccessDaemon(config) {
         : DEFAULT_AUDIT_PAGE_LIMIT;
       const filtered = auditEntries.filter((e) => e.seq > sinceSeq);
       const page = filtered.slice(0, limit);
-      sendJson(res, 200, {
+      respondJson(res, 200, {
         instanceId: config.instanceId,
         guestPublicKeyPem,
         guestPubkeySha256,
@@ -1029,7 +1167,7 @@ export function createHivraAccessDaemon(config) {
       try {
         body = await readJsonBody(req);
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        respondJson(res, 400, { error: err.message });
         return;
       }
       const { grantId, jti, revokedAt, signature } = body ?? {};
@@ -1042,7 +1180,7 @@ export function createHivraAccessDaemon(config) {
         typeof signature !== "string"
       ) {
         appendAudit("denied", "revocation", { reason: "malformed_revocation" }, null, true);
-        sendJson(res, 400, { error: "malformed_revocation" });
+        respondJson(res, 400, { error: "malformed_revocation" });
         return;
       }
       const message = Buffer.from(
@@ -1066,38 +1204,38 @@ export function createHivraAccessDaemon(config) {
         cryptoVerify(null, message, ownerPubKey, sigBytes);
       if (!validCp && !validOwner) {
         appendAudit("denied", "revocation", { reason: "invalid_revocation_signature", grantId }, null, true);
-        sendJson(res, 403, { error: "invalid_revocation_signature" });
+        respondJson(res, 403, { error: "invalid_revocation_signature" });
         return;
       }
       const { killedPids } = await terminateGrantProcesses(grantId, "owner_revoked", jti);
-      sendJson(res, 200, { status: "revoked", grantId, jti, killedPids });
+      respondJson(res, 200, { status: "revoked", grantId, jti, killedPids });
       return;
     }
 
     if (method === "POST" && url.pathname === "/v1/logs/read") {
       const auth = authenticateRequest(req, "logs:read");
       if (!auth.ok) {
-        sendJson(res, auth.status, { error: auth.code });
+        respondJson(res, auth.status, { error: auth.code });
         return;
       }
       let body;
       try {
         body = await readJsonBody(req);
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        respondJson(res, 400, { error: err.message });
         return;
       }
       const resolved = resolveContainedPath(logDir, body?.file);
       if (!resolved.ok || isSensitiveRelativePath(resolved.relativePath)) {
         const reason = !resolved.ok ? resolved.reason : "sensitive_path_blocked";
         appendAudit("denied", "logs:read", { reason }, auth.payload?.grantId ?? null);
-        sendJson(res, 403, { error: "path_denied", reason });
+        respondJson(res, 403, { error: "path_denied", reason });
         return;
       }
       const readRes = readRegularFileBounded(resolved.realPath, MAX_LOG_READ_BYTES);
       if (!readRes.ok) {
         appendAudit("denied", "logs:read", { reason: readRes.reason }, auth.payload?.grantId ?? null);
-        sendJson(res, 403, { error: "path_denied", reason: readRes.reason });
+        respondJson(res, 403, { error: "path_denied", reason: readRes.reason });
         return;
       }
       const content = redactLogText(readRes.buffer.toString("utf8"));
@@ -1107,34 +1245,34 @@ export function createHivraAccessDaemon(config) {
         { file: resolved.relativePath, bytes: Buffer.byteLength(content, "utf8") },
         auth.payload?.grantId ?? null,
       );
-      sendJson(res, 200, { file: resolved.relativePath, content });
+      respondJson(res, 200, { file: resolved.relativePath, content });
       return;
     }
 
     if (method === "POST" && url.pathname === "/v1/files/read") {
       const auth = authenticateRequest(req, "files:read");
       if (!auth.ok) {
-        sendJson(res, auth.status, { error: auth.code });
+        respondJson(res, auth.status, { error: auth.code });
         return;
       }
       let body;
       try {
         body = await readJsonBody(req);
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        respondJson(res, 400, { error: err.message });
         return;
       }
       const resolved = resolveContainedPath(workspaceDir, body?.path);
       if (!resolved.ok || isSensitiveRelativePath(resolved.relativePath)) {
         const reason = !resolved.ok ? resolved.reason : "sensitive_path_blocked";
         appendAudit("denied", "files:read", { reason }, auth.payload?.grantId ?? null);
-        sendJson(res, 403, { error: "path_denied", reason });
+        respondJson(res, 403, { error: "path_denied", reason });
         return;
       }
       const readRes = readRegularFileBounded(resolved.realPath, MAX_FILE_READ_BYTES);
       if (!readRes.ok) {
         appendAudit("denied", "files:read", { reason: readRes.reason }, auth.payload?.grantId ?? null);
-        sendJson(res, 403, { error: "path_denied", reason: readRes.reason });
+        respondJson(res, 403, { error: "path_denied", reason: readRes.reason });
         return;
       }
       appendAudit(
@@ -1143,21 +1281,21 @@ export function createHivraAccessDaemon(config) {
         { path: resolved.relativePath, bytes: readRes.buffer.length },
         auth.payload?.grantId ?? null,
       );
-      sendJson(res, 200, { path: resolved.relativePath, content: readRes.buffer.toString("utf8") });
+      respondJson(res, 200, { path: resolved.relativePath, content: readRes.buffer.toString("utf8") });
       return;
     }
 
     if (method === "POST" && url.pathname === "/v1/exec") {
       const auth = authenticateRequest(req, "exec:bounded");
       if (!auth.ok) {
-        sendJson(res, auth.status, { error: auth.code });
+        respondJson(res, auth.status, { error: auth.code });
         return;
       }
       let body;
       try {
         body = await readJsonBody(req);
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        respondJson(res, 400, { error: err.message });
         return;
       }
       const argv = body?.argv;
@@ -1165,27 +1303,44 @@ export function createHivraAccessDaemon(config) {
         !Array.isArray(argv) ||
         argv.length === 0 ||
         argv.length > 64 ||
-        argv.some((item) => typeof item !== "string" || item.length === 0 || item.length > 2048)
+        argv.some(
+          (item) => typeof item !== "string" || item.length === 0 || item.length > 2048 || item.includes("\0"),
+        )
       ) {
-        sendJson(res, 400, { error: "invalid_argv" });
+        appendAudit("denied", "exec:bounded", { reason: "invalid_argv" }, auth.payload?.grantId ?? null);
+        respondJson(res, 400, { error: "invalid_argv" });
         return;
       }
-      const result = await runBoundedProcess(argv[0], argv.slice(1), auth, "exec:bounded", body?.timeoutMs);
-      sendJson(res, result.status, result.body);
+      if (
+        body?.timeoutMs !== undefined &&
+        (typeof body.timeoutMs !== "number" || !Number.isFinite(body.timeoutMs) || body.timeoutMs <= 0)
+      ) {
+        appendAudit("denied", "exec:bounded", { reason: "invalid_timeout" }, auth.payload?.grantId ?? null);
+        respondJson(res, 400, { error: "invalid_timeout" });
+        return;
+      }
+      const resolvedExec = resolveSystemExecutable(argv[0]);
+      if (!resolvedExec) {
+        appendAudit("denied", "exec:bounded", { reason: "executable_not_allowed" }, auth.payload?.grantId ?? null);
+        respondJson(res, 403, { error: "executable_not_allowed" });
+        return;
+      }
+      const result = await runBoundedProcess(resolvedExec, argv.slice(1), auth, "exec:bounded", body?.timeoutMs);
+      respondJson(res, result.status, result.body);
       return;
     }
 
     if (method === "POST" && url.pathname === "/v1/network/diag") {
       const auth = authenticateRequest(req, "network:diag");
       if (!auth.ok) {
-        sendJson(res, auth.status, { error: auth.code });
+        respondJson(res, auth.status, { error: auth.code });
         return;
       }
       let body;
       try {
         body = await readJsonBody(req);
       } catch (err) {
-        sendJson(res, 400, { error: err.message });
+        respondJson(res, 400, { error: err.message });
         return;
       }
       const validated = validateNetworkDiagCommand(String(body?.program ?? ""), body?.args);
@@ -1196,22 +1351,32 @@ export function createHivraAccessDaemon(config) {
           { reason: validated.reason, program: String(body?.program ?? "") },
           auth.payload?.grantId ?? null,
         );
-        sendJson(res, 403, { error: validated.reason });
+        respondJson(res, 403, { error: validated.reason });
         return;
       }
       const [cmd, ...cmdArgs] = validated.argv;
-      const result = await runBoundedProcess(cmd, cmdArgs, auth, "network:diag", 10_000);
-      sendJson(res, result.status, result.body);
+      const resolvedDiagExec = resolveSystemExecutable(cmd);
+      if (!resolvedDiagExec) {
+        appendAudit("denied", "network:diag", { reason: "executable_not_found", program: cmd }, auth.payload?.grantId ?? null);
+        respondJson(res, 400, { error: "exec_failed", code: "ENOENT" });
+        return;
+      }
+      const result = await runBoundedProcess(resolvedDiagExec, cmdArgs, auth, "network:diag", 10_000);
+      respondJson(res, result.status, result.body);
       return;
     }
 
-    sendJson(res, 404, { error: "not_found" });
+    respondJson(res, 404, { error: "not_found" });
   }
 
   const server = http.createServer((req, res) => {
+    if (closing) {
+      respondJson(res, 503, { error: "shutting_down" });
+      return;
+    }
     handleRequest(req, res).catch(() => {
       if (!res.headersSent) {
-        sendJson(res, 500, { error: "internal_error" });
+        respondJson(res, 500, { error: "internal_error" });
       }
     });
   });
@@ -1235,10 +1400,24 @@ export function createHivraAccessDaemon(config) {
       });
     },
     async close() {
+      closing = true;
+      const serverClosed = new Promise((resolve) => server.close(() => resolve()));
+      server.closeIdleConnections?.();
       for (const [grantId, state] of [...activeGrants.entries()]) {
-        await terminateGrantProcesses(grantId, "daemon_shutdown", state.jti);
+        await terminateGrantProcesses(grantId, "daemon_shutdown", state.jti, {
+          persistRevocation: false,
+        });
       }
-      await new Promise((resolve) => server.close(() => resolve()));
+      server.closeIdleConnections?.();
+      const drainFallback = setTimeout(() => {
+        server.closeAllConnections?.();
+      }, 250);
+      drainFallback.unref();
+      try {
+        await serverClosed;
+      } finally {
+        clearTimeout(drainFallback);
+      }
     },
   };
 }
