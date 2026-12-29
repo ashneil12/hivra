@@ -45,11 +45,30 @@ export type UrlSafetyResult =
 
 export interface UrlSafetyOptions {
   /**
-   * Escape hatch for the rare caller that genuinely needs to reach a private
-   * address (none in this repo today — every caller wants a public host).
-   * Defaults to false: private/reserved ranges are rejected.
+   * Narrow escape hatch for self-hosted callers reaching RFC1918/CGNAT/ULA
+   * LAN or loopback IP hosts. Unspecified, link-local/cloud-metadata,
+   * multicast, benchmarking, and reserved ranges remain strictly blocked.
    */
   allowPrivateNetwork?: boolean;
+}
+
+export const PRIVATE_NETWORK_REASONS: ReadonlySet<string> = new Set([
+  "private_v4",
+  "cgnat_v4",
+  "loopback_v4",
+  "loopback_v6",
+  "unique_local_v6",
+  "ipv6_mapped_private_v4",
+  "ipv6_mapped_cgnat_v4",
+  "ipv6_mapped_loopback_v4",
+]);
+
+export function isAllowedReservedAddressReason(
+  reason: string | null,
+  allowPrivateNetwork: boolean,
+): boolean {
+  if (!reason) return true;
+  return allowPrivateNetwork && PRIVATE_NETWORK_REASONS.has(reason);
 }
 
 /**
@@ -97,7 +116,7 @@ function reservedIpv4Reason(ip: string): string | null {
   if (octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) {
     return null;
   }
-  const [a, b, c] = octets;
+  const [a, b, c, d] = octets;
 
   if (a === 0) return "unspecified"; // 0.0.0.0/8 "this network"
   if (a === 10) return "private_v4"; // 10.0.0.0/8
@@ -105,6 +124,7 @@ function reservedIpv4Reason(ip: string): string | null {
   if (a === 169 && b === 254) return "link_local_v4"; // 169.254.0.0/16 (incl. metadata)
   if (a === 172 && b >= 16 && b <= 31) return "private_v4"; // 172.16.0.0/12
   if (a === 192 && b === 168) return "private_v4"; // 192.168.0.0/16
+  if (a === 100 && b === 100 && c === 100 && d === 200) return "cloud_metadata_v4"; // Alibaba Cloud metadata
   if (a === 100 && b >= 64 && b <= 127) return "cgnat_v4"; // 100.64.0.0/10
   // Special-purpose blocks. None is a public host, but a network can route or
   // translate them to internal machines, so they are refused like the private
@@ -123,15 +143,31 @@ function reservedIpv4Reason(ip: string): string | null {
 }
 
 function reservedIpv6Reason(hextets: number[]): string | null {
-  // Loopback / unspecified.
-  if (hextets.slice(0, 7).every((part) => part === 0) && hextets[7] <= 1) {
+  // Unspecified :: and loopback ::1 must stay distinct so private-network mode never permits ::.
+  if (hextets.slice(0, 8).every((part) => part === 0)) {
+    return "unspecified";
+  }
+  if (hextets.slice(0, 7).every((part) => part === 0) && hextets[7] === 1) {
     return "loopback_v6";
   }
   // Link-local fe80::/10.
   if ((hextets[0] & 0xffc0) === 0xfe80) {
     return "link_local_v6";
   }
-  // Unique-local fc00::/7. Includes the AWS IPv6 metadata fd00:ec2::254.
+  // AWS IPv6 metadata endpoint fd00:ec2::254 (must stay blocked even when private ULA LANs are allowed).
+  if (
+    hextets[0] === 0xfd00 &&
+    hextets[1] === 0x0ec2 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0 &&
+    hextets[6] === 0 &&
+    hextets[7] === 0x0254
+  ) {
+    return "cloud_metadata_v6";
+  }
+  // Unique-local fc00::/7.
   if ((hextets[0] & 0xfe00) === 0xfc00) {
     return "unique_local_v6";
   }
@@ -225,7 +261,8 @@ function ipv4FromIpv6Hextets(hextets: number[]): string | null {
     && hextets[5] === 0xffff;
   const translatedPrefix = hextets.slice(0, 4).every((part) => part === 0)
     && hextets[4] === 0xffff && hextets[5] === 0;
-  const compatiblePrefix = hextets.slice(0, 6).every((part) => part === 0);
+  const isPureV6UnspecifiedOrLoopback = hextets.slice(0, 7).every((part) => part === 0) && hextets[7] <= 1;
+  const compatiblePrefix = !isPureV6UnspecifiedOrLoopback && hextets.slice(0, 6).every((part) => part === 0);
   if (!mappedPrefix && !translatedPrefix && !compatiblePrefix) return null;
   const octets = [
     (hextets[6] >> 8) & 0xff,
@@ -268,11 +305,9 @@ export function checkOutboundUrlSafety(
     return { ok: false, reason: "loopback_alias" };
   }
 
-  if (!options.allowPrivateNetwork) {
-    const reason = reservedAddressReason(host);
-    if (reason) {
-      return { ok: false, reason };
-    }
+  const reason = reservedAddressReason(host);
+  if (reason && !isAllowedReservedAddressReason(reason, Boolean(options.allowPrivateNetwork))) {
+    return { ok: false, reason };
   }
 
   return { ok: true };

@@ -303,7 +303,7 @@ export async function handleManagedVeniceChat(
       },
       body: JSON.stringify(upstreamBody),
       signal: deadline,
-      ...(options.liteCanaryQa ? { redirect: "error" as const } : {}),
+      redirect: "error",
     });
   } catch (error) {
     if (options.liteCanaryQa) {

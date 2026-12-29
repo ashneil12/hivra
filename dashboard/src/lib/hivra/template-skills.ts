@@ -21,6 +21,9 @@ import "server-only";
 
 import { CURATED_SKILLS, type CuratedSkillEntry } from "@/data/curated-skills";
 import { normalizeSavedName, type InstalledBoxSkill } from "@/lib/hivra/curated-skill-match";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
 
 interface BoxSkillsResponse {
   skills?: Array<{ name?: unknown }>;
@@ -111,7 +114,6 @@ export function coerceSkillIds(value: unknown): string[] {
  * just without skills. Self-contained fetch (no dependency on the "use client"
  * box-API module) with a short timeout so it can't stall a template-create.
  */
-import { checkOutboundUrlSafety } from "@/lib/url-safety";
 const MAX_SKILLS_JSON_BYTES = 2 * 1024 * 1024;
 
 export async function snapshotInstalledTemplateSkillIds(
@@ -127,7 +129,7 @@ export async function snapshotInstalledTemplateSkillIds(
     const headers: Record<string, string> = {};
     const t = (token || "").trim();
     if (t) headers.Authorization = `Bearer ${t}`;
-    const r = await fetch(target, {
+    const r = await ssrfSafeFetch(target, {
       cache: "no-store",
       redirect: "error",
       headers,
@@ -137,12 +139,14 @@ export async function snapshotInstalledTemplateSkillIds(
       await r.body?.cancel().catch(() => {});
       return [];
     }
-    const cl = Number(r.headers?.get?.("content-length") ?? 0);
-    if (Number.isFinite(cl) && cl > MAX_SKILLS_JSON_BYTES) {
-      await r.body?.cancel().catch(() => {});
+    const bounded = await readBoundedText(r, MAX_SKILLS_JSON_BYTES);
+    if (!bounded.ok) return [];
+    let j: BoxSkillsResponse;
+    try {
+      j = JSON.parse(bounded.text) as BoxSkillsResponse;
+    } catch {
       return [];
     }
-    const j = (await r.json().catch(() => ({}))) as BoxSkillsResponse;
     const reported: InstalledBoxSkill[] = (Array.isArray(j.skills) ? j.skills : [])
       .map((s) => ({ name: typeof s?.name === "string" ? s.name : "" }))
       .filter((s) => s.name);

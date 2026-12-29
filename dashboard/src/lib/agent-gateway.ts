@@ -1,5 +1,7 @@
 import { buildGatewayProbeUrls } from "@/lib/gateway-probe";
 import { fetchWithInsecureTLS } from "@/lib/insecure-fetch";
+import { redactUrlForBlockedError, ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
 import { REQUEST_ID_HEADER } from "@/lib/request-context";
 
 export interface AgentGatewayRequestOptions {
@@ -13,7 +15,8 @@ export interface AgentGatewayRequestOptions {
   method?: string;
   body?: BodyInit;
   /**
-   * Redirect handling for the underlying fetch. Defaults to fetch's "follow".
+   * Redirect handling for the underlying fetch. Defaults to fail-closed "error"
+   * ("follow" is disallowed to prevent SSRF/bearer-leak redirects).
    * Callers that need to observe a 3xx directly (e.g. the signed-handoff drift
    * probe, which treats a 302 as "signature accepted" and must NOT chase the
    * redirect to `next` without the just-set session cookie) pass "manual": a
@@ -233,17 +236,46 @@ export async function fetchFirstReachableGatewayResponse(
   const effectiveRetries = isIdempotent ? retries : 1;
   const attempts: AgentGatewayAttemptDiagnostic[] = [];
 
+  const allowPrivateNetwork = process.env.HIVRA_AUTH_MODE?.trim().toLowerCase() === "local";
+  const effectiveRedirect: RequestRedirect = redirect === "manual" ? "manual" : "error";
+
+  // Pre-filter probe candidates so managed Proxmox rows carrying a private vmbr1
+  // `instanceIpv4` alongside a safe public HTTPS `gateway_url` drop the unroutable
+  // private fallback without breaking retries or `profileGatewayPort` probes.
+  // If NO safe candidate remains (e.g. `baseUrl` itself targets metadata/loopback),
+  // fail closed immediately with zero network fetches.
+  let firstBlockedReason = "unsafe_url";
+  let firstBlockedUrl = baseUrl;
+  let recordedBlocked = false;
+  const safeProbeUrls: string[] = [];
+  for (const candidateUrl of probeUrls) {
+    const safety = checkOutboundUrlSafety(candidateUrl, { allowPrivateNetwork });
+    if (safety.ok) {
+      safeProbeUrls.push(candidateUrl);
+    } else if (!recordedBlocked) {
+      recordedBlocked = true;
+      firstBlockedReason = safety.reason ?? "unsafe_url";
+      firstBlockedUrl = candidateUrl;
+    }
+  }
+  if (safeProbeUrls.length === 0) {
+    throw new Error(`ssrf_blocked:${firstBlockedReason} (${redactUrlForBlockedError(firstBlockedUrl)})`);
+  }
+
   for (let attempt = 0; attempt < effectiveRetries; attempt++) {
-    for (let probeIndex = 0; probeIndex < probeUrls.length; probeIndex++) {
-      const probeUrl = probeUrls[probeIndex];
-      const fetchFn = probeUrl.startsWith("https://") ? fetchWithInsecureTLS : fetch;
+    for (let probeIndex = 0; probeIndex < safeProbeUrls.length; probeIndex++) {
+      const probeUrl = safeProbeUrls[probeIndex];
+      const fetchFn = probeUrl.startsWith("https://")
+        ? fetchWithInsecureTLS
+        : (targetUrl: string, init: RequestInit) =>
+            ssrfSafeFetch(targetUrl, init, { allowPrivateNetwork });
 
       try {
         const requestInit: RequestInit = {
           method,
           headers: headersWithRequestId,
           body,
-          ...(redirect ? { redirect } : {}),
+          redirect: effectiveRedirect,
         };
 
         let response: Response;
@@ -270,7 +302,7 @@ export async function fetchFirstReachableGatewayResponse(
           });
         }
 
-        if (shouldContinueAfterGatewayResponse(response, probeIndex, probeUrls.length)) {
+        if (shouldContinueAfterGatewayResponse(response, probeIndex, safeProbeUrls.length)) {
           attempts.push({
             attempt: attempt + 1,
             probeIndex: probeIndex + 1,

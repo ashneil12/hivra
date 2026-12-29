@@ -38,16 +38,38 @@ describe("checkOutboundUrlSafety", () => {
     expect(checkOutboundUrlSafety(url).ok).toBe(false);
   });
 
-  it("allows a private address only when the caller explicitly opts in", () => {
+  it("allows RFC1918/CGNAT/ULA/loopback-IP addresses only when opted in, while still blocking metadata/localhost/unspecified/reserved", () => {
     expect(checkOutboundUrlSafety("http://10.240.0.5:8006/").ok).toBe(false);
+    expect(checkOutboundUrlSafety("http://127.0.0.1:8080/").ok).toBe(false);
     expect(
       checkOutboundUrlSafety("http://10.240.0.5:8006/", { allowPrivateNetwork: true }),
     ).toEqual({ ok: true });
-    // The opt-out is intentionally narrow: localhost/loopback aliases are
-    // still rejected because they are never a real destination host.
     expect(
-      checkOutboundUrlSafety("http://localhost:11434/", { allowPrivateNetwork: true }).ok,
-    ).toBe(false);
+      checkOutboundUrlSafety("http://100.64.0.1:8006/", { allowPrivateNetwork: true }),
+    ).toEqual({ ok: true });
+    expect(
+      checkOutboundUrlSafety("http://127.0.0.1:8080/", { allowPrivateNetwork: true }),
+    ).toEqual({ ok: true });
+    expect(
+      checkOutboundUrlSafety("http://[::1]:8080/", { allowPrivateNetwork: true }),
+    ).toEqual({ ok: true });
+    expect(
+      checkOutboundUrlSafety("http://[fd12:3456:789a::1]/", { allowPrivateNetwork: true }),
+    ).toEqual({ ok: true });
+    for (const blocked of [
+      "http://localhost:11434/",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://[fe80::1]/",
+      "http://[64:ff9b::a9fe:a9fe]/latest/meta-data/",
+      "http://[fd00:ec2::254]/latest/meta-data/",
+      "http://100.100.100.200/latest/meta-data/",
+      "http://0.0.0.0/",
+      "http://[::]/",
+      "http://224.0.0.1/",
+      "http://240.0.0.1/",
+    ]) {
+      expect(checkOutboundUrlSafety(blocked, { allowPrivateNetwork: true }).ok).toBe(false);
+    }
   });
 
   it.each([
