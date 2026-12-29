@@ -77,7 +77,37 @@ export interface MintBreakGlassTokenInput {
   requireSessionRecording?: boolean;
   controlPlanePrivateKeyPem: string;
   ownerPrivateKeyPem?: string;
+  ownerPublicKeyPem?: string;
+  ownerSignatureBase64Url?: string;
   nowSeconds?: number;
+}
+
+export interface BuildBreakGlassOwnerSigningDataInput {
+  environment: BreakGlassTokenEnvironment;
+  grantId: string;
+  jti: string;
+  tenantId: string;
+  targetType: "computer" | "sandbox";
+  targetId: string;
+  guestPubkeySha256: string;
+  grantee: {
+    type: BreakGlassGranteeType;
+    label: string;
+    actorId: string;
+  };
+  scopes: readonly BreakGlassScope[];
+  reason: string;
+  ttlSeconds: number;
+  maxConcurrentSessions?: number;
+  requireSessionRecording?: boolean;
+  nowSeconds: number;
+}
+
+export interface BreakGlassOwnerSigningData {
+  payload: BreakGlassTokenPayload;
+  header: Buffer;
+  payloadBytes: Buffer;
+  signingMessage: Buffer;
 }
 
 export interface MintedBreakGlassToken {
@@ -236,7 +266,30 @@ function buildSigningMessage(
   return Buffer.concat([domain, Buffer.from(`${env}\0`, "utf8"), header, payloadBytes]);
 }
 
-export function mintBreakGlassToken(input: MintBreakGlassTokenInput): MintedBreakGlassToken {
+function buildNormalizedBreakGlassFrame(input: {
+  grantId: string;
+  jti: string;
+  tenantId: string;
+  targetType: "computer" | "sandbox";
+  targetId: string;
+  guestPubkeySha256: string;
+  grantee: {
+    type: BreakGlassGranteeType;
+    label: string;
+    actorId: string;
+  };
+  scopes: readonly BreakGlassScope[];
+  reason: string;
+  ttlSeconds: number;
+  maxConcurrentSessions?: number;
+  requireSessionRecording?: boolean;
+  nowSeconds: number;
+  hasOwnerSig: boolean;
+}): {
+  payload: BreakGlassTokenPayload;
+  payloadBytes: Buffer;
+  header: Buffer;
+} {
   if (
     !Number.isInteger(input.ttlSeconds) ||
     input.ttlSeconds < BREAK_GLASS_MIN_TTL_SECONDS ||
@@ -257,15 +310,11 @@ export function mintBreakGlassToken(input: MintBreakGlassTokenInput): MintedBrea
     if (!uniqueScopes.includes(scope)) uniqueScopes.push(scope);
   }
 
-  const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
-  const jti = input.jti ?? randomUUID();
-  const grantId = input.grantId ?? randomUUID();
-  const signerMode: BreakGlassSignerMode = input.ownerPrivateKeyPem ? "owner_key_and_cp" : "cp_signed";
-
+  const signerMode: BreakGlassSignerMode = input.hasOwnerSig ? "owner_key_and_cp" : "cp_signed";
   const candidate: BreakGlassTokenPayload = {
     ver: 1,
-    jti,
-    grantId,
+    jti: input.jti,
+    grantId: input.grantId,
     kind: "break_glass",
     tenantId: input.tenantId.trim(),
     targetType: input.targetType,
@@ -278,9 +327,9 @@ export function mintBreakGlassToken(input: MintBreakGlassTokenInput): MintedBrea
     },
     scopes: uniqueScopes,
     reason: input.reason.trim(),
-    iat: now,
-    nbf: now,
-    exp: now + input.ttlSeconds,
+    iat: input.nowSeconds,
+    nbf: input.nowSeconds,
+    exp: input.nowSeconds + input.ttlSeconds,
     maxConcurrentSessions: input.maxConcurrentSessions ?? 1,
     requireSessionRecording: input.requireSessionRecording ?? true,
     signerMode,
@@ -298,8 +347,65 @@ export function mintBreakGlassToken(input: MintBreakGlassTokenInput): MintedBrea
 
   const header = Buffer.alloc(6);
   header.writeUInt8(FRAME_VERSION, 0);
-  header.writeUInt8(input.ownerPrivateKeyPem ? FLAG_HAS_OWNER_SIG : 0, 1);
+  header.writeUInt8(input.hasOwnerSig ? FLAG_HAS_OWNER_SIG : 0, 1);
   header.writeUInt32BE(payloadBytes.length, 2);
+
+  return { payload, payloadBytes, header };
+}
+
+export function buildBreakGlassOwnerSigningData(
+  input: BuildBreakGlassOwnerSigningDataInput,
+): BreakGlassOwnerSigningData {
+  const { payload, payloadBytes, header } = buildNormalizedBreakGlassFrame({
+    ...input,
+    hasOwnerSig: true,
+  });
+  return {
+    payload,
+    header,
+    payloadBytes,
+    signingMessage: buildSigningMessage(OWNER_SIGN_DOMAIN, input.environment, header, payloadBytes),
+  };
+}
+
+export function signBreakGlassTokenAsOwner(
+  input: BuildBreakGlassOwnerSigningDataInput,
+  ownerPrivateKeyPem: string,
+): { ownerTokenSignatureBase64Url: string; payload: BreakGlassTokenPayload } {
+  const ownerKey = createPrivateKey(ownerPrivateKeyPem);
+  if (ownerKey.asymmetricKeyType !== "ed25519") {
+    throw new Error("Owner signing key must be Ed25519.");
+  }
+  const { payload, signingMessage } = buildBreakGlassOwnerSigningData(input);
+  const ownerSig = cryptoSign(null, signingMessage, ownerKey);
+  return {
+    ownerTokenSignatureBase64Url: ownerSig.toString("base64url"),
+    payload,
+  };
+}
+
+export function mintBreakGlassToken(input: MintBreakGlassTokenInput): MintedBreakGlassToken {
+  const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const jti = input.jti ?? randomUUID();
+  const grantId = input.grantId ?? randomUUID();
+  const hasOwnerSig = Boolean(input.ownerPrivateKeyPem || input.ownerSignatureBase64Url);
+
+  const { payload, payloadBytes, header } = buildNormalizedBreakGlassFrame({
+    grantId,
+    jti,
+    tenantId: input.tenantId,
+    targetType: input.targetType,
+    targetId: input.targetId,
+    guestPubkeySha256: input.guestPubkeySha256,
+    grantee: input.grantee,
+    scopes: input.scopes,
+    reason: input.reason,
+    ttlSeconds: input.ttlSeconds,
+    maxConcurrentSessions: input.maxConcurrentSessions,
+    requireSessionRecording: input.requireSessionRecording,
+    nowSeconds: now,
+    hasOwnerSig,
+  });
 
   const cpKey = createPrivateKey(input.controlPlanePrivateKeyPem);
   if (cpKey.asymmetricKeyType !== "ed25519") {
@@ -322,6 +428,26 @@ export function mintBreakGlassToken(input: MintBreakGlassTokenInput): MintedBrea
       buildSigningMessage(OWNER_SIGN_DOMAIN, input.environment, header, payloadBytes),
       ownerKey,
     );
+  } else if (input.ownerSignatureBase64Url) {
+    if (!input.ownerPublicKeyPem) {
+      throw new Error("Owner public key is required to verify pre-signed owner token signature.");
+    }
+    const ownerPub = createPublicKey(input.ownerPublicKeyPem);
+    if (ownerPub.asymmetricKeyType !== "ed25519") {
+      throw new Error("Owner public key must be Ed25519.");
+    }
+    const decodedSig = Buffer.from(input.ownerSignatureBase64Url, "base64url");
+    if (
+      decodedSig.length !== ED25519_SIG_BYTES ||
+      decodedSig.toString("base64url") !== input.ownerSignatureBase64Url
+    ) {
+      throw new Error("Malformed owner token signature.");
+    }
+    const ownerMessage = buildSigningMessage(OWNER_SIGN_DOMAIN, input.environment, header, payloadBytes);
+    if (!cryptoVerify(null, ownerMessage, ownerPub, decodedSig)) {
+      throw new Error("Owner token signature verification failed.");
+    }
+    ownerSig = decodedSig;
   }
 
   const frame = ownerSig

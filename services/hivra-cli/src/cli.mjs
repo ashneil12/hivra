@@ -6,6 +6,12 @@ import { fileURLToPath } from "node:url";
 import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
 import { DESIGN_HELP_TEXT, runDesignCommand } from "./design.mjs";
 import { SANDBOX_HELP_TEXT, runSandboxCommand } from "./sandbox.mjs";
+import {
+  ACCESS_HELP_TEXT,
+  ATTESTATION_HELP_TEXT,
+  runAccessCommand,
+  runAttestationCommand,
+} from "./access.mjs";
 import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
 import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
@@ -256,8 +262,11 @@ const BOOLEAN_FLAGS = new Set([
   "attach",
   "no-shallow",
   "no-refresh",
+  "no-browser",
+  "verify",
+  "sandbox",
 ]);
-const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect", "req", "allow", "protect", "finding", "path", "expose", "ports"]);
+const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect", "req", "allow", "protect", "finding", "path", "expose", "ports", "scope", "scopes"]);
 const STRING_VALUE_FLAGS = new Set([
   "body",
   "slug",
@@ -523,6 +532,8 @@ function helpText() {
     "  hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>] [--json]",
     "  hivra computers inspect <name-or-id> [--json]",
     "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+    "  hivra access <grant|list|revoke|log> <id> [flags] [--json]",
+    "  hivra attestation verify <id> [--type computer|sandbox | --sandbox] [--json]",
     "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
     "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--expect \"<cmd/condition>\"] [--expected-count <n>] [--expect-state <s>] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--json]",
     "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
@@ -692,10 +703,14 @@ const SCOPED_HELP = {
     "  hivra computers launch --name <name> [--type linux-terminal] [--cpu <n>] [--ram <gb>] [--target <id>] [--json]",
     "  hivra computers inspect <name-or-id> [--json]",
     "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+    "  hivra access <grant|list|revoke|log> <id> [flags] [--json]",
+    "  hivra attestation verify <id> [--type computer|sandbox | --sandbox] [--json]",
   ].join("\n"),
   design: DESIGN_HELP_TEXT,
   sandbox: SANDBOX_HELP_TEXT,
   sandboxes: SANDBOX_HELP_TEXT,
+  access: ACCESS_HELP_TEXT,
+  attestation: ATTESTATION_HELP_TEXT,
 };
 
 function parseAgentList(flagValue) {
@@ -4692,6 +4707,33 @@ export async function runCli(
     });
   }
 
+  if (cmd === "access") {
+    return runAccessCommand({
+      positionals,
+      flags,
+      json,
+      stateDir,
+      stdout,
+      stderr,
+      fetchImpl,
+      env,
+      ...(openBrowserImpl ? { openBrowserImpl } : {}),
+    });
+  }
+
+  if (cmd === "attestation") {
+    return runAttestationCommand({
+      positionals,
+      flags,
+      json,
+      stateDir,
+      stdout,
+      stderr,
+      fetchImpl,
+      env,
+    });
+  }
+
   if (cmd === "design") {
     return runDesignCommand({
       positionals,
@@ -4737,7 +4779,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser", "sandbox", "sandboxes", "design",
+    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser", "sandbox", "sandboxes", "access", "attestation", "design",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",
