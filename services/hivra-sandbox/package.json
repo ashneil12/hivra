@@ -1,0 +1,30 @@
+{
+  "name": "@hivra/sandbox",
+  "version": "0.1.0",
+  "description": "Launch encrypted cloud computers and isolated sandboxes with zero standing operator access on any cloud or bare-metal provider.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./driver": "./src/driver.mjs",
+    "./crypto": "./src/crypto/index.mjs",
+    "./guest": "./src/guest/index.mjs",
+    "./providers": "./src/providers/index.mjs"
+  },
+  "bin": {
+    "hivra-sandbox": "./bin/hivra-sandbox.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/driver-conformance.test.mjs test/break-glass-security.test.mjs test/audit-chain-tamper.test.mjs test/cloud-init-lockdown.test.mjs test/attestation-verify.test.mjs test/providers.test.mjs"
+  }
+}
