@@ -46,8 +46,8 @@ export type UrlSafetyResult =
 export interface UrlSafetyOptions {
   /**
    * Narrow escape hatch for self-hosted callers reaching RFC1918/CGNAT/ULA
-   * LAN hosts. Loopback, unspecified, link-local/cloud-metadata, multicast,
-   * benchmarking, and reserved ranges remain strictly blocked.
+   * LAN or loopback IP hosts. Unspecified, link-local/cloud-metadata,
+   * multicast, benchmarking, and reserved ranges remain strictly blocked.
    */
   allowPrivateNetwork?: boolean;
 }
@@ -55,9 +55,12 @@ export interface UrlSafetyOptions {
 export const PRIVATE_NETWORK_REASONS: ReadonlySet<string> = new Set([
   "private_v4",
   "cgnat_v4",
+  "loopback_v4",
+  "loopback_v6",
   "unique_local_v6",
   "ipv6_mapped_private_v4",
   "ipv6_mapped_cgnat_v4",
+  "ipv6_mapped_loopback_v4",
 ]);
 
 export function isAllowedReservedAddressReason(
@@ -140,8 +143,11 @@ function reservedIpv4Reason(ip: string): string | null {
 }
 
 function reservedIpv6Reason(hextets: number[]): string | null {
-  // Loopback / unspecified.
-  if (hextets.slice(0, 7).every((part) => part === 0) && hextets[7] <= 1) {
+  // Unspecified :: and loopback ::1 must stay distinct so private-network mode never permits ::.
+  if (hextets.slice(0, 8).every((part) => part === 0)) {
+    return "unspecified";
+  }
+  if (hextets.slice(0, 7).every((part) => part === 0) && hextets[7] === 1) {
     return "loopback_v6";
   }
   // Link-local fe80::/10.
@@ -255,7 +261,8 @@ function ipv4FromIpv6Hextets(hextets: number[]): string | null {
     && hextets[5] === 0xffff;
   const translatedPrefix = hextets.slice(0, 4).every((part) => part === 0)
     && hextets[4] === 0xffff && hextets[5] === 0;
-  const compatiblePrefix = hextets.slice(0, 6).every((part) => part === 0);
+  const isPureV6UnspecifiedOrLoopback = hextets.slice(0, 7).every((part) => part === 0) && hextets[7] <= 1;
+  const compatiblePrefix = !isPureV6UnspecifiedOrLoopback && hextets.slice(0, 6).every((part) => part === 0);
   if (!mappedPrefix && !translatedPrefix && !compatiblePrefix) return null;
   const octets = [
     (hextets[6] >> 8) & 0xff,

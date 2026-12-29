@@ -86,7 +86,7 @@ export const ssrfSafeLookup = createSafeLookup(false);
 
 /**
  * net/undici-compatible lookup for self-hosted private-network mode: allows
- * RFC1918/CGNAT/ULA LAN targets while still blocking loopback, unspecified,
+ * RFC1918/CGNAT/ULA/loopback targets while still blocking unspecified,
  * link-local/cloud-metadata, multicast, benchmarking, and reserved ranges.
  */
 export const privateNetworkSafeLookup = createSafeLookup(true);
