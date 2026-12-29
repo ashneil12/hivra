@@ -391,8 +391,8 @@ def encrypted_workspace_open(request):
     mapper_dev = Path("/dev/mapper") / mapper_name
     if not image_path.is_file() or image_path.is_symlink():
         fail("Encrypted workspace image is missing")
-    if is_mountpoint(mount_path) and os.path.lexists(mapper_dev):
-        return meta
+    if is_mountpoint(mount_path) or os.path.lexists(mapper_dev):
+        encrypted_workspace_close(request, shred_image=False, remove_meta=False)
     dek = decode_dek_bytearray(enc["dekBase64"])
     loop_dev = None
     opened_mapper = False
@@ -811,16 +811,19 @@ def container_encryption_labels(labels):
     return {"mode": mode, "luksUuid": luks_uuid, "allowDirectExec": direct_exec == "allowed"}
 
 
-def owned_labels(labels, request):
+def owned_labels(labels, request, *, check_encryption=False):
     """This sandbox's identity, created by any admitted adapter release."""
     expected = expected_labels(request)
     enc = container_encryption_labels(labels)
     if enc is False:
         return False
-    req_enc = request.get("encryption")
-    if req_enc is not None:
-        if enc is None or enc["mode"] != req_enc["mode"]:
-            return False
+    if check_encryption:
+        req_enc = request.get("encryption")
+        if req_enc is not None:
+            if enc is None or enc["mode"] != req_enc["mode"]:
+                return False
+    elif enc is not None:
+        return False
     return (labels.get(f"{LABEL}.adapter") in ADMITTED_VERSIONS
             and ("workload" in request
                  or not {f"{LABEL}.workload", f"{LABEL}.workload-image"}.intersection(labels))
@@ -949,7 +952,7 @@ def inspect_container(name, request, *, required=True):
         item = json.loads(result.stdout)[0]
         config = item["Config"]
         labels = config["Labels"] or {}
-        if not owned_labels(labels, request):
+        if not owned_labels(labels, request, check_encryption=True):
             fail("The gVisor computer identity did not match")
         enc = container_encryption_labels(labels)
         encrypted_mount = encrypted_paths(request["sandboxId"])[1] if enc else None
@@ -1289,6 +1292,8 @@ def dispatch_tier_guard(request):
     operation = request["operation"]
     retired = os.path.lexists(TIER_ROOT / ("retired-" + request["sandboxId"]))
     if operation in {"tier-checkpoint", "tier-restore", "tier-retire"}:
+        if has_orphaned_encrypted_resources(request["sandboxId"]):
+            fail("Encrypted loopback workspaces do not support tier handoff")
         if retired and operation != "tier-retire":
             fail("This local sandbox generation is retired")
         dispatch_tier(request)

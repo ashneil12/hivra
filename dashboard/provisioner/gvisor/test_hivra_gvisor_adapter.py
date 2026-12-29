@@ -1617,6 +1617,76 @@ class EncryptedLoopbackWorkspaceTests(unittest.TestCase):
             self.assertIn("LUKS2 UUID mismatch", err.getvalue())
             self.assertIn(["/sbin/losetup", "-d", "/dev/loop9"], run_calls)
 
+    def test_network_resource_inspection_accepts_encrypted_requests_and_tier_handoff_is_refused(self):
+        # Network resources carry standard sandbox identity labels (not container-only LUKS labels),
+        # so inspect_resource must succeed during encrypted create/start/status flows.
+        req = request("start") | {
+            "hostMemoryReserveMb": 2048,
+            "encryption": {"mode": "luks2-loopback", "dekBase64": self.SAMPLE_DEK_B64},
+        }
+        net_labels = adapter.expected_labels(req)
+        self.assertTrue(adapter.owned_labels(net_labels, req))
+        self.assertFalse(adapter.owned_labels(net_labels, req, check_encryption=True))
+
+        # Stale mount/mapper state on a stopped container must be closed and re-opened with caller DEK.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "encrypted-workspaces"
+            sysfs_dm_crypt = Path(directory) / "dm_crypt"
+            sysfs_dm_crypt.mkdir()
+            root.mkdir(mode=0o700)
+            for child in ("images", "mounts", "meta"):
+                (root / child).mkdir(mode=0o700)
+            image_path = root / "images" / f"{req['sandboxId']}.luks2"
+            image_path.write_bytes(b"\x00" * 1024)
+            image_path.chmod(0o600)
+            (root / "mounts" / req["sandboxId"]).mkdir(mode=0o700)
+
+            events = []
+            mount_states = [True, False]
+
+            def fake_close(_req, *, shred_image=False, remove_meta=False):
+                events.append(("close", shred_image, remove_meta))
+
+            def fake_run(argv, *, check=True, capture=True, timeout=120):
+                events.append(("run", argv[0], argv[1]))
+                if argv[0] == "/sbin/losetup" and "--find" in argv:
+                    return subprocess.CompletedProcess(argv, 0, "/dev/loop5\n", "")
+                if argv[:2] == ["/sbin/cryptsetup", "luksUUID"]:
+                    return subprocess.CompletedProcess(argv, 0, f"{self.SAMPLE_LUKS_UUID}\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def fake_stdin_run(argv, stdin_bytes, *, check=True, timeout=60):
+                events.append(("luksOpen", len(stdin_bytes)))
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root), \
+                    mock.patch.object(adapter, "DM_CRYPT_SYSFS", sysfs_dm_crypt), \
+                    mock.patch.object(adapter, "is_mountpoint", side_effect=lambda _p: mount_states.pop(0) if mount_states else False), \
+                    mock.patch.object(adapter, "encrypted_workspace_close", side_effect=fake_close), \
+                    mock.patch.object(adapter, "attached_loop_devices", return_value=[]), \
+                    mock.patch.object(adapter, "run", side_effect=fake_run), \
+                    mock.patch.object(adapter, "run_with_stdin_bytes", side_effect=fake_stdin_run):
+                adapter.write_encrypted_meta(req["sandboxId"], {
+                    "sandboxId": req["sandboxId"],
+                    "computerId": req["computerId"],
+                    "ownerHash": req["ownerHash"],
+                    "mode": "luks2-loopback",
+                    "luksUuid": self.SAMPLE_LUKS_UUID,
+                    "sizeMb": 256,
+                    "allowDirectExec": False,
+                    "shredded": False,
+                })
+                meta = adapter.encrypted_workspace_open(req)
+                self.assertEqual(meta["luksUuid"], self.SAMPLE_LUKS_UUID)
+                self.assertIn(("close", False, False), events)
+                self.assertIn(("luksOpen", 64), events)
+
+                # Tier handoff must fail closed for encrypted sandboxes even if encryption is omitted.
+                tier_req = request("tier-checkpoint")
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    adapter.dispatch_tier_guard(tier_req)
+                self.assertIn("do not support tier handoff", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
