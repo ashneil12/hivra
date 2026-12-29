@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import re
 import selectors
@@ -21,6 +22,9 @@ VERSION = "2026.10.20.1"
 IMAGE = "python:3.13-slim@sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285"
 OFFLINE_IMAGE_CONFIG = Path("/opt/hivra/gvisor-adapter/offline-image")
 CLAUDE_TERMINAL_IMAGE_CONFIG = Path("/opt/hivra/gvisor-adapter/claude-terminal-image")
+CPU_OVERCOMMIT_MAX_CONFIG = Path("/opt/hivra/gvisor-adapter/cpu-overcommit-max")
+MIN_CPU_OVERCOMMIT_RATIO = 1.0
+MAX_CPU_OVERCOMMIT_RATIO = 4.0
 CLAUDE_TERMINAL_ENTRYPOINT = ["/usr/local/bin/start-claude-terminal"]
 CLAUDE_TERMINAL_HEALTHCHECK = ["CMD", "python3", "-I", "/usr/local/lib/hivra-claude-readiness.py"]
 STORAGE_ADMISSION_PROBE = Path("/opt/hivra/gvisor-adapter/storage-admission-probe")
@@ -219,10 +223,63 @@ def verify_claude_terminal_image(image_id):
         fail("The local Claude terminal workload image does not match the pinned image contract")
 
 
+def valid_cpu_overcommit_ratio(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value)
+            and MIN_CPU_OVERCOMMIT_RATIO <= value <= MAX_CPU_OVERCOMMIT_RATIO
+            and round(value * 4) == value * 4)
+
+
+def canonical_cpu_overcommit_ratio(value):
+    ratio = round(float(value) * 4) / 4
+    return int(ratio) if ratio.is_integer() else ratio
+
+
+def host_cpu_overcommit_ceiling():
+    try:
+        fd = os.open(CPU_OVERCOMMIT_MAX_CONFIG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return MAX_CPU_OVERCOMMIT_RATIO
+    except OSError:
+        fail("The gVisor host CPU overcommit ceiling could not be read")
+    with os.fdopen(fd, "rb") as config:
+        info = os.fstat(config.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            fail("The gVisor host CPU overcommit ceiling must be root-owned with mode 0600")
+        raw = config.read(33)
+    if len(raw) > 32:
+        fail("The gVisor host CPU overcommit ceiling is invalid")
+    try:
+        text = raw.decode("ascii").strip()
+        if not re.fullmatch(r"\d+(?:\.\d{1,2})?", text):
+            raise ValueError
+        ceiling = float(text)
+    except (UnicodeDecodeError, ValueError):
+        fail("The gVisor host CPU overcommit ceiling is invalid")
+    if not valid_cpu_overcommit_ratio(ceiling):
+        fail("The gVisor host CPU overcommit ceiling is out of bounds")
+    return ceiling
+
+
+def resolve_cpu_overcommit_ratio(request):
+    ratio = request.get("cpuOvercommitRatio", MIN_CPU_OVERCOMMIT_RATIO)
+    if not valid_cpu_overcommit_ratio(ratio):
+        fail("Invalid gVisor CPU overcommit ratio")
+    if float(ratio) > host_cpu_overcommit_ceiling():
+        fail("Requested gVisor CPU overcommit ratio exceeds this host's configured ceiling")
+    return canonical_cpu_overcommit_ratio(ratio)
+
+
+def cpu_shares_for(cpu):
+    # Proportional fair-share weight (1 vCPU = 1024 shares, mapped by Docker to
+    # cgroup v2 cpu.weight) so a busy sandbox cannot starve siblings under CPU overcommit.
+    return max(2, min(262144, round(float(cpu) * 1024)))
+
+
 def valid_input(document):
     if not isinstance(document, dict) or set(document) - {
-        "operation", "ownerHash", "computerId", "sandboxId", "cpu", "memoryMb", "hostMemoryReserveMb", "argv",
-        "requireDiskAdmission", "workload", "tier",
+        "operation", "ownerHash", "computerId", "sandboxId", "cpu", "memoryMb", "hostMemoryReserveMb",
+        "cpuOvercommitRatio", "argv", "requireDiskAdmission", "workload", "tier",
     }:
         fail("Invalid gVisor computer request")
     operation = document.get("operation")
@@ -240,6 +297,11 @@ def valid_input(document):
     if "requireDiskAdmission" in document and (document["requireDiskAdmission"] is not True
                                                or operation not in {"create", "start"}):
         fail("Invalid gVisor disk admission scope")
+    if "cpuOvercommitRatio" in document:
+        if operation not in {"create", "start", "resize", "update", "tier-restore"}:
+            fail("Invalid gVisor CPU overcommit ratio scope")
+        if not valid_cpu_overcommit_ratio(document["cpuOvercommitRatio"]):
+            fail("Invalid gVisor CPU overcommit ratio")
     for key in ("computerId", "sandboxId"):
         if not isinstance(document.get(key), str) or not UUID.fullmatch(document[key]):
             fail("Invalid gVisor computer identity")
@@ -248,7 +310,7 @@ def valid_input(document):
     if operation in {"create", "resize", "tier-restore"}:
         cpu = document.get("cpu")
         memory = document.get("memoryMb")
-        if not isinstance(cpu, (int, float)) or isinstance(cpu, bool) or cpu < 0.5 or cpu > 32:
+        if not isinstance(cpu, (int, float)) or isinstance(cpu, bool) or not math.isfinite(cpu) or cpu < 0.5 or cpu > 32:
             fail("Invalid gVisor CPU limit")
         if not isinstance(memory, int) or isinstance(memory, bool) or memory < 512 or memory > 131072:
             fail("Invalid gVisor memory limit")
@@ -443,6 +505,7 @@ def inspect_container(name, request, *, required=True):
                 or host.get("CgroupnsMode") not in {"", "private", None}
                 or config.get("User") != "65534:65534" or not image_matches
                 or float(host.get("NanoCpus", 0)) <= 0 or int(host.get("Memory", 0)) <= 0
+                or (int(host.get("CpuShares") or 0) != 0 and not (2 <= int(host.get("CpuShares") or 0) <= 262144))
                 or int(host.get("MemorySwap", 0)) != int(host.get("Memory", 0))
                 or int(host.get("PidsLimit", 0)) != 256
                 or capability_set(host.get("CapDrop")) != {"ALL"}
@@ -551,13 +614,26 @@ def host_capacity(exclude_name=None):
     return cpu_total, memory_total, memory_available, committed_cpu, committed_memory
 
 
-def admit(name, cpu, memory, host_memory_reserve):
+def admit(name, cpu, memory, host_memory_reserve, cpu_overcommit_ratio=MIN_CPU_OVERCOMMIT_RATIO):
+    if not valid_cpu_overcommit_ratio(cpu_overcommit_ratio):
+        fail("Invalid gVisor CPU overcommit ratio")
+    if float(cpu_overcommit_ratio) > host_cpu_overcommit_ceiling():
+        fail("Requested gVisor CPU overcommit ratio exceeds this host's configured ceiling")
     total_cpu, total_memory, available_memory, used_cpu, used_memory = host_capacity(name)
-    # Every reservation equals its enforced ceiling. Keep host capacity for the
-    # kernel, Docker and the adapter rather than promising balloon-style floors.
+    # Per-sandbox CPU and memory limits remain hard cgroup ceilings (--cpus,
+    # --memory, --memory-swap). Host CPU admission allows bounded overcommit
+    # (1.0x-4.0x) with proportional --cpu-shares fair scheduling, while RAM
+    # stays strictly 1:1 with host reserve and live headroom (zero RAM overcommit).
+    total_cpu_milli = total_cpu * 1000
+    used_cpu_milli = round(used_cpu * 1000)
+    req_cpu_milli = round(float(cpu) * 1000)
+    ratio_milli = round(float(cpu_overcommit_ratio) * 1000)
+    allowed_cpu_milli = (total_cpu_milli * ratio_milli) // 1000
     allowed_memory = max(0, total_memory - host_memory_reserve)
     live_memory_headroom = max(0, available_memory - host_memory_reserve)
-    if (used_cpu + cpu > total_cpu or used_memory + memory > allowed_memory
+    if (req_cpu_milli > total_cpu_milli
+            or used_cpu_milli + req_cpu_milli > allowed_cpu_milli
+            or used_memory + memory > allowed_memory
             or memory > live_memory_headroom):
         fail("The connected host does not have enough uncommitted capacity")
 
@@ -774,8 +850,8 @@ def create_container(request, cpu, memory, name=None, *, pull_options=()):
         command = (IMAGE, "/bin/sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600; done")
     docker("create", *pull_options, "--name", name or default_name, "--runtime=runsc", "--init", "--read-only",
            "--user", "65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-           "--pids-limit", "256", "--cpus", str(cpu), "--memory", f"{memory}m",
-           "--memory-swap", f"{memory}m", "--network", network,
+           "--pids-limit", "256", "--cpus", str(cpu), "--cpu-shares", str(cpu_shares_for(cpu)),
+           "--memory", f"{memory}m", "--memory-swap", f"{memory}m", "--network", network,
            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=128m",
            "--mount", f"type=volume,src={volume},dst=/workspace,volume-nocopy",
            *resolver_mount,
@@ -833,8 +909,9 @@ def update(request):
     running = bool(item["State"].get("Running"))
     cpu = float(item["HostConfig"]["NanoCpus"]) / 1_000_000_000
     memory = int(item["HostConfig"]["Memory"]) // (1024 * 1024)
+    ratio = resolve_cpu_overcommit_ratio(request)
     if running:
-        admit(name, cpu, memory, int(request["hostMemoryReserveMb"]))
+        admit(name, cpu, memory, int(request["hostMemoryReserveMb"]), ratio)
     pull_options = prepare_image()
     if running:
         docker("stop", "--time", "20", name)
@@ -871,7 +948,7 @@ def create(request, *, pull_options=None, workspace_policy=None, prepare_workspa
         docker("rm", "-f", helper_name(request))
         require_helper_absent(request)
     cpu, memory = float(request["cpu"]), int(request["memoryMb"])
-    admit(name, cpu, memory, int(request["hostMemoryReserveMb"]))
+    admit(name, cpu, memory, int(request["hostMemoryReserveMb"]), resolve_cpu_overcommit_ratio(request))
     labels = expected_labels(request)
     label_args = [value for pair in labels.items() for value in ("--label", f"{pair[0]}={pair[1]}")]
     created_volume = False
@@ -943,6 +1020,9 @@ def status(request, *, emit=True):
         "image": item["Config"]["Image"], "workspace": volume, "network": network,
         "publicPorts": [], "reservationEqualsMaximum": True,
     }
+    if (request.get("operation") in {"create", "start", "resize", "update", "tier-restore"}
+            and "cpuOvercommitRatio" in request):
+        result["cpuOvercommitRatio"] = resolve_cpu_overcommit_ratio(request)
     if workload := request.get("workload"):
         result["workload"] = workload
         result["workloadReady"] = (state.get("Running") is True
@@ -1076,7 +1156,8 @@ def main():
                 inspect_resource("volume", volume, request, required=True)
                 inspect_resource("network", network, request, required=True)
             admit(name, float(item["HostConfig"]["NanoCpus"]) / 1_000_000_000,
-                  int(item["HostConfig"]["Memory"]) // (1024 * 1024), int(request["hostMemoryReserveMb"]))
+                  int(item["HostConfig"]["Memory"]) // (1024 * 1024), int(request["hostMemoryReserveMb"]),
+                  resolve_cpu_overcommit_ratio(request))
             docker("start", name); status(request)
         elif operation == "stop":
             require_helper_absent(request)
@@ -1089,8 +1170,9 @@ def main():
             require_helper_absent(request)
             inspect_container(name, request)
             cpu, memory = float(request["cpu"]), int(request["memoryMb"])
-            admit(name, cpu, memory, int(request["hostMemoryReserveMb"]))
-            docker("update", "--cpus", str(cpu), "--memory", f"{memory}m", "--memory-swap", f"{memory}m", name)
+            admit(name, cpu, memory, int(request["hostMemoryReserveMb"]), resolve_cpu_overcommit_ratio(request))
+            docker("update", "--cpus", str(cpu), "--cpu-shares", str(cpu_shares_for(cpu)),
+                   "--memory", f"{memory}m", "--memory-swap", f"{memory}m", name)
             status(request)
         elif operation == "exec":
             execute(request)

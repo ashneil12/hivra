@@ -368,18 +368,25 @@ begin
 
   perform set_config('hivra.audit_chain_retention_sweep', 'on', true);
 
-  with doomed as (
-    select id
-      from public.hivra_access_audit_chain
-     where event_at < p_cutoff
-     order by event_at asc, id asc
-     limit p_limit
-  )
-  delete from public.hivra_access_audit_chain as c
-   using doomed as d
-   where c.id = d.id;
+  begin
+    with doomed as (
+      select id
+        from public.hivra_access_audit_chain
+       where event_at < p_cutoff
+       order by event_at asc, id asc
+       limit p_limit
+    )
+    delete from public.hivra_access_audit_chain as c
+     using doomed as d
+     where c.id = d.id;
 
-  get diagnostics v_deleted = row_count;
+    get diagnostics v_deleted = row_count;
+  exception
+    when others then
+      perform set_config('hivra.audit_chain_retention_sweep', '', true);
+      raise;
+  end;
+
   perform set_config('hivra.audit_chain_retention_sweep', '', true);
   return v_deleted;
 end;

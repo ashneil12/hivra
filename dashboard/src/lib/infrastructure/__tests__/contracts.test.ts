@@ -712,4 +712,36 @@ describe("direct-host gVisor deployment target contract", () => {
       isolationClass: null,
     }).success).toBe(false);
   });
+
+  it("validates bounded cpuOvercommitRatio and strict 1:1 memoryOvercommitRatio on resourcePolicy", () => {
+    expect(GvisorDeploymentTargetDtoSchema.safeParse({
+      ...gvisorTarget,
+      capabilities: {
+        ...gvisorTarget.capabilities,
+        resourcePolicy: {
+          ...gvisorTarget.capabilities.resourcePolicy,
+          cpuOvercommitRatio: 3,
+          memoryOvercommitRatio: 1,
+        },
+      },
+    }).success).toBe(true);
+
+    for (const invalidPolicy of [
+      { cpuOvercommitRatio: 0.75, memoryOvercommitRatio: 1 },
+      { cpuOvercommitRatio: 4.25, memoryOvercommitRatio: 1 },
+      { cpuOvercommitRatio: 2.1, memoryOvercommitRatio: 1 },
+      { cpuOvercommitRatio: 3, memoryOvercommitRatio: 2 },
+    ]) {
+      expect(GvisorDeploymentTargetDtoSchema.safeParse({
+        ...gvisorTarget,
+        capabilities: {
+          ...gvisorTarget.capabilities,
+          resourcePolicy: {
+            ...gvisorTarget.capabilities.resourcePolicy,
+            ...invalidPolicy,
+          },
+        },
+      }).success).toBe(false);
+    }
+  });
 });

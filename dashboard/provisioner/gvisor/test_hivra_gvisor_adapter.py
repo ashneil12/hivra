@@ -1160,5 +1160,148 @@ class SandboxUpdateTests(unittest.TestCase):
         self.assertNotIn(self.name, foreign.containers)
 
 
+class BoundedCpuOvercommitTests(unittest.TestCase):
+    def test_admit_bounds_cpu_overcommit_while_keeping_ram_strict_one_to_one(self):
+        # 10 vCPU / 128 GB host with 2 GB reserve -> 126 GB allocatable RAM.
+        with mock.patch.object(adapter, "host_cpu_overcommit_ceiling", return_value=4.0):
+            # Default 1.0x admits up to 10 vCPU and denies the 11th.
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 131072, 100000, 9.0, 18432)):
+                adapter.admit("sb", 1.0, 2048, 2048)
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 131072, 100000, 10.0, 20480)), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.admit("sb", 1.0, 2048, 2048)
+
+            # 3.0x admits 30th 1-vCPU sandbox (29 + 1 <= 30) and denies the 31st.
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 131072, 70000, 29.0, 59392)):
+                adapter.admit("sb", 1.0, 2048, 2048, 3.0)
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 131072, 70000, 30.0, 61440)), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.admit("sb", 1.0, 2048, 2048, 3.0)
+
+            # 4.0x admits 40th 1-vCPU sandbox (39 + 1 <= 40) and denies the 41st.
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 131072, 50000, 39.0, 79872)):
+                adapter.admit("sb", 1.0, 2048, 2048, 4.0)
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 131072, 50000, 40.0, 81920)), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.admit("sb", 1.0, 2048, 2048, 4.0)
+
+            # Single sandbox larger than host online cores is ALWAYS refused even at 4.0x.
+            with mock.patch.object(adapter, "host_capacity", return_value=(4, 131072, 100000, 0.0, 0)), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.admit("sb", 6.0, 2048, 2048, 4.0)
+
+            # Strict 1:1 RAM commitment ceiling still denies even with ample CPU overcommit headroom.
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 16384, 12000, 2.0, 13312)), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.admit("sb", 1.0, 2048, 2048, 4.0)
+
+            # Strict live RAM headroom still denies even with ample CPU overcommit headroom.
+            with mock.patch.object(adapter, "host_capacity", return_value=(10, 131072, 3072, 2.0, 4096)), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.admit("sb", 1.0, 2048, 2048, 4.0)
+
+    def test_valid_input_checks_cpu_overcommit_bounds_and_scope(self):
+        base = request("create") | {"cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048}
+        for valid in (1, 1.0, 1.25, 2.5, 3, 4.0):
+            parsed = adapter.valid_input(base | {"cpuOvercommitRatio": valid})
+            self.assertEqual(parsed["cpuOvercommitRatio"], valid)
+        for bad in (0, 0.75, 1.1, 4.25, 5, True, "3", float("nan"), float("inf")):
+            with self.subTest(bad=bad), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.valid_input(base | {"cpuOvercommitRatio": bad})
+        for op in ("status", "stop", "delete"):
+            with self.subTest(op=op), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.valid_input(request(op) | {"cpuOvercommitRatio": 3})
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            adapter.valid_input(request("exec") | {"argv": ["id"], "cpuOvercommitRatio": 3})
+
+    def test_create_and_resize_apply_proportional_cpu_shares_for_fair_scheduling(self):
+        self.assertEqual(adapter.cpu_shares_for(0.5), 512)
+        self.assertEqual(adapter.cpu_shares_for(1), 1024)
+        self.assertEqual(adapter.cpu_shares_for(2), 2048)
+        self.assertEqual(adapter.cpu_shares_for(4), 4096)
+
+        req = request("create") | {"cpu": 2, "memoryMb": 2048, "hostMemoryReserveMb": 2048, "cpuOvercommitRatio": 3}
+        with mock.patch.object(adapter, "host_resolver_source", return_value=None), \
+                mock.patch.object(adapter, "docker") as docker:
+            adapter.create_container(req, 2, 2048)
+        argv = docker.call_args.args
+        self.assertEqual(argv[argv.index("--cpus") + 1], "2")
+        self.assertEqual(argv[argv.index("--cpu-shares") + 1], "2048")
+        self.assertEqual(argv[argv.index("--memory") + 1], "2048m")
+        self.assertEqual(argv[argv.index("--memory-swap") + 1], "2048m")
+
+        # Resize updates both --cpus and --cpu-shares alongside strict --memory / --memory-swap.
+        resize_req = request("resize") | {"cpu": 4, "memoryMb": 4096, "hostMemoryReserveMb": 2048, "cpuOvercommitRatio": 3}
+        calls = []
+        with mock.patch.object(adapter, "require_helper_absent"), \
+                mock.patch.object(adapter, "inspect_container", return_value={"State": {"Running": True}, "HostConfig": {}}), \
+                mock.patch.object(adapter, "admit") as admit_mock, \
+                mock.patch.object(adapter, "host_cpu_overcommit_ceiling", return_value=4.0), \
+                mock.patch.object(adapter, "docker", side_effect=lambda *args, **_: calls.append(args)), \
+                mock.patch.object(adapter, "status", return_value={"state": "running"}), \
+                mock.patch.object(adapter.os, "geteuid", return_value=0), \
+                mock.patch.object(adapter.os, "uname", return_value=mock.Mock(sysname="Linux", machine="x86_64")), \
+                mock.patch.object(adapter.sys, "stdin", io.StringIO(json.dumps(resize_req))), \
+                mock.patch.object(adapter.Path, "mkdir"), \
+                mock.patch("builtins.open", mock.mock_open()), \
+                mock.patch.object(adapter.fcntl, "flock"), \
+                mock.patch.object(adapter, "dispatch_tier_guard", return_value=False), \
+                mock.patch.object(adapter, "recover_update"):
+            adapter.main()
+        admit_mock.assert_called_once_with(adapter.names(resize_req)[0], 4.0, 4096, 2048, 3)
+        self.assertEqual(calls, [("update", "--cpus", "4.0", "--cpu-shares", "4096", "--memory", "4096m", "--memory-swap", "4096m", adapter.names(resize_req)[0])])
+
+    def test_host_cpu_overcommit_ceiling_enforces_root_0600_and_caps_requests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ceiling_file = Path(directory) / "cpu-overcommit-max"
+            ceiling_file.write_text("2.5\n", encoding="ascii")
+            ceiling_file.chmod(0o600)
+            stat_ok = mock.Mock(st_mode=stat.S_IFREG | 0o600, st_uid=0)
+            with mock.patch.object(adapter, "CPU_OVERCOMMIT_MAX_CONFIG", ceiling_file), \
+                    mock.patch.object(adapter.os, "fstat", return_value=stat_ok):
+                self.assertEqual(adapter.host_cpu_overcommit_ceiling(), 2.5)
+                self.assertEqual(adapter.resolve_cpu_overcommit_ratio({"cpuOvercommitRatio": 2.5}), 2.5)
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    adapter.resolve_cpu_overcommit_ratio({"cpuOvercommitRatio": 3.0})
+
+            # Group/world readable ceiling file fails closed.
+            stat_loose = mock.Mock(st_mode=stat.S_IFREG | 0o644, st_uid=0)
+            with mock.patch.object(adapter, "CPU_OVERCOMMIT_MAX_CONFIG", ceiling_file), \
+                    mock.patch.object(adapter.os, "fstat", return_value=stat_loose), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.host_cpu_overcommit_ceiling()
+
+            # Non-root ceiling file fails closed.
+            stat_nonroot = mock.Mock(st_mode=stat.S_IFREG | 0o600, st_uid=1000)
+            with mock.patch.object(adapter, "CPU_OVERCOMMIT_MAX_CONFIG", ceiling_file), \
+                    mock.patch.object(adapter.os, "fstat", return_value=stat_nonroot), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.host_cpu_overcommit_ceiling()
+
+            # Symlink fails closed (O_NOFOLLOW).
+            link = Path(directory) / "link"
+            link.symlink_to(ceiling_file)
+            with mock.patch.object(adapter, "CPU_OVERCOMMIT_MAX_CONFIG", link), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.host_cpu_overcommit_ceiling()
+
+    def test_status_emits_cpu_overcommit_ratio_only_for_admission_operations(self):
+        create_req = request("create") | {"cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048, "cpuOvercommitRatio": 3}
+        status_req = request("status")
+        item = {
+            "State": {"Running": True},
+            "HostConfig": {"Runtime": "runsc", "NanoCpus": 10**9, "Memory": 1024 * 1024 * 1024},
+            "Config": {"Image": adapter.IMAGE},
+        }
+        with mock.patch.object(adapter, "require_helper_absent"), \
+                mock.patch.object(adapter, "inspect_container", return_value=item), \
+                mock.patch.object(adapter, "inspect_resource", return_value=True), \
+                mock.patch.object(adapter, "host_cpu_overcommit_ceiling", return_value=4.0):
+            create_receipt = adapter.status(create_req, emit=False)
+            status_receipt = adapter.status(status_req, emit=False)
+        self.assertEqual(create_receipt["cpuOvercommitRatio"], 3)
+        self.assertNotIn("cpuOvercommitRatio", status_receipt)
+
+
 if __name__ == "__main__":
     unittest.main()

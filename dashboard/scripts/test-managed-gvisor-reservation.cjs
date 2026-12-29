@@ -440,7 +440,92 @@ async function main() {
       reserve({ ...budgetInput, request: id(102) })]);
     assert.deepEqual(budgetResults.map(value => value.status).sort(), ["plan_compute_limit", "reserved"]);
     assert.equal(await count(budgetInput.customer), 1);
-    console.log("Managed gVisor migration proof passed: atomic reservation and rollback, exact authority, replay, slot and compute accounting, dispatch/cancellation exclusion, durable ready, one-shot lifecycle, atomic audit, owner terminal authority, idle stop fencing and owner wake, and exact absence release.");
+
+    // Bounded CPU overcommit policy & receipt parity:
+    // 1. Target resourcePolicy accepts bounded cpuOvercommitRatio (1..4) with memoryOvercommitRatio = 1,
+    //    and rejects out-of-range CPU ratios or RAM overcommit.
+    const overcommitCaps = {
+      ...capabilities,
+      resourcePolicy: {
+        reservationEqualsMaximum: true,
+        aggregateAdmission: "serialized-host-headroom-v1",
+        cpuOvercommitRatio: 3,
+        memoryOvercommitRatio: 1,
+      },
+    };
+    await db.query("update public.deployment_targets set capabilities=$2::jsonb where id=$1", [foreignTarget, JSON.stringify(overcommitCaps)]);
+    const ocOwner = "overcommit-fixture";
+    const ocRes = await reserve({ ...readyInput, customer: ocOwner, request: id(201) });
+    assert.equal(ocRes.status, "reserved");
+    const ocClaim = await claim(ocOwner, ocRes.operationId, ocRes.computerId);
+    const ocRunning = {
+      version: 1, state: "running", computerId: ocRes.computerId, sandboxId: ocClaim.sandboxId,
+      cpu: 0.5, memoryMb: 2048, adapterVersion: "2026.10.20.1", isolationClass: "application-kernel",
+      isolationDriver: "gvisor-runsc", outerHostBoundary: "operator-owned-host", runtime: "runsc",
+      reservationEqualsMaximum: true, cpuOvercommitRatio: 3, publicPorts: [],
+      image: "python:3.13-slim@sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285",
+      workspace: `hivra-gvisor-workspace-${ocClaim.sandboxId}`, network: `hivra-gvisor-net-${ocClaim.sandboxId}`,
+    };
+    const ocComplete = async (observed) => (await one(
+      "select public.complete_hivra_managed_gvisor_ready($1,$2,$3,$4,$5::jsonb) as result",
+      [ocOwner, ocRes.computerId, ocRes.operationId, ocClaim.claimId, JSON.stringify(observed)])).result;
+    assert.equal(await ocComplete({ ...ocRunning, cpuOvercommitRatio: 5 }), false);
+    assert.equal(await ocComplete(ocRunning), true);
+    // Idempotent replay with status observation (omitting cpuOvercommitRatio) succeeds cleanly.
+    const { cpuOvercommitRatio: _ocRatio, ...ocRunningNoRatio } = ocRunning;
+    assert.equal(await ocComplete(ocRunningNoRatio), true);
+
+    const ocLifecycle = async (action) => (await one(
+      "select public.claim_hivra_managed_gvisor_lifecycle($1,$2,$3) as result",
+      [ocOwner, ocRes.computerId, action])).result;
+    const ocFinish = async (operation, action, observed) => (await one(
+      "select public.complete_hivra_managed_gvisor_lifecycle($1,$2,$3,$4,$5::jsonb) as result",
+      [ocOwner, ocRes.computerId, operation, action, JSON.stringify(observed)])).result;
+    const ocRejectWake = async (operation, observed) => (await one(
+      "select public.reject_hivra_managed_gvisor_start($1,$2,$3,$4::jsonb) as result",
+      [ocOwner, ocRes.computerId, operation, JSON.stringify(observed)])).result;
+
+    // Stop emits receipt without cpuOvercommitRatio and still settles cleanly; JSON scalars return null cleanly.
+    const ocStop = await ocLifecycle("stop");
+    assert.equal(await ocFinish(ocStop.operationId, "stop", 123), null);
+    const { cpuOvercommitRatio: _omitted, ...ocStopped } = { ...ocRunning, state: "stopped" };
+    assert.equal((await ocFinish(ocStop.operationId, "stop", ocStopped)).status, "stopped");
+
+    // Start refusal after capacity rejection settles cleanly even though running_receipt had cpuOvercommitRatio: 3; JSON scalars return false cleanly.
+    const ocDeniedWake = await ocLifecycle("start");
+    assert.equal(await ocRejectWake(ocDeniedWake.operationId, "scalar"), false);
+    assert.equal(await ocRejectWake(ocDeniedWake.operationId, { ...ocStopped, cpuOvercommitRatio: 9 }), false);
+    assert.equal(await ocRejectWake(ocDeniedWake.operationId, ocStopped), true);
+
+    // Subsequent Start under an updated host ratio (e.g. 4x) settles cleanly and rejects invalid ratios (5x).
+    const ocWake = await ocLifecycle("start");
+    assert.equal(await ocFinish(ocWake.operationId, "start", { ...ocRunning, cpuOvercommitRatio: 5 }), null);
+    assert.equal((await ocFinish(ocWake.operationId, "start", { ...ocRunning, cpuOvercommitRatio: 4 })).status, "running");
+
+    // Absent receipt with cpuOvercommitRatio is rejected on Delete.
+    const ocDelete = await ocLifecycle("delete");
+    const ocGone = { version: 1, state: "absent", computerId: ocRes.computerId, sandboxId: ocClaim.sandboxId };
+    assert.equal(await ocFinish(ocDelete.operationId, "delete", { ...ocGone, cpuOvercommitRatio: 3 }), null);
+    assert.equal((await ocFinish(ocDelete.operationId, "delete", ocGone)).status, "deleted");
+
+    // Invalid host policy (cpuOvercommitRatio > 4, memoryOvercommitRatio != 1, or non-numeric memoryOvercommitRatio) blocks reservation without 22P02 cast error.
+    await db.query("update public.deployment_targets set capabilities=$2::jsonb where id=$1", [foreignTarget, JSON.stringify({
+      ...overcommitCaps,
+      resourcePolicy: { ...overcommitCaps.resourcePolicy, cpuOvercommitRatio: 5 },
+    })]);
+    assert.equal((await reserve({ ...readyInput, customer: ocOwner, request: id(202) })).status, "authority_changed");
+    await db.query("update public.deployment_targets set capabilities=$2::jsonb where id=$1", [foreignTarget, JSON.stringify({
+      ...overcommitCaps,
+      resourcePolicy: { ...overcommitCaps.resourcePolicy, memoryOvercommitRatio: 2 },
+    })]);
+    assert.equal((await reserve({ ...readyInput, customer: ocOwner, request: id(203) })).status, "authority_changed");
+    await db.query("update public.deployment_targets set capabilities=$2::jsonb where id=$1", [foreignTarget, JSON.stringify({
+      ...overcommitCaps,
+      resourcePolicy: { ...overcommitCaps.resourcePolicy, memoryOvercommitRatio: "invalid" },
+    })]);
+    assert.equal((await reserve({ ...readyInput, customer: ocOwner, request: id(204) })).status, "authority_changed");
+
+    console.log("Managed gVisor migration proof passed: atomic reservation and rollback, exact authority, replay, slot and compute accounting, dispatch/cancellation exclusion, durable ready, one-shot lifecycle, atomic audit, owner terminal authority, idle stop fencing and owner wake, exact absence release, and bounded CPU overcommit policy/receipts.");
   } finally {
     await db.close();
   }

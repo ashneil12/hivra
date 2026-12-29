@@ -11,16 +11,42 @@ export const HIVRA_GVISOR_PREVIOUS_ADAPTERS = [
   { version: "2026.09.15.1", sha256: "2bb8ce761b72a5fc5054b8dbf9f7c79684da478b74c5f1127a212c489539695d" },
   { version: "2026.10.20.1", sha256: "3168f185b90abfcf7b17fa603ffa31b9e780b69b0856a5b079595be8b7f63cff" },
   { version: "2026.10.20.1", sha256: "c9be8bc4eca92ac35788ad6c387cd5d96e9cbb7e28b7cf9d4f2ae7acc01d0dfa" },
-  { version: "2026.10.20.1", sha256: "505bd99032c37999015c6838a4ece1cf449cc30ae5ecd3ed98fbeb60af464a8a" },
-  { version: "2026.10.20.1", sha256: "22b57751da91fc893c9536f270495274efefa3799cd1749eceb7cd35e1aba7d9" },
-  { version: "2026.10.20.1", sha256: "c792395f8fee5fed4ab3acb7f212fdb887cb53b06ebe4c30fbe6eeecc512f487" },
-  { version: "2026.10.20.1", sha256: "eca658b24a23ed3b310ebceb8a11da748c1dc680a91371262e6d8bc8ac17856d" },
+  { version: "2026.10.20.1", sha256: "505bd99032c37999015c6838a4ece1cf449cc30ae5ecd3ed98fbeb60af464a8a", supportsDiskAdmission: true },
+  { version: "2026.10.20.1", sha256: "22b57751da91fc893c9536f270495274efefa3799cd1749eceb7cd35e1aba7d9", supportsDiskAdmission: true },
+  { version: "2026.10.20.1", sha256: "c792395f8fee5fed4ab3acb7f212fdb887cb53b06ebe4c30fbe6eeecc512f487", supportsDiskAdmission: true },
+  { version: "2026.10.20.1", sha256: "eca658b24a23ed3b310ebceb8a11da748c1dc680a91371262e6d8bc8ac17856d", supportsDiskAdmission: true },
   {
     version: "2026.10.20.1",
     sha256: "bc61b325cf1cba181a4e85a54a74fbc4bf0ed1b22287ae41f5089bfd5dcecfbd",
     egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+    supportsDiskAdmission: true,
+  },
+  {
+    version: "2026.10.20.1",
+    sha256: "c4933e40559a9c788bbacbcd9684acd6ae28a7cf22467b8ac697cafbd77d0717",
+    egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+    supportsDiskAdmission: true,
   },
 ] as const;
+export const HIVRA_GVISOR_CPU_OVERCOMMIT_MIN = 1 as const;
+export const HIVRA_GVISOR_CPU_OVERCOMMIT_MAX = 4 as const;
+export const HIVRA_GVISOR_CPU_OVERCOMMIT_STEP = 0.25 as const;
+export const HIVRA_GVISOR_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO = 3 as const;
+export const HIVRA_GVISOR_SELF_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO = 1 as const;
+
+export const GvisorCpuOvercommitRatioSchema = z
+  .number()
+  .min(HIVRA_GVISOR_CPU_OVERCOMMIT_MIN)
+  .max(HIVRA_GVISOR_CPU_OVERCOMMIT_MAX)
+  .multipleOf(HIVRA_GVISOR_CPU_OVERCOMMIT_STEP);
+
+export function isValidGvisorCpuOvercommitRatio(value: unknown): value is number {
+  return typeof value === "number"
+    && Number.isFinite(value)
+    && value >= HIVRA_GVISOR_CPU_OVERCOMMIT_MIN
+    && value <= HIVRA_GVISOR_CPU_OVERCOMMIT_MAX
+    && Math.round(value * 4) === value * 4;
+}
 export const HIVRA_GVISOR_IMAGE = "python:3.13-slim@sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285" as const;
 export const HIVRA_GVISOR_DRIVER = "gvisor-runsc" as const;
 export const HIVRA_GVISOR_ISOLATION_CLASS = "application-kernel" as const;
@@ -87,12 +113,18 @@ export const GvisorComputerRequestSchema = z.object({
   cpu: z.number().min(0.5).max(32).optional(),
   memoryMb: z.number().int().min(512).max(131072).optional(),
   hostMemoryReserveMb: z.number().int().min(512).max(1048576).optional(),
+  cpuOvercommitRatio: GvisorCpuOvercommitRatioSchema.optional(),
   requireDiskAdmission: z.literal(true).optional(),
   workload: GvisorWorkloadSchema.optional(),
   argv: z.array(z.string().min(1).max(4096)).min(1).max(32).optional(),
 }).strict().superRefine((value, context) => {
   if (value.requireDiskAdmission && value.operation !== "create" && value.operation !== "start") {
     context.addIssue({ code: "custom", message: "Disk admission only applies to Create and Start" });
+  }
+  if (value.cpuOvercommitRatio !== undefined
+    && value.operation !== "create" && value.operation !== "start"
+    && value.operation !== "resize" && value.operation !== "update") {
+    context.addIssue({ code: "custom", message: "CPU overcommit ratio only applies to Create, Start, Resize, and Update" });
   }
   if ((value.operation === "create" || value.operation === "resize")
     && (value.cpu === undefined || value.memoryMb === undefined)) {
@@ -129,7 +161,11 @@ export const GvisorComputerReceiptSchema = z.object({
   network: z.string().min(1).max(160).optional(),
   publicPorts: z.array(z.never()).optional(),
   reservationEqualsMaximum: z.literal(true).optional(),
+  cpuOvercommitRatio: GvisorCpuOvercommitRatioSchema.optional(),
 }).strict().superRefine((receipt, context) => {
+  if (receipt.state === "absent" && receipt.cpuOvercommitRatio !== undefined) {
+    context.addIssue({ code: "custom", message: "Absent sandbox evidence cannot include a CPU overcommit ratio" });
+  }
   if (receipt.state !== "absent" && [receipt.adapterVersion, receipt.isolationDriver,
     receipt.isolationClass, receipt.outerHostBoundary, receipt.runtime, receipt.cpu,
     receipt.memoryMb, receipt.image, receipt.workspace, receipt.network,
@@ -158,6 +194,11 @@ export function gvisorIsolationDisclosure() {
     title: "Lightweight Linux sandbox",
     summary: "Runs one Linux terminal and Python application workspace with gVisor on your connected host.",
     boundary: "gVisor provides an application-kernel boundary. Your server operator still controls the host kernel.",
-    limitations: ["Linux terminal workloads only", "No graphical desktop or Windows", "No public ports", "Reserved resources equal maximum limits"],
+    limitations: [
+      "Linux terminal workloads only",
+      "No graphical desktop or Windows",
+      "No public ports",
+      "Per-sandbox CPU and memory limits are hard cgroup ceilings (RAM 1:1; host CPU may use bounded overcommit with fair scheduling)",
+    ],
   } as const;
 }

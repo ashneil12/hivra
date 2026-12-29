@@ -25,6 +25,16 @@ describe("gVisor Computer contract", () => {
     expect(GvisorComputerRequestSchema.safeParse({ operation: "create", ownerHash, computerId, sandboxId,
       cpu: 1, memoryMb: 1024, hostMemoryReserveMb: 2048 }).success).toBe(true);
     expect(GvisorComputerRequestSchema.safeParse({ operation: "create", ownerHash, computerId, sandboxId,
+      cpu: 1, memoryMb: 1024, hostMemoryReserveMb: 2048, cpuOvercommitRatio: 3 }).success).toBe(true);
+    expect(GvisorComputerRequestSchema.safeParse({ operation: "create", ownerHash, computerId, sandboxId,
+      cpu: 1, memoryMb: 1024, hostMemoryReserveMb: 2048, cpuOvercommitRatio: 4.25 }).success).toBe(false);
+    expect(GvisorComputerRequestSchema.safeParse({ operation: "create", ownerHash, computerId, sandboxId,
+      cpu: 1, memoryMb: 1024, hostMemoryReserveMb: 2048, cpuOvercommitRatio: 0.5 }).success).toBe(false);
+    expect(GvisorComputerRequestSchema.safeParse({ operation: "status", ownerHash, computerId, sandboxId,
+      cpuOvercommitRatio: 3 }).success).toBe(false);
+    expect(GvisorComputerRequestSchema.safeParse({ operation: "stop", ownerHash, computerId, sandboxId,
+      cpuOvercommitRatio: 3 }).success).toBe(false);
+    expect(GvisorComputerRequestSchema.safeParse({ operation: "create", ownerHash, computerId, sandboxId,
       cpu: 1, memoryMb: 1024 }).success).toBe(false);
     expect(GvisorComputerRequestSchema.safeParse({ operation: "start", ownerHash, computerId, sandboxId }).success).toBe(false);
   });
@@ -32,6 +42,7 @@ describe("gVisor Computer contract", () => {
   it("rejects incomplete running evidence but accepts an exact absence receipt", () => {
     expect(GvisorComputerReceiptSchema.safeParse({ version: 1, computerId, sandboxId, state: "running" }).success).toBe(false);
     expect(GvisorComputerReceiptSchema.safeParse({ version: 1, computerId, sandboxId, state: "absent" }).success).toBe(true);
+    expect(GvisorComputerReceiptSchema.safeParse({ version: 1, computerId, sandboxId, state: "absent", cpuOvercommitRatio: 3 }).success).toBe(false);
   });
 
   it("requires the same pinned image and a distinct readiness signal for a Claude terminal", () => {
@@ -349,6 +360,13 @@ wait "$check_pid"`,
       version: HIVRA_GVISOR_ADAPTER_VERSION,
       sha256: "bc61b325cf1cba181a4e85a54a74fbc4bf0ed1b22287ae41f5089bfd5dcecfbd",
       egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+      supportsDiskAdmission: true,
+    });
+    expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS).toContainEqual({
+      version: HIVRA_GVISOR_ADAPTER_VERSION,
+      sha256: "c4933e40559a9c788bbacbcd9684acd6ae28a7cf22467b8ac697cafbd77d0717",
+      egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+      supportsDiskAdmission: true,
     });
     expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS.some((entry) => entry.sha256 === currentSha)).toBe(false);
   });
