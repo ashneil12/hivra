@@ -2,6 +2,13 @@ import "server-only";
 
 import { CUSTOM_SERVICE_STARTERS } from "@/lib/custom-services";
 import type { CliHubScope } from "@/lib/infrastructure/cli-auth";
+import {
+  AUDIT_ACTOR_CLASSES,
+  BREAK_GLASS_GRANTEE_TYPES,
+  BREAK_GLASS_MAX_TTL_SECONDS,
+  BREAK_GLASS_MIN_TTL_SECONDS,
+  BREAK_GLASS_SCOPES,
+} from "@/lib/security/encrypted-sandboxes/types";
 
 export const CLI_MCP_PROTOCOL_VERSION = "2025-03-26";
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set(["2025-03-26", "2024-11-05"]);
@@ -14,7 +21,8 @@ export const CLI_MCP_INSTRUCTIONS = [
   "You are connected to the user's Hivra account via Remote MCP.",
   "Use hivra_list_instances to discover their Hermes computers and hivra_create_custom_service / hivra_update_custom_service / hivra_list_custom_services / hivra_delete_custom_service to host scoped HTTPS services on their Pro+ Hermes computers.",
   "Use hivra_list_computers, hivra_launch_computer, hivra_computer_lifecycle, and hivra_exec_on_computer for on-demand Hivra cloud sandboxes.",
-  "Every custom service authToken (hsvc_...) is returned only once on creation or rotation — save or show it clearly to the user.",
+  "Use hivra_get_encryption_posture, hivra_list_access_grants, hivra_read_access_log, hivra_revoke_access_grant, and hivra_request_access_grant to inspect encryption posture, audit logs, and temporary break-glass access grants. hivra_request_access_grant creates a pending browser approval request and never mints or returns raw temporary access tokens to MCP.",
+  "Every custom service authToken (hsvc_...) is returned only once on creation or rotation. Save or show it clearly to the user.",
 ].join(" ");
 
 export interface CliMcpToolDefinition {
@@ -215,6 +223,173 @@ export const CLI_MCP_TOOLS: readonly CliMcpToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description: "Alternative argv array instead of a shell command string.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_get_encryption_posture",
+    description:
+      "Read the encryption posture, zero-standing-access lockdown receipt, optional hardware attestation receipt, and active temporary access grant count for a cloud computer or isolated cloud sandbox.",
+    requiredScopes: ["computers:read"],
+    inputSchema: {
+      type: "object",
+      required: ["targetType", "targetId"],
+      properties: {
+        targetType: {
+          type: "string",
+          enum: ["computer", "sandbox"],
+          description: "Target resource type.",
+        },
+        targetId: {
+          type: "string",
+          description: "Target computer or sandbox UUID or exact name.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_list_access_grants",
+    description:
+      "List active, pending, expired, and revoked temporary break-glass access grants for a cloud computer or isolated cloud sandbox. Never returns raw access tokens.",
+    requiredScopes: ["computers:read"],
+    inputSchema: {
+      type: "object",
+      required: ["targetType", "targetId"],
+      properties: {
+        targetType: {
+          type: "string",
+          enum: ["computer", "sandbox"],
+          description: "Target resource type.",
+        },
+        targetId: {
+          type: "string",
+          description: "Target computer or sandbox UUID or exact name.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100,
+          default: 50,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_read_access_log",
+    description:
+      "Read the tamper-evident hash-chained access audit log and host audit history for a cloud computer or isolated cloud sandbox, optionally verifying the guest Ed25519 hash chain.",
+    requiredScopes: ["computers:read"],
+    inputSchema: {
+      type: "object",
+      required: ["targetType", "targetId"],
+      properties: {
+        targetType: {
+          type: "string",
+          enum: ["computer", "sandbox"],
+          description: "Target resource type.",
+        },
+        targetId: {
+          type: "string",
+          description: "Target computer or sandbox UUID or exact name.",
+        },
+        verify: {
+          type: "boolean",
+          default: true,
+          description: "Verify the guest Ed25519 hash chain when true.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 1000,
+          default: 200,
+        },
+        actorClass: {
+          type: "string",
+          enum: [...AUDIT_ACTOR_CLASSES],
+          description: "Optional filter by actor class.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_revoke_access_grant",
+    description:
+      "Immediately revoke an active or pending temporary break-glass access grant and terminate active guest sessions.",
+    requiredScopes: ["computers:manage"],
+    inputSchema: {
+      type: "object",
+      required: ["grantId"],
+      properties: {
+        grantId: {
+          type: "string",
+          description: "Temporary access grant UUID to revoke.",
+        },
+        targetType: {
+          type: "string",
+          enum: ["computer", "sandbox"],
+          description: "Optional target resource type for caller clarity.",
+        },
+        targetId: {
+          type: "string",
+          description: "Optional target computer or sandbox UUID.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_request_access_grant",
+    description:
+      "Create a pending temporary break-glass access grant request (15-minute approval window) and return a browser approval URL for the human owner. Never mints directly and never returns raw temporary access tokens to MCP.",
+    requiredScopes: ["computers:manage"],
+    inputSchema: {
+      type: "object",
+      required: ["targetType", "targetId", "scopes", "granteeLabel", "reason"],
+      properties: {
+        targetType: {
+          type: "string",
+          enum: ["computer", "sandbox"],
+          description: "Target resource type.",
+        },
+        targetId: {
+          type: "string",
+          description: "Target computer or sandbox UUID or exact name.",
+        },
+        scopes: {
+          type: "array",
+          minItems: 1,
+          maxItems: BREAK_GLASS_SCOPES.length,
+          items: { type: "string", enum: [...BREAK_GLASS_SCOPES] },
+          description: "Least-privilege break-glass scopes requested.",
+        },
+        ttlSeconds: {
+          type: "integer",
+          minimum: BREAK_GLASS_MIN_TTL_SECONDS,
+          maximum: BREAK_GLASS_MAX_TTL_SECONDS,
+          default: 1800,
+          description: "Requested grant duration in seconds (300 to 14400).",
+        },
+        granteeType: {
+          type: "string",
+          enum: [...BREAK_GLASS_GRANTEE_TYPES],
+          default: "hivra_support",
+        },
+        granteeLabel: {
+          type: "string",
+          description: "Human-readable recipient label (1 to 120 chars).",
+        },
+        granteeActorId: {
+          type: "string",
+          description: "Optional grantee actor identifier (1 to 120 chars).",
+        },
+        reason: {
+          type: "string",
+          description: "Reason for requesting temporary access (1 to 500 chars).",
         },
       },
       additionalProperties: false,
