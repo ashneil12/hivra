@@ -324,4 +324,152 @@ describe("hivra custom ESLint guards catch real past mistakes", () => {
     );
     expect(okCleanCopy).toHaveLength(0);
   });
+
+  it("catches PostgREST .update()/.delete()/.upsert() + .or() + .select() across direct chains, reassigned vars, and local helpers (replays #593 & #1328)", () => {
+    const directUpdate = lintCode(
+      'export async function claim(db: any, id: string, stale: string) { return await db.from("t").update({ claimed_at: stale }).eq("id", id).or(`claimed_at.is.null,claimed_at.lt.${stale}`).select("id").maybeSingle(); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(directUpdate).toHaveLength(1);
+    expect(directUpdate[0].message).toContain("#3707/#4619");
+    expect(directUpdate[0].message).toContain("two-branch");
+
+    const directDelete = lintCode(
+      'export async function clean(db: any) { return await db.from("t").delete().or("a.is.null,b.eq.1").select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(directDelete).toHaveLength(1);
+
+    const directUpsert = lintCode(
+      'export async function put(db: any, row: any) { return await db.from("t").upsert(row).or("a.is.null,b.eq.1").select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(directUpsert).toHaveLength(1);
+
+    const reassignedVar = lintCode(
+      'export async function claim(db: any, id: string, flag: boolean) { let q = db.from("hermes_instances").update({ status: "redeploying" }).eq("id", id); q = q.or("status.is.null,status.neq.deleted"); if (flag) { q = q.eq("host_id", "h1"); } return await q.select("id").maybeSingle(); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(reassignedVar).toHaveLength(1);
+
+    const conditionalBranchReassign = lintCode(
+      'export async function claim(db: any, id: string, flag: boolean) { let q = db.from("t").update({ x: 1 }).eq("id", id); if (flag) { q = q.or("a.is.null,a.lt.5"); } else { q = q.eq("a", 0); } return await q.select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(conditionalBranchReassign).toHaveLength(1);
+
+    const inPlaceCall = lintCode(
+      'export async function claim(db: any, id: string) { const q = db.from("t").update({ x: 1 }).eq("id", id); q.or("a.is.null,a.lt.5"); return await q.select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(inPlaceCall).toHaveLength(1);
+
+    const localHelper = lintCode(
+      'export function journal(db: any, id: string) { function update(patch: Record<string, unknown>) { return db.from("hivra_agents").update(patch).eq("id", id); } return async () => update({ cf_hostname: null }).or("cf_hostname.is.null,cf_hostname.eq.a").select("id").maybeSingle(); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(localHelper).toHaveLength(1);
+
+    const arrowWrapperHelper = lintCode(
+      'export async function run(db: any, id: string) { const addOr = (q: any) => q.or("a.is.null,a.lt.5"); return await addOr(db.from("t").update({ x: 1 }).eq("id", id)).select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(arrowWrapperHelper).toHaveLength(1);
+
+    const reassignedSelect = lintCode(
+      'export async function claim(db: any, id: string) { let q = db.from("hermes_instances").update({ status: "redeploying" }).eq("id", id); q = q.or("status.is.null,status.neq.deleted"); q = q.select("id"); return await q.maybeSingle(); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(reassignedSelect).toHaveLength(1);
+
+    const inPlaceSelect = lintCode(
+      'export async function claim(db: any, id: string) { const q = db.from("t").update({ x: 1 }).eq("id", id); q.or("a.is.null,a.lt.5"); q.select("id"); return await q; }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(inPlaceSelect).toHaveLength(1);
+
+    const reassignedOrAfterSelect = lintCode(
+      'export async function claim(db: any, id: string) { let q = db.from("t").update({ x: 1 }).select("id"); q = q.or("a.is.null,a.lt.5"); return await q; }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(reassignedOrAfterSelect).toHaveLength(1);
+
+    const reassignedHelperAfterSelect = lintCode(
+      'export async function claim(db: any, id: string) { const addOr = (q: any) => q.or("a.is.null,a.lt.5"); let q = db.from("t").update({ x: 1 }).select("id"); q = addOr(q); return await q; }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(reassignedHelperAfterSelect).toHaveLength(1);
+
+    const hoistedExportHelper = lintCode(
+      'export async function run(db: any, id: string) { return await updateRow(db, id).or("a.is.null,a.lt.5").select("id"); } export function updateRow(db: any, id: string) { return db.from("t").update({ x: 1 }).eq("id", id); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(hoistedExportHelper).toHaveLength(1);
+
+    const bracelessIfElse = lintCode(
+      'export async function run(db: any, id: string, flag: boolean) { let q = db.from("t").update({ x: 1 }).eq("id", id); if (flag) q = q.or("a.is.null,a.lt.5"); else q = db.from("t").update({ x: 1 }).eq("id", id).eq("a", 0); return await q.select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(bracelessIfElse).toHaveLength(1);
+
+    const bracelessIfInPlaceOr = lintCode(
+      'export async function run(db: any, id: string, flag: boolean) { const q = db.from("t").update({ x: 1 }).eq("id", id); if (flag) q.or("a.is.null,a.lt.5"); return await q.select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(bracelessIfInPlaceOr).toHaveLength(1);
+
+    const nestedBracelessIfElse = lintCode(
+      'export async function run(db: any, id: string, a: boolean, b: boolean) { let q = db.from("t").update({ x: 1 }).eq("id", id); if (a) if (b) q = q.or("a.is.null,a.lt.5"); else q = q.eq("a", 0); return await q.select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(nestedBracelessIfElse).toHaveLength(1);
+
+    const helperInPlaceParamMutation = lintCode(
+      'function addOrInPlace(q: any) { q.or("a.is.null,a.lt.5"); return q; } export async function run(db: any, id: string) { return await addOrInPlace(db.from("t").update({ x: 1 }).eq("id", id)).select("id"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(helperInPlaceParamMutation).toHaveLength(1);
+
+    const safeTryReset = lintCode(
+      'export async function run(db: any, id: string) { try { let q: any = db.from("t").update({ x: 1 }).eq("id", id).or("a.is.null,a.lt.5"); await q; q = db.from("t").eq("id", id); return await q.select("id"); } catch { return null; } }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(safeTryReset).toHaveLength(0);
+
+    const safeDisjointIfElseReset = lintCode(
+      'export async function run(db: any, id: string, flag: boolean) { let q: any; if (flag) { q = db.from("t").update({ x: 1 }).eq("id", id).or("a.is.null,a.lt.5"); await q; } else { q = db.from("t").eq("id", id); return await q.select("id"); } }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(safeDisjointIfElseReset).toHaveLength(0);
+
+    const safeComputedMemberLookup = lintCode(
+      'export function run(obj: any, update: string, or: string, select: string) { return obj[update]()[or]()[select](); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(safeComputedMemberLookup).toHaveLength(0);
+
+    const safeReadWithOr = lintCode(
+      'export async function list(db: any) { return await db.from("t").select("id").or("a.is.null,a.lt.5"); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(safeReadWithOr).toHaveLength(0);
+
+    const safeMutationWithoutSelect = lintCode(
+      'export async function bump(db: any, id: string, ts: string) { return await db.from("t").update({ last_activity_at: ts }).eq("id", id).or(`last_activity_at.is.null,last_activity_at.lt.${ts}`); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(safeMutationWithoutSelect).toHaveLength(0);
+
+    const safeTwoBranchCas = lintCode(
+      'export async function claim(db: any, id: string, stale: string) { const a = await db.from("t").update({ claimed_at: stale }).eq("id", id).is("claimed_at", null).select("id"); if (a.data?.length) return true; const b = await db.from("t").update({ claimed_at: stale }).eq("id", id).lt("claimed_at", stale).select("id"); return Boolean(b.data?.length); }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(safeTwoBranchCas).toHaveLength(0);
+
+    const safeReusedVarAfterReset = lintCode(
+      'export async function both(db: any, id: string) { let q = db.from("t").update({ x: 1 }).eq("id", id).or("a.is.null,a.lt.5"); await q; q = db.from("t").select("id").or("a.is.null,a.lt.5"); return await q; }',
+      "hivra/no-postgrest-mutation-or-select"
+    );
+    expect(safeReusedVarAfterReset).toHaveLength(0);
+  });
 });

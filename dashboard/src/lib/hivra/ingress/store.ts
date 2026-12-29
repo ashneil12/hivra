@@ -60,17 +60,27 @@ export async function ensureAgentIngressRow(input: { agentId: string; vmid: numb
 /** Takes the lease when it is free or expired. False when another run holds it. */
 export async function claimAgentIngressLease(input: { agentId: string; leaseId: string; nowMs?: number }): Promise<boolean> {
   const now = input.nowMs ?? Date.now();
-  const { data, error } = await db().from("hivra_agent_ingress")
-    .update({
-      lease_id: input.leaseId,
-      lease_expires_at: new Date(now + INGRESS_LEASE_MS).toISOString(),
-      updated_at: new Date(now).toISOString(),
-    })
+  const nowIso = new Date(now).toISOString();
+  const patch = {
+    lease_id: input.leaseId,
+    lease_expires_at: new Date(now + INGRESS_LEASE_MS).toISOString(),
+    updated_at: nowIso,
+  };
+  // Two-branch atomic CAS avoids PostgREST < v14.4 (#3707/#4619) PATCH + .or() + .select() 42703.
+  const first = await db().from("hivra_agent_ingress")
+    .update(patch)
     .eq("agent_id", input.agentId)
-    .or(`lease_id.is.null,lease_expires_at.lt.${new Date(now).toISOString()}`)
+    .is("lease_id", null)
     .select("agent_id");
-  if (error) throw new Error("ingress_lease_failed");
-  return Array.isArray(data) && data.length === 1;
+  if (first.error) throw new Error("ingress_lease_failed");
+  if (Array.isArray(first.data) && first.data.length === 1) return true;
+  const second = await db().from("hivra_agent_ingress")
+    .update(patch)
+    .eq("agent_id", input.agentId)
+    .lt("lease_expires_at", nowIso)
+    .select("agent_id");
+  if (second.error) throw new Error("ingress_lease_failed");
+  return Array.isArray(second.data) && second.data.length === 1;
 }
 
 /**

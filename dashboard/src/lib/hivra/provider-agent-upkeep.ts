@@ -67,26 +67,43 @@ export function providerAgentUpkeepApplies(row: UpkeepRow): boolean {
 }
 
 /**
- * Claim the next seed attempt: one conditional update, so only one request
- * wins and a recent attempt makes the others wait. "unavailable" when the
- * column isn't deployed yet or the update failed; nothing is sent then.
+ * Claim the next seed attempt via a mutually-exclusive two-branch conditional
+ * update (null first, then stale cutoff) so only one request wins and a recent
+ * attempt makes the others wait without relying on PostgREST PATCH + .or() +
+ * .select(). Returns "unavailable" when the column isn't deployed yet or the
+ * update failed; nothing is sent then.
  */
 async function claimSeedAttempt(userId: string, row: UpkeepRow, now: Date): Promise<"claimed" | "waiting" | "unavailable"> {
   if (!supabaseAdmin) return "unavailable";
+  const nowIso = now.toISOString();
   const cutoff = new Date(now.getTime() - providerSeedRetryWaitMs(row, now)).toISOString();
-  const { data, error } = await supabaseAdmin.from("hivra_agents")
-    .update({ provider_seed_attempted_at: now.toISOString() })
+  const logClaimError = (code: unknown) => {
+    log.warn("provider agent seed attempt could not be claimed", {
+      source: LOG_SOURCE, failureType: "provider_agent_seed_claim_failed", userId, agentId: String(row.id), code,
+    });
+  };
+  const first = await supabaseAdmin.from("hivra_agents")
+    .update({ provider_seed_attempted_at: nowIso })
     .eq("id", String(row.id)).eq("user_id", userId).eq("computer_substrate", "provider-vm").eq("status", "running")
     .is("operation_id", null)
-    .or(`provider_seed_attempted_at.is.null,provider_seed_attempted_at.lt.${cutoff}`)
+    .is("provider_seed_attempted_at", null)
     .select("id").maybeSingle();
-  if (error) {
-    log.warn("provider agent seed attempt could not be claimed", {
-      source: LOG_SOURCE, failureType: "provider_agent_seed_claim_failed", userId, agentId: String(row.id), code: error.code,
-    });
+  if (first.error) {
+    logClaimError(first.error.code);
     return "unavailable";
   }
-  return data ? "claimed" : "waiting";
+  if (first.data) return "claimed";
+  const second = await supabaseAdmin.from("hivra_agents")
+    .update({ provider_seed_attempted_at: nowIso })
+    .eq("id", String(row.id)).eq("user_id", userId).eq("computer_substrate", "provider-vm").eq("status", "running")
+    .is("operation_id", null)
+    .lt("provider_seed_attempted_at", cutoff)
+    .select("id").maybeSingle();
+  if (second.error) {
+    logClaimError(second.error.code);
+    return "unavailable";
+  }
+  return second.data ? "claimed" : "waiting";
 }
 
 type Dependencies = {

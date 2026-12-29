@@ -96,13 +96,22 @@ async function runKit(userId: string, agent: OwnedRow, request: KitRequest): Pro
 
 /** The single-flight claim, on the database's own rows. */
 async function claim(userId: string, agentId: string): Promise<boolean> {
-  const now = new Date(), stale = new Date(now.getTime() - CLAIM_SECONDS * 1000).toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const stale = new Date(now.getTime() - CLAIM_SECONDS * 1000).toISOString();
   await db().from("hivra_agent_link_keys").upsert({ agent_id: agentId, user_id: userId }, { onConflict: "agent_id", ignoreDuplicates: true });
-  const { data, error } = await db().from("hivra_agent_link_keys").update({ delivery_claimed_at: now.toISOString(), updated_at: now.toISOString() })
-    .eq("agent_id", agentId).eq("user_id", userId).or(`delivery_claimed_at.is.null,delivery_claimed_at.lt.${stale}`)
+  const patch = { delivery_claimed_at: nowIso, updated_at: nowIso };
+  // Two-branch atomic CAS avoids PostgREST < v14.4 (#3707/#4619) PATCH + .or() + .select() 42703.
+  const first = await db().from("hivra_agent_link_keys").update(patch)
+    .eq("agent_id", agentId).eq("user_id", userId).is("delivery_claimed_at", null)
     .select("agent_id");
-  if (error) throw new Error("database_unavailable");
-  return (data ?? []).length === 1;
+  if (first.error) throw new Error("database_unavailable");
+  if ((first.data ?? []).length === 1) return true;
+  const second = await db().from("hivra_agent_link_keys").update(patch)
+    .eq("agent_id", agentId).eq("user_id", userId).lt("delivery_claimed_at", stale)
+    .select("agent_id");
+  if (second.error) throw new Error("database_unavailable");
+  return (second.data ?? []).length === 1;
 }
 
 /**

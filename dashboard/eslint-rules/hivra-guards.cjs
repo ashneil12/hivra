@@ -7,6 +7,7 @@ const {
   loadUserCopyBaseline,
   toBaselineRelPath,
 } = require("./user-copy-vocabulary-shared.cjs");
+const { noPostgrestMutationOrSelect } = require("./no-postgrest-mutation-or-select.cjs");
 
 const DOMAIN_LITERAL_RE =
   /^(?:https?:\/\/)?(?:\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|cloud|dev|app|co|gov|edu|example|local|internal)$/i;
@@ -745,6 +746,7 @@ const hivraGuardsPlugin = {
     "no-unhygienic-test-fixtures": noUnhygienicTestFixtures,
     "no-public-serializer-leaks": noPublicSerializerLeaks,
     "no-banned-user-copy": noBannedUserCopy,
+    "no-postgrest-mutation-or-select": noPostgrestMutationOrSelect,
   },
 };
 

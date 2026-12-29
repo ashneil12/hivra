@@ -16,8 +16,9 @@ jest.mock("../store", () => ({
 import { createHash } from "node:crypto";
 import { isLocalBridgeEnabled } from "@/lib/local-bridge/flag";
 import { loadComputers } from "@/lib/local-bridge/store";
-import { desiredKit, resyncOwnerKitsForBridge } from "../kit-delivery";
-import { loadKeyRecord, loadLinks, loadOwnedRow, loadOwnedRows, markKitDirty } from "../store";
+import { desiredKit, resyncOwnerKitsForBridge, syncAgentLinkKit } from "../kit-delivery";
+import { db, loadKeyRecord, loadLinks, loadOwnedRow, loadOwnedRows, markKitDirty } from "../store";
+import { runProviderAgentGuestScript } from "@/lib/hivra/provider-guest-seed";
 
 const AGENT = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", user_id: "u", name: "Claude", type: "hermes", status: "running" } as never;
 const MAC = { id: "33333333-3333-4333-8333-333333333333", label: "Owner Mac", revoked_at: null };
@@ -78,5 +79,94 @@ describe("resyncOwnerKitsForBridge", () => {
     jest.mocked(loadKeyRecord).mockResolvedValue(null);
     await resyncOwnerKitsForBridge("u", ENDPOINT);
     expect(markKitDirty).toHaveBeenCalledWith("u", [(AGENT as { id: string }).id]);
+  });
+});
+
+describe("syncAgentLinkKit two-branch claim CAS (no .or() on returning update)", () => {
+  const PROVIDER_AGENT = {
+    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    user_id: "u",
+    name: "Claude",
+    type: "hermes",
+    status: "running",
+    ip: "203.0.113.10",
+    computer_substrate: "provider-vm",
+  } as never;
+
+  function mockClaimDb(claimResponses: Array<{ data: unknown[] | null; error: { message: string } | null }>) {
+    const claimCalls: Array<Array<[string, string, unknown]>> = [];
+    const queue = [...claimResponses];
+    jest.mocked(db).mockReturnValue({
+      from: jest.fn(() => ({
+        upsert: jest.fn().mockResolvedValue({ data: null, error: null }),
+        update: jest.fn((patch: Record<string, unknown>) => {
+          const filters: Array<[string, string, unknown]> = [];
+          const isClaim = "delivery_claimed_at" in patch && patch.delivery_claimed_at !== null;
+          const chain: Record<string, unknown> = {
+            eq(col: string, val: unknown) { filters.push(["eq", col, val]); return chain; },
+            is(col: string, val: unknown) { filters.push(["is", col, val]); return chain; },
+            lt(col: string, val: unknown) { filters.push(["lt", col, val]); return chain; },
+            or(expr: string) { filters.push(["or", "", expr]); return chain; },
+            select() {
+              if (isClaim) {
+                claimCalls.push([...filters]);
+                return Promise.resolve(queue.shift() ?? { data: [], error: null });
+              }
+              return Promise.resolve({ data: [], error: null });
+            },
+            then(resolve: (value: unknown) => void) {
+              resolve({ data: null, error: null });
+            },
+          };
+          return chain;
+        }),
+      })),
+    } as never);
+    return { claimCalls };
+  }
+
+  beforeEach(() => {
+    jest.mocked(loadOwnedRow).mockResolvedValue(PROVIDER_AGENT);
+    jest.mocked(loadOwnedRows).mockResolvedValue([PROVIDER_AGENT]);
+    jest.mocked(loadKeyRecord).mockResolvedValue(null);
+    jest.mocked(runProviderAgentGuestScript).mockResolvedValue({ ok: true, stdout: "HIVRA_KIT_OK\n", stderr: "" } as never);
+  });
+
+  it("wins on branch 1 (.is('delivery_claimed_at', null)) and short-circuits without running branch 2 or .or()", async () => {
+    const { claimCalls } = mockClaimDb([{ data: [{ agent_id: (PROVIDER_AGENT as { id: string }).id }], error: null }]);
+    const result = await syncAgentLinkKit("u", (PROVIDER_AGENT as { id: string }).id, ENDPOINT);
+    expect(result.state).toBe("failed");
+    expect(claimCalls).toHaveLength(1);
+    expect(claimCalls[0]).toEqual([
+      ["eq", "agent_id", (PROVIDER_AGENT as { id: string }).id],
+      ["eq", "user_id", "u"],
+      ["is", "delivery_claimed_at", null],
+    ]);
+  });
+
+  it("falls back to branch 2 (.lt('delivery_claimed_at', stale)) when branch 1 returns 0 rows", async () => {
+    const { claimCalls } = mockClaimDb([
+      { data: [], error: null },
+      { data: [{ agent_id: (PROVIDER_AGENT as { id: string }).id }], error: null },
+    ]);
+    await syncAgentLinkKit("u", (PROVIDER_AGENT as { id: string }).id, ENDPOINT);
+    expect(claimCalls).toHaveLength(2);
+    expect(claimCalls[0]).toContainEqual(["is", "delivery_claimed_at", null]);
+    expect(claimCalls[1]).toContainEqual(["lt", "delivery_claimed_at", expect.any(String)]);
+    expect(claimCalls.every((c) => !c.some(([op]) => op === "or"))).toBe(true);
+  });
+
+  it("returns pending when both claim branches return 0 rows and throws immediately on branch 1 error", async () => {
+    const { claimCalls } = mockClaimDb([
+      { data: [], error: null },
+      { data: [], error: null },
+    ]);
+    const pending = await syncAgentLinkKit("u", (PROVIDER_AGENT as { id: string }).id, ENDPOINT);
+    expect(pending.state).toBe("pending");
+    expect(claimCalls).toHaveLength(2);
+
+    const { claimCalls: errCalls } = mockClaimDb([{ data: null, error: { message: "boom" } }]);
+    await expect(syncAgentLinkKit("u", (PROVIDER_AGENT as { id: string }).id, ENDPOINT)).rejects.toThrow("database_unavailable");
+    expect(errCalls).toHaveLength(1);
   });
 });

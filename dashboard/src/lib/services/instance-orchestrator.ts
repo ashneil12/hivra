@@ -83,8 +83,7 @@ import {
   LIVE_UPDATE_FAILED_VM_UNREACHABLE_SUBSTATE,
 } from "@/lib/instance-lifecycle";
 import {
-  LIVE_MUTATION_BLOCKED_LIFECYCLE_IN_LIST,
-  LIVE_MUTATION_NOT_FAILED_ARCHIVE_FILTER,
+  blocksInstanceLiveMutation,
   readInstanceLiveMutationBlock,
   type InstanceLiveMutationState,
 } from "@/lib/services/instance-live-mutation";
@@ -1070,12 +1069,9 @@ fi
   const launchBlock = await readInstanceLiveMutationBlock(supabaseAdmin, instance.id, instance);
   if (launchBlock) return { applied: false as const, error: launchBlock, initiator };
 
-  // Snapshot the fields the attempt stamp below overwrites, so a launch the
-  // in-flight gate defers — where nothing ran on the box — can hand the row
-  // its exact prior state back (the deferral contract: nothing changed).
   const { data: preAttemptRow, error: preAttemptError } = await supabaseAdmin
     .from("hermes_instances")
-    .select("status,lifecycle_state,lifecycle_substate,last_lifecycle_transition_at,paused_reason,gateway_url")
+    .select("status,lifecycle_state,lifecycle_substate,last_lifecycle_transition_at,paused_reason,gateway_url,archive_uri,archive_sha256,proxmox_vmid")
     .eq("id", instance.id)
     .maybeSingle();
   if (preAttemptError || !preAttemptRow) {
@@ -1085,19 +1081,39 @@ fi
       initiator,
     };
   }
+  if (
+    instance.proxmox_vmid !== undefined &&
+    preAttemptRow.proxmox_vmid !== undefined &&
+    instance.proxmox_vmid !== preAttemptRow.proxmox_vmid
+  ) {
+    return {
+      applied: false as const,
+      error: "This computer moved or was restored since it was loaded. Refresh before updating.",
+      initiator,
+    };
+  }
+  const effectivePreAttemptVmid =
+    preAttemptRow.proxmox_vmid !== undefined
+      ? preAttemptRow.proxmox_vmid
+      : (instance.proxmox_vmid ?? null);
+  if (
+    blocksInstanceLiveMutation({
+      status: preAttemptRow.status,
+      lifecycle_state: preAttemptRow.lifecycle_state,
+      archive_uri: preAttemptRow.archive_uri,
+      archive_sha256: preAttemptRow.archive_sha256,
+      proxmox_vmid: effectivePreAttemptVmid,
+    })
+  ) {
+    return {
+      applied: false as const,
+      error: "This computer must finish restoration or its current lifecycle operation before it can be updated.",
+      initiator,
+    };
+  }
 
-  // A 'redeploying' row is an update attempt already in flight — its
-  // wrapper may be running on the box right now. The compare-and-swap
-  // claim below verifies the snapshot this attempt read, so adopting an
-  // in-flight snapshot would let this attempt claim the row with the
-  // PREVIOUS attempt's stamp as its expected value: two wrappers writing
-  // the same deploy and report paths on one guest. Ordinary launches
-  // refuse while the stamp is fresh enough that the earlier attempt could
-  // still be running. Only a stamp old enough to prove the launcher died
-  // mid-attempt (or missing entirely — no live `a=` can correlate to it)
-  // is a takeover: this attempt's claim re-stamps the row, after which
-  // the abandoned wrapper's `a=` matches nothing and its reports fall to
-  // the stale-callback refusals.
+  // Refuse a fresh in-flight 'redeploying' stamp (two wrappers on one guest);
+  // only take over a stamp old enough (or missing) to prove the launcher died.
   if (preAttemptRow.status === "redeploying") {
     const priorAttemptStampMs = Date.parse(preAttemptRow.last_lifecycle_transition_at ?? "");
     const attemptAbandoned =
@@ -1126,49 +1142,17 @@ fi
     });
   }
 
-  // Claim the row for THIS attempt BEFORE the box can possibly report back.
-  // The wrapper's `ru` callback URL carries updateAttemptStamp as `a=`, and
-  // the update-report route correlates a report to this attempt by matching
-  // last_lifecycle_transition_at — so the stamp must already be down when
-  // the inner script reaches the box: a fast failure callback (the
-  // single-tenant guard's `ru`, a wrapper dying on first boot) used to
-  // arrive while the row still carried the previous transition value — the
-  // failed-stamp predicate could never match and the row sat 'redeploying'
-  // with its verdict refused.
-  //
-  // The claim is compare-and-swap on the exact state this attempt just
-  // verified at the boundary — same status/lifecycle/transition the
-  // snapshot read, same guest coordinates the caller loaded. A racing
-  // attempt, pause, restore or delete since makes the write match nothing
-  // and this attempt stands down BEFORE launch, where the old post-launch
-  // stamp would have clobbered the row's new owner.
+  // Pre-launch CAS claim: stamps updateAttemptStamp (`a=`) before launch and
+  // pins exact verified snapshot values + guest coordinates (no .or() + .select()
+  // so PostgREST < v14.4 #3707/#4619 cannot raise 42703).
   let attemptClaim = supabaseAdmin
     .from("hermes_instances")
     .update({
       ...buildInstanceLifecyclePatch("redeploying", { now: updateAttemptStamp }),
-      // Replace any previous reach marker with 'redeploy_dispatching' so a
-      // crash between this CAS and SSH dispatch is distinguishable from an
-      // in-VM update and recoverable by fleet-sync once stale.
-      // (Cleared after SSH dispatch succeeds; deferred-revert restores snapshot.)
       lifecycle_substate: LIVE_UPDATE_DISPATCHING_SUBSTATE,
-      // Never write null over a good gateway_url — a proxmox row whose safe
-      // derivation failed (no subdomain, host env unresolved) must keep its
-      // existing value, not get nulled out. This is the exact write that
-      // poisoned 5 prod rows with https://10.250.20.1 on 2026-06-30/07-01.
       ...(gatewayUrl ? { gateway_url: gatewayUrl } : {}),
     })
-    .eq("id", instance.id)
-    // blocksInstanceLiveMutation's exclusions, in the or-form that keeps the
-    // same NULL semantics the read applies (unset status/lifecycle is not
-    // blocked, where a plain not.in refuses NULL rows outright).
-    .or('status.is.null,status.not.in.("deleted","scheduled_for_deletion")')
-    .or(`lifecycle_state.is.null,lifecycle_state.not.in.${LIVE_MUTATION_BLOCKED_LIFECYCLE_IN_LIST}`)
-    .or(LIVE_MUTATION_NOT_FAILED_ARCHIVE_FILTER);
-  // The verified snapshot, as write predicates: status, lifecycle and the
-  // transition marker must still be what the boundary read saw. The
-  // transition column is bumped by every lifecycle write, so the eq also
-  // catches a concurrent attempt that stamped after the snapshot read —
-  // its attempt owns the row now.
+    .eq("id", instance.id);
   attemptClaim =
     preAttemptRow.status == null
       ? attemptClaim.is("status", null)
@@ -1181,6 +1165,17 @@ fi
     preAttemptRow.last_lifecycle_transition_at == null
       ? attemptClaim.is("last_lifecycle_transition_at", null)
       : attemptClaim.eq("last_lifecycle_transition_at", preAttemptRow.last_lifecycle_transition_at);
+  // Failed row without live proxmox_vmid: pin whichever archive pointer was null
+  // so a concurrent archive cannot turn it into a failed-archive row pre-commit.
+  if (preAttemptRow.lifecycle_state === "failed") {
+    if (effectivePreAttemptVmid == null) {
+      if (preAttemptRow.archive_uri == null) attemptClaim = attemptClaim.is("archive_uri", null);
+      else if (preAttemptRow.archive_sha256 == null) attemptClaim = attemptClaim.is("archive_sha256", null);
+      else return { applied: false as const, error: "This computer must finish restoration or its current lifecycle operation before it can be updated.", initiator };
+    } else if (instance.proxmox_vmid === undefined) {
+      attemptClaim = attemptClaim.eq("proxmox_vmid", effectivePreAttemptVmid);
+    }
+  }
   // The same guest-identity coordinates the boundary reads compared: the
   // claim may only stamp the box this attempt is about to launch against.
   for (const [column, value] of [
@@ -1303,17 +1298,12 @@ fi
               : LIVE_UPDATE_FAILED_VM_UNREACHABLE_SUBSTATE,
       })
       .eq("id", instance.id)
-      // blocksInstanceLiveMutation's exclusions. The or-form keeps the same
-      // NULL semantics the read applies — an unset status/lifecycle is not
-      // blocked, where a plain not.in would refuse NULL rows outright.
-      .or('status.is.null,status.not.in.("deleted","scheduled_for_deletion")')
-      .or(`lifecycle_state.is.null,lifecycle_state.not.in.${LIVE_MUTATION_BLOCKED_LIFECYCLE_IN_LIST}`)
-      .or(LIVE_MUTATION_NOT_FAILED_ARCHIVE_FILTER)
-      // The launch-pending state this attempt owns: still redeploying under
-      // this attempt's stamp. Any move since — the box's own report, another
-      // attempt's claim, a recovery verdict — means that move owns the row
-      // and this stale failure stands down.
+      // The pre-launch claim stamped status='redeploying' +
+      // lifecycle_state='provisioning' + updateAttemptStamp. Matching all three
+      // proves this attempt still owns the row (excluding deleted, blocked
+      // lifecycles, and failed-archive rows) without .or() + .select() 42703.
       .eq("status", "redeploying")
+      .eq("lifecycle_state", "provisioning")
       .eq("last_lifecycle_transition_at", updateAttemptStamp);
     // The same guest-identity coordinates the boundary reads compared: this
     // failure may only stamp the box this attempt actually launched

@@ -19,6 +19,7 @@ function builder() {
     update(next: Row) { patch = next; return chain; },
     eq(column: string, value: unknown) { filters.push(["eq", column, value]); return chain; },
     is(column: string, value: unknown) { filters.push(["is", column, value]); return chain; },
+    lt(column: string, value: unknown) { filters.push(["lt", column, value]); return chain; },
     or(value: string) { filters.push(["or", "", value]); return chain; },
     select() { return chain; },
     async maybeSingle() {
@@ -27,6 +28,14 @@ function builder() {
       if ("provider_seed_attempted_at" in patch) {
         if (claimError) return { data: null, error: claimError };
         if (!claimAvailable) return { data: null, error: null };
+        const isNullBranch = filters.some(([op, col, val]) => op === "is" && col === "provider_seed_attempted_at" && val === null);
+        const ltBranch = filters.find(([op, col]) => op === "lt" && col === "provider_seed_attempted_at");
+        if (isNullBranch && agentRow.provider_seed_attempted_at !== null) {
+          return { data: null, error: null };
+        }
+        if (ltBranch && (agentRow.provider_seed_attempted_at === null || String(agentRow.provider_seed_attempted_at) >= String(ltBranch[2]))) {
+          return { data: null, error: null };
+        }
         claimAvailable = false;
         return { data: { id: agentRow.id }, error: null };
       }
@@ -87,14 +96,15 @@ beforeEach(() => {
   contract.mockResolvedValue({ kind: "tracked" });
 });
 
-it("claims the attempt, stamps only what the computer confirmed, then keeps the contract current", async () => {
+it("claims the attempt via two-branch CAS (null first, no .or()), stamps only what the computer confirmed, then keeps the contract current", async () => {
   await run();
   const [claim, stamp] = updates;
   expect(claim.patch).toEqual({ provider_seed_attempted_at: new Date(NOW).toISOString() });
   expect(claim.filters).toEqual(expect.arrayContaining([
     ["eq", "id", agentRow.id], ["eq", "user_id", USER], ["eq", "status", "running"], ["is", "operation_id", null],
-    ["or", "", `provider_seed_attempted_at.is.null,provider_seed_attempted_at.lt.${new Date(NOW - PROVIDER_SEED_SETTLED_RETRY_MS).toISOString()}`],
+    ["is", "provider_seed_attempted_at", null],
   ]));
+  expect(claim.filters.some(([op]) => op === "or")).toBe(false);
   expect(seed).toHaveBeenCalledWith(USER, expect.objectContaining({ id: agentRow.id }));
   expect(stamp).toEqual({ patch: { bootstrapped_at: new Date(NOW).toISOString() }, filters: expect.arrayContaining([["is", "bootstrapped_at", null]]) });
   expect(updates).toHaveLength(2);
@@ -102,6 +112,21 @@ it("claims the attempt, stamps only what the computer confirmed, then keeps the 
   expect(mockWarn).toHaveBeenCalledWith("provider agent seed not confirmed; retrying later", expect.objectContaining({ detail: { unconfirmed: ["bankr-skills"] } }));
   expect(contract).toHaveBeenCalledWith(USER, expect.objectContaining({ bootstrapped_at: expect.any(String) }), "auto",
     expect.objectContaining({ deadline: NOW + 110_000 }));
+});
+
+it("falls back to the stale cutoff branch when provider_seed_attempted_at is non-null and expired", async () => {
+  const staleAt = new Date(NOW - PROVIDER_SEED_SETTLED_RETRY_MS - 60_000).toISOString();
+  agentRow = { ...baseRow(), provider_seed_attempted_at: staleAt };
+  await run();
+  expect(updates).toHaveLength(3);
+  expect(updates[0].filters).toContainEqual(["is", "provider_seed_attempted_at", null]);
+  expect(updates[1].filters).toContainEqual([
+    "lt",
+    "provider_seed_attempted_at",
+    new Date(NOW - PROVIDER_SEED_SETTLED_RETRY_MS).toISOString(),
+  ]);
+  expect(updates[1].filters.some(([op]) => op === "or")).toBe(false);
+  expect(seed).toHaveBeenCalledTimes(1);
 });
 
 it("makes no connection, and holds the contract, while another page load may be sending the bootstrap", async () => {

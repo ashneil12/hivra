@@ -83,9 +83,7 @@ function buildSweepStub(params: {
     id: string;
     patch: Record<string, unknown>;
     or: string | null;
-    // Terminal .select() on the pause write. Captured because PostgREST resolves
-    // a mutation's `or=` against this projection, not the base table — see the
-    // "keeps every .or() column in the pause write's projection" test.
+    filters: Array<[string, string, unknown]>;
     select: string | null;
   }> = [];
   const now = params.now ?? NOW_EARLY;
@@ -177,10 +175,12 @@ function buildSweepStub(params: {
     const captured: {
       patch: Record<string, unknown>;
       or: string | null;
+      filters: Array<[string, string, unknown]>;
       select: string | null;
     } = {
       patch: {},
       or: null,
+      filters: [],
       select: null,
     };
     // Three chain shapes share this builder:
@@ -221,8 +221,9 @@ function buildSweepStub(params: {
       return query;
     });
     query.gte = jest.fn().mockReturnValue(query);
-    query.lt = jest.fn((_column: string, value: string) => {
+    query.lt = jest.fn((column: string, value: string) => {
       if (mode === "select-candidates") filter.cutoff = value;
+      if (mode === "update") captured.filters.push(["lt", column, value]);
       return query;
     });
     query.or = jest.fn((expr: string) => {
@@ -230,15 +231,24 @@ function buildSweepStub(params: {
         if (expr.includes("seat_funding.is.null")) filter.excludesHolder = true;
         else filter.agentActivityOr = expr;
       }
-      if (mode === "update") captured.or = expr;
+      if (mode === "update") {
+        captured.or = expr;
+        captured.filters.push(["or", "", expr]);
+      }
       return query;
     });
     query.eq = jest.fn((col: string, value: string) => {
-      if (mode === "update" && col === "id") updateId = value;
+      if (mode === "update") {
+        if (col === "id") updateId = value;
+        captured.filters.push(["eq", col, value]);
+      }
       if (mode === "select-recheck" && col === "id") recheckId = value;
       return query;
     });
-    query.is = jest.fn(() => query);
+    query.is = jest.fn((col: string, value: unknown) => {
+      if (mode === "update") captured.filters.push(["is", col, value]);
+      return query;
+    });
     query.order = jest.fn(() => query);
     query.limit = jest.fn(async () => {
       filters.push(filter);
@@ -274,9 +284,32 @@ function buildSweepStub(params: {
           id: updateId ?? "",
           patch: captured.patch,
           or: captured.or,
+          filters: [...captured.filters],
           select: captured.select,
         });
-        resolve({ data: updateId ? [{ id: updateId }] : [], error: null });
+        const matchedRow = allRows.find((r) => r.id === updateId);
+        const override = params.recheckOverrides?.[updateId ?? ""];
+        const agentActivityAt =
+          override?.last_agent_activity_at !== undefined
+            ? override.last_agent_activity_at
+            : (matchedRow?.last_agent_activity_at ?? null);
+        const requiresNullAgentActivity = captured.filters.some(
+          ([op, col, val]) => op === "is" && col === "last_agent_activity_at" && val === null
+        );
+        const ltAgentActivity = captured.filters.find(
+          ([op, col]) => op === "lt" && col === "last_agent_activity_at"
+        );
+        let matched = Boolean(updateId);
+        if (requiresNullAgentActivity && agentActivityAt !== null) {
+          matched = false;
+        }
+        if (
+          ltAgentActivity &&
+          (agentActivityAt === null || String(agentActivityAt) >= String(ltAgentActivity[2]))
+        ) {
+          matched = false;
+        }
+        resolve({ data: matched ? [{ id: updateId }] : [], error: null });
       } else {
         resolve({ data: null, error: null });
       }
@@ -502,35 +535,22 @@ describe("runInactivitySweep", () => {
     expect(free?.agentActivityOr).toBe(
       "last_agent_activity_at.is.null,last_agent_activity_at.lt.2026-05-06T12:00:00.000Z"
     );
-    // The conditional pause write carries the same guard, so a Telegram message
-    // landing between the recheck and the write cannot be labelled 'inactivity'.
+    // The conditional pause write carries the same guard via two-branch atomic
+    // CAS (.is null, then .lt cutoff) without PostgREST .or() + .select().
     expect(updates).toHaveLength(1);
-    expect(updates[0].or).toBe(
-      "last_agent_activity_at.is.null,last_agent_activity_at.lt.2026-05-06T12:00:00.000Z"
-    );
+    expect(updates[0].or).toBeNull();
+    expect(updates[0].filters).toContainEqual(["is", "last_agent_activity_at", null]);
+    expect(updates[0].select).toBe("id");
   });
 
-  it("keeps every .or() column in the pause write's projection (PostgREST 42703 guard)", async () => {
-    // REGRESSION (prod, 2026-07-09 -> 2026-07-16, introduced by #525).
-    //
-    // On a mutation asking for a representation back, PostgREST resolves `or=`
-    // against the RETURNING projection rather than the base table. So filtering
-    // the pause UPDATE on last_agent_activity_at while selecting only "id"
-    // raised, on every single sweep tick:
-    //   42703 column hermes_instances.last_agent_activity_at does not exist
-    // ...for a column that plainly exists. Because the qm shutdown runs BEFORE
-    // this write, the VM went down, the pause never got stamped, the row stayed
-    // lifecycle_state='active' with a dead VM, and
-    // recover-unhealthy-active-instances dutifully restarted it — an hourly
-    // stop/fail/restart loop across ~33 free-tier boxes, surfacing to their
-    // owners as intermittent gateway 503s.
-    //
-    // Asserting the exact string would just pin today's column list, so assert
-    // the INVARIANT instead: every column the update filters on via .or() must
-    // appear in the update's own .select(). That is the rule PostgREST actually
-    // enforces, so this fails for the next column someone adds too. The plain
-    // .eq()/.lt() filters resolve against the base table and are exempt.
-    const freeRow: CandidateRow = {
+  it("never combines .or() with .select() on the pause write and falls back to the stale cutoff branch when last_agent_activity_at is non-null (PostgREST 42703 guard)", async () => {
+    // REGRESSION (#593 + #1328): PostgREST < v14.4 (#3707/#4619) resolves `.or()`
+    // on returning updates against the RETURNING projection rather than the base
+    // table. Instead of keeping the brittle #593 widened `.select()` workaround,
+    // the pause write now uses a two-branch conditional update:
+    //   Branch 1: .is("last_agent_activity_at", null)
+    //   Branch 2: .lt("last_agent_activity_at", cutoffIso)
+    const staleAgentActivityRow: CandidateRow = {
       id: "inst_or_projection",
       user_id: "user_or_projection",
       resource_tier: "credit_base",
@@ -539,31 +559,25 @@ describe("runInactivitySweep", () => {
       host_id: null,
       config: { infrastructure: baseProxmoxInfra },
       last_activity_at: "2026-05-01T12:00:00.000Z",
+      last_agent_activity_at: "2026-05-02T12:00:00.000Z",
     };
 
-    const { updates } = buildSweepStub({ freeRows: [freeRow], paidRows: [] });
+    const { updates } = buildSweepStub({ freeRows: [staleAgentActivityRow], paidRows: [] });
 
-    await runInactivitySweep({ now: NOW_EARLY });
+    const summary = await runInactivitySweep({ now: NOW_EARLY });
 
-    expect(updates).toHaveLength(1);
-    const write = updates[0];
-    expect(write.or).toBeTruthy();
-    expect(write.select).toBeTruthy();
-
-    // "col.op.value" / "col.is.null" -> "col", for each comma-joined branch.
-    const orColumns = write
-      .or!.split(",")
-      .map((branch) => branch.trim().split(".")[0])
-      .filter(Boolean);
-    const projected = new Set(
-      write.select!.split(",").map((col) => col.trim())
-    );
-
-    expect(orColumns.length).toBeGreaterThan(0);
-    for (const column of orColumns) {
-      // If this fails, the sweep will 42703 in prod AFTER powering the VM off.
-      expect(projected).toContain(column);
-    }
+    expect(summary.swept).toBe(1);
+    expect(updates).toHaveLength(2);
+    expect(updates[0].or).toBeNull();
+    expect(updates[0].select).toBe("id");
+    expect(updates[0].filters).toContainEqual(["is", "last_agent_activity_at", null]);
+    expect(updates[1].or).toBeNull();
+    expect(updates[1].select).toBe("id");
+    expect(updates[1].filters).toContainEqual([
+      "lt",
+      "last_agent_activity_at",
+      "2026-05-06T12:00:00.000Z",
+    ]);
   });
 
   it("pauses Proxmox-backed candidates and writes paused_reason='inactivity'", async () => {
