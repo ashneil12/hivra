@@ -2,6 +2,7 @@
 """Root-only, identity-bound lifecycle adapter for Hivra gVisor computers."""
 
 import base64
+import binascii
 import fcntl
 import hashlib
 import ipaddress
@@ -25,6 +26,16 @@ CLAUDE_TERMINAL_IMAGE_CONFIG = Path("/opt/hivra/gvisor-adapter/claude-terminal-i
 CPU_OVERCOMMIT_MAX_CONFIG = Path("/opt/hivra/gvisor-adapter/cpu-overcommit-max")
 MIN_CPU_OVERCOMMIT_RATIO = 1.0
 MAX_CPU_OVERCOMMIT_RATIO = 4.0
+ENCRYPTED_WORKSPACE_ROOT = Path("/var/lib/hivra/encrypted-workspaces")
+ENCRYPTED_MAPPER_PREFIX = "hivra-sbx-"
+ENCRYPTED_MODES = ("luks2-loopback", "ephemeral-shred")
+MIN_ENCRYPTED_WORKSPACE_MB = 256
+MAX_ENCRYPTED_WORKSPACE_MB = 65536
+ENCRYPTED_FREE_HEADROOM_BYTES = 256 * 1024 * 1024
+DEK_BASE64_RE = re.compile(r"^[A-Za-z0-9+/]{86}==$")
+LOOP_DEVICE_RE = re.compile(r"^/dev/loop[0-9]+$")
+DM_CRYPT_SYSFS = Path("/sys/module/dm_crypt")
+LUKS_HEADER_SHRED_BYTES = 16 * 1024 * 1024
 CLAUDE_TERMINAL_ENTRYPOINT = ["/usr/local/bin/start-claude-terminal"]
 CLAUDE_TERMINAL_HEALTHCHECK = ["CMD", "python3", "-I", "/usr/local/lib/hivra-claude-readiness.py"]
 STORAGE_ADMISSION_PROBE = Path("/opt/hivra/gvisor-adapter/storage-admission-probe")
@@ -94,6 +105,367 @@ def run(argv, *, check=True, capture=True, timeout=120):
                           stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
                           stderr=subprocess.PIPE if capture else subprocess.DEVNULL,
                           text=True, timeout=timeout, check=check)
+
+
+def run_with_stdin_bytes(argv, stdin_bytes, *, check=True, timeout=60):
+    """Run a command supplying sensitive key material strictly via stdin.
+
+    Never embeds stdin_bytes in argv, environment variables, temp files, or
+    raised exception messages.
+    """
+    result = subprocess.run(
+        argv,
+        input=stdin_bytes,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        raise subprocess.CalledProcessError(result.returncode, argv)
+    return result
+
+
+def zeroize_bytearray(buf):
+    if isinstance(buf, bytearray):
+        for index in range(len(buf)):
+            buf[index] = 0
+
+
+def decode_dek_bytearray(dek_b64):
+    if not isinstance(dek_b64, str) or not DEK_BASE64_RE.fullmatch(dek_b64):
+        fail("Invalid encrypted workspace key material")
+    try:
+        raw = base64.b64decode(dek_b64, validate=True)
+    except (binascii.Error, ValueError):
+        fail("Invalid encrypted workspace key material")
+    if len(raw) != 64:
+        fail("Invalid encrypted workspace key material")
+    return bytearray(raw)
+
+
+def encrypted_paths(sandbox_id):
+    return (
+        ENCRYPTED_WORKSPACE_ROOT / "images" / f"{sandbox_id}.luks2",
+        ENCRYPTED_WORKSPACE_ROOT / "mounts" / sandbox_id,
+        ENCRYPTED_WORKSPACE_ROOT / "meta" / f"{sandbox_id}.json",
+        f"{ENCRYPTED_MAPPER_PREFIX}{sandbox_id}",
+    )
+
+
+def verify_root_private_dir(path, *, create=False):
+    if create:
+        path.mkdir(mode=0o700, parents=False, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
+        fail("Encrypted workspace directory permissions are unsafe")
+    if os.geteuid() == 0 and info.st_uid != 0:
+        fail("Encrypted workspace directory ownership is unsafe")
+
+
+def ensure_encrypted_root_dirs():
+    parent = ENCRYPTED_WORKSPACE_ROOT.parent
+    if not parent.exists():
+        parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    verify_root_private_dir(ENCRYPTED_WORKSPACE_ROOT, create=True)
+    for child in ("images", "mounts", "meta"):
+        verify_root_private_dir(ENCRYPTED_WORKSPACE_ROOT / child, create=True)
+
+
+def ensure_dm_crypt_loaded():
+    if DM_CRYPT_SYSFS.is_dir():
+        return
+    result = run(["/sbin/modprobe", "dm_crypt"], check=False, timeout=30)
+    if result.returncode != 0 or not DM_CRYPT_SYSFS.is_dir():
+        fail("Host kernel dm_crypt module is unavailable for encrypted workspaces")
+
+
+def read_encrypted_meta(sandbox_id, *, required=False):
+    _, _, meta_path, _ = encrypted_paths(sandbox_id)
+    try:
+        fd = os.open(meta_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if required:
+            fail("Encrypted workspace metadata is missing")
+        return None
+    except OSError:
+        fail("Encrypted workspace metadata could not be read")
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                or (os.geteuid() == 0 and info.st_uid != 0)):
+            fail("Encrypted workspace metadata permissions are unsafe")
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        fail("Encrypted workspace metadata is invalid")
+    try:
+        meta = json.loads(raw.decode("utf-8"))
+        if (not isinstance(meta, dict)
+                or set(meta) - {"sandboxId", "computerId", "ownerHash", "mode", "luksUuid", "sizeMb", "allowDirectExec", "shredded"}
+                or meta.get("sandboxId") != sandbox_id
+                or not isinstance(meta.get("computerId"), str) or not UUID.fullmatch(meta["computerId"])
+                or not isinstance(meta.get("ownerHash"), str) or not DIGEST.fullmatch(meta["ownerHash"])
+                or meta.get("mode") not in ENCRYPTED_MODES
+                or not isinstance(meta.get("luksUuid"), str) or not UUID.fullmatch(meta["luksUuid"])
+                or type(meta.get("sizeMb")) is not int
+                or not (MIN_ENCRYPTED_WORKSPACE_MB <= meta["sizeMb"] <= MAX_ENCRYPTED_WORKSPACE_MB)
+                or type(meta.get("allowDirectExec")) is not bool
+                or type(meta.get("shredded", False)) is not bool):
+            raise ValueError("invalid encrypted metadata")
+        return meta
+    except (UnicodeDecodeError, ValueError, json.JSONDecodeError):
+        fail("Encrypted workspace metadata is invalid")
+
+
+def write_encrypted_meta(sandbox_id, meta):
+    _, _, meta_path, _ = encrypted_paths(sandbox_id)
+    tmp_path = meta_path.with_name(f".{sandbox_id}.{os.getpid()}.tmp")
+    payload = (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_path, meta_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def is_mountpoint(mount_path):
+    if not mount_path.exists():
+        return False
+    result = run(["/bin/mountpoint", "-q", str(mount_path)], check=False, timeout=15)
+    return result.returncode == 0
+
+
+def attached_loop_devices(image_path):
+    result = run(["/sbin/losetup", "-j", str(image_path)], check=False, timeout=30)
+    if result.returncode != 0 or not result.stdout.strip():
+        return []
+    devices = []
+    for line in result.stdout.splitlines():
+        device = line.split(":", 1)[0].strip()
+        if LOOP_DEVICE_RE.fullmatch(device):
+            devices.append(device)
+    return devices
+
+
+def shred_and_unlink_file(path):
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            fail("Refusing to shred non-regular encrypted workspace file")
+        shred_len = min(info.st_size, LUKS_HEADER_SHRED_BYTES)
+        remaining = shred_len
+        chunk_size = 1024 * 1024
+        while remaining > 0:
+            step = min(chunk_size, remaining)
+            os.write(fd, os.urandom(step))
+            remaining -= step
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.unlink(path)
+
+
+def encrypted_workspace_create(request):
+    enc = request["encryption"]
+    mode = enc["mode"]
+    size_mb = enc["workspaceSizeMb"]
+    allow_direct_exec = bool(enc.get("allowDirectExec", False))
+    sandbox_id = request["sandboxId"]
+    ensure_dm_crypt_loaded()
+    ensure_encrypted_root_dirs()
+    image_path, mount_path, meta_path, mapper_name = encrypted_paths(sandbox_id)
+    mapper_dev = Path("/dev/mapper") / mapper_name
+    if (os.path.lexists(image_path) or os.path.lexists(meta_path)
+            or os.path.lexists(mount_path) or os.path.lexists(mapper_dev)):
+        fail("Encrypted workspace resources already exist for this sandbox")
+    size_bytes = size_mb * 1024 * 1024
+    stat_res = os.statvfs(ENCRYPTED_WORKSPACE_ROOT / "images")
+    avail_bytes = stat_res.f_bavail * stat_res.f_frsize
+    if avail_bytes < size_bytes + ENCRYPTED_FREE_HEADROOM_BYTES:
+        fail("Insufficient host storage for encrypted loopback workspace")
+    dek = bytearray(os.urandom(64)) if mode == "ephemeral-shred" else decode_dek_bytearray(enc["dekBase64"])
+    loop_dev = None
+    opened_mapper = False
+    mounted = False
+    created_image = False
+    created_mount_dir = False
+    try:
+        fd = os.open(image_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        try:
+            os.ftruncate(fd, size_bytes)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        created_image = True
+        loop_out = run(["/sbin/losetup", "--find", "--show", "--direct-io=on", str(image_path)], timeout=30).stdout.strip()
+        if not LOOP_DEVICE_RE.fullmatch(loop_out):
+            fail("Could not allocate loopback device for encrypted workspace")
+        loop_dev = loop_out
+        run_with_stdin_bytes(
+            ["/sbin/cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2",
+             "--cipher", "aes-xts-plain64", "--key-size", "512", "--hash", "sha256",
+             "--key-file", "-", loop_dev],
+            bytes(dek),
+            timeout=60,
+        )
+        luks_uuid = run(["/sbin/cryptsetup", "luksUUID", loop_dev], timeout=30).stdout.strip().lower()
+        if not UUID.fullmatch(luks_uuid):
+            fail("Encrypted workspace LUKS2 UUID verification failed")
+        run_with_stdin_bytes(
+            ["/sbin/cryptsetup", "luksOpen", "--key-file", "-", loop_dev, mapper_name],
+            bytes(dek),
+            timeout=60,
+        )
+        opened_mapper = True
+        run(["/sbin/mkfs.ext4", "-q", "-F", str(mapper_dev)], timeout=120)
+        os.mkdir(mount_path, 0o700)
+        created_mount_dir = True
+        run(["/bin/mount", "-o", "nodev,nosuid", str(mapper_dev), str(mount_path)], timeout=30)
+        mounted = True
+        os.chown(mount_path, 65534, 65534)
+        os.chmod(mount_path, 0o700)
+        meta = {
+            "sandboxId": sandbox_id,
+            "computerId": request["computerId"],
+            "ownerHash": request["ownerHash"],
+            "mode": mode,
+            "luksUuid": luks_uuid,
+            "sizeMb": size_mb,
+            "allowDirectExec": allow_direct_exec,
+            "shredded": False,
+        }
+        write_encrypted_meta(sandbox_id, meta)
+        return meta
+    except BaseException:
+        if mounted:
+            run(["/bin/umount", str(mount_path)], check=False, timeout=30)
+        if opened_mapper:
+            run(["/sbin/cryptsetup", "luksClose", mapper_name], check=False, timeout=30)
+        if loop_dev:
+            run(["/sbin/losetup", "-d", loop_dev], check=False, timeout=30)
+        if created_mount_dir:
+            try:
+                os.rmdir(mount_path)
+            except OSError:
+                pass
+        if created_image:
+            try:
+                shred_and_unlink_file(image_path)
+            except (OSError, SystemExit):
+                pass
+        try:
+            os.unlink(meta_path)
+        except OSError:
+            pass
+        raise
+    finally:
+        zeroize_bytearray(dek)
+
+
+def encrypted_workspace_open(request):
+    sandbox_id = request["sandboxId"]
+    meta = read_encrypted_meta(sandbox_id, required=True)
+    if (meta["ownerHash"] != request["ownerHash"]
+            or meta["computerId"] != request["computerId"]):
+        fail("Encrypted workspace identity did not match")
+    if meta["mode"] == "ephemeral-shred" or meta.get("shredded"):
+        fail("Ephemeral encrypted sandboxes cannot be restarted after stop")
+    enc = request.get("encryption")
+    if not isinstance(enc, dict) or enc.get("mode") != meta["mode"] or "dekBase64" not in enc:
+        fail("Encrypted sandbox requires a valid workspace key to start")
+    ensure_dm_crypt_loaded()
+    ensure_encrypted_root_dirs()
+    image_path, mount_path, _, mapper_name = encrypted_paths(sandbox_id)
+    mapper_dev = Path("/dev/mapper") / mapper_name
+    if not image_path.is_file() or image_path.is_symlink():
+        fail("Encrypted workspace image is missing")
+    if is_mountpoint(mount_path) or os.path.lexists(mapper_dev):
+        encrypted_workspace_close(request, shred_image=False, remove_meta=False)
+    dek = decode_dek_bytearray(enc["dekBase64"])
+    loop_dev = None
+    opened_mapper = False
+    try:
+        existing_loops = attached_loop_devices(image_path)
+        if existing_loops:
+            loop_dev = existing_loops[0]
+        else:
+            loop_out = run(["/sbin/losetup", "--find", "--show", "--direct-io=on", str(image_path)], timeout=30).stdout.strip()
+            if not LOOP_DEVICE_RE.fullmatch(loop_out):
+                fail("Could not attach loopback device for encrypted workspace")
+            loop_dev = loop_out
+        observed_uuid = run(["/sbin/cryptsetup", "luksUUID", loop_dev], timeout=30).stdout.strip().lower()
+        if observed_uuid != meta["luksUuid"]:
+            fail("Encrypted workspace LUKS2 UUID mismatch")
+        if not os.path.lexists(mapper_dev):
+            run_with_stdin_bytes(
+                ["/sbin/cryptsetup", "luksOpen", "--key-file", "-", loop_dev, mapper_name],
+                bytes(dek),
+                timeout=60,
+            )
+            opened_mapper = True
+        if not mount_path.exists():
+            os.mkdir(mount_path, 0o700)
+        if not is_mountpoint(mount_path):
+            run(["/bin/mount", "-o", "nodev,nosuid", str(mapper_dev), str(mount_path)], timeout=30)
+        return meta
+    except BaseException:
+        if is_mountpoint(mount_path):
+            run(["/bin/umount", str(mount_path)], check=False, timeout=30)
+        if opened_mapper or os.path.lexists(mapper_dev):
+            run(["/sbin/cryptsetup", "luksClose", mapper_name], check=False, timeout=30)
+        if loop_dev:
+            run(["/sbin/losetup", "-d", loop_dev], check=False, timeout=30)
+        raise
+    finally:
+        zeroize_bytearray(dek)
+
+
+def encrypted_workspace_close(request, *, shred_image=False, remove_meta=False):
+    sandbox_id = request["sandboxId"]
+    image_path, mount_path, meta_path, mapper_name = encrypted_paths(sandbox_id)
+    mapper_dev = Path("/dev/mapper") / mapper_name
+    if is_mountpoint(mount_path):
+        run(["/bin/umount", str(mount_path)], timeout=30)
+    if os.path.lexists(mapper_dev):
+        run(["/sbin/cryptsetup", "luksClose", mapper_name], timeout=30)
+    for loop_dev in attached_loop_devices(image_path):
+        run(["/sbin/losetup", "-d", loop_dev], timeout=30)
+    if shred_image and os.path.lexists(image_path):
+        shred_and_unlink_file(image_path)
+    if remove_meta:
+        if os.path.lexists(mount_path):
+            os.rmdir(mount_path)
+        if os.path.lexists(meta_path):
+            os.unlink(meta_path)
+    elif shred_image:
+        meta = read_encrypted_meta(sandbox_id, required=False)
+        if meta is not None and not meta.get("shredded"):
+            meta["shredded"] = True
+            write_encrypted_meta(sandbox_id, meta)
+    if (is_mountpoint(mount_path)
+            or os.path.lexists(mapper_dev)
+            or attached_loop_devices(image_path)
+            or (shred_image and os.path.lexists(image_path))
+            or (remove_meta and (os.path.lexists(meta_path) or os.path.lexists(mount_path)))):
+        fail("Encrypted workspace teardown is unconfirmed")
+
+
+def has_orphaned_encrypted_resources(sandbox_id):
+    image_path, mount_path, meta_path, mapper_name = encrypted_paths(sandbox_id)
+    mapper_dev = Path("/dev/mapper") / mapper_name
+    return any(os.path.lexists(path) for path in (image_path, mount_path, meta_path, mapper_dev))
 
 
 def run_bounded(argv, *, timeout, limit):
@@ -276,16 +648,59 @@ def cpu_shares_for(cpu):
     return max(2, min(262144, round(float(cpu) * 1024)))
 
 
+def valid_encryption(encryption, operation):
+    if not isinstance(encryption, dict):
+        fail("Invalid gVisor encryption configuration")
+    allowed_keys = {"mode", "workspaceSizeMb", "dekBase64", "allowDirectExec"}
+    if set(encryption) - allowed_keys:
+        fail("Invalid gVisor encryption configuration")
+    mode = encryption.get("mode")
+    if mode not in ENCRYPTED_MODES:
+        fail("Invalid gVisor encryption mode")
+    if operation == "create":
+        size_mb = encryption.get("workspaceSizeMb")
+        if (type(size_mb) is not int
+                or not (MIN_ENCRYPTED_WORKSPACE_MB <= size_mb <= MAX_ENCRYPTED_WORKSPACE_MB)):
+            fail("Invalid encrypted workspace size")
+        if "allowDirectExec" in encryption and type(encryption["allowDirectExec"]) is not bool:
+            fail("Invalid encrypted workspace exec policy")
+    else:
+        if "workspaceSizeMb" in encryption or "allowDirectExec" in encryption:
+            fail("Invalid encrypted workspace field for operation")
+    if mode == "ephemeral-shred":
+        if "dekBase64" in encryption:
+            fail("Ephemeral encrypted sandboxes generate keys in guest RAM and do not accept a DEK")
+    elif operation in {"create", "start"}:
+        dek_b64 = encryption.get("dekBase64")
+        if not isinstance(dek_b64, str) or not DEK_BASE64_RE.fullmatch(dek_b64):
+            fail("Encrypted loopback workspace requires a valid 512-bit DEK")
+        try:
+            if len(base64.b64decode(dek_b64, validate=True)) != 64:
+                raise ValueError
+        except (binascii.Error, ValueError):
+            fail("Encrypted loopback workspace requires a valid 512-bit DEK")
+    elif "dekBase64" in encryption:
+        fail("Encrypted workspace key material is only permitted on create or start")
+
+
 def valid_input(document):
     if not isinstance(document, dict) or set(document) - {
         "operation", "ownerHash", "computerId", "sandboxId", "cpu", "memoryMb", "hostMemoryReserveMb",
-        "cpuOvercommitRatio", "argv", "requireDiskAdmission", "workload", "tier",
+        "cpuOvercommitRatio", "argv", "requireDiskAdmission", "workload", "tier", "encryption",
     }:
         fail("Invalid gVisor computer request")
     operation = document.get("operation")
     if operation not in {"create", "status", "start", "stop", "resize", "exec", "delete", "update",
                          "tier-checkpoint", "tier-restore", "tier-retire"}:
         fail("Invalid gVisor computer operation")
+    if "encryption" in document:
+        if operation not in {"create", "status", "start", "stop", "resize", "delete", "update"}:
+            fail("Invalid gVisor encryption operation scope")
+        if "tier" in document:
+            fail("Encrypted loopback workspaces do not support tier handoff")
+        if document.get("requireDiskAdmission"):
+            fail("Encrypted loopback workspaces use bounded sparse LUKS2 allocation instead of XFS volume admission")
+        valid_encryption(document["encryption"], operation)
     if "workload" in document:
         workload = document["workload"]
         if (not isinstance(workload, dict) or set(workload) != {"kind", "image"}
@@ -355,7 +770,7 @@ def bridge_name(request):
     return "hgv-" + hashlib.sha256(request["sandboxId"].encode("ascii")).hexdigest()[:11]
 
 
-def expected_labels(request):
+def expected_labels(request, *, encryption_meta=None):
     labels = {
         f"{LABEL}.adapter": VERSION,
         f"{LABEL}.owner": request["ownerHash"],
@@ -365,6 +780,10 @@ def expected_labels(request):
     if workload := request.get("workload"):
         labels[f"{LABEL}.workload"] = workload["kind"]
         labels[f"{LABEL}.workload-image"] = workload["image"]
+    if encryption_meta is not None:
+        labels[f"{LABEL}.encryption-mode"] = encryption_meta["mode"]
+        labels[f"{LABEL}.luks-uuid"] = encryption_meta["luksUuid"]
+        labels[f"{LABEL}.direct-exec"] = "allowed" if encryption_meta.get("allowDirectExec") else "disabled"
     return labels
 
 
@@ -376,9 +795,35 @@ def expected_helper_labels(request):
     return {**expected_labels(request), f"{LABEL}.role": "workspace-init"}
 
 
-def owned_labels(labels, request):
+def container_encryption_labels(labels):
+    mode = labels.get(f"{LABEL}.encryption-mode")
+    luks_uuid = labels.get(f"{LABEL}.luks-uuid")
+    direct_exec = labels.get(f"{LABEL}.direct-exec")
+    present = [v is not None for v in (mode, luks_uuid, direct_exec)]
+    if not any(present):
+        return None
+    if not all(present):
+        return False
+    if (mode not in ENCRYPTED_MODES
+            or not isinstance(luks_uuid, str) or not UUID.fullmatch(luks_uuid)
+            or direct_exec not in {"disabled", "allowed"}):
+        return False
+    return {"mode": mode, "luksUuid": luks_uuid, "allowDirectExec": direct_exec == "allowed"}
+
+
+def owned_labels(labels, request, *, check_encryption=False):
     """This sandbox's identity, created by any admitted adapter release."""
     expected = expected_labels(request)
+    enc = container_encryption_labels(labels)
+    if enc is False:
+        return False
+    if check_encryption:
+        req_enc = request.get("encryption")
+        if req_enc is not None:
+            if enc is None or enc["mode"] != req_enc["mode"]:
+                return False
+    elif enc is not None:
+        return False
     return (labels.get(f"{LABEL}.adapter") in ADMITTED_VERSIONS
             and ("workload" in request
                  or not {f"{LABEL}.workload", f"{LABEL}.workload-image"}.intersection(labels))
@@ -447,16 +892,38 @@ def host_resolver_source():
     return None
 
 
-def has_sandbox_mounts(host, mounts, volume, allow_resolver):
+def has_encrypted_workspace_mount(host, mounts, mount_path):
+    settings = host.get("Mounts")
+    workspace = [mount for mount in mounts if mount.get("Destination") == "/workspace"]
+    workspace_settings = [mount for mount in settings if mount.get("Target") == "/workspace"]
+    if len(workspace) != 1 or len(workspace_settings) != 1:
+        return False
+    mount = workspace[0]
+    config = workspace_settings[0]
+    expected_source = str(mount_path)
+    return (mount.get("Type") == "bind" and mount.get("Source") == expected_source
+            and mount.get("Destination") == "/workspace" and mount.get("RW") is True
+            and mount.get("Propagation") == "rprivate"
+            and config.get("Type") == "bind" and config.get("Source") == expected_source
+            and config.get("Target") == "/workspace" and config.get("ReadOnly") is not True
+            and config.get("BindOptions") in ({"NonRecursive": True},
+                                              {"NonRecursive": True, "Propagation": "rprivate"}))
+
+
+def has_sandbox_mounts(host, mounts, volume, allow_resolver, *, encrypted_mount=None):
     settings = host.get("Mounts")
     if not isinstance(settings, list) or len(settings) != len(mounts):
         return False
-    workspace = [mount for mount in mounts if mount.get("Destination") == "/workspace"]
-    workspace_settings = [mount for mount in settings if mount.get("Target") == "/workspace"]
-    if (not has_nocopy_workspace_mount({"Mounts": workspace_settings}, volume)
-            or len(workspace) != 1 or workspace[0].get("Type") != "volume"
-            or workspace[0].get("Name") != volume or workspace[0].get("RW") is not True):
-        return False
+    if encrypted_mount is not None:
+        if not has_encrypted_workspace_mount(host, mounts, encrypted_mount):
+            return False
+    else:
+        workspace = [mount for mount in mounts if mount.get("Destination") == "/workspace"]
+        workspace_settings = [mount for mount in settings if mount.get("Target") == "/workspace"]
+        if (not has_nocopy_workspace_mount({"Mounts": workspace_settings}, volume)
+                or len(workspace) != 1 or workspace[0].get("Type") != "volume"
+                or workspace[0].get("Name") != volume or workspace[0].get("RW") is not True):
+            return False
     if len(mounts) == 1:
         return True
     if not allow_resolver or len(mounts) != 2:
@@ -485,8 +952,10 @@ def inspect_container(name, request, *, required=True):
         item = json.loads(result.stdout)[0]
         config = item["Config"]
         labels = config["Labels"] or {}
-        if not owned_labels(labels, request):
+        if not owned_labels(labels, request, check_encryption=True):
             fail("The gVisor computer identity did not match")
+        enc = container_encryption_labels(labels)
+        encrypted_mount = encrypted_paths(request["sandboxId"])[1] if enc else None
         host = item["HostConfig"]
         _, volume, network = names(request)
         ports = item.get("NetworkSettings", {}).get("Ports") or {}
@@ -511,7 +980,8 @@ def inspect_container(name, request, *, required=True):
                 or capability_set(host.get("CapDrop")) != {"ALL"}
                 or not any(value.startswith("no-new-privileges") for value in (host.get("SecurityOpt") or []))
                 or (host.get("Tmpfs") or {}).get("/tmp") != "rw,noexec,nosuid,nodev,size=128m"
-                or not has_sandbox_mounts(host, mounts, volume, allow_resolver=workload is None)):
+                or not has_sandbox_mounts(host, mounts, volume, allow_resolver=workload is None,
+                                          encrypted_mount=encrypted_mount)):
             fail("The gVisor computer isolation evidence did not match")
         return item
     except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
@@ -822,6 +1292,8 @@ def dispatch_tier_guard(request):
     operation = request["operation"]
     retired = os.path.lexists(TIER_ROOT / ("retired-" + request["sandboxId"]))
     if operation in {"tier-checkpoint", "tier-restore", "tier-retire"}:
+        if has_orphaned_encrypted_resources(request["sandboxId"]):
+            fail("Encrypted loopback workspaces do not support tier handoff")
         if retired and operation != "tier-retire":
             fail("This local sandbox generation is retired")
         dispatch_tier(request)
@@ -834,15 +1306,21 @@ def dispatch_tier_guard(request):
     return False
 
 
-def create_container(request, cpu, memory, name=None, *, pull_options=()):
+def create_container(request, cpu, memory, name=None, *, pull_options=(), encryption_meta=None):
     """The sandbox container: this release's labels and IMAGE, the owned
-    network and the existing workspace volume, never copied into."""
+    network and the existing workspace volume (or encrypted LUKS2 bind mount),
+    never copied into."""
     default_name, volume, network = names(request)
-    labels = expected_labels(request)
+    labels = expected_labels(request, encryption_meta=encryption_meta)
     label_args = [value for pair in labels.items() for value in ("--label", f"{pair[0]}={pair[1]}")]
     workload = request.get("workload")
     resolver = host_resolver_source() if workload is None else None
     resolver_mount = ("--mount", f"type=bind,src={resolver},dst={RESOLV_CONF},readonly,bind-recursive=disabled") if resolver else ()
+    if encryption_meta is not None:
+        mount_path = encrypted_paths(request["sandboxId"])[1]
+        workspace_mount = f"type=bind,src={mount_path},dst=/workspace,bind-propagation=rprivate,bind-recursive=disabled"
+    else:
+        workspace_mount = f"type=volume,src={volume},dst=/workspace,volume-nocopy"
     if workload is not None:
         pull_options = ("--pull=never", "--platform", "linux/amd64")
         command = (workload["image"],)
@@ -853,7 +1331,7 @@ def create_container(request, cpu, memory, name=None, *, pull_options=()):
            "--pids-limit", "256", "--cpus", str(cpu), "--cpu-shares", str(cpu_shares_for(cpu)),
            "--memory", f"{memory}m", "--memory-swap", f"{memory}m", "--network", network,
            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=128m",
-           "--mount", f"type=volume,src={volume},dst=/workspace,volume-nocopy",
+           "--mount", workspace_mount,
            *resolver_mount,
            "--workdir", "/workspace", *label_args, *command)
 
@@ -897,14 +1375,24 @@ def network_has_guarded_bridge(network, request):
 
 def update(request):
     """Recreate the sandbox container on this release's IMAGE, keeping its
-    /workspace volume, network, limits and running state. Legacy networks
-    without the `hgv-` bridge prefix are migrated in place during Update. The
-    previous container is set aside, not removed, until the new one passes the
-    same isolation checks; any failure puts it back as it was."""
+    /workspace volume (or encrypted LUKS2 bind mount), network, limits and
+    running state. Legacy networks without the `hgv-` bridge prefix are
+    migrated in place during Update. The previous container is set aside, not
+    removed, until the new one passes the same isolation checks; any failure
+    puts it back as it was."""
     name, volume, network = names(request)
     require_helper_absent(request)
     item = inspect_container(name, request)
-    inspect_resource("volume", volume, request, required=True)
+    enc = container_encryption_labels((item.get("Config") or {}).get("Labels") or {})
+    encryption_meta = None
+    if enc:
+        encryption_meta = read_encrypted_meta(request["sandboxId"], required=True)
+        if encryption_meta["luksUuid"] != enc["luksUuid"] or encryption_meta["mode"] != enc["mode"]:
+            fail("Encrypted workspace identity did not match")
+        if encryption_meta.get("shredded"):
+            fail("Ephemeral encrypted sandboxes cannot be updated after stop")
+    else:
+        inspect_resource("volume", volume, request, required=True)
     inspect_resource("network", network, request, required=True)
     running = bool(item["State"].get("Running"))
     cpu = float(item["HostConfig"]["NanoCpus"]) / 1_000_000_000
@@ -925,7 +1413,7 @@ def update(request):
             docker("network", "create", "--driver", "bridge",
                    "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
                    *label_args, network)
-        create_container(request, cpu, memory, pull_options=pull_options)
+        create_container(request, cpu, memory, pull_options=pull_options, encryption_meta=encryption_meta)
         if running:
             docker("start", name)
         inspect_container(name, request)
@@ -951,26 +1439,38 @@ def create(request, *, pull_options=None, workspace_policy=None, prepare_workspa
     admit(name, cpu, memory, int(request["hostMemoryReserveMb"]), resolve_cpu_overcommit_ratio(request))
     labels = expected_labels(request)
     label_args = [value for pair in labels.items() for value in ("--label", f"{pair[0]}={pair[1]}")]
+    use_encryption = "encryption" in request
     created_volume = False
     created_network = False
+    created_encrypted = False
+    encryption_meta = None
     try:
         if pull_options is None:
             pull_options = prepare_image(local_only=True) if "workload" in request else prepare_image()
-        if not inspect_resource("volume", volume, request):
-            docker("volume", "create", *label_args, volume)
-            created_volume = True
-        if workspace_policy is not None:
-            quota, workspace = workspace_policy
-            quota.acquire(workspace)
+        if use_encryption:
+            if inspect_resource("volume", volume, request):
+                fail("Cannot create encrypted sandbox when an unencrypted workspace volume already exists")
+            encryption_meta = encrypted_workspace_create(request)
+            created_encrypted = True
+        else:
+            if has_orphaned_encrypted_resources(request["sandboxId"]):
+                fail("Cannot create unencrypted sandbox when encrypted workspace resources exist")
+            if not inspect_resource("volume", volume, request):
+                docker("volume", "create", *label_args, volume)
+                created_volume = True
+            if workspace_policy is not None:
+                quota, workspace = workspace_policy
+                quota.acquire(workspace)
         if not inspect_resource("network", network, request):
             docker("network", "create", "--driver", "bridge",
                    "--opt", f"com.docker.network.bridge.name={bridge_name(request)}",
                    *label_args, network)
             created_network = True
-        initialize_workspace(request, volume, pull_options)
+        if not use_encryption:
+            initialize_workspace(request, volume, pull_options)
         if prepare_workspace:
             prepare_workspace()
-        create_container(request, cpu, memory, pull_options=pull_options)
+        create_container(request, cpu, memory, pull_options=pull_options, encryption_meta=encryption_meta)
         if "workload" in request:
             inspect_container(name, request)
         if before_start:
@@ -990,6 +1490,11 @@ def create(request, *, pull_options=None, workspace_policy=None, prepare_workspa
             docker("network", "rm", network, check=False)
         if created_volume:
             docker("volume", "rm", volume, check=False)
+        if created_encrypted:
+            try:
+                encrypted_workspace_close(request, shred_image=True, remove_meta=True)
+            except (OSError, subprocess.SubprocessError, SystemExit):
+                pass
         raise
 
 
@@ -999,14 +1504,25 @@ def status(request, *, emit=True):
     item = inspect_container(name, request, required=False)
     if item is None:
         if (inspect_resource("volume", volume, request)
-                or inspect_resource("network", network, request)):
+                or inspect_resource("network", network, request)
+                or has_orphaned_encrypted_resources(request["sandboxId"])):
             fail("The gVisor computer has orphaned owned resources")
         result = {"version": 1, "computerId": request["computerId"],
                   "sandboxId": request["sandboxId"], "state": "absent"}
         if emit:
             print("HIVRA_GVISOR_V1 " + json.dumps(result, sort_keys=True, separators=(",", ":")), flush=True)
         return result
-    inspect_resource("volume", volume, request, required=True)
+    enc = container_encryption_labels((item.get("Config") or {}).get("Labels") or {})
+    encrypted_meta = None
+    if enc:
+        encrypted_meta = read_encrypted_meta(request["sandboxId"], required=True)
+        if (encrypted_meta["ownerHash"] != request["ownerHash"]
+                or encrypted_meta["computerId"] != request["computerId"]
+                or encrypted_meta["luksUuid"] != enc["luksUuid"]
+                or encrypted_meta["mode"] != enc["mode"]):
+            fail("Encrypted workspace metadata did not match container labels")
+    else:
+        inspect_resource("volume", volume, request, required=True)
     inspect_resource("network", network, request, required=True)
     state = item["State"]
     config = item["HostConfig"]
@@ -1017,9 +1533,19 @@ def status(request, *, emit=True):
         "outerHostBoundary": "operator-owned-host", "runtime": config.get("Runtime"),
         "cpu": float(config.get("NanoCpus", 0)) / 1_000_000_000,
         "memoryMb": int(config.get("Memory", 0)) // (1024 * 1024),
-        "image": item["Config"]["Image"], "workspace": volume, "network": network,
+        "image": item["Config"]["Image"],
+        "workspace": f"luks2:{encrypted_meta['luksUuid']}" if encrypted_meta else volume,
+        "network": network,
         "publicPorts": [], "reservationEqualsMaximum": True,
     }
+    if encrypted_meta is not None:
+        result["encryption"] = {
+            "mode": encrypted_meta["mode"],
+            "luksUuid": encrypted_meta["luksUuid"],
+            "encryptedAtRest": True,
+            "directExecDisabled": not enc["allowDirectExec"],
+            "shredded": bool(encrypted_meta.get("shredded", False)),
+        }
     if (request.get("operation") in {"create", "start", "resize", "update", "tier-restore"}
             and "cpuOvercommitRatio" in request):
         result["cpuOvercommitRatio"] = resolve_cpu_overcommit_ratio(request)
@@ -1036,6 +1562,9 @@ def execute(request):
     name, _, _ = names(request)
     require_helper_absent(request)
     item = inspect_container(name, request)
+    enc = container_encryption_labels((item.get("Config") or {}).get("Labels") or {})
+    if enc and not enc["allowDirectExec"]:
+        fail("Direct host exec is disabled for encrypted sandboxes; use a scoped break-glass grant via hivra-accessd")
     if not item["State"].get("Running"):
         fail("Start this gVisor computer before opening its terminal")
     result = docker(
@@ -1076,6 +1605,7 @@ def delete(request, *, emit=True):
     helper = inspect_helper(request, required=False)
     volume_exists = inspect_resource("volume", volume, request)
     network_exists = inspect_resource("network", network, request)
+    encrypted_exists = has_orphaned_encrypted_resources(request["sandboxId"])
     if helper:
         docker("rm", "-f", helper_name(request))
     if item:
@@ -1084,10 +1614,13 @@ def delete(request, *, emit=True):
         docker("network", "rm", network)
     if volume_exists:
         docker("volume", "rm", volume)
+    if encrypted_exists:
+        encrypted_workspace_close(request, shred_image=True, remove_meta=True)
     if (inspect_container(name, request, required=False)
             or inspect_helper(request, required=False)
             or inspect_resource("network", network, request)
-            or inspect_resource("volume", volume, request)):
+            or inspect_resource("volume", volume, request)
+            or has_orphaned_encrypted_resources(request["sandboxId"])):
         fail("gVisor computer deletion is unconfirmed")
     result = {"version": 1, "computerId": request["computerId"],
               "sandboxId": request["sandboxId"], "state": "absent"}
@@ -1152,20 +1685,47 @@ def main():
         elif operation == "start":
             require_helper_absent(request)
             item = inspect_container(name, request)
-            if "workload" in request and not request.get("requireDiskAdmission"):
+            enc = container_encryption_labels((item.get("Config") or {}).get("Labels") or {})
+            if not enc and "workload" in request and not request.get("requireDiskAdmission"):
                 inspect_resource("volume", volume, request, required=True)
                 inspect_resource("network", network, request, required=True)
+            if enc:
+                inspect_resource("network", network, request, required=True)
+                if item["State"].get("Running"):
+                    status(request)
+                    return
             admit(name, float(item["HostConfig"]["NanoCpus"]) / 1_000_000_000,
                   int(item["HostConfig"]["Memory"]) // (1024 * 1024), int(request["hostMemoryReserveMb"]),
                   resolve_cpu_overcommit_ratio(request))
-            docker("start", name); status(request)
+            opened_encrypted = False
+            if enc:
+                encrypted_workspace_open(request)
+                opened_encrypted = True
+            try:
+                docker("start", name)
+            except BaseException:
+                if opened_encrypted:
+                    try:
+                        encrypted_workspace_close(request, shred_image=False, remove_meta=False)
+                    except (OSError, subprocess.SubprocessError, SystemExit):
+                        pass
+                raise
+            status(request)
         elif operation == "stop":
             require_helper_absent(request)
-            inspect_container(name, request)
-            if "workload" in request:
+            item = inspect_container(name, request)
+            enc = container_encryption_labels((item.get("Config") or {}).get("Labels") or {})
+            if not enc and "workload" in request:
                 inspect_resource("volume", volume, request, required=True)
                 inspect_resource("network", network, request, required=True)
-            docker("stop", "--time", "20", name); status(request)
+            docker("stop", "--time", "20", name)
+            if enc:
+                encrypted_workspace_close(
+                    request,
+                    shred_image=(enc["mode"] == "ephemeral-shred"),
+                    remove_meta=False,
+                )
+            status(request)
         elif operation == "resize":
             require_helper_absent(request)
             inspect_container(name, request)

@@ -62,13 +62,19 @@ PREVIOUS_ADAPTER_SHA256S="${HIVRA_GVISOR_PREVIOUS_ADAPTER_SHA256S:-}"
 prepare_stage="prerequisites"
 if ! command -v docker >/dev/null 2>&1; then
   apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker.io python3 ca-certificates curl bzip2 iptables
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker.io python3 ca-certificates curl bzip2 iptables cryptsetup
 elif ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 \
   || ! command -v bzip2 >/dev/null 2>&1 || ! command -v iptables >/dev/null 2>&1 \
+  || ! command -v cryptsetup >/dev/null 2>&1 \
   || [ ! -r /etc/ssl/certs/ca-certificates.crt ]; then
   apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 ca-certificates curl bzip2 iptables
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 ca-certificates curl bzip2 iptables cryptsetup
 fi
+if [ -d /etc/modules-load.d ]; then
+  printf 'dm_crypt\n' > /etc/modules-load.d/hivra-sandbox.conf
+  chmod 0644 /etc/modules-load.d/hivra-sandbox.conf
+fi
+modprobe dm_crypt >/dev/null 2>&1 || true
 systemctl enable --now docker
 
 tmp_bundle="$(mktemp /tmp/hivra-gvisor.XXXXXXXX.tar.bz2)"

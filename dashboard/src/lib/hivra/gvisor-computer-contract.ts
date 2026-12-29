@@ -27,6 +27,13 @@ export const HIVRA_GVISOR_PREVIOUS_ADAPTERS = [
     egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
     supportsDiskAdmission: true,
   },
+  {
+    version: "2026.10.20.1",
+    sha256: "3cc5db13d64be755b125a9e23fb5a37f1603edccef158e625ed857f54404af71",
+    egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+    supportsDiskAdmission: true,
+    supportsCpuOvercommit: true,
+  },
 ] as const;
 export const HIVRA_GVISOR_CPU_OVERCOMMIT_MIN = 1 as const;
 export const HIVRA_GVISOR_CPU_OVERCOMMIT_MAX = 4 as const;
@@ -102,8 +109,23 @@ export function isGvisorPendingBoundObservation(input: {
 
 const UuidSchema = z.string().uuid();
 const DigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const DekBase64Schema = z.string().regex(/^[A-Za-z0-9+/]{86}==$/);
 export const GvisorLocalImageSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const GvisorWorkloadSchema = z.object({ kind: z.literal("claude-terminal"), image: GvisorLocalImageSchema }).strict();
+export const GvisorEncryptionModeSchema = z.enum(["luks2-loopback", "ephemeral-shred"]);
+export const GvisorEncryptionRequestSchema = z.object({
+  mode: GvisorEncryptionModeSchema,
+  workspaceSizeMb: z.number().int().min(256).max(65536).optional(),
+  dekBase64: DekBase64Schema.optional(),
+  allowDirectExec: z.boolean().optional(),
+}).strict();
+export const GvisorEncryptionReceiptSchema = z.object({
+  mode: GvisorEncryptionModeSchema,
+  luksUuid: UuidSchema,
+  encryptedAtRest: z.literal(true),
+  directExecDisabled: z.boolean(),
+  shredded: z.boolean(),
+}).strict();
 
 export const GvisorComputerRequestSchema = z.object({
   operation: z.enum(["create", "status", "start", "stop", "resize", "exec", "delete", "update"]),
@@ -116,10 +138,37 @@ export const GvisorComputerRequestSchema = z.object({
   cpuOvercommitRatio: GvisorCpuOvercommitRatioSchema.optional(),
   requireDiskAdmission: z.literal(true).optional(),
   workload: GvisorWorkloadSchema.optional(),
+  encryption: GvisorEncryptionRequestSchema.optional(),
   argv: z.array(z.string().min(1).max(4096)).min(1).max(32).optional(),
 }).strict().superRefine((value, context) => {
   if (value.requireDiskAdmission && value.operation !== "create" && value.operation !== "start") {
     context.addIssue({ code: "custom", message: "Disk admission only applies to Create and Start" });
+  }
+  if (value.encryption) {
+    if (value.operation === "exec") {
+      context.addIssue({ code: "custom", message: "Encryption options are not valid on exec" });
+    }
+    if (value.requireDiskAdmission) {
+      context.addIssue({ code: "custom", message: "Encrypted loopback workspaces cannot combine with XFS volume admission" });
+    }
+    if (value.operation === "create") {
+      if (value.encryption.workspaceSizeMb === undefined) {
+        context.addIssue({ code: "custom", message: "Encrypted workspace size is required on create" });
+      }
+    } else if (value.encryption.workspaceSizeMb !== undefined || value.encryption.allowDirectExec !== undefined) {
+      context.addIssue({ code: "custom", message: "workspaceSizeMb and allowDirectExec are only permitted on create" });
+    }
+    if (value.encryption.mode === "ephemeral-shred") {
+      if (value.encryption.dekBase64 !== undefined) {
+        context.addIssue({ code: "custom", message: "Ephemeral encrypted sandboxes generate RAM-only keys and must not accept a DEK" });
+      }
+    } else if (value.operation === "create" || value.operation === "start") {
+      if (value.encryption.dekBase64 === undefined) {
+        context.addIssue({ code: "custom", message: "512-bit DEK is required to create or start a luks2-loopback sandbox" });
+      }
+    } else if (value.encryption.dekBase64 !== undefined) {
+      context.addIssue({ code: "custom", message: "Workspace key material is only permitted on create or start" });
+    }
   }
   if (value.cpuOvercommitRatio !== undefined
     && value.operation !== "create" && value.operation !== "start"
@@ -162,9 +211,13 @@ export const GvisorComputerReceiptSchema = z.object({
   publicPorts: z.array(z.never()).optional(),
   reservationEqualsMaximum: z.literal(true).optional(),
   cpuOvercommitRatio: GvisorCpuOvercommitRatioSchema.optional(),
+  encryption: GvisorEncryptionReceiptSchema.optional(),
 }).strict().superRefine((receipt, context) => {
   if (receipt.state === "absent" && receipt.cpuOvercommitRatio !== undefined) {
     context.addIssue({ code: "custom", message: "Absent sandbox evidence cannot include a CPU overcommit ratio" });
+  }
+  if (receipt.state === "absent" && receipt.encryption !== undefined) {
+    context.addIssue({ code: "custom", message: "Absent sandbox evidence cannot include encryption metadata" });
   }
   if (receipt.state !== "absent" && [receipt.adapterVersion, receipt.isolationDriver,
     receipt.isolationClass, receipt.outerHostBoundary, receipt.runtime, receipt.cpu,
