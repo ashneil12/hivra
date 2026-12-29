@@ -159,8 +159,8 @@
     },
     {
       "path": "hivra-host-capacity-admission",
-      "bytes": 41470,
-      "sha256": "44cbbd0bd41e9e90373f5a95f4ccdac8671103e7790dce340cc8d23c2e3e58cd"
+      "bytes": 41896,
+      "sha256": "9c855fb35be19cfa6fb7612e7fa260472cfe9625ee6bbb53a5eb8b8ce0a1c838"
     },
     {
       "path": "hivra-install-agent.py",

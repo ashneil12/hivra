@@ -585,8 +585,11 @@ def host_health(expected_total, baseline):
     available = field(meminfo, "MemAvailable:", "kB")
     require(total // 1024 == expected_total and 0 < available <= total, "invalid host memory observation")
     swap_used = field(meminfo, "SwapTotal:", "kB") - field(meminfo, "SwapFree:", "kB")
-    zswap_pool = optional_field(meminfo, "Zswap:", "kB", default=0)
-    zswapped = optional_field(meminfo, "Zswapped:", "kB", default=0)
+    has_zswap_pool = any(line.split()[:1] == ["Zswap:"] for line in meminfo)
+    has_zswapped = any(line.split()[:1] == ["Zswapped:"] for line in meminfo)
+    require(has_zswap_pool == has_zswapped, "incomplete zswap observation")
+    zswap_pool = field(meminfo, "Zswap:", "kB") if has_zswap_pool else 0
+    zswapped = field(meminfo, "Zswapped:", "kB") if has_zswapped else 0
     require(0 <= zswapped <= swap_used, "invalid zswap observation")
     require(0 <= zswap_pool <= total, "invalid zswap pool observation")
     disk_swap_used = swap_used - zswapped
@@ -594,7 +597,7 @@ def host_health(expected_total, baseline):
     vmstat = (proc / "vmstat").read_text().splitlines()
     require(tuple(field(vmstat, key) for key in ("pswpin", "pswpout", "oom_kill")) == counters,
             "swap activity or OOM kill counters differ from the pressure baseline")
-    zswpwb = optional_field(vmstat, "zswpwb", default=0)
+    zswpwb = field(vmstat, "zswpwb") if zswapped > 0 else optional_field(vmstat, "zswpwb", default=0)
     psi = {}
     for line in (proc / "pressure/memory").read_text().splitlines():
         match = re.fullmatch(r"(some|full) avg10=([0-9]+\.[0-9]+) avg60=([0-9]+\.[0-9]+) avg300=([0-9]+\.[0-9]+) total=([0-9]+)", line)
@@ -701,6 +704,7 @@ def admit():
     starts = {}
     qa_credited = []
     qemu_swap_pss_total = 0
+    qemu_used_zswap = False
     for vm, status, maximum_mb, _, tags in guests:
         maximum = int(maximum_mb) * 1024
         pid = pids[vm]
@@ -733,13 +737,14 @@ def admit():
         else:
             swap_kb = field(smaps, "Swap:", "kB")
             swap_pss_kb = field(smaps, "SwapPss:", "kB")
-            require(swap_pss_kb <= swap_kb, "invalid QEMU swap observation")
+            require(swap_kb <= total and swap_pss_kb <= swap_kb, "invalid QEMU swap observation")
             if swap_kb > 0 or swap_pss_kb > 0:
                 require(
-                    swap_before == 0 and zswapped_before > 0 and zswap_pool_before > 0
+                    swap_before == 0 and zswapped_before > 0
                     and swap_kb <= zswapped_before and swap_pss_kb <= zswapped_before,
                     "QEMU swap is in use",
                 )
+                qemu_used_zswap = True
                 qemu_swap_pss_total += swap_pss_kb
                 require(qemu_swap_pss_total <= zswapped_before, "QEMU swap is in use")
                 zswap_ram_kb = (swap_pss_kb * zswap_pool_before + zswapped_before - 1) // zswapped_before
@@ -763,6 +768,8 @@ def admit():
     _, available, psi_after, swap_after, _, _, zswpwb_after = host_health(int(total_mb), baseline)
     require(psi_before == psi_after, "memory PSI increased during measurement")
     require(swap_after <= swap_before, "swap use grew during measurement")
+    if qemu_used_zswap:
+        require(swap_after == 0, "QEMU swap is in use")
     require(zswpwb_after == zswpwb_before, "zswap writeback to disk occurred during measurement")
     require(int(expires) > time.time(), "expired Canary memory overcommit policy")
     require(measured + reserve <= total, "measured memory plus host reserve exceeds physical memory")

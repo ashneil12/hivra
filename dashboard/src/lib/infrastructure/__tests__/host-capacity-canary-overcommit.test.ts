@@ -458,6 +458,7 @@ sub load_current_config { my ($class, $vmid, $current) = @_; return decode_json(
     expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("QEMU swap is in use") });
 
     // Real NVMe disk swap present alongside zswap (disk_swap_used = 16 kB > 0)
+    put("proc/vmstat", "pswpin 0\npswpout 0\noom_kill 0\nzswpwb 0\n");
     meminfo({ availableMb: 20 * 1024, swapUsedKb: 1048592, zswapPoolKb: 409600, zswappedKb: 1048576 });
     expect(run({ env: { HIVRA_CAPACITY_CANARY_PRESSURE_BASELINE: `${BOOT_ID}:0:0:0:64` } })).toMatchObject({
       status: 1, stderr: expect.stringContaining("QEMU swap is in use"),
@@ -480,5 +481,40 @@ sub load_current_config { my ($class, $vmid, $current) = @_; return decode_json(
     meminfo({ availableMb: 20 * 1024, swapUsedKb: 1024, zswapPoolKb: 512, zswappedKb: 1024 });
     put("proc/vmstat", "pswpin 0\npswpout 0\noom_kill 0\nzswpwb bad\n");
     expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("invalid numeric observation") });
+  });
+
+  it("handles same-filled zero zswap pages (Zswap=0, Zswapped>0), overhead ratio, co-presence, aggregate SwapPss, and missing zswpwb", async () => {
+    const pid = await active(24 * 1024);
+    // Same-filled zero pages: Zswap=0 kB, Zswapped=1048576 kB -> 0 compressed RAM charge, admitted
+    meminfo({ availableMb: 20 * 1024, swapUsedKb: 1048576, zswapPoolKb: 0, zswappedKb: 1048576 });
+    put("proc/vmstat", "pswpin 0\npswpout 0\noom_kill 0\nzswpwb 0\n");
+    put(`proc/${pid}/smaps_rollup`, "Pss: 3145728 kB\nPss_Anon: 3145728 kB\nSwap: 524288 kB\nSwapPss: 524288 kB\nShared_Hugetlb: 0 kB\nPrivate_Hugetlb: 0 kB\n");
+    expect(run()).toMatchObject({ status: 0 });
+
+    // Co-presence: Zswapped without Zswap fails closed
+    meminfo({ availableMb: 20 * 1024, swapUsedKb: 1048576, zswappedKb: 1048576 });
+    expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("incomplete zswap observation") });
+
+    // Co-presence: Zswap without Zswapped fails closed
+    meminfo({ availableMb: 20 * 1024, swapUsedKb: 1048576, zswapPoolKb: 512000 });
+    expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("incomplete zswap observation") });
+
+    // Missing zswpwb in vmstat when Zswapped > 0 fails closed
+    meminfo({ availableMb: 20 * 1024, swapUsedKb: 1048576, zswapPoolKb: 512000, zswappedKb: 1048576 });
+    put("proc/vmstat", "pswpin 0\npswpout 0\noom_kill 0\n");
+    expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("missing or invalid zswpwb") });
+
+    // Swap > 0 with SwapPss = 0 when Zswapped = 0 still fails closed
+    meminfo({ availableMb: 20 * 1024, swapUsedKb: 0, zswapPoolKb: 0, zswappedKb: 0 });
+    put("proc/vmstat", "pswpin 0\npswpout 0\noom_kill 0\nzswpwb 0\n");
+    put(`proc/${pid}/smaps_rollup`, "Pss: 3145728 kB\nPss_Anon: 3145728 kB\nSwap: 4 kB\nSwapPss: 0 kB\nShared_Hugetlb: 0 kB\nPrivate_Hugetlb: 0 kB\n");
+    expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("QEMU swap is in use") });
+
+    // Aggregate SwapPss across 2 VMs exceeding host Zswapped fails closed
+    const pid2 = await active(4 * 1024, { vmid: 102 });
+    meminfo({ availableMb: 20 * 1024, swapUsedKb: 1048576, zswapPoolKb: 409600, zswappedKb: 1048576 });
+    put(`proc/${pid}/smaps_rollup`, "Pss: 3145728 kB\nPss_Anon: 3145728 kB\nSwap: 600000 kB\nSwapPss: 600000 kB\nShared_Hugetlb: 0 kB\nPrivate_Hugetlb: 0 kB\n");
+    put(`proc/${pid2}/smaps_rollup`, "Pss: 1048576 kB\nPss_Anon: 1048576 kB\nSwap: 600000 kB\nSwapPss: 600000 kB\nShared_Hugetlb: 0 kB\nPrivate_Hugetlb: 0 kB\n");
+    expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("QEMU swap is in use") });
   });
 });

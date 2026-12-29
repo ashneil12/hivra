@@ -1462,7 +1462,7 @@ export interface WakeAdmission {
   enforceCeilings: boolean;
   cpuDensityMilli: number;
   memoryDensityMilli: number;
-  overcommit?: { grant: CanaryMemoryOvercommit; helperSha256: string };
+  overcommit?: { grant: CanaryMemoryOvercommit; helperSha256: string; helperSha256ByVersion?: Record<string, string> };
 }
 
 export interface InlineWakeSlotAdmission {
@@ -1614,6 +1614,13 @@ acquire_inline_slot() {
 function wakeAdmissionShell(admission: WakeAdmission, fastQmDefined: boolean, batchQemuAdmission = false, fastAdmission = false): string {
   const overcommit = admission.overcommit;
   if (overcommit && !/^[0-9a-f]{64}$/.test(overcommit.helperSha256)) throw new Error("Invalid Canary admission helper digest.");
+  const overcommitHelperByVersionEntries = Object.entries(overcommit?.helperSha256ByVersion ?? {});
+  for (const [, digest] of overcommitHelperByVersionEntries) {
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error("Invalid Canary admission helper digest.");
+  }
+  const overcommitHelperByVersionCase = overcommitHelperByVersionEntries.length > 0
+    ? `    case "$CANARY_PROVISIONER_VERSION" in\n${overcommitHelperByVersionEntries.map(([ver, sha]) => `      ${shellQuote(ver)}) EXPECTED_HELPER_SHA=${shellQuote(sha)} ;;`).join("\n")}\n    esac\n`
+    : "";
   return `PROVISIONER_DIR=${shellQuote(admission.provisionerDirectory)}
 HOST_RESERVE_MB=${admission.hostReserveMb}
 ENFORCE_CEILINGS=${admission.enforceCeilings ? 1 : 0}
@@ -1641,11 +1648,13 @@ ${batchQemuAdmission && !overcommit ? `    if type -P pct >/dev/null; then
       export VMID
       export -f pct
     fi
-` : ""}${overcommit ? `    case "$(tr -d '[:space:]' < "$PROVISIONER_DIR/VERSION")" in
+` : ""}${overcommit ? `    CANARY_PROVISIONER_VERSION="$(tr -d '[:space:]' < "$PROVISIONER_DIR/VERSION")"
+    case "$CANARY_PROVISIONER_VERSION" in
       ${CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS.map(shellQuote).join("|")}) ;;
       *) return 1 ;;
     esac
-    [ "$(sha256sum "$PROVISIONER_DIR/hivra-host-capacity-admission" | cut -d ' ' -f1)" = ${shellQuote(overcommit.helperSha256)} ] || return 1
+    EXPECTED_HELPER_SHA=${shellQuote(overcommit.helperSha256)}
+${overcommitHelperByVersionCase}    [ "$(sha256sum "$PROVISIONER_DIR/hivra-host-capacity-admission" | cut -d ' ' -f1)" = "$EXPECTED_HELPER_SHA" ] || return 1
 ` : ""}    ${canaryMemoryOvercommitShell(overcommit?.grant)}${batchQemuAdmission && !overcommit ? "HIVRA_CAPACITY_BATCH_QEMU=1 " : ""}bash "$PROVISIONER_DIR/hivra-host-capacity-admission" "$@"
   )
 }

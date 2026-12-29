@@ -6,9 +6,9 @@ declare
   anchor text;
   suffix text;
   prior_seal text := '(p_identity->''bundle''->>''bundleSha256''=''3e6a7db3488134c770aaa0e0d080f22bb683fb603b898c76e56345ae98c46786'' and p_identity->''bundle''->>''provisionerVersion''=''2026.12.29.1'')';
-  next_seal text := '(p_identity->''bundle''->>''bundleSha256''=''9b9dff636deca3f90dbc3da317b38bdb500e926c84aba766c6c0248b70258877'' and p_identity->''bundle''->>''provisionerVersion''=''2026.12.29.2'')';
+  next_seal text := '(p_identity->''bundle''->>''bundleSha256''=''d25e5d793b5d4e58b08eabfbcd550c629ca6a999e9e162e8b65cef43d57972f7'' and p_identity->''bundle''->>''provisionerVersion''=''2026.12.29.2'')';
   prior_closure_then text := 'when p_identity->''bundle''->>''bundleSha256''=''3e6a7db3488134c770aaa0e0d080f22bb683fb603b898c76e56345ae98c46786'' then ''de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91''';
-  next_closure_then text := 'when p_identity->''bundle''->>''bundleSha256''=''3e6a7db3488134c770aaa0e0d080f22bb683fb603b898c76e56345ae98c46786'' then ''de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91'' when p_identity->''bundle''->>''bundleSha256''=''9b9dff636deca3f90dbc3da317b38bdb500e926c84aba766c6c0248b70258877'' then ''de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91''';
+  next_closure_then text := 'when p_identity->''bundle''->>''bundleSha256''=''3e6a7db3488134c770aaa0e0d080f22bb683fb603b898c76e56345ae98c46786'' then ''de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91'' when p_identity->''bundle''->>''bundleSha256''=''d25e5d793b5d4e58b08eabfbcd550c629ca6a999e9e162e8b65cef43d57972f7'' then ''de2fec9e81722946940dccdab193b12a44bd3c48cfa83c480481e035f90e8e91''';
 begin
   for signature, anchor, suffix in select * from (values
     ('public.admit_prepared_provider_computer(text,uuid,bigint,uuid,uuid,text,uuid,uuid,jsonb)',
