@@ -4,15 +4,19 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   assertRepoVisibilityAllowed,
+  buildGitAuthEnv,
+  fetchGitHubRepoVisibility,
   parseCliArgs,
   redactSecrets,
+  sanitizeToken,
   syncHivraSuiteRepos,
 } from "./sync-hivra-suite-repos.mjs";
 
 const WORKFLOW_PATH = path.resolve(
-  path.dirname(new URL(import.meta.url).pathname),
+  path.dirname(fileURLToPath(import.meta.url)),
   "../../.github/workflows/sync-hivra-suite-repos.yml",
 );
 
@@ -263,7 +267,9 @@ test("syncHivraSuiteRepos preserves 100755 executable bits, deletes stale files,
     execFileSync("git", ["clone", bareDir, seedDir], { stdio: "pipe", env: gitEnv });
     execFileSync("git", ["-C", seedDir, "checkout", "-b", "main"], { stdio: "pipe", env: gitEnv });
     writeFileSync(path.join(seedDir, "STALE_FILE.txt"), "stale\n");
-    execFileSync("git", ["-C", seedDir, "add", "STALE_FILE.txt"], { stdio: "pipe", env: gitEnv });
+    writeFileSync(path.join(seedDir, "README.md"), "# old executable readme\n");
+    execFileSync("git", ["-C", seedDir, "add", "STALE_FILE.txt", "README.md"], { stdio: "pipe", env: gitEnv });
+    execFileSync("git", ["-C", seedDir, "update-index", "--chmod=+x", "--", "README.md"], { stdio: "pipe", env: gitEnv });
     execFileSync("git", ["-C", seedDir, "commit", "-m", "seed"], { stdio: "pipe", env: gitEnv });
     execFileSync("git", ["-C", seedDir, "push", "origin", "main"], { stdio: "pipe", env: gitEnv });
 
@@ -289,6 +295,151 @@ test("syncHivraSuiteRepos preserves 100755 executable bits, deletes stale files,
     });
     assert.equal(lsTree.includes("STALE_FILE.txt"), false, "Stale file must be removed");
     assert.match(lsTree, /^100755 blob [0-9a-f]{40}\tbin\/hivra-drive\.mjs$/m);
+    assert.match(lsTree, /^100644 blob [0-9a-f]{40}\tREADME\.md$/m);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("fetchGitHubRepoVisibility disables redirects, enforces timeout and exact full_name, and rejects newline tokens", async () => {
+  assert.equal(sanitizeToken("  ghp_trimmed_token\n"), "ghp_trimmed_token");
+  assert.throws(() => sanitizeToken("ghp_part1\nghp_part2"), /newline or control characters/);
+  assert.throws(() => sanitizeToken("ghp_part1\r\nX-Injected: 1"), /newline or control characters/);
+
+  const noTokenEnv = buildGitAuthEnv("");
+  assert.equal(noTokenEnv.env.GIT_CONFIG_COUNT, "1");
+  assert.equal(noTokenEnv.env.GIT_CONFIG_KEY_0, "http.followRedirects");
+  assert.equal(noTokenEnv.env.GIT_CONFIG_VALUE_0, "false");
+
+  const withTokenEnv = buildGitAuthEnv("  ghp_clean_token  ");
+  assert.equal(withTokenEnv.env.GIT_CONFIG_COUNT, "2");
+  assert.equal(withTokenEnv.env.GIT_CONFIG_KEY_0, "http.followRedirects");
+  assert.equal(withTokenEnv.env.GIT_CONFIG_VALUE_0, "false");
+  assert.equal(withTokenEnv.env.GIT_CONFIG_KEY_1, "http.https://github.com/.extraheader");
+  assert.throws(() => buildGitAuthEnv("ghp_bad\ntoken"), /newline or control characters/);
+
+  let capturedInit;
+  await assert.rejects(
+    () =>
+      fetchGitHubRepoVisibility({
+        owner: "ashneil12",
+        repoName: "hivra-vault",
+        token: "test-token",
+        fetchImpl: async (_url, init) => {
+          capturedInit = init;
+          throw new TypeError("redirect mode is set to error");
+        },
+      }),
+    /redirect mode is set to error/,
+  );
+  assert.equal(capturedInit.redirect, "error");
+  assert.ok(capturedInit.signal instanceof AbortSignal);
+
+  await assert.rejects(
+    () =>
+      fetchGitHubRepoVisibility({
+        owner: "ashneil12",
+        repoName: "hivra-vault",
+        token: "test-token",
+        fetchImpl: async () => ({
+          status: 301,
+          ok: false,
+          json: async () => ({}),
+        }),
+      }),
+    /failed with HTTP 301/,
+  );
+
+  await assert.rejects(
+    () =>
+      fetchGitHubRepoVisibility({
+        owner: "ashneil12",
+        repoName: "hivra-vault",
+        token: "test-token",
+        fetchImpl: async () => ({
+          status: 200,
+          ok: true,
+          json: async () => ({
+            full_name: "other-org/hivra-vault-renamed",
+            private: true,
+            archived: false,
+            default_branch: "main",
+          }),
+        }),
+      }),
+    /identity mismatch/,
+  );
+
+  const okMeta = await fetchGitHubRepoVisibility({
+    owner: "ashneil12",
+    repoName: "hivra-vault",
+    token: "test-token",
+    fetchImpl: async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({
+        full_name: "ashneil12/hivra-vault",
+        private: true,
+        archived: false,
+        default_branch: "main",
+      }),
+    }),
+  });
+  assert.equal(okMeta.fullName, "ashneil12/hivra-vault");
+  assert.equal(okMeta.private, true);
+});
+
+test("syncHivraSuiteRepos --repo all --push runs two-phase preflight so zero commits land on earlier remotes if a later repo fails visibility guard", async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-suite-sync-twophase-"));
+  const bareDirs = new Map();
+  try {
+    const resolveRemoteUrl = ({ repoName }) => {
+      if (!bareDirs.has(repoName)) {
+        const bareDir = path.join(tmpDir, `${repoName}.git`);
+        execFileSync("git", ["init", "--bare", "--initial-branch=main", bareDir], { stdio: "pipe" });
+        bareDirs.set(repoName, bareDir);
+      }
+      return bareDirs.get(repoName);
+    };
+
+    // Pre-create bare remotes for earlier repos so we can assert zero commits landed.
+    for (const name of ["hivra-memory", "hivra-fleet", "hivra-vault", "hivra-mesh", "hivra-beam", "hivra-verify"]) {
+      resolveRemoteUrl({ repoName: name });
+    }
+
+    const visibilityChecks = [];
+    await assert.rejects(
+      () =>
+        syncHivraSuiteRepos({
+          repo: "all",
+          dryRun: false,
+          token: "test-token",
+          expectedVisibility: "private",
+          runGitleaks: false,
+          requireGitleaks: false,
+          fetchRepoVisibility: async ({ owner, repoName }) => {
+            visibilityChecks.push(repoName);
+            return {
+              fullName: `${owner}/${repoName}`,
+              private: repoName !== "hivra-verify",
+              archived: false,
+              defaultBranch: "main",
+            };
+          },
+          resolveRemoteUrl,
+        }),
+      /Visibility guard blocked sync for ashneil12\/hivra-verify/,
+    );
+
+    assert.ok(visibilityChecks.includes("hivra-memory"), "Expected earlier repo visibility check");
+    assert.ok(visibilityChecks.includes("hivra-verify"), "Expected failing repo visibility check");
+
+    for (const [repoName, bareDir] of bareDirs.entries()) {
+      const refs = execFileSync("git", ["--git-dir", bareDir, "for-each-ref"], {
+        encoding: "utf8",
+      }).trim();
+      assert.equal(refs, "", `Expected zero commits pushed to ${repoName} when a later repo failed preflight`);
+    }
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -96,26 +96,49 @@ export function redactSecrets(text, secrets = []) {
   return out;
 }
 
-function buildGitAuthEnv(token) {
+export function sanitizeToken(rawToken) {
+  if (rawToken === undefined || rawToken === null) return "";
+  if (typeof rawToken !== "string") {
+    throw new Error("GitHub token must be a string.");
+  }
+  const trimmed = rawToken.trim();
+  if (/[\r\n\0]/.test(trimmed)) {
+    throw new Error("Invalid GitHub token: newline or control characters are not allowed.");
+  }
+  return trimmed;
+}
+
+export function buildGitAuthEnv(token) {
+  const cleanToken = sanitizeToken(token);
   const baseEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: os.devNull,
   };
-  if (!token) {
-    return { env: baseEnv, secrets: [] };
+  if (!cleanToken) {
+    return {
+      env: {
+        ...baseEnv,
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.followRedirects",
+        GIT_CONFIG_VALUE_0: "false",
+      },
+      secrets: [],
+    };
   }
-  const encoded = Buffer.from(`x-access-token:${token}`, "utf8").toString("base64");
+  const encoded = Buffer.from(`x-access-token:${cleanToken}`, "utf8").toString("base64");
   const headerValue = `AUTHORIZATION: basic ${encoded}`;
   return {
     env: {
       ...baseEnv,
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
-      GIT_CONFIG_VALUE_0: headerValue,
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "http.followRedirects",
+      GIT_CONFIG_VALUE_0: "false",
+      GIT_CONFIG_KEY_1: "http.https://github.com/.extraheader",
+      GIT_CONFIG_VALUE_1: headerValue,
     },
-    secrets: [token, encoded],
+    secrets: [cleanToken, encoded],
   };
 }
 
@@ -151,43 +174,61 @@ function assertGitOk(args, opts) {
   return res.stdout.trim();
 }
 
-export async function fetchGitHubRepoVisibility({ owner, repoName, token }) {
+export async function fetchGitHubRepoVisibility({
+  owner,
+  repoName,
+  token,
+  fetchImpl = fetch,
+}) {
   const validOwner = validateOwner(owner);
   if (!SUITE_REPO_NAMES.includes(repoName)) {
     throw new Error(`Refusing to query non-suite repository "${repoName}".`);
   }
-  if (!token) {
+  const cleanToken = sanitizeToken(token);
+  if (!cleanToken) {
     throw new Error(
       "Missing GitHub token for repository visibility verification. Set HIVRA_SUITE_SYNC_TOKEN (or pass --token-env).",
     );
   }
 
   // Strictly read-only GET request to verify visibility; never mutates repo settings.
+  // Refuses HTTP redirects so a renamed/transferred repository cannot silently redirect.
+  const expectedFullName = `${validOwner}/${repoName}`;
   const url = `https://api.github.com/repos/${encodeURIComponent(validOwner)}/${encodeURIComponent(repoName)}`;
-  const res = await fetch(url, {
+  const res = await fetchImpl(url, {
     method: "GET",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${cleanToken}`,
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "hivra-suite-sync",
     },
   });
 
-  if (!res.ok) {
+  if (res.status !== 200) {
     throw new Error(
-      `GitHub API GET ${validOwner}/${repoName} failed with HTTP ${res.status} (refusing to sync unverified repository).`,
+      `GitHub API GET ${expectedFullName} failed with HTTP ${res.status} (refusing to sync unverified repository).`,
     );
   }
 
   const data = await res.json();
+  if (
+    typeof data?.full_name !== "string" ||
+    data.full_name.toLowerCase() !== expectedFullName.toLowerCase()
+  ) {
+    throw new Error(
+      `GitHub API identity mismatch for ${expectedFullName}: got full_name="${String(data?.full_name ?? "")}" (refusing to sync renamed or transferred repository).`,
+    );
+  }
   if (typeof data?.private !== "boolean") {
     throw new Error(
-      `GitHub API response for ${validOwner}/${repoName} did not include a boolean "private" field.`,
+      `GitHub API response for ${expectedFullName} did not include a boolean "private" field.`,
     );
   }
   return {
-    fullName: String(data.full_name || `${validOwner}/${repoName}`),
+    fullName: data.full_name,
     private: data.private,
     archived: Boolean(data.archived),
     defaultBranch: String(data.default_branch || "main"),
@@ -322,13 +363,14 @@ function syncSingleVerifiedRepo({
   replaceWorkingTreeFromStage(stageDir, workDir);
   assertGitOk(["add", "-A"], { cwd: workDir, env: gitEnv, secrets });
   for (const file of manifest.files || []) {
-    if (file.mode === "755") {
-      assertGitOk(["update-index", "--chmod=+x", "--", file.path], {
+    assertGitOk(
+      ["update-index", file.mode === "755" ? "--chmod=+x" : "--chmod=-x", "--", file.path],
+      {
         cwd: workDir,
         env: gitEnv,
         secrets,
-      });
-    }
+      },
+    );
   }
   const porcelain = assertGitOk(["status", "--porcelain"], {
     cwd: workDir,
@@ -443,7 +485,7 @@ export async function syncHivraSuiteRepos({
     throw new Error(`Invalid --token-env "${tokenEnv}".`);
   }
 
-  const resolvedToken = token !== undefined ? token : process.env[tokenEnv] || "";
+  const resolvedToken = sanitizeToken(token !== undefined ? token : process.env[tokenEnv] || "");
   if (!dryRun && !resolvedToken) {
     throw new Error(
       `--push requires a GitHub token in ${tokenEnv}. Refusing to run push without credentials.`,
@@ -482,19 +524,24 @@ export async function syncHivraSuiteRepos({
     }
 
     const sourceSha = getSourceHeadSha(sourceRoot);
-    const results = [];
 
+    // 2. Two-phase preflight: validate stage gates, staged directories, and target
+    // repository visibility/identity across ALL target repos before any git push runs.
+    const plannedOps = [];
     for (const manifest of staged.manifest.repos) {
       if (manifest.status === "skipped-publish-hold") {
-        results.push({
-          repoName: manifest.repoName,
-          targetRepo: `${validOwner}/${manifest.repoName}`,
-          branch: validBranch,
-          status: "skipped-publish-hold",
-          pushed: false,
-          reason: manifest.reason,
-          manifestSha256: null,
-          fileCount: 0,
+        plannedOps.push({
+          type: "result",
+          result: {
+            repoName: manifest.repoName,
+            targetRepo: `${validOwner}/${manifest.repoName}`,
+            branch: validBranch,
+            status: "skipped-publish-hold",
+            pushed: false,
+            reason: manifest.reason,
+            manifestSha256: null,
+            fileCount: 0,
+          },
         });
         continue;
       }
@@ -507,37 +554,63 @@ export async function syncHivraSuiteRepos({
 
       // If dry-run without a token, return verified local staging summary without remote calls.
       if (dryRun && !resolvedToken) {
-        results.push({
-          repoName: manifest.repoName,
-          targetRepo: `${validOwner}/${manifest.repoName}`,
-          branch: validBranch,
-          status: "dry-run-staged-only",
-          pushed: false,
-          visibilityVerified: false,
-          manifestSha256: manifest.manifestSha256,
-          fileCount: manifest.fileCount,
-          checks: manifest.checks,
+        plannedOps.push({
+          type: "result",
+          result: {
+            repoName: manifest.repoName,
+            targetRepo: `${validOwner}/${manifest.repoName}`,
+            branch: validBranch,
+            status: "dry-run-staged-only",
+            pushed: false,
+            visibilityVerified: false,
+            manifestSha256: manifest.manifestSha256,
+            fileCount: manifest.fileCount,
+            checks: manifest.checks,
+          },
         });
         continue;
       }
 
-      // 2. Fail-closed visibility check (never mutates visibility)
+      // Fail-closed visibility & identity check (never mutates visibility)
       const repoMeta = await fetchRepoVisibility({
         owner: validOwner,
         repoName: manifest.repoName,
         token: resolvedToken,
       });
+      const expectedFullName = `${validOwner}/${manifest.repoName}`;
+      if (
+        typeof repoMeta?.fullName !== "string" ||
+        repoMeta.fullName.toLowerCase() !== expectedFullName.toLowerCase()
+      ) {
+        throw new Error(
+          `Repository identity mismatch for ${expectedFullName}: got "${String(repoMeta?.fullName ?? "")}".`,
+        );
+      }
       assertRepoVisibilityAllowed(repoMeta, validVisibility);
 
-      // 3. Clone, mirror verified tree, commit if changed, push only when !dryRun
+      plannedOps.push({
+        type: "sync",
+        manifest,
+        stageDir,
+        repoMeta,
+      });
+    }
+
+    // 3. Clone, mirror verified tree, commit if changed, push only when !dryRun.
+    const results = [];
+    for (const op of plannedOps) {
+      if (op.type === "result") {
+        results.push(op.result);
+        continue;
+      }
       const remoteUrl = resolveRemoteUrl({
         owner: validOwner,
-        repoName: manifest.repoName,
+        repoName: op.manifest.repoName,
       });
       const synced = syncSingleVerifiedRepo({
-        repoName: manifest.repoName,
-        stageDir,
-        manifest,
+        repoName: op.manifest.repoName,
+        stageDir: op.stageDir,
+        manifest: op.manifest,
         owner: validOwner,
         branch: validBranch,
         sourceSha,
@@ -552,7 +625,7 @@ export async function syncHivraSuiteRepos({
       results.push({
         ...synced,
         visibilityVerified: true,
-        private: repoMeta.private,
+        private: op.repoMeta.private,
       });
     }
 
@@ -672,9 +745,16 @@ if (isMain) {
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {
     const rawToken = process.env[tokenEnvName] || "";
-    const secrets = rawToken
-      ? [rawToken, Buffer.from(`x-access-token:${rawToken}`, "utf8").toString("base64")]
-      : [];
+    const trimmedToken = rawToken.trim();
+    const secrets = [];
+    for (const candidate of new Set([rawToken, trimmedToken])) {
+      if (candidate) {
+        secrets.push(
+          candidate,
+          Buffer.from(`x-access-token:${candidate}`, "utf8").toString("base64"),
+        );
+      }
+    }
     console.error(`ERROR: ${redactSecrets(err?.message || err, secrets)}`);
     process.exit(1);
   }
