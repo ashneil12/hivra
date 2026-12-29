@@ -205,6 +205,16 @@ class LockdownCeremonyTests(unittest.TestCase):
 
             cmds: List[List[str]] = []
 
+            active_services = {
+                "hivra-surface-watchdog.service",
+                "bux-hivra-chat.service",
+                "bux-box-ttyd.service",
+                "bux-local-browser.service",
+                "hivra-agent-trace.service",
+                "bux-hermes.service",
+                "user@1001.service",
+            }
+
             def fake_runner(cmd: Sequence[str], *, input_bytes: Optional[bytes] = None, timeout: int = 120, check: bool = True):
                 cmds.append(list(cmd))
                 if cmd[:2] == ["cp", "-a"]:
@@ -212,7 +222,7 @@ class LockdownCeremonyTests(unittest.TestCase):
                     dst = Path(cmd[3])
                     dst.mkdir(parents=True, exist_ok=True)
                     subprocess.run(["cp", "-a", f"{src}/.", str(dst)], check=True)
-                if cmd[:2] == ["systemctl", "is-active"] and cmd[2] == "hivra-agent.service":
+                if cmd[:2] == ["systemctl", "is-active"] and cmd[2] in active_services:
                     return subprocess.CompletedProcess(cmd, 0, stdout=b"active\n", stderr=b"")
                 return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
@@ -273,17 +283,57 @@ class LockdownCeremonyTests(unittest.TestCase):
             self.assertEqual(tuple(out["qgaBlacklist"]), lockdown.QGA_BLACKLIST_RPCS)
 
             # Verify /home/bux was migrated onto encrypted scsi1 backing dir, underlying
-            # scsi0 /home/bux was scrubbed empty, and hivra-agent.service was cycled cleanly.
+            # scsi0 /home/bux was scrubbed empty, and real provisioned guest services
+            # were stopped watchdog-first and restarted watchdog-last around mount --bind.
             self.assertEqual(list((root / "home" / "bux").iterdir()), [])
             migrated_bux = root / "var" / "lib" / "hivra-workspace" / "binds" / "home__bux"
             self.assertTrue((migrated_bux / ".hivra" / "api-token").is_file())
             self.assertTrue((migrated_bux / ".claude" / ".credentials.json").is_file())
             self.assertEqual((migrated_bux / ".ssh" / "authorized_keys").read_text(encoding="utf-8"), "")
-            self.assertIn(["systemctl", "stop", "hivra-agent.service"], cmds)
-            self.assertIn(["systemctl", "start", "hivra-agent.service"], cmds)
+            expected_stop_order = [
+                "hivra-surface-watchdog.service",
+                "bux-hivra-chat.service",
+                "bux-box-ttyd.service",
+                "bux-local-browser.service",
+                "hivra-agent-trace.service",
+                "bux-hermes.service",
+                "user@1001.service",
+            ]
+            stopped_order = [c[2] for c in cmds if c[:2] == ["systemctl", "stop"]]
+            started_order = [c[2] for c in cmds if c[:2] == ["systemctl", "start"]]
+            self.assertEqual(stopped_order, expected_stop_order)
+            self.assertEqual(started_order, list(reversed(expected_stop_order)))
+            # Ensure real runtime/desktop/terminal units are covered (never placeholder names).
+            for required_unit in (
+                "hivra-surface-watchdog.service",
+                "bux-hivra-chat.service",
+                "bux-box-ttyd.service",
+                "bux-ttyd.service",
+                "bux-local-browser.service",
+                "hivra-agent-trace.service",
+                "bux-hermes.service",
+                "bux-openclaw.service",
+                "bux-aeon.service",
+                "bux-tg.service",
+                "bux-miniapp.service",
+                "bux-catalog-app.service",
+                "hivra-agent-zero.service",
+                "hivra-openbot.service",
+                "hivra-nuphos.service",
+                "hivra-selkies-desktop.service",
+                "hivra-remote-desktop-broker.service",
+                "hivra-claude-app.service",
+                "hivra-omarchy-web.service",
+                "hivra-omarchy-web-broker.service",
+            ):
+                self.assertIn(required_unit, lockdown.HOME_MIGRATION_SERVICES)
             bind_idx = cmds.index(["mount", "--bind", str(migrated_bux), str(root / "home" / "bux")])
+            stop_last_idx = cmds.index(["systemctl", "stop", "user@1001.service"])
+            start_first_idx = cmds.index(["systemctl", "start", "user@1001.service"])
             enable_idx = cmds.index(["systemctl", "enable", "--now", "hivra-accessd.service"])
-            self.assertLess(bind_idx, enable_idx)
+            self.assertLess(stop_last_idx, bind_idx)
+            self.assertLess(bind_idx, start_first_idx)
+            self.assertLess(start_first_idx, enable_idx)
 
             # Verify QEMU 8.2+ canonical --block-rpcs flag is used in QGA lockdown drop-in.
             qga_dropin = (root / "etc/systemd/system/qemu-guest-agent.service.d/10-hivra-lockdown.conf").read_text(encoding="utf-8")

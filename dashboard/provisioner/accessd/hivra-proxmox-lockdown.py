@@ -85,6 +85,41 @@ QGA_BLACKLIST_RPCS: Tuple[str, ...] = (
     "guest-ssh-get-authorized-keys",
 )
 
+# Real guest systemd units provisioned by provision-claude-code-box.sh and
+# remote-desktop/install-guest.py that access /home/bux (or supervise units
+# that do). Stopped in listed order (watchdog first, display stack last) and
+# restarted in reverse order (display stack first, watchdog last) so no live
+# process keeps open FDs, cwd, or ProtectHome mount namespaces pinned to the
+# scrubbed unencrypted scsi0 /home/bux directory underneath the LUKS2 bind mount.
+HOME_MIGRATION_SERVICES: Tuple[str, ...] = (
+    "hivra-surface-watchdog.service",
+    "bux-hivra-chat.service",
+    "bux-box-ttyd.service",
+    "bux-ttyd.service",
+    "bux-local-browser.service",
+    "hivra-agent-trace.service",
+    "bux-hermes.service",
+    "bux-openclaw.service",
+    "bux-aeon.service",
+    "bux-tg.service",
+    "bux-miniapp.service",
+    "bux-miniapp-tunnel.service",
+    "bux-catalog-app.service",
+    "hivra-catalog-app.service",
+    "hivra-agent-zero.service",
+    "hivra-openbot.service",
+    "hivra-nuphos.service",
+    "hivra-selkies-desktop.service",
+    "hivra-remote-desktop-broker.service",
+    "hivra-claude-app.service",
+    "hivra-omarchy-web.service",
+    "hivra-omarchy-web-broker.service",
+    "hivra-omarchy-layout.service",
+    "hivra-novnc.service",
+    "hivra-x11vnc.service",
+    "hivra-xvfb.service",
+)
+
 CommandRunner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -652,13 +687,18 @@ def run_guest_lockdown(
             raise LockdownError(
                 "Encrypted workspace /var/lib/hivra-workspace is not mounted; refusing to migrate customer home directories onto OS disk."
             )
-        for svc in (
-            "hivra-agent.service",
-            "hermes-agent.service",
-            "bux-agent.service",
-            "hivra-chat.service",
-            "hivra-remote-desktop.service",
+        services_to_cycle: List[str] = list(HOME_MIGRATION_SERVICES)
+        # Also cycle the customer user systemd manager (e.g. user@1001.service
+        # hosting hermes-gateway.service) when it is distinct from root and the
+        # bootstrap SSH sudo caller.
+        sudo_uid = str(os.environ.get("SUDO_UID") or "").strip()
+        if (
+            exec_uid != 0
+            and (root_prefix != Path("/") or exec_uid != os.getuid())
+            and str(exec_uid) != sudo_uid
         ):
+            services_to_cycle.append(f"user@{exec_uid}.service")
+        for svc in services_to_cycle:
             probe = runner(["systemctl", "is-active", svc], timeout=15, check=False)
             if probe.returncode == 0 and probe.stdout.strip() == b"active":
                 runner(["systemctl", "stop", svc], timeout=30, check=True)
@@ -674,7 +714,7 @@ def run_guest_lockdown(
                 ):
                     migrated_binds.append(bp)
         finally:
-            for svc in stopped_services:
+            for svc in reversed(stopped_services):
                 runner(["systemctl", "start", svc], timeout=30, check=True)
 
     # 1. Permanently disable cloud-init so reboot cannot re-inject sshkeys.
