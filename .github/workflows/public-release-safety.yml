@@ -69,7 +69,7 @@ jobs:
         run: node --test services/gbrain-runner/test/runner.test.mjs
 
       - name: Verify standalone hivra-sandbox package and local-only staging (Publish Hold)
-        run: node --test services/hivra-sandbox/test/driver-conformance.test.mjs services/hivra-sandbox/test/break-glass-security.test.mjs services/hivra-sandbox/test/audit-chain-tamper.test.mjs services/hivra-sandbox/test/cloud-init-lockdown.test.mjs services/hivra-sandbox/test/attestation-verify.test.mjs services/hivra-sandbox/test/providers.test.mjs scripts/release/stage-hivra-sandbox-repo.test.mjs
+        run: node --test services/hivra-sandbox/test/driver-conformance.test.mjs services/hivra-sandbox/test/break-glass-security.test.mjs services/hivra-sandbox/test/audit-chain-tamper.test.mjs services/hivra-sandbox/test/cloud-init-lockdown.test.mjs services/hivra-sandbox/test/attestation-verify.test.mjs services/hivra-sandbox/test/providers.test.mjs scripts/release/stage-hivra-sandbox-repo.test.mjs scripts/release/stage-hivra-suite-repos.test.mjs
 
       - name: Guard standalone database bindings and recovery helpers
         run: node --test dashboard/scripts/hivra-self-host.test.mjs dashboard/scripts/hivra-self-host-docker.test.mjs dashboard/scripts/hivra-self-host-backup.test.mjs dashboard/scripts/hivra-self-host-storage.test.mjs self-host/scripts/generate-secrets.test.mjs self-host/scripts/install.test.mjs services/hivra-cli/test/cli.test.mjs services/hivra-cli/test/sync-mesh-move.test.mjs services/hivra-cli/test/accountability.test.mjs services/hivra-cli/test/design.test.mjs services/hivra-cli/test/sandbox.test.mjs services/hivra-cli/test/access.test.mjs
