@@ -6,7 +6,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { createManagedProxmoxHostScriptSession, runProxmoxHostScript } from "@/lib/services/proxmox-instance-service";
 import { resolveProxmoxHostCapacityPolicy } from "@/lib/infrastructure/host-capacity-policy";
-import canaryMemoryOvercommitRelease from "../../../provisioner-releases/2026.11.28.2.json";
+import { resolveCanaryOvercommitAdmission } from "./canary-overcommit-admission";
 import { readCanaryMemoryOvercommit } from "./canary-memory-overcommit";
 import { acquireHostWakeSlot, normalizeWakeRamMb, releaseHostWakeSlot } from "@/lib/proxmox/wake-admission";
 import { resolveHivraLifecycleTarget, type HivraLifecycleTarget } from "./agent-lifecycle-host";
@@ -352,11 +352,7 @@ export async function runWakeHostScript(
       ? await readCanaryMemoryOvercommit({ host: context.host, ownerId: String(row.user_id), channel: context.provisionerChannel })
       : null;
     const admission = buildWakeAdmissionFor(target);
-    if (grant) {
-      const helper = canaryMemoryOvercommitRelease.files.find((file) => file.path === "hivra-host-capacity-admission");
-      if (!helper) throw new Error("Canary admission helper is not sealed.");
-      admission.overcommit = { grant, helperSha256: helper.sha256 };
-    }
+    if (grant) admission.overcommit = resolveCanaryOvercommitAdmission(grant);
     const fastQm = isServerFastWakeEnabled("fast_qm");
     const canaryHibernatedRestore = !grant && options.restore && row.sleep_state === "hibernated"
       && context.kind === "managed" && context.provisionerChannel === "canary";

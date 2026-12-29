@@ -555,6 +555,22 @@ def field(lines, key, *suffix):
     return number(matches[0][0])
 
 
+def optional_field(lines, key, *suffix, default=0):
+    matches = [line.split()[1:] for line in lines if line.split()[:1] == [key]]
+    if not matches:
+        return default
+    require(len(matches) == 1 and matches[0][1:] == list(suffix), "invalid " + key)
+    return number(matches[0][0])
+
+
+def zswap_debug_written_back():
+    debug_path = Path("/sys/kernel/debug/zswap/written_back_pages")
+    try:
+        return number(debug_path.read_text().strip())
+    except OSError:
+        return 0
+
+
 def host_boot_id():
     boot_id = (proc / "sys/kernel/random/boot_id").read_text().rstrip("\n")
     require(re.fullmatch(boot_pattern, boot_id), "invalid host boot identifier")
@@ -569,10 +585,19 @@ def host_health(expected_total, baseline):
     available = field(meminfo, "MemAvailable:", "kB")
     require(total // 1024 == expected_total and 0 < available <= total, "invalid host memory observation")
     swap_used = field(meminfo, "SwapTotal:", "kB") - field(meminfo, "SwapFree:", "kB")
-    require(0 <= swap_used <= swap_limit, "swap is in use above the pressure baseline or measurement is invalid")
+    has_zswap_pool = any(line.split()[:1] == ["Zswap:"] for line in meminfo)
+    has_zswapped = any(line.split()[:1] == ["Zswapped:"] for line in meminfo)
+    require(has_zswap_pool == has_zswapped, "incomplete zswap observation")
+    zswap_pool = field(meminfo, "Zswap:", "kB") if has_zswap_pool else 0
+    zswapped = field(meminfo, "Zswapped:", "kB") if has_zswapped else 0
+    require(0 <= zswapped <= swap_used, "invalid zswap observation")
+    require(0 <= zswap_pool <= total, "invalid zswap pool observation")
+    disk_swap_used = swap_used - zswapped
+    require(0 <= disk_swap_used <= swap_limit, "swap is in use above the pressure baseline or measurement is invalid")
     vmstat = (proc / "vmstat").read_text().splitlines()
     require(tuple(field(vmstat, key) for key in ("pswpin", "pswpout", "oom_kill")) == counters,
             "swap activity or OOM kill counters differ from the pressure baseline")
+    zswpwb = field(vmstat, "zswpwb") if zswapped > 0 else optional_field(vmstat, "zswpwb", default=0)
     psi = {}
     for line in (proc / "pressure/memory").read_text().splitlines():
         match = re.fullmatch(r"(some|full) avg10=([0-9]+\.[0-9]+) avg60=([0-9]+\.[0-9]+) avg300=([0-9]+\.[0-9]+) total=([0-9]+)", line)
@@ -580,7 +605,7 @@ def host_health(expected_total, baseline):
         require(all(float(match[i]) == 0 for i in (2, 3, 4)), "memory PSI pressure observed")
         psi[match[1]] = number(match[5])
     require(set(psi) == {"some", "full"}, "incomplete memory PSI observation")
-    return total, available, psi, swap_used
+    return total, available, psi, disk_swap_used, zswap_pool, zswapped, (zswpwb, zswap_debug_written_back())
 
 
 def running_pids():
@@ -668,7 +693,7 @@ def admit():
     pending_count = int(pending_count)
     pending_active = set(records[:pending_count])
     guests = [record.split(":", 4) for record in records[pending_count:]]
-    total, _, psi_before, swap_before = host_health(int(total_mb), baseline)
+    total, _, psi_before, swap_before, zswap_pool_before, zswapped_before, zswpwb_before = host_health(int(total_mb), baseline)
     pids = running_pids()
     require(pids == {entry[0]: number(entry[3]) for entry in guests}, "QEMU runtime and config inventories disagree")
     uptime = float((proc / "uptime").read_text().split()[0])
@@ -678,6 +703,8 @@ def admit():
     measured = uncovered = (int(request_mb) + int(pending_mb) + int(containers_mb)) * 1024
     starts = {}
     qa_credited = []
+    qemu_swap_pss_total = 0
+    qemu_used_zswap = False
     for vm, status, maximum_mb, _, tags in guests:
         maximum = int(maximum_mb) * 1024
         pid = pids[vm]
@@ -706,26 +733,44 @@ def admit():
             require(0 < pss <= total and anonymous <= pss, "invalid QEMU PSS observation")
         except (OSError, ValueError, IndexError):
             require(not eligible, "could not prove authorized QEMU PSS")
-            pss = anonymous = 0
+            pss = anonymous = zswap_ram_kb = 0
         else:
-            require(all(field(smaps, key, "kB") == 0 for key in ("Swap:", "SwapPss:")), "QEMU swap is in use")
+            swap_kb = field(smaps, "Swap:", "kB")
+            swap_pss_kb = field(smaps, "SwapPss:", "kB")
+            require(swap_kb <= total and swap_pss_kb <= swap_kb, "invalid QEMU swap observation")
+            if swap_kb > 0 or swap_pss_kb > 0:
+                require(
+                    swap_before == 0 and zswapped_before > 0
+                    and swap_kb <= zswapped_before and swap_pss_kb <= zswapped_before,
+                    "QEMU swap is in use",
+                )
+                qemu_used_zswap = True
+                qemu_swap_pss_total += swap_pss_kb
+                require(qemu_swap_pss_total <= zswapped_before, "QEMU swap is in use")
+                zswap_ram_kb = (swap_pss_kb * zswap_pool_before + zswapped_before - 1) // zswapped_before
+            else:
+                zswap_ram_kb = 0
             if any(field(smaps, key, "kB") != 0 for key in ("Shared_Hugetlb:", "Private_Hugetlb:")):
                 require(not eligible, "authorized QEMU uses unmeasured huge pages")
-                pss = anonymous = 0
+                pss = anonymous = zswap_ram_kb = 0
+        effective_pss = pss + zswap_ram_kb
         if eligible and qmp_running(vm, pid):
-            measured += pss
+            measured += effective_pss
             if kind == "qa-mem":
                 qa_credited.append((vm, tag, pid, start))
         else:
-            measured += max(maximum, pss)
+            measured += max(maximum, effective_pss)
             uncovered += max(0, maximum - anonymous)
     require(running_pids() == pids and all(process_start(vm, pid) == starts[vm] for vm, pid in pids.items()),
             "QEMU runtime changed during measurement")
     require(all(qa_receipt_matches(intent_dir, *receipt) for receipt in qa_credited),
             "QA memory enrollment changed during measurement")
-    _, available, psi_after, swap_after = host_health(int(total_mb), baseline)
+    _, available, psi_after, swap_after, _, _, zswpwb_after = host_health(int(total_mb), baseline)
     require(psi_before == psi_after, "memory PSI increased during measurement")
     require(swap_after <= swap_before, "swap use grew during measurement")
+    if qemu_used_zswap:
+        require(swap_after == 0, "QEMU swap is in use")
+    require(zswpwb_after == zswpwb_before, "zswap writeback to disk occurred during measurement")
     require(int(expires) > time.time(), "expired Canary memory overcommit policy")
     require(measured + reserve <= total, "measured memory plus host reserve exceeds physical memory")
     require(available > reserve + uncovered, "insufficient live memory headroom for this launch")
