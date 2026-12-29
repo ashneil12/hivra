@@ -16,6 +16,7 @@ import { isGvisorDeploymentTarget } from "@/lib/infrastructure/contracts";
 import { HIVRA_GVISOR_ADAPTER_VERSION, isGvisorPreflightFresh } from "@/lib/hivra/gvisor-computer-contract";
 import {
   managedGvisorAuthorityConfig,
+  managedGvisorCpuOvercommitRatio,
   managedGvisorGeneralLaunchEnabled,
   managedGvisorLaunchAdmittedForUser,
   managedGvisorQaEnrollmentEnabled,
@@ -79,7 +80,7 @@ export async function checkManagedGvisorLaunchAuthority(userId: string, env: Nod
     return failure("managed_gvisor_billing_unavailable", 503, "The hosted compute plan could not be verified. Nothing was created.");
   }
   const config = managedGvisorAuthorityConfig(env);
-  if (!config) {
+  if (!config || managedGvisorCpuOvercommitRatio(env) === null) {
     return failure("managed_gvisor_not_configured", 503, "Managed Linux terminal sandboxes are not configured safely in this environment.");
   }
   if (config.authorityUserId === userId) {

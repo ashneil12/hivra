@@ -13,7 +13,11 @@ import { buildUserProxmoxEnvironment, resolveValidatedSshDestination } from "./c
 import type { HostDiscoverySnapshot } from "./host-discovery-contracts";
 import { discoverInfrastructureHost } from "./host-discovery";
 import { isGvisorDeploymentTarget } from "./contracts";
-import type { ManagedGvisorAuthorityConfig } from "@/lib/hivra/managed-gvisor-launch-config";
+import {
+  managedGvisorAuthorityConfig,
+  managedGvisorCpuOvercommitRatio,
+  type ManagedGvisorAuthorityConfig,
+} from "@/lib/hivra/managed-gvisor-launch-config";
 import {
   hasHostAdministratorAuthority,
   hasRuntimeHostAuthority,
@@ -21,7 +25,14 @@ import {
   loadCurrentHostDiscoverySnapshot,
 } from "./host-authority";
 import { resolveProxmoxHostCapacityPolicy } from "./host-capacity-policy";
-import { HIVRA_GVISOR_ADAPTER_VERSION, HIVRA_GVISOR_BUNDLE_SHA256, HIVRA_GVISOR_IMAGE, HIVRA_GVISOR_PREVIOUS_ADAPTERS } from "@/lib/hivra/gvisor-computer-contract";
+import {
+  HIVRA_GVISOR_ADAPTER_VERSION,
+  HIVRA_GVISOR_BUNDLE_SHA256,
+  HIVRA_GVISOR_IMAGE,
+  HIVRA_GVISOR_PREVIOUS_ADAPTERS,
+  HIVRA_GVISOR_SELF_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO,
+  isValidGvisorCpuOvercommitRatio,
+} from "@/lib/hivra/gvisor-computer-contract";
 
 const MARKER = "HIVRA_GVISOR_PREFLIGHT_V1 ";
 
@@ -132,6 +143,28 @@ async function probeGvisorTarget(userId: string, connection: LoadedInfrastructur
   return { sha, report };
 }
 
+function resolveGvisorTargetCpuOvercommitRatio(
+  userId: string,
+  connection: LoadedInfrastructureConnection,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const managed = managedGvisorAuthorityConfig(env);
+  const isManagedHost = managed !== null
+    && managed.authorityUserId === userId
+    && managed.connectionId === connection.id;
+  if (isManagedHost) {
+    const managedRatio = managedGvisorCpuOvercommitRatio(env);
+    if (managedRatio === null) {
+      throw new GvisorTargetError("unsupported", "The managed gVisor CPU overcommit policy is invalid.");
+    }
+    return managedRatio;
+  }
+  const configured = resolveProxmoxHostCapacityPolicy(connection.configuration?.capacityPolicy).cpuCeilingDensity;
+  return isValidGvisorCpuOvercommitRatio(configured)
+    ? configured
+    : HIVRA_GVISOR_SELF_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO;
+}
+
 export async function preflightGvisorTarget(userId: string, connectionId: string, expectedBundleSha: string,
   existingLease?: { runId: string; connectionRevision: number }) {
   if (!/^[0-9a-f]{64}$/.test(expectedBundleSha)) throw new GvisorTargetError("unsupported", "This Hivra installation has not pinned a supported gVisor release.");
@@ -164,6 +197,7 @@ export async function preflightGvisorTarget(userId: string, connectionId: string
   const { sha, report } = await probeGvisorTarget(userId, connection, expectedBundleSha);
   const now = new Date().toISOString();
   const reserveMb = resolveProxmoxHostCapacityPolicy(connection.configuration?.capacityPolicy).hostMemoryReserveMb;
+  const cpuOvercommitRatio = resolveGvisorTargetCpuOvercommitRatio(userId, connection);
   const target = {
     externalId: `gvisor-${snapshot.hostIdentityDigest.slice(0, 24)}`, status: "ready",
     capacity: { cpu: { totalCores: report.cpu, utilizationRatio: null }, memoryBytes: { total: report.memoryMb * 1024 * 1024,
@@ -173,7 +207,12 @@ export async function preflightGvisorTarget(userId: string, connectionId: string
       adapter: { version: HIVRA_GVISOR_ADAPTER_VERSION, sha256: sha },
       runtime: { path: "/usr/local/bin/runsc", sha256: report.runscSha256 },
       runtimeCompatibility: { contractVersion: 1, supportedWorkloadKinds: ["linux-terminal"] },
-      resourcePolicy: { reservationEqualsMaximum: true, aggregateAdmission: "serialized-host-headroom-v1" },
+      resourcePolicy: {
+        reservationEqualsMaximum: true,
+        aggregateAdmission: "serialized-host-headroom-v1",
+        cpuOvercommitRatio,
+        memoryOvercommitRatio: 1,
+      },
       access: { terminal: "owner-gated-command-v1", publicPorts: false }, desktop: false, windows: false },
     supportedIsolationDrivers: ["gvisor-runsc"], isolationClass: "application-kernel",
   };

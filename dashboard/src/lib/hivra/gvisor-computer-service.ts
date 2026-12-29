@@ -6,7 +6,11 @@ import path from "node:path";
 import { z } from "zod";
 import type { ManagedGvisorAuthority } from "./managed-gvisor-authority";
 import { claudeSandboxPilot } from "./claude-sandbox-pilot";
-import { managedGvisorDiskAdmissionEnabled, managedGvisorIdlePilotConfig } from "./managed-gvisor-launch-config";
+import {
+  managedGvisorCpuOvercommitRatio,
+  managedGvisorDiskAdmissionEnabled,
+  managedGvisorIdlePilotConfig,
+} from "./managed-gvisor-launch-config";
 import { isCanonicalGitCanaryDeployment } from "./canonical-git-canary";
 import { GvisorTierArchive, GvisorTierHandoff, gvisorTierIdleHours, gvisorTierKey, gvisorTierPilot } from "./gvisor-tier-handoff";
 
@@ -28,7 +32,8 @@ import { runProxmoxHostScript, runProxmoxHostScriptWithStdin } from "@/lib/servi
 import {
   GvisorComputerReceiptSchema, GvisorComputerRequestSchema, GvisorExecReceiptSchema,
   HIVRA_GVISOR_ADAPTER_VERSION, HIVRA_GVISOR_BUNDLE_SHA256, HIVRA_GVISOR_BUNDLE_URL, HIVRA_GVISOR_PREVIOUS_ADAPTERS,
-  isGvisorPendingBoundObservation, isGvisorPreflightFresh, isHivraGvisorPrepareStage,
+  HIVRA_GVISOR_SELF_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO,
+  isGvisorPendingBoundObservation, isGvisorPreflightFresh, isHivraGvisorPrepareStage, isValidGvisorCpuOvercommitRatio,
   type GvisorComputerReceipt, type GvisorComputerRequest, type HivraGvisorPrepareStage,
 } from "./gvisor-computer-contract";
 
@@ -131,6 +136,12 @@ function previousAdapter(version: unknown, sha256: unknown): boolean {
   return HIVRA_GVISOR_PREVIOUS_ADAPTERS.some(entry => entry.version === version && entry.sha256 === sha256);
 }
 
+/** Earlier adapter releases that predate managed requireDiskAdmission support. */
+function previousAdapterLacksDiskAdmission(version: unknown, sha256: unknown): boolean {
+  return HIVRA_GVISOR_PREVIOUS_ADAPTERS.some(entry => entry.version === version && entry.sha256 === sha256
+    && !("supportsDiskAdmission" in entry && entry.supportsDiskAdmission === true));
+}
+
 async function executionAuthority(userId: string, targetId: string, binding?: GvisorBinding,
   operation?: GvisorComputerRequest["operation"], exactManaged = false) {
   const { data, error } = await db().from("deployment_targets").select("id,connection_id,evidence_connection_revision,status,capabilities,supported_isolation_drivers,isolation_class,last_preflight_at")
@@ -148,7 +159,12 @@ async function executionAuthority(userId: string, targetId: string, binding?: Gv
   const adapter = capabilities?.adapter as { version?: unknown; sha256?: unknown } | undefined;
   const runtime = capabilities?.runtime as { path?: unknown; sha256?: unknown } | undefined;
   const compatibility = capabilities?.runtimeCompatibility as { contractVersion?: unknown; supportedWorkloadKinds?: unknown } | undefined;
-  const resourcePolicy = capabilities?.resourcePolicy as { reservationEqualsMaximum?: unknown; aggregateAdmission?: unknown } | undefined;
+  const resourcePolicy = capabilities?.resourcePolicy as {
+    reservationEqualsMaximum?: unknown;
+    aggregateAdmission?: unknown;
+    cpuOvercommitRatio?: unknown;
+    memoryOvercommitRatio?: unknown;
+  } | undefined;
   const access = capabilities?.access as { terminal?: unknown; publicPorts?: unknown } | undefined;
   // A host still on an earlier Hivra adapter keeps running its sandboxes;
   // launching one, or updating one, needs this release's adapter on the host.
@@ -164,6 +180,8 @@ async function executionAuthority(userId: string, targetId: string, binding?: Gv
     || compatibility?.contractVersion !== 1 || !Array.isArray(compatibility.supportedWorkloadKinds)
     || compatibility.supportedWorkloadKinds.length !== 1 || compatibility.supportedWorkloadKinds[0] !== "linux-terminal"
     || resourcePolicy?.reservationEqualsMaximum !== true || resourcePolicy.aggregateAdmission !== "serialized-host-headroom-v1"
+    || (resourcePolicy.cpuOvercommitRatio !== undefined && !isValidGvisorCpuOvercommitRatio(resourcePolicy.cpuOvercommitRatio))
+    || (resourcePolicy.memoryOvercommitRatio !== undefined && resourcePolicy.memoryOvercommitRatio !== 1)
     || access?.terminal !== "owner-gated-command-v1" || access.publicPorts !== false
     || capabilities.desktop !== false || capabilities.windows !== false) {
     throw new GvisorComputerError("not_ready", "Inspect or prepare this Linux host again before launching a sandbox.");
@@ -228,6 +246,35 @@ identity_fail() { printf 'HIVRA_GVISOR_IDENTITY_MISMATCH\\n' >&2; exit 1; }
 ${runAdapter}`;
 }
 
+function resolveDispatchCpuOvercommitRatio(
+  authority: Awaited<ReturnType<typeof executionAuthority>>,
+  exactManaged: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): number | undefined {
+  const adapter = authority.target.capabilities.adapter as { version?: unknown; sha256?: unknown } | undefined;
+  // Prior admitted adapters have a strict stdin key allowlist and do not accept
+  // cpuOvercommitRatio; omit it so hosts on earlier releases keep working at 1:1
+  // with zero downtime until prepared with the current adapter.
+  if (previousAdapter(adapter?.version, adapter?.sha256)) {
+    return undefined;
+  }
+  if (exactManaged) {
+    const ratio = managedGvisorCpuOvercommitRatio(env);
+    if (ratio === null) {
+      throw new GvisorComputerError("not_ready", "The managed gVisor CPU overcommit policy is invalid.");
+    }
+    return ratio;
+  }
+  const policyRatio = resolveProxmoxHostCapacityPolicy(authority.connection.configuration?.capacityPolicy)?.cpuCeilingDensity;
+  if (isValidGvisorCpuOvercommitRatio(policyRatio)) {
+    return policyRatio;
+  }
+  const targetRatio = (authority.target.capabilities.resourcePolicy as { cpuOvercommitRatio?: unknown } | undefined)?.cpuOvercommitRatio;
+  return isValidGvisorCpuOvercommitRatio(targetRatio)
+    ? targetRatio
+    : HIVRA_GVISOR_SELF_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO;
+}
+
 async function invokeOnTarget(userId: string, targetId: string, request: GvisorComputerRequest, binding?: GvisorBinding,
   exactManaged = false, proof?: LifecycleProof) {
   const authority = await executionAuthority(userId, targetId, binding, request.operation, exactManaged);
@@ -236,9 +283,12 @@ async function invokeOnTarget(userId: string, targetId: string, request: GvisorC
   }
   const requireDiskAdmission = exactManaged && managedGvisorDiskAdmissionEnabled()
     && (request.operation === "create" || request.operation === "start");
-  const parsed = GvisorComputerRequestSchema.parse((request.operation === "create" || request.operation === "start"
-    || request.operation === "resize" || request.operation === "update")
+  const isAdmissionOp = request.operation === "create" || request.operation === "start"
+    || request.operation === "resize" || request.operation === "update";
+  const cpuOvercommitRatio = isAdmissionOp ? resolveDispatchCpuOvercommitRatio(authority, exactManaged) : undefined;
+  const parsed = GvisorComputerRequestSchema.parse(isAdmissionOp
     ? { ...request, hostMemoryReserveMb: resolveProxmoxHostCapacityPolicy(authority.connection.configuration?.capacityPolicy).hostMemoryReserveMb,
+      ...(cpuOvercommitRatio !== undefined ? { cpuOvercommitRatio } : {}),
       ...(requireDiskAdmission ? { requireDiskAdmission: true } : {}) }
     : request);
   const expectedAdapterSha = String((authority.target.capabilities.adapter as { sha256: string }).sha256);
@@ -262,7 +312,8 @@ async function invokeOnTarget(userId: string, targetId: string, request: GvisorC
       throw new GvisorComputerError("not_ready", "The installed gVisor runtime identity changed. Inspect or prepare this host before another operation.");
     }
     if (output.includes("does not have enough uncommitted capacity")
-      || output.includes("needs explicit CPU and memory limits")) {
+      || output.includes("needs explicit CPU and memory limits")
+      || output.includes("exceeds this host's configured ceiling")) {
       throw new GvisorComputerError("not_ready", "This host cannot safely admit the requested limits. Reduce the sandbox size or add limits to its existing Docker workloads.", null, true);
     }
     throw new GvisorComputerError("remote_failed", "The gVisor computer operation could not be confirmed.");
@@ -638,10 +689,12 @@ async function invokeTier(agent: GvisorAgent, row: GvisorTierHandoff,
   const acknowledgement = `HIVRA_GVISOR_TIER_ACK ${randomUUID()}`;
   const guard = identityGuard(row.adapter_sha256, row.runtime_sha256, `'${ADAPTER}'
 printf '%s\\n' '${acknowledgement}'`);
+  const tierCpuOvercommitRatio = restore ? resolveDispatchCpuOvercommitRatio(authority, true) : undefined;
   const response = await runProxmoxHostScriptWithStdin(guard, JSON.stringify({
     operation, ownerHash: ownerHash(agent.user_id), computerId: agent.id, sandboxId,
     ...(restore ? { cpu: Number(agent.cpu), memoryMb: Math.round(Number(agent.ram) * 1024),
-      hostMemoryReserveMb: resolveProxmoxHostCapacityPolicy(authority.connection.configuration?.capacityPolicy).hostMemoryReserveMb } : {}),
+      hostMemoryReserveMb: resolveProxmoxHostCapacityPolicy(authority.connection.configuration?.capacityPolicy).hostMemoryReserveMb,
+      ...(tierCpuOvercommitRatio !== undefined ? { cpuOvercommitRatio: tierCpuOvercommitRatio } : {}) } : {}),
     tier: { generation: row.generation, logicalSandboxId: row.source_sandbox_id, runtime: row.runtime_sha256, helperSha: pilot.helperSha,
       ...(operation !== "tier-retire" ? { codecSha: pilot.codecSha,
         key: gvisorTierKey(pilot.key, ownerHash(agent.user_id), agent.id, row.generation) } : {}),
@@ -768,7 +821,7 @@ export async function reserveAndDispatchManagedGvisor(input: {
   userId: string; launchRequestId: string; name: string; cpu: number; ramGb: number; authority: ManagedGvisorAuthority;
 }): Promise<{ state: "reconciling" | "cleaned" | "ready"; computerId: string }> {
   const { userId, authority, launchRequestId, name, cpu, ramGb } = input;
-  if (managedGvisorDiskAdmissionEnabled() && previousAdapter(HIVRA_GVISOR_ADAPTER_VERSION, authority.adapterSha)) {
+  if (managedGvisorDiskAdmissionEnabled() && previousAdapterLacksDiskAdmission(HIVRA_GVISOR_ADAPTER_VERSION, authority.adapterSha)) {
     throw new GvisorComputerError("not_ready", "This host needs the managed storage admission adapter before launching.");
   }
   const { data: reserved, error } = await db().rpc("reserve_hivra_managed_gvisor", {
@@ -993,7 +1046,7 @@ export async function runManagedGvisorIdlePilot(): Promise<"disabled" | "idle" |
 async function mutateReadyManagedGvisor(agent: GvisorAgent, action: "start" | "stop" | "delete") {
   if (action === "start") {
     if (agent.status === "stopped" && managedGvisorDiskAdmissionEnabled()
-      && previousAdapter(agent.gvisor_adapter_version, agent.gvisor_adapter_sha256)) {
+      && previousAdapterLacksDiskAdmission(agent.gvisor_adapter_version, agent.gvisor_adapter_sha256)) {
       throw new GvisorComputerError("not_ready", "This host needs the managed storage admission adapter before starting.");
     }
     let entitlement;
@@ -1043,7 +1096,7 @@ async function dispatchManagedGvisorLifecycle(
     receipt = await invokeManagedGvisor(claim, observing ? "status" : action, observing ? "delete-observation" : "mutation");
   } catch (error) {
     if (action === "start" && !observing && error instanceof GvisorComputerError
-      && error.code === "capacity_limit" && error.definiteAdmissionRejection) {
+      && (error.code === "capacity_limit" || error.code === "not_ready") && error.definiteAdmissionRejection) {
       const stopped = await invokeManagedGvisor(claim, "status", "mutation").catch(() => null);
       if (stopped?.state === "stopped") {
         const { data: rejected, error: rejectionError } = await db().rpc("reject_hivra_managed_gvisor_start", {

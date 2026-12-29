@@ -952,3 +952,105 @@ describe("Update (recreate on the pinned image, keeping /workspace)", () => {
     expect(agent).toMatchObject({ operation_kind: "runtime_update", error: "gvisor_update_unconfirmed" });
   });
 });
+
+describe("bounded CPU overcommit dispatch & backward compatibility", () => {
+  const previousReleaseSha = "c4933e40559a9c788bbacbcd9684acd6ae28a7cf22467b8ac697cafbd77d0717";
+  afterEach(() => {
+    target.capabilities.adapter = { version: "2026.10.20.1", sha256: adapterSha };
+    target.capabilities.resourcePolicy = {
+      reservationEqualsMaximum: true,
+      aggregateAdmission: "serialized-host-headroom-v1",
+    };
+  });
+
+  it("sends cpuOvercommitRatio on admission operations for current adapters and omits it for legacy adapters", async () => {
+    Object.assign(agent, { status: "stopped", desired_state: "stopped" });
+    mockRunWithStdin.mockResolvedValueOnce(result("running"));
+    await mutateGvisorComputer(userId, computerId, { action: "start" });
+    expect(JSON.parse(mockRunWithStdin.mock.calls[0][1])).toMatchObject({
+      operation: "start",
+      hostMemoryReserveMb: 2048,
+      cpuOvercommitRatio: 1,
+    });
+
+    // Legacy adapter digest in HIVRA_GVISOR_PREVIOUS_ADAPTERS does not accept cpuOvercommitRatio.
+    target.capabilities.adapter = { version: "2026.10.20.1", sha256: previousReleaseSha };
+    Object.assign(agent, { status: "stopped", desired_state: "stopped", gvisor_adapter_sha256: previousReleaseSha });
+    mockRunWithStdin.mockResolvedValueOnce(result("running"));
+    await mutateGvisorComputer(userId, computerId, { action: "start" });
+    const legacyPayload = JSON.parse(mockRunWithStdin.mock.calls[1][1]);
+    expect(legacyPayload.cpuOvercommitRatio).toBeUndefined();
+  });
+
+  it("rejects target capabilities with out-of-bounds cpuOvercommitRatio or RAM overcommit", async () => {
+    Object.assign(target.capabilities.resourcePolicy, { cpuOvercommitRatio: 5 });
+    await expect(mutateGvisorComputer(userId, computerId, { action: "start" })).rejects.toMatchObject({ code: "not_ready" });
+    expect(mockRunWithStdin).not.toHaveBeenCalled();
+
+    Object.assign(target.capabilities.resourcePolicy, { cpuOvercommitRatio: 3, memoryOvercommitRatio: 2 });
+    await expect(mutateGvisorComputer(userId, computerId, { action: "start" })).rejects.toMatchObject({ code: "not_ready" });
+    expect(mockRunWithStdin).not.toHaveBeenCalled();
+  });
+
+  it("allows managed disk-admission launch and start on prior disk-capable adapter during rollover while refusing pre-disk adapter", async () => {
+    const diskEnv = jest.replaceProperty(process, "env", { ...process.env, HIVRA_MANAGED_GVISOR_DISK_ADMISSION_ENABLED: "true" });
+    const preDiskSha = "c9be8bc4eca92ac35788ad6c387cd5d96e9cbb7e28b7cf9d4f2ae7acc01d0dfa";
+    const authority = {
+      authorityUserId: "user_operator", connectionId, targetId, connectionRevision: 7,
+      agentLimit: 3, cpuBudget: 8, ramBudgetMb: 8192, maxCpu: 4, maxRamMb: 4096,
+      adapterSha: preDiskSha, runtimeSha,
+    };
+    try {
+      await expect(reserveAndDispatchManagedGvisor({
+        userId, launchRequestId, name: "PreDisk", cpu: 1, ramGb: 2, authority,
+      })).rejects.toMatchObject({ code: "not_ready", message: expect.stringContaining("managed storage admission adapter") });
+
+      // Disk-admission-capable prior adapter (c4933e40...) proceeds, sends requireDiskAdmission, and omits cpuOvercommitRatio.
+      target.capabilities.adapter = { version: "2026.10.20.1", sha256: previousReleaseSha };
+      Object.assign(agent, {
+        deployment_mode: "hivra-managed", status: "stopped", desired_state: "stopped",
+        gvisor_adapter_sha256: previousReleaseSha,
+      });
+      mockRpc
+        .mockResolvedValueOnce({
+          data: {
+            status: "claimed", action: "start", claimId: launchRequestId, customerId: userId, computerId,
+            operationId: launchRequestId, operatorId: "user_operator", connectionId, targetId, revision: 7,
+            sandboxId, adapterSha: previousReleaseSha, runtimeSha, cpu: 2, ram: 2,
+          },
+          error: null,
+        })
+        .mockResolvedValueOnce({ data: { ...agent, status: "running", desired_state: "running", operation_id: null }, error: null });
+      mockRunWithStdin.mockImplementationOnce(async (script: string) => acknowledgeManaged(script, result("running")));
+      await expect(mutateGvisorComputer(userId, computerId, { action: "start" })).resolves.toMatchObject({ status: "running" });
+      const payload = JSON.parse(mockRunWithStdin.mock.calls[0][1]);
+      expect(payload.requireDiskAdmission).toBe(true);
+      expect(payload.cpuOvercommitRatio).toBeUndefined();
+    } finally {
+      diskEnv.restore();
+    }
+  });
+
+  it("settles managed Start lease via reject_hivra_managed_gvisor_start on host CPU/RAM capacity or ceiling denial", async () => {
+    Object.assign(agent, { deployment_mode: "hivra-managed", status: "stopped", desired_state: "stopped" });
+    mockRpc
+      .mockResolvedValueOnce({
+        data: {
+          status: "claimed", action: "start", claimId: launchRequestId, customerId: userId, computerId,
+          operationId: launchRequestId, operatorId: "user_operator", connectionId, targetId, revision: 7,
+          sandboxId, adapterSha, runtimeSha, cpu: 2, ram: 2,
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: true, error: null });
+    mockRunWithStdin
+      .mockResolvedValueOnce({ ok: false, stdout: "", stderr: "Requested gVisor CPU overcommit ratio exceeds this host's configured ceiling" })
+      .mockImplementationOnce(async (script: string) => acknowledgeManaged(script, result("stopped")));
+
+    await expect(mutateGvisorComputer(userId, computerId, { action: "start" }))
+      .rejects.toMatchObject({ code: "not_ready", definiteAdmissionRejection: true });
+    expect(mockRpc).toHaveBeenCalledWith("reject_hivra_managed_gvisor_start", expect.objectContaining({
+      p_customer: userId, p_computer: computerId, p_operation: launchRequestId,
+    }));
+  });
+});

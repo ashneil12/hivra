@@ -17,7 +17,7 @@ import { ManageDetails, ManageHistory, ManageNotAvailable } from "./manage/Manag
 type Observation = { state: "running" | "stopped" | "absent"; cpu?: number; memoryMb?: number; adapterVersion?: string;
   tierState?: "eligible" | "checkpointing" | "sleeping" | "moved" | "retiring";
   isolationClass?: "application-kernel"; isolationDriver?: "gvisor-runsc"; outerHostBoundary?: "operator-owned-host";
-  reservationEqualsMaximum?: true; publicPorts?: never[] };
+  reservationEqualsMaximum?: true; cpuOvercommitRatio?: number; publicPorts?: never[] };
 
 const box: React.CSSProperties = { border: "1px solid var(--hg-stroke)", borderRadius: 14, background: "var(--hg-glass)", backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)", boxShadow: "var(--hg-glass-edge), var(--hg-shadow-sm)", padding: 18,
   display: "grid", gap: 14, marginBottom: 20 };

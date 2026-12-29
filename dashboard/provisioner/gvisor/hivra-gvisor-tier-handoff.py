@@ -109,7 +109,8 @@ def restore(adapter, request, identity, operation_record, unpack):
         if not item["State"]["Running"]:
             if not adapter.disk_admission({**request, "operation": "start"}):
                 raise ValueError("Could not readmit destination")
-            adapter.admit(name, request["cpu"], request["memoryMb"], request["hostMemoryReserveMb"])
+            adapter.admit(name, request["cpu"], request["memoryMb"], request["hostMemoryReserveMb"],
+                          adapter.resolve_cpu_overcommit_ratio(request))
             adapter.docker("start", name)
     else:
         if item and (item["State"]["Status"] != "created" or item["State"]["Running"]):
