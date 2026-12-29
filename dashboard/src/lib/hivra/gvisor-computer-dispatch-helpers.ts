@@ -1,3 +1,4 @@
+import type { ProxmoxHostCapacityPolicy } from "@/lib/infrastructure/contracts";
 import { resolveProxmoxHostCapacityPolicy } from "@/lib/infrastructure/host-capacity-policy";
 import {
   HIVRA_GVISOR_PREVIOUS_ADAPTERS,
@@ -61,7 +62,7 @@ export function previousAdapterLacksDiskAdmission(version: unknown, sha256: unkn
 export function resolveDispatchCpuOvercommitRatio(
   authority: {
     target: { capabilities: Record<string, unknown> };
-    connection: { configuration?: { capacityPolicy?: unknown } };
+    connection: { configuration?: { capacityPolicy?: ProxmoxHostCapacityPolicy | null } | null };
   },
   exactManaged: boolean,
   onInvalidManagedPolicy: () => never,
