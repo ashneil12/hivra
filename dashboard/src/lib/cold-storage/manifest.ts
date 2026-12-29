@@ -26,10 +26,16 @@ export type ParsedColdStorageManifest = {
   sourceProxmoxNode: string;
   sourceProxmoxVmid: number;
   manifestPath: string;
-  /** "age" when the archive on the Storage Box is age-encrypted; absent for plain archives. */
-  encryption?: "age";
+  /** "age" for legacy shared-key archives, "tenant-envelope" for per-tenant KEK archives; absent for plain archives. */
+  encryption?: "age" | "tenant-envelope";
   /** sha256 of the DECRYPTED archive (only for encrypted archives); archiveSha256 is of the stored file. */
   plainSha256?: string;
+  /** Per-tenant KEK provider (present only when encryption === "tenant-envelope"). */
+  kekProvider?: "hivra-openbao" | "aws-kms" | "gcp-kms" | "customer-vault";
+  /** Per-tenant KEK identifier/URI (present only when encryption === "tenant-envelope"). */
+  kekRef?: string;
+  /** Ciphertext-wrapped archive DEK (present only when encryption === "tenant-envelope"). */
+  wrappedDek?: string;
 };
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -46,7 +52,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
  */
 const COLD_TS_COMPACT_RE = /^[0-9A-Za-z_-]{8,32}$/;
 const COLD_ARCHIVE_URI_RE =
-  /^(?:free|paid)\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/data-([0-9A-Za-z_-]{8,32})\.tar\.zst(?:\.age)?$/;
+  /^(?:free|paid)\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/data-([0-9A-Za-z_-]{8,32})\.tar\.zst(?:\.age|\.enc)?$/;
 
 /** True iff `ts` is a safe compact timestamp segment (no shell metacharacters). */
 export function isValidColdTimestampCompact(ts: string): boolean {
@@ -171,25 +177,63 @@ export function parseColdStorageManifest(
   }
 
   // Optional encryption fields (additive, schema_version stays 1). Plain
-  // manifests carry neither and parse exactly as before.
-  let encryption: "age" | undefined;
+  // manifests carry none and parse exactly as before.
+  let encryption: "age" | "tenant-envelope" | undefined;
   let plainSha256: string | undefined;
+  let kekProvider: "hivra-openbao" | "aws-kms" | "gcp-kms" | "customer-vault" | undefined;
+  let kekRef: string | undefined;
+  let wrappedDek: string | undefined;
+  const VALID_KEK_PROVIDERS = new Set(["hivra-openbao", "aws-kms", "gcp-kms", "customer-vault"]);
+
   if (manifest.encryption !== undefined) {
-    if (manifest.encryption !== "age") {
-      fail(manifestPath, "encryption", 'must be "age" when present');
+    if (manifest.encryption !== "age" && manifest.encryption !== "tenant-envelope") {
+      fail(manifestPath, "encryption", 'must be "age" or "tenant-envelope" when present');
     }
-    encryption = "age";
+    encryption = manifest.encryption;
     plainSha256 = readString(manifest, manifestPath, "plain_sha256").toLowerCase();
     if (!SHA256_RE.test(plainSha256)) {
       fail(manifestPath, "plain_sha256", "must be 64 lowercase hex characters");
     }
-  } else if (manifest.plain_sha256 !== undefined) {
+    if (encryption === "tenant-envelope") {
+      const rawProvider = readString(manifest, manifestPath, "kek_provider");
+      if (!VALID_KEK_PROVIDERS.has(rawProvider)) {
+        fail(manifestPath, "kek_provider", "must be a supported per-tenant KEK provider");
+      }
+      kekProvider = rawProvider as "hivra-openbao" | "aws-kms" | "gcp-kms" | "customer-vault";
+      kekRef = readString(manifest, manifestPath, "kek_ref");
+      if (kekRef.length > 256 || /[\s\u0000-\u001f\u007f]/.test(kekRef)) {
+        fail(manifestPath, "kek_ref", "must be a bounded non-whitespace KEK reference");
+      }
+      wrappedDek = readString(manifest, manifestPath, "wrapped_dek");
+      if (wrappedDek.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(wrappedDek)) {
+        fail(manifestPath, "wrapped_dek", "must be a bounded non-whitespace ciphertext");
+      }
+    } else if (
+      manifest.kek_provider !== undefined ||
+      manifest.kek_ref !== undefined ||
+      manifest.wrapped_dek !== undefined
+    ) {
+      fail(manifestPath, "kek_provider", 'is only valid when encryption is "tenant-envelope"');
+    }
+  } else if (
+    manifest.plain_sha256 !== undefined ||
+    manifest.kek_provider !== undefined ||
+    manifest.kek_ref !== undefined ||
+    manifest.wrapped_dek !== undefined
+  ) {
     fail(manifestPath, "plain_sha256", "is only valid together with encryption");
   }
   // The name and the manifest must agree, or a restore would feed ciphertext
   // to zstd (or skip decrypting): a mismatch is tampering or a producer bug.
   if ((encryption === "age") !== archiveUri.endsWith(".age")) {
     fail(manifestPath, "archive_path", 'must end in ".age" exactly when encryption is "age"');
+  }
+  if ((encryption === "tenant-envelope") !== archiveUri.endsWith(".enc")) {
+    fail(
+      manifestPath,
+      "archive_path",
+      'must end in ".enc" exactly when encryption is "tenant-envelope"'
+    );
   }
 
   return {
@@ -207,6 +251,7 @@ export function parseColdStorageManifest(
     sourceProxmoxVmid: readPositiveInteger(manifest, manifestPath, "vmid"),
     manifestPath,
     ...(encryption ? { encryption, plainSha256 } : {}),
+    ...(kekProvider ? { kekProvider, kekRef, wrappedDek } : {}),
   };
 }
 

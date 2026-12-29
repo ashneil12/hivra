@@ -56,3 +56,11 @@ it("has plain copy for the asleep refusal, without dashes", () => {
   expect(copy).toMatch(/waking up/);
   expect(copy).not.toMatch(/[-–—]/);
 });
+
+it("refuses host-root QGA exec on encrypted locked-down Proxmox computers", async () => {
+  const encrypted = { ...computer, encryption_tier: "standard-encrypted" } as unknown as OwnedRow;
+  expect(await runLinkedCommand("owner", encrypted, request)).toEqual({ status: "refused", reason: "accessd_required" });
+  expect(mockContext).not.toHaveBeenCalled();
+  expect(mockRunWithStdin).not.toHaveBeenCalled();
+  expect(execRefusalCopy("accessd_required")).not.toMatch(/[-–—]/);
+});

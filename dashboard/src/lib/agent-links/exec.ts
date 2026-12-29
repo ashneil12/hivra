@@ -6,6 +6,7 @@ import "server-only";
 import { runProxmoxHostScriptWithStdin } from "@/lib/services/proxmox-instance-service";
 import { resolveHivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
 import { executeGvisorComputerCommand } from "@/lib/hivra/gvisor-computer-service";
+import { isLockedDownEncryptedProxmoxRow } from "@/lib/hivra/proxmox-lockdown";
 import { wakeAgentForUserAction } from "@/lib/hivra/sleep-aware";
 import { log } from "@/lib/logger";
 import { linkTarget } from "./eligibility";
@@ -27,6 +28,7 @@ const REFUSAL_COPY: Record<string, string> = {
   request_invalid: "The command couldn't be sent.",
   stdin_too_large: "Input that large can't be sent to a Linux sandbox. Keep it under 2 KB there.",
   not_supported: "Agents can't use that computer yet.",
+  accessd_required: "That encrypted computer has zero standing host access and requires an owner workload or temporary access token.",
 };
 
 export function execRefusalCopy(reason: string): string {
@@ -34,6 +36,9 @@ export function execRefusalCopy(reason: string): string {
 }
 
 async function runOnProxmox(userId: string, computer: OwnedRow, request: LinkExecRequest): Promise<LinkExecOutcome> {
+  if (isLockedDownEncryptedProxmoxRow(computer as unknown as Record<string, unknown>)) {
+    return { status: "refused", reason: "accessd_required" };
+  }
   const context = await resolveHivraAgentExecutionContext(userId, computer);
   const vmid = Number(computer.vmid);
   if (!context.infrastructureBindingTagEnforced || !Number.isSafeInteger(vmid) || vmid <= 0) {
