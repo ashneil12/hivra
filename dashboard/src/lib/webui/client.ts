@@ -37,7 +37,7 @@ import { trimTrailingSlashes } from "@/lib/string-utils";
 import { createHash } from "node:crypto";
 
 import { buildGatewayProbeUrls } from "@/lib/gateway-probe";
-import { fetchWithInsecureTLS } from "@/lib/insecure-fetch";
+import { fetchSafeWebUiUrl, filterSafeWebUiCandidates } from "@/lib/webui/safe-fetch";
 import { log } from "@/lib/logger";
 import type {
   WebUIClientConfig,
@@ -494,13 +494,13 @@ export class WebUIClient {
   }
 
   private urlsForPath(path: string): string[] {
-    if (!this.cfg.instanceIpv4?.trim()) {
-      return [`${this.normalizedBaseUrl()}${path}`];
-    }
+    const rawCandidates = !this.cfg.instanceIpv4?.trim()
+      ? [`${this.normalizedBaseUrl()}${path}`]
+      : buildGatewayProbeUrls(this.normalizedBaseUrl(), path, {
+          instanceIpv4: this.cfg.instanceIpv4,
+        });
 
-    return buildGatewayProbeUrls(this.normalizedBaseUrl(), path, {
-      instanceIpv4: this.cfg.instanceIpv4,
-    });
+    return filterSafeWebUiCandidates(rawCandidates);
   }
 
   private logCandidateFailure(path: string, url: string, nextUrl: string | undefined, error: unknown): void {
@@ -663,8 +663,7 @@ export class WebUIClient {
     for (let idx = 0; idx < urls.length; idx += 1) {
       const url = urls[idx];
       try {
-        const fetchFn = url.startsWith("https://") ? fetchWithInsecureTLS : fetch;
-        res = await fetchFn(url, {
+        res = await fetchSafeWebUiUrl(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ password }),
@@ -706,10 +705,9 @@ export class WebUIClient {
     const urls = this.urlsForPath(path);
     for (let idx = 0; idx < urls.length; idx += 1) {
       const url = urls[idx];
-      const fetchFn = url.startsWith("https://") ? fetchWithInsecureTLS : fetch;
       let res: Response;
       try {
-        res = await fetchFn(url, { ...init, signal: attemptSignal() });
+        res = await fetchSafeWebUiUrl(url, { ...init, signal: attemptSignal() });
       } catch (error) {
         lastError = error;
         this.logCandidateFailure(path, url, urls[idx + 1], error);
@@ -727,7 +725,7 @@ export class WebUIClient {
         if (recovered) {
           const headers = this.buildRecoveredBearerHeaders(init.headers);
           try {
-            return await fetchFn(url, { ...init, headers, ...(isStream ? {} : { signal: attemptSignal() }) });
+            return await fetchSafeWebUiUrl(url, { ...init, headers, ...(isStream ? {} : { signal: attemptSignal() }) });
           } catch (error) {
             lastError = error;
           }
@@ -753,7 +751,7 @@ export class WebUIClient {
       }
 
       try {
-        return await fetchFn(url, { ...init, headers, ...(isStream ? {} : { signal: attemptSignal() }) });
+        return await fetchSafeWebUiUrl(url, { ...init, headers, ...(isStream ? {} : { signal: attemptSignal() }) });
       } catch (error) {
         lastError = error;
       }

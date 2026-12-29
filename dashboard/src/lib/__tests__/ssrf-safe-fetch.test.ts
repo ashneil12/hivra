@@ -4,7 +4,13 @@ jest.mock("node:dns", () => ({
 
 import { lookup } from "node:dns";
 import { resolveEnvProxyConfig } from "@/lib/outbound-proxy";
-import { directSslipSafeFetch, directSslipSafeLookup, ssrfSafeFetch, ssrfSafeLookup } from "@/lib/ssrf-safe-fetch";
+import {
+  directSslipSafeFetch,
+  directSslipSafeLookup,
+  privateNetworkSafeLookup,
+  ssrfSafeFetch,
+  ssrfSafeLookup,
+} from "@/lib/ssrf-safe-fetch";
 import { reservedAddressReason } from "@/lib/url-safety";
 
 const mockLookup = lookup as unknown as jest.Mock;
@@ -158,6 +164,32 @@ describe("ssrfSafeLookup", () => {
   });
 });
 
+describe("privateNetworkSafeLookup", () => {
+  beforeEach(() => mockLookup.mockReset());
+
+  it("allows RFC1918/CGNAT/ULA/loopback addresses while still blocking metadata, unspecified, and link-local", async () => {
+    const runPrivate = (host: string): Promise<LookupResult> =>
+      new Promise((resolve) => {
+        privateNetworkSafeLookup(host, {}, (err, address, family) => resolve({ err, address, family }));
+      });
+
+    resolveTo([{ address: "10.240.0.5", family: 4 }]);
+    expect(await runPrivate("lan-gbrain.internal")).toEqual({ err: null, address: "10.240.0.5", family: 4 });
+
+    resolveTo([{ address: "100.64.1.2", family: 4 }]);
+    expect(await runPrivate("tailscale.internal")).toEqual({ err: null, address: "100.64.1.2", family: 4 });
+
+    resolveTo([{ address: "127.0.0.1", family: 4 }]);
+    expect(await runPrivate("local-gbrain.internal")).toEqual({ err: null, address: "127.0.0.1", family: 4 });
+
+    for (const blockedIp of ["169.254.169.254", "100.100.100.200", "fd00:ec2::254", "0.0.0.0", "fe80::1"]) {
+      resolveTo([{ address: blockedIp, family: blockedIp.includes(":") ? 6 : 4 }]);
+      const res = await runPrivate("rebind.internal");
+      expect(res.err?.message).toContain("ssrf_blocked");
+    }
+  });
+});
+
 describe("redirect handling", () => {
   afterEach(() => jest.restoreAllMocks());
 
@@ -255,7 +287,34 @@ describe("env proxy delegation (NODE_USE_ENV_PROXY=1)", () => {
     expect((fetchSpy.mock.calls[5][1] as { dispatcher?: { constructor?: { name?: string } } }).dispatcher?.constructor?.name).toBe("EnvHttpProxyAgent");
 
     await expect(ssrfSafeFetch("http://169.254.169.254/latest/meta-data/")).rejects.toThrow(/ssrf_blocked/);
-    await expect(ssrfSafeFetch("https://user:pass@gbrain.example.com/")).rejects.toThrow(/ssrf_blocked/);
+    await expect(
+      ssrfSafeFetch("http://169.254.169.254/latest/meta-data/", {}, { allowPrivateNetwork: true }),
+    ).rejects.toThrow(/ssrf_blocked/);
+    await expect(
+      ssrfSafeFetch("http://[fd00:ec2::254]/latest/meta-data/", {}, { allowPrivateNetwork: true }),
+    ).rejects.toThrow(/ssrf_blocked/);
+    await expect(
+      ssrfSafeFetch("http://100.100.100.200/latest/meta-data/", {}, { allowPrivateNetwork: true }),
+    ).rejects.toThrow(/ssrf_blocked/);
+    await expect(
+      ssrfSafeFetch("http://0.0.0.0:8080/admin", {}, { allowPrivateNetwork: true }),
+    ).rejects.toThrow(/ssrf_blocked/);
+    await expect(
+      ssrfSafeFetch("http://127.0.0.1:8080/admin"),
+    ).rejects.toThrow(/ssrf_blocked/);
+    await expect(
+      directSslipSafeFetch("https://user:pass@93-184-216-34.sslip.io/probe"),
+    ).rejects.toThrow(/embedded_credentials/);
+    await expect(ssrfSafeFetch("https://user:pass@gbrain.example.com/?secret=leak")).rejects.toThrow(/ssrf_blocked/);
+    let redactedMsg = "";
+    try {
+      await ssrfSafeFetch("https://user:secretpass@169.254.169.254/meta?token=leaked_tok");
+    } catch (err) {
+      redactedMsg = err instanceof Error ? err.message : String(err);
+    }
+    expect(redactedMsg).toContain("ssrf_blocked");
+    expect(redactedMsg).not.toContain("secretpass");
+    expect(redactedMsg).not.toContain("leaked_tok");
     await expect(ssrfSafeFetch("https://gbrain.example.com/", { redirect: "follow" })).rejects.toThrow(/ssrf_blocked/);
     expect(fetchSpy).toHaveBeenCalledTimes(6);
   });

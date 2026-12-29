@@ -1,7 +1,11 @@
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from "node:dns";
 import { Agent, EnvHttpProxyAgent } from "undici";
 import { resolveEnvProxyConfig } from "@/lib/outbound-proxy";
-import { checkOutboundUrlSafety, reservedAddressReason } from "@/lib/url-safety";
+import {
+  checkOutboundUrlSafety,
+  isAllowedReservedAddressReason,
+  reservedAddressReason,
+} from "@/lib/url-safety";
 
 /**
  * SSRF-hardened fetch for probing user-supplied endpoints.
@@ -11,15 +15,14 @@ import { checkOutboundUrlSafety, reservedAddressReason } from "@/lib/url-safety"
  * and connection. This helper closes that gap by validating the resolved
  * address at *connect* time: it installs a custom `lookup` on the undici
  * connector that resolves the hostname, refuses the connection if ANY
- * resolved address is private/reserved, and otherwise hands undici exactly
- * the addresses it just validated — so the socket connects to a checked IP
- * with no time-of-check/time-of-use window.
+ * resolved address is disallowed, and otherwise hands undici exactly the
+ * addresses it just validated — so the socket connects to a checked IP with
+ * no time-of-check/time-of-use window.
  *
  * When `NODE_USE_ENV_PROXY=1` and `HTTP_PROXY`/`HTTPS_PROXY` are configured
  * (e.g. inside an isolated container behind an egress proxy), requests route
- * through `EnvHttpProxyAgent` with `connect.lookup = ssrfSafeLookup` so
- * proxied traffic traverses the egress proxy while any `NO_PROXY` direct
- * fallback still enforces `ssrfSafeLookup`.
+ * through `EnvHttpProxyAgent` with `connect.lookup` enforced so any `NO_PROXY`
+ * direct fallback still validates resolved addresses.
  */
 
 class BlockedAddressError extends Error {
@@ -29,96 +32,96 @@ class BlockedAddressError extends Error {
   }
 }
 
-// Matches node's net.LookupFunction callback exactly (address is required in
-// the type even though net ignores it whenever `err` is set), so ssrfSafeLookup
-// is assignable to undici's connect.lookup without a cast.
 type LookupCallback = (
   err: NodeJS.ErrnoException | null,
   address: string | LookupAddress[],
   family?: number,
 ) => void;
 
+function createSafeLookup(allowPrivateNetwork: boolean) {
+  return function safeLookup(
+    hostname: string,
+    options: LookupOptions,
+    callback: LookupCallback,
+  ): void {
+    dnsLookup(hostname, { ...options, all: true, verbatim: true }, (err, addresses) => {
+      if (err) {
+        callback(err, []);
+        return;
+      }
+      const list: LookupAddress[] = Array.isArray(addresses) ? addresses : [];
+      if (list.length === 0) {
+        callback(
+          Object.assign(new Error(`ssrf_blocked:no_address (${hostname})`), {
+            code: "ENOTFOUND",
+          }) as NodeJS.ErrnoException,
+          [],
+        );
+        return;
+      }
+      for (const entry of list) {
+        const reason = reservedAddressReason(entry.address);
+        if (reason && !isAllowedReservedAddressReason(reason, allowPrivateNetwork)) {
+          callback(
+            new BlockedAddressError(hostname, entry.address, reason) as NodeJS.ErrnoException,
+            [],
+          );
+          return;
+        }
+      }
+      if (options?.all) {
+        callback(null, list);
+        return;
+      }
+      callback(null, list[0].address, list[0].family);
+    });
+  };
+}
+
 /**
  * net/undici-compatible lookup that fails closed on any private/reserved
  * resolved address. Exported for unit testing.
  */
-export function ssrfSafeLookup(
-  hostname: string,
-  options: LookupOptions,
-  callback: LookupCallback,
-): void {
-  dnsLookup(hostname, { ...options, all: true, verbatim: true }, (err, addresses) => {
-    // On every error path, `address` is passed as [] — net/undici read `err`
-    // first and ignore the address when it is set.
-    if (err) {
-      callback(err, []);
-      return;
-    }
-    const list: LookupAddress[] = Array.isArray(addresses) ? addresses : [];
-    if (list.length === 0) {
-      callback(
-        Object.assign(new Error(`ssrf_blocked:no_address (${hostname})`), {
-          code: "ENOTFOUND",
-        }) as NodeJS.ErrnoException,
-        [],
-      );
-      return;
-    }
-    for (const entry of list) {
-      const reason = reservedAddressReason(entry.address);
-      if (reason) {
-        callback(new BlockedAddressError(hostname, entry.address, reason) as NodeJS.ErrnoException, []);
-        return;
-      }
-    }
-    if (options?.all) {
-      callback(null, list);
-      return;
-    }
-    callback(null, list[0].address, list[0].family);
-  });
-}
+export const ssrfSafeLookup = createSafeLookup(false);
+
+/**
+ * net/undici-compatible lookup for self-hosted private-network mode: allows
+ * RFC1918/CGNAT/ULA/loopback targets while still blocking unspecified,
+ * link-local/cloud-metadata, multicast, benchmarking, and reserved ranges.
+ */
+export const privateNetworkSafeLookup = createSafeLookup(true);
 
 const ssrfSafeAgent = new Agent({
   connect: {
-    // node's TcpNetConnectOpts.lookup — undici threads this to net.connect.
     lookup: ssrfSafeLookup,
   },
 });
 
-const localNetworkAgent = new Agent();
+const privateNetworkSafeAgent = new Agent({
+  connect: {
+    lookup: privateNetworkSafeLookup,
+  },
+});
 
-let ssrfProxyCache: { key: string; agent: EnvHttpProxyAgent } | null = null;
-let localProxyCache: { key: string; agent: EnvHttpProxyAgent } | null = null;
+const proxyAgentCache = new Map<string, EnvHttpProxyAgent>();
 
-function getSsrfProxyAgent(config: { httpProxy?: string; httpsProxy?: string; cacheKey: string }): EnvHttpProxyAgent {
-  if (ssrfProxyCache && ssrfProxyCache.key === config.cacheKey) {
-    return ssrfProxyCache.agent;
+function getProxyAgent(
+  config: { httpProxy?: string; httpsProxy?: string; cacheKey: string },
+  allowPrivateNetwork: boolean,
+): EnvHttpProxyAgent {
+  const key = `${config.cacheKey}|private=${allowPrivateNetwork ? "1" : "0"}`;
+  const existing = proxyAgentCache.get(key);
+  if (existing) {
+    return existing;
   }
-  const prev = ssrfProxyCache?.agent;
   const next = new EnvHttpProxyAgent({
     httpProxy: config.httpProxy,
     httpsProxy: config.httpsProxy,
     connect: {
-      lookup: ssrfSafeLookup,
+      lookup: allowPrivateNetwork ? privateNetworkSafeLookup : ssrfSafeLookup,
     },
   });
-  ssrfProxyCache = { key: config.cacheKey, agent: next };
-  if (prev) void prev.close().catch(() => {});
-  return next;
-}
-
-function getLocalProxyAgent(config: { httpProxy?: string; httpsProxy?: string; cacheKey: string }): EnvHttpProxyAgent {
-  if (localProxyCache && localProxyCache.key === config.cacheKey) {
-    return localProxyCache.agent;
-  }
-  const prev = localProxyCache?.agent;
-  const next = new EnvHttpProxyAgent({
-    httpProxy: config.httpProxy,
-    httpsProxy: config.httpsProxy,
-  });
-  localProxyCache = { key: config.cacheKey, agent: next };
-  if (prev) void prev.close().catch(() => {});
+  proxyAgentCache.set(key, next);
   return next;
 }
 
@@ -147,12 +150,20 @@ const directSslipSafeAgent = new Agent({ connect: { lookup: directSslipSafeLooku
 
 type RequestInitWithDispatcher = RequestInit & { dispatcher?: Agent | EnvHttpProxyAgent };
 
+export function redactUrlForBlockedError(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  } catch {
+    return "<invalid-url>";
+  }
+}
+
 /**
- * Drop-in `fetch` that routes through {@link ssrfSafeAgent} (or a proxy-aware
- * `EnvHttpProxyAgent` whose direct `NO_PROXY` fallback still runs
- * `ssrfSafeLookup`). Use this anywhere the dashboard fetches a user-supplied /
- * agent-supplied URL. Pair it with a `checkOutboundUrlSafety` pre-check for
- * the cheap literal-IP rejection.
+ * Drop-in `fetch` that routes through {@link ssrfSafeAgent} (or
+ * {@link privateNetworkSafeAgent} when `allowPrivateNetwork` is true, or a
+ * proxy-aware `EnvHttpProxyAgent` whose direct `NO_PROXY` fallback still runs
+ * the connect-time lookup guard).
  */
 export async function ssrfSafeFetch(
   url: string,
@@ -160,20 +171,21 @@ export async function ssrfSafeFetch(
   policy?: { allowPrivateNetwork?: boolean },
 ): Promise<Response> {
   const allowPrivateNetwork = policy?.allowPrivateNetwork === true;
+  const safeUrlLabel = redactUrlForBlockedError(url);
   // Node's net.connect skips custom lookup for literal IPs, so enforce URL/IP safety upfront too.
   const safety = checkOutboundUrlSafety(url, { allowPrivateNetwork });
   if (!safety.ok) {
-    throw new BlockedAddressError(url, url, safety.reason ?? "unsafe_url");
+    throw new BlockedAddressError(safeUrlLabel, safeUrlLabel, safety.reason ?? "unsafe_url");
   }
   const parsed = new URL(url);
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new BlockedAddressError(url, url, "unsupported_protocol");
+    throw new BlockedAddressError(safeUrlLabel, safeUrlLabel, "unsupported_protocol");
   }
   if (parsed.username || parsed.password) {
-    throw new BlockedAddressError(url, url, "embedded_credentials");
+    throw new BlockedAddressError(safeUrlLabel, safeUrlLabel, "embedded_credentials");
   }
   if (options.redirect === "follow") {
-    throw new BlockedAddressError(url, url, "redirect_follow_disallowed");
+    throw new BlockedAddressError(safeUrlLabel, safeUrlLabel, "redirect_follow_disallowed");
   }
 
   const { dispatcher: _ignoredDispatcher, ...restOptions } = options as RequestInitWithDispatcher;
@@ -184,11 +196,9 @@ export async function ssrfSafeFetch(
 
   const dispatcher =
     proxyConfig && !isPrivateOrLocalTarget
-      ? allowPrivateNetwork
-        ? getLocalProxyAgent(proxyConfig)
-        : getSsrfProxyAgent(proxyConfig)
+      ? getProxyAgent(proxyConfig, allowPrivateNetwork)
       : allowPrivateNetwork
-        ? localNetworkAgent
+        ? privateNetworkSafeAgent
         : ssrfSafeAgent;
 
   return fetch(parsed.toString(), {
@@ -204,12 +214,16 @@ export async function directSslipSafeFetch(url: string, options: RequestInit = {
     throw new Error("direct_sslip_protocol_invalid");
   }
   if (!directSslipAddress(parsed.hostname)) throw new Error("direct_sslip_address_invalid");
+  const safeUrlLabel = redactUrlForBlockedError(url);
+  if (parsed.username || parsed.password) {
+    throw new BlockedAddressError(safeUrlLabel, safeUrlLabel, "embedded_credentials");
+  }
   if (options.redirect === "follow") {
-    throw new BlockedAddressError(url, url, "redirect_follow_disallowed");
+    throw new BlockedAddressError(safeUrlLabel, safeUrlLabel, "redirect_follow_disallowed");
   }
   const { dispatcher: _ignoredDispatcher, ...restOptions } = options as RequestInitWithDispatcher;
   void _ignoredDispatcher;
-  return fetch(url, {
+  return fetch(parsed.toString(), {
     ...restOptions,
     redirect: options.redirect === "error" ? "error" : "manual",
     dispatcher: directSslipSafeAgent,

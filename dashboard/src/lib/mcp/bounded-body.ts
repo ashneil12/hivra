@@ -1,9 +1,10 @@
 export async function readBoundedArrayBuffer(
-  request: Request,
+  request: Request | Response,
   maxBytes: number,
 ): Promise<{ ok: true; buffer: ArrayBuffer } | { ok: false; status: 413 | 400; error: string }> {
   const headerLen = Number(request.headers?.get?.("content-length") || 0);
   if (Number.isFinite(headerLen) && headerLen > maxBytes) {
+    await request.body?.cancel?.().catch(() => undefined);
     return { ok: false, status: 413, error: "Request body too large." };
   }
   if (!request.body || typeof request.body.getReader !== "function") {
@@ -41,14 +42,15 @@ export async function readBoundedArrayBuffer(
 }
 
 export async function readBoundedText(
-  request: Request,
+  request: Request | Response,
   maxBytes: number,
 ): Promise<{ ok: true; text: string } | { ok: false; status: 413 | 400; error: string }> {
   const headerLen = Number(request.headers?.get?.("content-length") || 0);
   if (Number.isFinite(headerLen) && headerLen > maxBytes) {
+    await request.body?.cancel?.().catch(() => undefined);
     return { ok: false, status: 413, error: "Request body too large." };
   }
-  if (!request.body) {
+  if (!request.body || typeof request.body.getReader !== "function") {
     const text = await request.text().catch(() => "");
     if (Buffer.byteLength(text, "utf8") > maxBytes) {
       return { ok: false, status: 413, error: "Request body too large." };
@@ -83,6 +85,7 @@ export async function readBoundedFormData(
 ): Promise<{ ok: true; formData: FormData } | { ok: false; status: 413 | 400; error: string }> {
   const headerLen = Number(request.headers?.get?.("content-length") || 0);
   if (Number.isFinite(headerLen) && headerLen > maxBytes) {
+    await request.body?.cancel?.().catch(() => undefined);
     return { ok: false, status: 413, error: "Upload payload too large." };
   }
   const contentType = request.headers?.get?.("content-type") || "";

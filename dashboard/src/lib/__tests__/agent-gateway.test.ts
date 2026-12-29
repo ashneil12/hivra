@@ -350,4 +350,87 @@ describe("fetchFirstReachableGatewayResponse", () => {
     expect(JSON.stringify(caught)).not.toContain("stream_123");
     fetchSpy.mockRestore();
   });
+
+  it("enforces redirect: error by default, blocks follow, preserves manual, and blocks metadata/loopback SSRF targets", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch");
+    (fetchWithInsecureTLS as jest.Mock).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), { status: 200 })
+    );
+
+    await fetchFirstReachableGatewayResponse({
+      baseUrl: "https://agent.example.com",
+      pathname: "/api/status",
+      timeoutMs: 5_000,
+    });
+    expect(fetchWithInsecureTLS).toHaveBeenLastCalledWith(
+      "https://agent.example.com/api/status",
+      expect.objectContaining({ redirect: "error" })
+    );
+
+    (fetchWithInsecureTLS as jest.Mock).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), { status: 200 })
+    );
+    await fetchFirstReachableGatewayResponse({
+      baseUrl: "https://agent.example.com",
+      pathname: "/api/status",
+      timeoutMs: 5_000,
+      redirect: "follow",
+    });
+    expect(fetchWithInsecureTLS).toHaveBeenLastCalledWith(
+      "https://agent.example.com/api/status",
+      expect.objectContaining({ redirect: "error" })
+    );
+
+    (fetchWithInsecureTLS as jest.Mock).mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { location: "/login" } })
+    );
+    await fetchFirstReachableGatewayResponse({
+      baseUrl: "https://agent.example.com",
+      pathname: "/api/status",
+      timeoutMs: 5_000,
+      redirect: "manual",
+    });
+    expect(fetchWithInsecureTLS).toHaveBeenLastCalledWith(
+      "https://agent.example.com/api/status",
+      expect.objectContaining({ redirect: "manual" })
+    );
+
+    let blockedErrMsg = "";
+    try {
+      await fetchFirstReachableGatewayResponse({
+        baseUrl: "http://169.254.169.254",
+        pathname: "/latest/meta-data/?secret=LEAKED_SECRET&token=HIDDEN_TOK",
+        timeoutMs: 5_000,
+      });
+    } catch (err) {
+      blockedErrMsg = err instanceof Error ? err.message : String(err);
+    }
+    expect(blockedErrMsg).toMatch(/ssrf_blocked/i);
+    expect(blockedErrMsg).not.toContain("LEAKED_SECRET");
+    expect(blockedErrMsg).not.toContain("HIDDEN_TOK");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("drops private Proxmox instanceIpv4 fallbacks so retries and profileGatewayPort still succeed on public HTTPS", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch");
+    (fetchWithInsecureTLS as jest.Mock)
+      .mockRejectedValueOnce(new Error("transient 522"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+    const result = await fetchFirstReachableGatewayResponse({
+      baseUrl: "https://box-1.agents.hermesos.cloud",
+      pathname: "/api/status",
+      timeoutMs: 5_000,
+      instanceIpv4: "10.250.20.42",
+      profileGatewayPort: 8650,
+      retries: 2,
+    });
+
+    expect(result.url).toBe("https://box-1.agents.hermesos.cloud/api/status");
+    expect(result.response.status).toBe(200);
+    expect(fetchWithInsecureTLS).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
 });
