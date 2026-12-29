@@ -7,7 +7,7 @@ export const doc: DocPage = {
   metaTitle: "Linux Sandbox: gVisor shell on your server or Hivra Cloud",
   metaDescription: "A lightweight gVisor Linux and Python workspace with persistent files, on an Ubuntu server you connect or on Hivra Cloud where managed launch is enabled.",
   summary: "A small, locked-down Linux and Python workspace isolated with gVisor, on a server you connected or on Hivra Cloud where managed launch is enabled.",
-  lastReviewed: "2026-12-01",
+  lastReviewed: "2026-12-29",
   status: "available",
   blocks: [
     {
@@ -63,7 +63,7 @@ export const doc: DocPage = {
         "If no server is ready, Launch blocks with \"Linux Sandbox needs a server you've connected, and none is ready for it yet.\" Use **Add capacity** to connect and prepare one without losing your place.",
         "![The Computers page with a Launch computer button, status filters, a search box and the collapsed Browse operating systems section](/images/docs/dash-computers.webp \"The Computers page, drawn with sample data of two Ubuntu Desktop computers. Look at the Launch computer button at the top right and the Browse operating systems section where Linux Sandbox is listed.\")",
         "| Size | CPU | Memory |\n| --- | --- | --- |\n| Small | 1 | 1 GB |\n| Medium | 2 | 2 GB |\n| Large | 4 | 4 GB |",
-        "A size your server cannot hold shows **Too big for this server** and cannot be chosen. Unlike most computers, a sandbox's reserved CPU and memory are also its maximum: it always keeps its full allowance and never uses more. The floor is 0.5 CPU and 1 GB, which you can reach under **Customize**. Reserved CPU and memory count against the server's capacity, and cores are shared, so speed is not guaranteed.",
+        "A size your server cannot hold shows **Too big for this server** and cannot be chosen. Unlike most computers, a sandbox has no separate burst tier: each sandbox's CPU and memory limits are enforced as hard per-sandbox cgroup ceilings (`--cpus`, `--memory`, and swap disabled with `--memory-swap` equal to `--memory`). The floor is 0.5 CPU and 1 GB, which you can reach under **Customize**. Memory is admitted strictly 1:1 against host capacity and live headroom, while hosts can apply bounded CPU overcommit (1× by default on self-managed hosts, configurable up to 4×; bounded 3× default configurable up to 4× on managed Hivra Cloud hosts) paired with proportional cgroup v2 CPU fair-share weights (`cpu.weight`) so one busy sandbox cannot starve siblings. Cores are shared, so raw speed is not guaranteed.",
       ],
     },
     {
@@ -82,7 +82,7 @@ export const doc: DocPage = {
       heading: "Manage it: start, stop, resize, update, destroy",
       paragraphs: [
         "**Overview.** Shows the state, CPU and memory, with **Stop** (or **Start** when it is stopped) and **Refresh**. Stop and Start keep files saved in `/workspace`, not running processes or in-memory scratch space. An **Agent** card links to **Launch an agent**; you cannot attach one to Linux Sandbox. Live usage and restore points are not available.",
-        "**Resources.** **CPU limit** offers 0.5, 1, 2, 4 and 8 CPU, and **Memory limit** offers 1, 2, 4, 8 and 16 GB. Press **Apply limits** to apply them. Because reserved and maximum are the same for gVisor, there is one control each, enforced as cgroup limits. A change the host refuses shows its reason right under the button.",
+        "**Resources.** **CPU limit** offers 0.5, 1, 2, 4 and 8 CPU, and **Memory limit** offers 1, 2, 4, 8 and 16 GB. Press **Apply limits** to apply them. Each sandbox has a single hard CPU ceiling (with proportional cgroup v2 fair-share CPU weight) and a single hard 1:1 memory limit with swap disabled. A change the host refuses shows its reason right under the button.",
         "**Updates.** This section appears when Hivra has update information for the sandbox. If no update can be applied, **Update sandbox** is disabled and a short reason is shown beneath it. A sandbox runs a fixed, read-only system image. **Update sandbox** recreates it on Hivra's current image and keeps your workspace. Anything running in it stops, and Hivra asks you to confirm first. If the sandbox release on your server is older than the one Hivra now uses, Hivra says: \"Set up Linux Sandbox on this server again to use Hivra's current sandbox release. Your sandboxes keep running meanwhile.\" Reinstall the setup from the server's card, then launch or update.",
         "**Advanced.** Shows details and history, a list of what is not available, and **Destroy this sandbox**. Destroying removes the sandbox and its private workspace volume, and does not alter the connected server or your other computers. It asks you to tick the checkbox that begins \"I understand this is irreversible\", type the sandbox's name and press **Permanently destroy**. The name check is case sensitive and the button waits a moment before it accepts a press, so a stray tap does nothing.",
         "To remove the server itself, use **Disconnect host** on its card under **Connected servers**, after you destroy or stop the sandboxes on it. [Run agents on your own server](/docs/connect-your-own-server) covers disconnecting and the uninstall command that removes the `hivra` user.",

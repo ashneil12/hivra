@@ -1,10 +1,15 @@
 import "server-only";
 
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
+import {
+  HIVRA_GVISOR_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO,
+  isValidGvisorCpuOvercommitRatio,
+} from "@/lib/hivra/gvisor-computer-contract";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const AUTHENTICATED_OWNER_ID = /^user_[A-Za-z0-9_]{1,128}$/;
 const STRICT_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const DECIMAL_RATIO = /^\d+(?:\.\d{1,2})?$/;
 
 export type ManagedGvisorAuthorityConfig = {
   authorityUserId: string;
@@ -64,6 +69,14 @@ export function managedGvisorQaEnrollmentEnabled(env: NodeJS.ProcessEnv): boolea
 
 export function managedGvisorDiskAdmissionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return switchEnabled(env.HIVRA_MANAGED_GVISOR_DISK_ADMISSION_ENABLED);
+}
+
+export function managedGvisorCpuOvercommitRatio(env: NodeJS.ProcessEnv = process.env): number | null {
+  const raw = env.HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO?.trim();
+  if (!raw) return HIVRA_GVISOR_MANAGED_DEFAULT_CPU_OVERCOMMIT_RATIO;
+  if (!DECIMAL_RATIO.test(raw)) return null;
+  const parsed = Number(raw);
+  return isValidGvisorCpuOvercommitRatio(parsed) ? parsed : null;
 }
 
 export function managedGvisorIdlePilotConfig(env: NodeJS.ProcessEnv = process.env, now = Date.now()) {

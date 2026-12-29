@@ -349,4 +349,78 @@ describe("managed evidence renewal", () => {
     expect(script).toContain(expectedGuardSha);
     expect(script).toContain("/opt/hivra/gvisor-adapter/hivra-gvisor-egress-guard --check");
   });
+
+  it("records bounded cpuOvercommitRatio and strict 1:1 memoryOvercommitRatio in preflight resourcePolicy", async () => {
+    const preflightOutput = {
+      ok: true,
+      stdout: "HIVRA_GVISOR_PREFLIGHT_V1 " + JSON.stringify({
+        adapterVersion: HIVRA_GVISOR_ADAPTER_VERSION, adapterSha256: sha, bundleSha256: BUNDLE,
+        runscSha256: runtimeSha, cpu: 10, memoryMb: 131072, memoryAvailableMb: 120000,
+        storageTotalBytes: 1_000_000, storageAvailableBytes: 999_999,
+        runscVersionBase64: Buffer.from("runsc version example").toString("base64"), image: HIVRA_GVISOR_IMAGE,
+      }),
+    };
+    mockRpc.mockReturnValue({ single: async () => ({ data: { id: targetId }, error: null }) });
+    mockLoadSnapshot.mockResolvedValue(snapshot(1));
+
+    // Self-managed default is 1x CPU / 1x RAM.
+    mockLoadConnection.mockResolvedValueOnce(connectionAs("root"));
+    mockRunScript.mockResolvedValueOnce(preflightOutput);
+    await preflightGvisorTarget(USER, CONNECTION, BUNDLE);
+    expect(mockRpc.mock.calls[0][1].p_target.capabilities.resourcePolicy).toEqual({
+      reservationEqualsMaximum: true,
+      aggregateAdmission: "serialized-host-headroom-v1",
+      cpuOvercommitRatio: 1,
+      memoryOvercommitRatio: 1,
+    });
+
+    // Self-managed connection with capacityPolicy.cpuCeilingDensity uses that bounded ratio (RAM stays 1x).
+    mockLoadConnection.mockResolvedValueOnce({
+      ...connectionAs("root"),
+      configuration: { capacityPolicy: { mode: "enforce", hostMemoryReserveMb: 2048, cpuCeilingDensity: 2.5, memoryCeilingDensity: 2 } },
+    });
+    mockRunScript.mockResolvedValueOnce(preflightOutput);
+    await preflightGvisorTarget(USER, CONNECTION, BUNDLE);
+    expect(mockRpc.mock.calls[1][1].p_target.capabilities.resourcePolicy).toEqual({
+      reservationEqualsMaximum: true,
+      aggregateAdmission: "serialized-host-headroom-v1",
+      cpuOvercommitRatio: 2.5,
+      memoryOvercommitRatio: 1,
+    });
+
+    // Managed host defaults to 3x and honors HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO (e.g. 4x).
+    const managedEnv = jest.replaceProperty(process, "env", { ...process.env, ...env });
+    try {
+      mockLoadConnection.mockResolvedValueOnce(connectionAs("root"));
+      mockRunScript.mockResolvedValueOnce(preflightOutput);
+      await preflightGvisorTarget(USER, CONNECTION, BUNDLE);
+      expect(mockRpc.mock.calls[2][1].p_target.capabilities.resourcePolicy).toEqual({
+        reservationEqualsMaximum: true,
+        aggregateAdmission: "serialized-host-headroom-v1",
+        cpuOvercommitRatio: 3,
+        memoryOvercommitRatio: 1,
+      });
+
+      process.env.HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO = "4";
+      mockLoadConnection.mockResolvedValueOnce(connectionAs("root"));
+      mockRunScript.mockResolvedValueOnce(preflightOutput);
+      await preflightGvisorTarget(USER, CONNECTION, BUNDLE);
+      expect(mockRpc.mock.calls[3][1].p_target.capabilities.resourcePolicy).toEqual({
+        reservationEqualsMaximum: true,
+        aggregateAdmission: "serialized-host-headroom-v1",
+        cpuOvercommitRatio: 4,
+        memoryOvercommitRatio: 1,
+      });
+
+      // Invalid managed ratio fails closed in both preflight and launch authority.
+      process.env.HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO = "6";
+      await expect(checkManagedGvisorLaunchAuthority("user_customer", process.env))
+        .resolves.toMatchObject({ ok: false, status: 503, code: "managed_gvisor_not_configured" });
+      mockLoadConnection.mockResolvedValueOnce(connectionAs("root"));
+      mockRunScript.mockResolvedValueOnce(preflightOutput);
+      await expect(preflightGvisorTarget(USER, CONNECTION, BUNDLE)).rejects.toMatchObject({ code: "unsupported" });
+    } finally {
+      managedEnv.restore();
+    }
+  });
 });

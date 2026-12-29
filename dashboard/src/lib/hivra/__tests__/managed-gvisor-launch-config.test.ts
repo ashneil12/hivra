@@ -1,4 +1,5 @@
 import {
+  managedGvisorCpuOvercommitRatio,
   managedGvisorIdlePilotConfig,
   managedGvisorLaunchAdmittedForUser,
   managedGvisorLaunchConfigured,
@@ -140,5 +141,16 @@ it("enables idle stop only with its own switch and exact expiring Canary QA scop
     { HIVRA_MANAGED_GVISOR_QA_EXPIRES_AT: "2026-11-26T00:00:00.000Z" },
   ]) {
     expect(managedGvisorIdlePilotConfig(qaEnv({ ...flag, ...invalid }), NOW)).toBeNull();
+  }
+});
+
+it("defaults managed gVisor CPU overcommit to 3x and validates bounded 1x-4x quarter-step overrides", () => {
+  expect(managedGvisorCpuOvercommitRatio(env())).toBe(3);
+  expect(managedGvisorCpuOvercommitRatio(env({ HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO: "  " }))).toBe(3);
+  expect(managedGvisorCpuOvercommitRatio(env({ HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO: "1" }))).toBe(1);
+  expect(managedGvisorCpuOvercommitRatio(env({ HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO: "2.5" }))).toBe(2.5);
+  expect(managedGvisorCpuOvercommitRatio(env({ HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO: "4" }))).toBe(4);
+  for (const bad of ["0", "0.5", "1.1", "4.25", "5", "3x", "NaN", "Infinity", "-2", "1e1"]) {
+    expect(managedGvisorCpuOvercommitRatio(env({ HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO: bad }))).toBeNull();
   }
 });

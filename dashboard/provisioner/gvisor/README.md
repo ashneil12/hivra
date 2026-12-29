@@ -124,6 +124,32 @@ A failed check leaves the old evidence in place to expire. Check
 candidate into service. A changed host or runtime needs operator
 requalification, not a manual timestamp update.
 
+## Bounded CPU overcommit and strict 1:1 RAM admission
+
+Every sandbox container enforces hard per-sandbox cgroup ceilings (`--cpus`,
+`--memory`, and `--memory-swap` equal to `--memory`) plus proportional
+`--cpu-shares` (`round(cpu * 1024)`, mapped by Docker to cgroup v2 `cpu.weight`)
+on Create, Resize, and Update so one busy sandbox cannot starve siblings.
+
+Host admission keeps RAM strictly `1:1` against both uncommitted host RAM
+(`used_memory + memory <= total_memory - host_memory_reserve`) and live host
+headroom (`memory <= available_memory - host_memory_reserve`). Aggregate CPU
+admission accepts a bounded `cpuOvercommitRatio` in `1.0`–`4.0` (0.25
+increments) while always rejecting any single sandbox larger than the host's
+online core count (`cpu > total_cpu`):
+
+- **Managed Hivra Cloud hosts:** default `3` (`3×`), configurable in `1`–`4`
+  (0.25 steps) via `HIVRA_MANAGED_GVISOR_CPU_OVERCOMMIT_RATIO`.
+- **Self-managed connected hosts:** default `1` (`1×`), configurable in `1`–`4`
+  (0.25 steps) via the connection's `capacityPolicy.cpuCeilingDensity`.
+- **Optional host-side hard cap:** operators can write a root-owned mode `0600`
+  regular file at `/opt/hivra/gvisor-adapter/cpu-overcommit-max` containing a
+  decimal value in `1`–`4` (e.g. `3` or `4`); any request above that ceiling
+  fails closed.
+- **Zero-downtime rollover:** hosts running an earlier admitted adapter digest
+  continue receiving `1:1` requests without `cpuOvercommitRatio` until prepared
+  with the current adapter.
+
 ## Sandbox private-range egress guard
 
 Each gVisor sandbox bridge uses the deterministic interface prefix `hgv-`
