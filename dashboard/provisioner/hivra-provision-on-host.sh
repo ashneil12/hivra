@@ -603,6 +603,7 @@ launch_stage disk_import_start
 qm set "$VMID" --scsi0 "${STORAGE}:0,import-from=${IMG},discard=on,ssd=1" >/dev/null
 launch_stage disk_imported
 if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+  qm disk resize "$VMID" scsi0 "${OS_DISK_GB}G" >/dev/null
   qm set "$VMID" --scsi1 "${STORAGE}:${DISK_GB},discard=on,ssd=1" >/dev/null
 else
   qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
@@ -834,7 +835,10 @@ else
 fi
 launch_stage guest_bundle_transferred
 if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
-  log "staging hivra-accessd and formatting encrypted LUKS2 scsi1 workspace"
+  log "ensuring cryptsetup-bin, staging hivra-accessd, and formatting encrypted LUKS2 scsi1 workspace"
+  timeout --kill-after=15s 180s "${GSSH[@]}" "ubuntu@${IP}" \
+    'sudo -n /bin/sh -c '\''set -eu; command -v cryptsetup >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cryptsetup-bin)'\''' \
+    || fail "installing cryptsetup-bin in guest failed"
   tar -C "$ACCESSD_DIR" -cf - hivra-accessd.mjs hivra-accessd.service hivra-proxmox-lockdown.py | \
     timeout --kill-after=10s 120s "${GSSH[@]}" "ubuntu@${IP}" \
     'sudo -n /bin/sh -c '\''set -eu; umask 077; /usr/bin/install -d -o root -g root -m 0700 /opt/hivra/accessd; /bin/tar --no-same-owner --no-same-permissions -xf - -C /opt/hivra/accessd'\''' \

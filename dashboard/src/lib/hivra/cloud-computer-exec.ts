@@ -11,7 +11,7 @@ import {
 } from "@/lib/agent-links/exec-program";
 import { resolveHivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
 import { executeGvisorComputerCommand, GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
-import { isLockedDownEncryptedProxmoxRow } from "@/lib/hivra/proxmox-lockdown";
+import { checkProxmoxInstanceEncryptionPosture } from "@/lib/hivra/proxmox-lockdown";
 import { wakeForUserAction } from "@/lib/hivra/sleep-aware";
 import { log } from "@/lib/logger";
 import { runProxmoxHostScriptWithStdin } from "@/lib/services/proxmox-instance-service";
@@ -115,16 +115,6 @@ function maybeLookupOwnedComputer(userId: string, computerId: string) {
     .eq("id", computerId)
     .eq("user_id", userId)
     .neq("status", "deleted")
-    .maybeSingle();
-}
-
-function maybeLookupInstanceEncryptionPosture(computerId: string) {
-  if (!supabaseAdmin || typeof supabaseAdmin.from !== "function") return null;
-  const queryBuilder = supabaseAdmin.from("hivra_instance_encryption_keys");
-  if (!queryBuilder || typeof queryBuilder.select !== "function") return null;
-  return queryBuilder
-    .select("encryption_tier,lockdown_verified_at")
-    .eq("instance_id", computerId)
     .maybeSingle();
 }
 
@@ -243,33 +233,20 @@ export async function executeCloudComputerCommand(
     );
   }
 
-  if (isLockedDownEncryptedProxmoxRow(record)) {
+  const posture = await checkProxmoxInstanceEncryptionPosture(computerId, record);
+  if (posture.status === "lookup_failed") {
+    throw new CloudComputerExecError(
+      "database_failed",
+      "Failed to verify computer encryption posture before execution.",
+      500,
+    );
+  }
+  if (posture.status === "locked") {
     throw new CloudComputerExecError(
       "accessd_required",
       "This encrypted computer has zero standing host access; execute commands through in-guest hivra-accessd with an owner workload or temporary access token.",
       409,
     );
-  }
-  const encryptionLookup = maybeLookupInstanceEncryptionPosture(computerId);
-  if (encryptionLookup) {
-    const encRes = await encryptionLookup;
-    if (encRes?.error) {
-      throw new CloudComputerExecError(
-        "database_failed",
-        "Failed to verify computer encryption posture before execution.",
-        500,
-      );
-    }
-    if (
-      encRes?.data &&
-      isLockedDownEncryptedProxmoxRow(encRes.data as Record<string, unknown>)
-    ) {
-      throw new CloudComputerExecError(
-        "accessd_required",
-        "This encrypted computer has zero standing host access; execute commands through in-guest hivra-accessd with an owner workload or temporary access token.",
-        409,
-      );
-    }
   }
 
   if (record.status !== "running") {

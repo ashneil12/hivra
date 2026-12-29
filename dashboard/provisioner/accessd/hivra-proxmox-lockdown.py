@@ -33,6 +33,7 @@ import posixpath
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -256,6 +257,68 @@ def _scrub_directory_contents(directory: Path, root_prefix: Path) -> None:
             shutil.rmtree(child)
 
 
+def _is_mountpoint_active(target_str: str, root_prefix: Path) -> bool:
+    if root_prefix != Path("/"):
+        return False
+    try:
+        mounts_text = Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in mounts_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == target_str:
+            return True
+    return False
+
+
+def _migrate_home_dir_to_encrypted_workspace(
+    bp: str,
+    workspace_mount: Path,
+    *,
+    runner: CommandRunner,
+    root_prefix: Path,
+    create_if_missing: bool = False,
+) -> bool:
+    """
+    Copy `/home/<user>` onto the LUKS2-encrypted `/var/lib/hivra-workspace/binds/home__<user>`,
+    scrub the underlying unencrypted `scsi0` directory, and bind-mount the encrypted
+    backing directory over `/home/<user>`.
+    """
+    norm_bp = _validate_home_bind_path(bp)
+    username = norm_bp.split("/")[-1]
+    backing = workspace_mount / "binds" / f"home__{username}"
+    target_dir = _prefixed(root_prefix, norm_bp)
+    if target_dir.is_symlink():
+        raise LockdownError(f"Refusing symlink home directory: {target_dir}")
+    if not target_dir.exists():
+        if not create_if_missing:
+            return False
+        target_dir.mkdir(parents=True, exist_ok=True)
+    if not target_dir.is_dir():
+        raise LockdownError(f"Expected directory at {target_dir}.")
+    if _is_mountpoint_active(norm_bp, root_prefix):
+        return False
+
+    backing.mkdir(parents=True, exist_ok=True)
+    orig_stat = target_dir.stat()
+    if any(target_dir.iterdir()):
+        runner(
+            ["cp", "-a", f"{target_dir}/.", str(backing)],
+            timeout=120,
+            check=True,
+        )
+        _scrub_directory_contents(target_dir, root_prefix)
+    if os.geteuid() == 0:
+        os.chown(backing, orig_stat.st_uid, orig_stat.st_gid)
+    os.chmod(backing, stat.S_IMODE(orig_stat.st_mode))
+    runner(
+        ["mount", "--bind", str(backing), str(target_dir)],
+        timeout=30,
+        check=True,
+    )
+    return True
+
+
 def format_workspace(
     payload: Dict[str, Any],
     *,
@@ -360,30 +423,14 @@ def format_workspace(
 
     mounted_binds: List[str] = []
     for bp in bind_paths:
-        username = bp.split("/")[-1]
-        backing = workspace_mount / "binds" / f"home__{username}"
-        backing.mkdir(parents=True, exist_ok=True)
-        target_dir = _prefixed(root_prefix, bp)
-        target_dir.mkdir(parents=True, exist_ok=True)
-        orig_stat = target_dir.stat()
-        # Copy existing bootstrap files (e.g. /home/ubuntu/.ssh/authorized_keys)
-        # into encrypted backing dir, then scrub underlying scsi0 mountpoint so
-        # no unencrypted bootstrap SSH keys survive beneath the bind mount.
-        if any(target_dir.iterdir()):
-            runner(
-                ["cp", "-a", f"{target_dir}/.", str(backing)],
-                timeout=60,
-                check=True,
-            )
-            _scrub_directory_contents(target_dir, root_prefix)
-        if os.geteuid() == 0:
-            os.chown(backing, orig_stat.st_uid, orig_stat.st_gid)
-        runner(
-            ["mount", "--bind", str(backing), str(target_dir)],
-            timeout=30,
-            check=True,
-        )
-        mounted_binds.append(bp)
+        if _migrate_home_dir_to_encrypted_workspace(
+            bp,
+            workspace_mount,
+            runner=runner,
+            root_prefix=root_prefix,
+            create_if_missing=True,
+        ):
+            mounted_binds.append(bp)
 
     return {
         "ok": True,
@@ -451,7 +498,7 @@ def configure_qga_blacklist(
     default_qga = _prefixed(root_prefix, "/etc/default/qemu-guest-agent")
     atomic_write_file(
         default_qga,
-        f'# Managed by Hivra post-bootstrap lockdown (zero standing operator access)\nDAEMON_ARGS="--blacklist={blacklist_csv}"\n',
+        f'# Managed by Hivra post-bootstrap lockdown (zero standing operator access)\nDAEMON_ARGS="--block-rpcs={blacklist_csv}"\n',
         0o644,
         root_prefix=root_prefix,
     )
@@ -463,7 +510,7 @@ def configure_qga_blacklist(
         (
             "[Service]\n"
             "ExecStart=\n"
-            f"ExecStart=/usr/sbin/qemu-ga --blacklist={blacklist_csv}\n"
+            f"ExecStart=/usr/sbin/qemu-ga --block-rpcs={blacklist_csv}\n"
         ),
         0o644,
         root_prefix=root_prefix,
@@ -577,6 +624,58 @@ def run_guest_lockdown(
 
     exec_uid, exec_gid, exec_group = _resolve_exec_identity(payload)
     workspace_root = _prefixed(root_prefix, "/var/lib/hivra-workspace")
+
+    # 0. Migrate installer-created customer home directories (default: /home/bux)
+    #    onto the LUKS2-encrypted scsi1 volume and scrub underlying scsi0 files
+    #    before lockdown so zero customer credentials or workspaces remain on scsi0.
+    migrate_paths_raw = payload.get("migrateBindPaths")
+    if migrate_paths_raw is None:
+        migrate_paths = ["/home/bux"]
+    elif isinstance(migrate_paths_raw, list) and all(isinstance(p, str) for p in migrate_paths_raw):
+        migrate_paths = [_validate_home_bind_path(p) for p in migrate_paths_raw]
+    else:
+        raise LockdownError("migrateBindPaths must be an array of /home/<user> paths.")
+
+    migrated_binds: List[str] = []
+    pending_migrations: List[str] = []
+    for bp in migrate_paths:
+        target = _prefixed(root_prefix, bp)
+        if target.is_symlink():
+            raise LockdownError(f"Refusing symlink home directory: {target}")
+        if target.exists() and not _is_mountpoint_active(bp, root_prefix):
+            pending_migrations.append(bp)
+    stopped_services: List[str] = []
+    if pending_migrations:
+        if root_prefix == Path("/") and not _is_mountpoint_active(
+            "/var/lib/hivra-workspace", root_prefix
+        ):
+            raise LockdownError(
+                "Encrypted workspace /var/lib/hivra-workspace is not mounted; refusing to migrate customer home directories onto OS disk."
+            )
+        for svc in (
+            "hivra-agent.service",
+            "hermes-agent.service",
+            "bux-agent.service",
+            "hivra-chat.service",
+            "hivra-remote-desktop.service",
+        ):
+            probe = runner(["systemctl", "is-active", svc], timeout=15, check=False)
+            if probe.returncode == 0 and probe.stdout.strip() == b"active":
+                runner(["systemctl", "stop", svc], timeout=30, check=True)
+                stopped_services.append(svc)
+        try:
+            for bp in pending_migrations:
+                if _migrate_home_dir_to_encrypted_workspace(
+                    bp,
+                    workspace_root,
+                    runner=runner,
+                    root_prefix=root_prefix,
+                    create_if_missing=False,
+                ):
+                    migrated_binds.append(bp)
+        finally:
+            for svc in stopped_services:
+                runner(["systemctl", "start", svc], timeout=30, check=True)
 
     # 1. Permanently disable cloud-init so reboot cannot re-inject sshkeys.
     cloud_init_disabled = _prefixed(root_prefix, "/etc/cloud/cloud-init.disabled")
@@ -721,6 +820,7 @@ def run_guest_lockdown(
         "lockdownReceipt": receipt,
         "qgaBlacklist": qga_blacklist,
         "sshKeysRemovedCount": removed_count,
+        "migratedBindPaths": migrated_binds,
     }
 
 

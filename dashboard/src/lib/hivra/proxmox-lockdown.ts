@@ -7,6 +7,7 @@ import {
   type SignedLockdownReceipt,
   type LockdownReceiptVerificationResult,
 } from "@/lib/security/encrypted-sandboxes/audit-chain";
+import { supabaseAdmin } from "@/lib/supabase";
 
 /** Exact 12 QGA RPCs permanently blacklisted after Proxmox VM bootstrap. */
 export const PROXMOX_QGA_BLACKLIST_RPCS = [
@@ -158,6 +159,49 @@ export function isLockedDownEncryptedProxmoxRow(row: Record<string, unknown>): b
     return true;
   }
   return row.zero_standing_access === true;
+}
+
+export type ProxmoxEncryptionPostureCheck =
+  | { status: "locked" }
+  | { status: "unencrypted" }
+  | { status: "lookup_failed" };
+
+/**
+ * Fail-closed check shared across all Proxmox host-exec lanes (`cloud-computer-exec`
+ * and `agent-links/exec`): checks both inline row metadata and the authoritative
+ * `hivra_instance_encryption_keys` table so callers selecting only `hivra_agents`
+ * columns can never bypass zero-standing-access lockdown.
+ */
+export async function checkProxmoxInstanceEncryptionPosture(
+  instanceId: string,
+  row: Record<string, unknown>,
+  db: typeof supabaseAdmin = supabaseAdmin,
+): Promise<ProxmoxEncryptionPostureCheck> {
+  if (isLockedDownEncryptedProxmoxRow(row)) {
+    return { status: "locked" };
+  }
+  if (!db || typeof db.from !== "function") {
+    return { status: "unencrypted" };
+  }
+  const queryBuilder = db.from("hivra_instance_encryption_keys");
+  if (!queryBuilder || typeof queryBuilder.select !== "function") {
+    return { status: "unencrypted" };
+  }
+  try {
+    const res = await queryBuilder
+      .select("encryption_tier,lockdown_verified_at")
+      .eq("instance_id", instanceId)
+      .maybeSingle();
+    if (res?.error) {
+      return { status: "lookup_failed" };
+    }
+    if (res?.data && isLockedDownEncryptedProxmoxRow(res.data as Record<string, unknown>)) {
+      return { status: "locked" };
+    }
+    return { status: "unencrypted" };
+  } catch {
+    return { status: "lookup_failed" };
+  }
 }
 
 /** Computes the SHA-256 digest of the checked-in `provisioner/accessd/hivra-accessd.mjs`. */

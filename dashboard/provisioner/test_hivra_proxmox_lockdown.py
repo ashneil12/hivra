@@ -191,10 +191,29 @@ class LockdownCeremonyTests(unittest.TestCase):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(ORCHESTRATOR_PUBKEY + "\n", encoding="utf-8")
 
+            # Seed installer-created customer credentials/workspace under /home/bux
+            # to prove lockdown migrates /home/bux onto LUKS2 scsi1 and scrubs scsi0.
+            bux_hivra = root / "home" / "bux" / ".hivra"
+            bux_hivra.mkdir(parents=True, exist_ok=True)
+            (bux_hivra / "api-token").write_text("0" * 64 + "\n", encoding="utf-8")
+            bux_claude = root / "home" / "bux" / ".claude"
+            bux_claude.mkdir(parents=True, exist_ok=True)
+            (bux_claude / ".credentials.json").write_text('{"token":"fixture"}\n', encoding="utf-8")
+            bux_ssh = root / "home" / "bux" / ".ssh"
+            bux_ssh.mkdir(parents=True, exist_ok=True)
+            (bux_ssh / "authorized_keys").write_text(ORCHESTRATOR_PUBKEY + "\n", encoding="utf-8")
+
             cmds: List[List[str]] = []
 
             def fake_runner(cmd: Sequence[str], *, input_bytes: Optional[bytes] = None, timeout: int = 120, check: bool = True):
                 cmds.append(list(cmd))
+                if cmd[:2] == ["cp", "-a"]:
+                    src = Path(cmd[2].removesuffix("/."))
+                    dst = Path(cmd[3])
+                    dst.mkdir(parents=True, exist_ok=True)
+                    subprocess.run(["cp", "-a", f"{src}/.", str(dst)], check=True)
+                if cmd[:2] == ["systemctl", "is-active"] and cmd[2] == "hivra-agent.service":
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"active\n", stderr=b"")
                 return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
             signed_receipt = _sign_receipt(
@@ -248,9 +267,28 @@ class LockdownCeremonyTests(unittest.TestCase):
             )
 
             self.assertTrue(out["ok"])
-            self.assertEqual(out["sshKeysRemovedCount"], 2)
+            self.assertEqual(out["sshKeysRemovedCount"], 3)
             self.assertEqual(out["guestPubkeySha256"], pub_sha)
+            self.assertEqual(out["migratedBindPaths"], ["/home/bux"])
             self.assertEqual(tuple(out["qgaBlacklist"]), lockdown.QGA_BLACKLIST_RPCS)
+
+            # Verify /home/bux was migrated onto encrypted scsi1 backing dir, underlying
+            # scsi0 /home/bux was scrubbed empty, and hivra-agent.service was cycled cleanly.
+            self.assertEqual(list((root / "home" / "bux").iterdir()), [])
+            migrated_bux = root / "var" / "lib" / "hivra-workspace" / "binds" / "home__bux"
+            self.assertTrue((migrated_bux / ".hivra" / "api-token").is_file())
+            self.assertTrue((migrated_bux / ".claude" / ".credentials.json").is_file())
+            self.assertEqual((migrated_bux / ".ssh" / "authorized_keys").read_text(encoding="utf-8"), "")
+            self.assertIn(["systemctl", "stop", "hivra-agent.service"], cmds)
+            self.assertIn(["systemctl", "start", "hivra-agent.service"], cmds)
+            bind_idx = cmds.index(["mount", "--bind", str(migrated_bux), str(root / "home" / "bux")])
+            enable_idx = cmds.index(["systemctl", "enable", "--now", "hivra-accessd.service"])
+            self.assertLess(bind_idx, enable_idx)
+
+            # Verify QEMU 8.2+ canonical --block-rpcs flag is used in QGA lockdown drop-in.
+            qga_dropin = (root / "etc/systemd/system/qemu-guest-agent.service.d/10-hivra-lockdown.conf").read_text(encoding="utf-8")
+            self.assertIn("--block-rpcs=", qga_dropin)
+            self.assertNotIn("--blacklist=", qga_dropin)
 
             # Verify 00-hivra-lockdown.conf precedence and PubkeyAuthentication no.
             sshd_conf = (root / "etc/ssh/sshd_config.d/00-hivra-lockdown.conf").read_text(encoding="utf-8")
@@ -261,7 +299,6 @@ class LockdownCeremonyTests(unittest.TestCase):
 
             # Verify reload ssh ran BEFORE enable hivra-accessd.service.
             reload_idx = cmds.index(["systemctl", "reload", "ssh"])
-            enable_idx = cmds.index(["systemctl", "enable", "--now", "hivra-accessd.service"])
             self.assertLess(reload_idx, enable_idx)
 
             # Live Proxmox qm config after `qm set --ide2 none,media=cdrom` + `--delete ide2`
@@ -483,6 +520,12 @@ exec /usr/bin/install "${args[@]}"
         self.assertNotIn("--serial0 socket", qm_log)
         # Operator SSH key must NEVER be injected into encrypted VMs.
         self.assertNotIn("IOtherUserFixtureKey", sshkeys)
+
+        # Verify non-template import-from encrypted branch resizes scsi0 to OS_DISK_GB
+        # and installs cryptsetup-bin idempotently before format-workspace.
+        host_src = HOST_SCRIPT_PATH.read_text(encoding="utf-8")
+        self.assertIn('qm disk resize "$VMID" scsi0 "${OS_DISK_GB}G" >/dev/null', host_src)
+        self.assertIn("apt-get install -y -qq cryptsetup-bin", host_src)
 
     def test_rejects_invalid_encrypted_flag_os_disk_injection_standby_and_missing_dek(self):
         proc_bad, qm_bad, _ = self._run_host_script({"HIVRA_ENCRYPTED_WORKSPACE": "maybe"})
