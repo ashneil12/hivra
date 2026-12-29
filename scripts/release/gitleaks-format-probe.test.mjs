@@ -25,6 +25,8 @@ test('generated tokens are fresh, in the real formats, and never the tree fixtur
   assert.match(first['hivra-server-enrollment-code'], /^hse1_[a-z2-7]{32}$/);
   assert.match(first['bankr-api-key'], /^bk_[A-Za-z0-9]{40}$/);
   assert.match(first['supabase-secret-key'], /^sb_secret_[A-Za-z0-9_-]{40}$/);
+  assert.match(first['hivra-break-glass-token'], /^hbg_(?:live|canary)_[A-Za-z0-9_-]{48}$/);
+  assert.match(first['hivra-owner-workload-token'], /^hwo_[A-Za-z0-9_-]{24}\.[A-Za-z0-9_-]{48}$/);
 });
 
 test('every token lands in a neutral context, not only next to a key-like name', () => {

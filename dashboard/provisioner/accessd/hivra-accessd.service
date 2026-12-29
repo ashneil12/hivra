@@ -1,0 +1,42 @@
+[Unit]
+Description=Hivra In-Guest Authenticated Access & Audit Daemon (hivra-accessd)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Runs as UID 0 stripped strictly to CAP_SETUID/CAP_SETGID/CAP_KILL so the
+# daemon's 0700 state directory (/var/lib/hivra-accessd) is inaccessible to
+# spawned children and Linux atomically clears all capabilities on 0 -> non-zero
+# uid transitions (HIVRA_EXEC_UID/HIVRA_EXEC_GID required at startup).
+#
+# DAC alignment contract (CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH are intentionally
+# dropped): host provisioning must pre-create /var/lib/hivra-workspace owned by
+# HIVRA_EXEC_UID:HIVRA_EXEC_GID (mode 0750) and /var/log/hivra (mode 0750/0640) and
+# grant read access via a systemd drop-in (/etc/systemd/system/hivra-accessd.service.d/
+# 10-dac-groups.conf setting SupplementaryGroups=<workspace-group> adm) so files:read,
+# logs:read, and child cwd=/var/lib/hivra-workspace work without DAC bypass capabilities.
+User=root
+Group=root
+ExecStart=/usr/bin/node /usr/local/libexec/hivra-accessd.mjs
+EnvironmentFile=/etc/hivra/accessd.env
+StateDirectory=hivra-accessd
+StateDirectoryMode=0700
+Restart=always
+RestartSec=2
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_KILL
+AmbientCapabilities=
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hivra-accessd /var/lib/hivra-workspace
+ReadOnlyPaths=-/var/log/hivra
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

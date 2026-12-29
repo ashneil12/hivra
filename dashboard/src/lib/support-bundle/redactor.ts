@@ -16,7 +16,7 @@ const AUTH_HEADER_PATTERN = /\b((?:Proxy-)?Authorization|Set-Cookie|Cookie)(\s*[
 const BEARER_PATTERN = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const URL_QUERY_SECRET_PATTERN = /([?&](?:token|code|api_?key|secret|password|access_token|refresh_token)=)([^&\s"']+)/gi;
 const PREFIXED_TOKEN_PATTERN =
-  /\b(?:hvu|hvd|hvx|hvo|hvc)_[A-Za-z0-9_-]{8,}|\bhvra_brain_v1_[A-Za-z0-9_-]{8,}|\b(?:ghp|gho|github_pat|glpat)_[A-Za-z0-9_-]{8,}|\b(?:sk-|sk_live_|whsec_)[A-Za-z0-9_-]{12,}/g;
+  /\b(?:hvu|hvd|hvx|hvo|hvc)_[A-Za-z0-9_-]{8,}|\bhbg_(?:live|canary)_[A-Za-z0-9_-]{32,}|\bhwo_[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}|\bhvra_brain_v1_[A-Za-z0-9_-]{8,}|\b(?:ghp|gho|github_pat|glpat)_[A-Za-z0-9_-]{8,}|\b(?:sk-|sk_live_|whsec_)[A-Za-z0-9_-]{12,}/g;
 
 export class SecretRedactor {
   private readonly knownSecrets: readonly string[];

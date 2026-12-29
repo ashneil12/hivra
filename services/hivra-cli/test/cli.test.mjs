@@ -6485,11 +6485,20 @@ test("CLI/MCP bug-hunt regressions: doctor worktree shim detection, hvk_* key re
     const liveKey = ["hvk", "live", "fixture00000001"].join("_");
     const testKey = ["hvk", "test", "fixture00000002"].join("_");
     const nodeKey = ["hvn", "node", "fixture00000003"].join("_");
-    const redactedText = redactor.redactText(`token=${liveKey} backup=${testKey} node=${nodeKey}`);
+    const bgLiveKey = ["hbg", "live", "fixtureBreakGlassTokenValue000000001"].join("_");
+    const bgCanaryKey = ["hbg", "canary", "fixtureBreakGlassTokenValue000000002"].join("_");
+    const redactedText = redactor.redactText(
+      `token=${liveKey} backup=${testKey} node=${nodeKey} bg=${bgLiveKey} bgc=${bgCanaryKey}`,
+    );
     assert.ok(!redactedText.includes(liveKey), "hvk_live_* key must be redacted");
     assert.ok(!redactedText.includes(testKey), "hvk_test_* key must be redacted");
     assert.ok(!redactedText.includes(nodeKey), "hvn_* key must be redacted");
-    assert.equal(redactedText, "token=[redacted] backup=[redacted] node=[redacted]");
+    assert.ok(!redactedText.includes(bgLiveKey), "hbg_live_* break-glass token must be redacted");
+    assert.ok(!redactedText.includes(bgCanaryKey), "hbg_canary_* break-glass token must be redacted");
+    assert.equal(
+      redactedText,
+      "token=[redacted] backup=[redacted] node=[redacted] bg=[redacted] bgc=[redacted]",
+    );
 
     const envRedactor = SecretRedactor.fromEnv({
       PWD: "/tmp/workspace-alpha",
