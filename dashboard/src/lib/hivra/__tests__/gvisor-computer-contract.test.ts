@@ -15,6 +15,10 @@ import {
   isGvisorPendingBoundObservation,
   isGvisorPreflightFresh,
 } from "../gvisor-computer-contract";
+import {
+  previousAdapterLacksCpuOvercommit,
+  previousAdapterLacksEncryptedWorkspace,
+} from "../gvisor-computer-dispatch-helpers";
 
 const ownerHash = "a".repeat(64);
 const computerId = "11111111-1111-4111-8111-111111111111";
@@ -368,6 +372,73 @@ wait "$check_pid"`,
       egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
       supportsDiskAdmission: true,
     });
+    expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS).toContainEqual({
+      version: HIVRA_GVISOR_ADAPTER_VERSION,
+      sha256: "3cc5db13d64be755b125a9e23fb5a37f1603edccef158e625ed857f54404af71",
+      egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+      supportsDiskAdmission: true,
+      supportsCpuOvercommit: true,
+    });
+    expect(previousAdapterLacksCpuOvercommit(
+      HIVRA_GVISOR_ADAPTER_VERSION,
+      "c4933e40559a9c788bbacbcd9684acd6ae28a7cf22467b8ac697cafbd77d0717",
+    )).toBe(true);
+    expect(previousAdapterLacksCpuOvercommit(
+      HIVRA_GVISOR_ADAPTER_VERSION,
+      "3cc5db13d64be755b125a9e23fb5a37f1603edccef158e625ed857f54404af71",
+    )).toBe(false);
+    expect(previousAdapterLacksEncryptedWorkspace(
+      HIVRA_GVISOR_ADAPTER_VERSION,
+      "3cc5db13d64be755b125a9e23fb5a37f1603edccef158e625ed857f54404af71",
+    )).toBe(true);
     expect(HIVRA_GVISOR_PREVIOUS_ADAPTERS.some((entry) => entry.sha256 === currentSha)).toBe(false);
+  });
+
+  it("validates encrypted loopback LUKS2 and ephemeral-shred request/receipt schemas and host prerequisites", () => {
+    const dekBase64 = Buffer.alloc(64, 7).toString("base64");
+    const luksUuid = "33333333-3333-4333-8333-333333333333";
+
+    expect(GvisorComputerRequestSchema.safeParse({
+      operation: "create", ownerHash, computerId, sandboxId,
+      cpu: 1, memoryMb: 1024, hostMemoryReserveMb: 2048,
+      encryption: { mode: "luks2-loopback", workspaceSizeMb: 1024, dekBase64 },
+    }).success).toBe(true);
+
+    expect(GvisorComputerRequestSchema.safeParse({
+      operation: "create", ownerHash, computerId, sandboxId,
+      cpu: 1, memoryMb: 1024, hostMemoryReserveMb: 2048,
+      encryption: { mode: "ephemeral-shred", workspaceSizeMb: 512 },
+    }).success).toBe(true);
+
+    // Ephemeral-shred must reject externally supplied DEKs.
+    expect(GvisorComputerRequestSchema.safeParse({
+      operation: "create", ownerHash, computerId, sandboxId,
+      cpu: 1, memoryMb: 1024, hostMemoryReserveMb: 2048,
+      encryption: { mode: "ephemeral-shred", workspaceSizeMb: 512, dekBase64 },
+    }).success).toBe(false);
+
+    // Exec cannot carry encryption options and absent receipt cannot carry encryption metadata.
+    expect(GvisorComputerRequestSchema.safeParse({
+      operation: "exec", ownerHash, computerId, sandboxId,
+      argv: ["/bin/true"],
+      encryption: { mode: "luks2-loopback" },
+    }).success).toBe(false);
+    expect(GvisorComputerReceiptSchema.safeParse({
+      version: 1, computerId, sandboxId, state: "absent",
+      encryption: { mode: "luks2-loopback", luksUuid, encryptedAtRest: true, directExecDisabled: true, shredded: false },
+    }).success).toBe(false);
+
+    expect(GvisorComputerReceiptSchema.safeParse({
+      version: 1, adapterVersion: HIVRA_GVISOR_ADAPTER_VERSION, computerId, sandboxId, state: "running",
+      isolationDriver: "gvisor-runsc", isolationClass: "application-kernel", outerHostBoundary: "operator-owned-host",
+      runtime: "runsc", cpu: 1, memoryMb: 1024, image: HIVRA_GVISOR_IMAGE, workspace: `luks2:${luksUuid}`,
+      network: `hivra-gvisor-net-${sandboxId}`, publicPorts: [], reservationEqualsMaximum: true,
+      encryption: { mode: "luks2-loopback", luksUuid, encryptedAtRest: true, directExecDisabled: true, shredded: false },
+    }).success).toBe(true);
+
+    const prepare = readFileSync(path.join(process.cwd(), "provisioner", "gvisor", "prepare-gvisor-host.sh"), "utf8");
+    expect(prepare).toContain("cryptsetup");
+    expect(prepare).toContain("/etc/modules-load.d/hivra-sandbox.conf");
+    expect(prepare).toContain("modprobe dm_crypt");
   });
 });

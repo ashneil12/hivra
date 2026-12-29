@@ -1303,5 +1303,320 @@ class BoundedCpuOvercommitTests(unittest.TestCase):
         self.assertNotIn("cpuOvercommitRatio", status_receipt)
 
 
+class EncryptedLoopbackWorkspaceTests(unittest.TestCase):
+    SAMPLE_DEK_BYTES = bytes(range(64))
+    SAMPLE_DEK_B64 = base64.b64encode(SAMPLE_DEK_BYTES).decode("ascii")
+    SAMPLE_LUKS_UUID = "33333333-3333-4333-8333-333333333333"
+
+    def _encrypted_container_item(self, req, *, mode="luks2-loopback", direct_exec="disabled",
+                                  running=True, mount_source=None):
+        _, _, network = adapter.names(req)
+        mount_src = mount_source if mount_source is not None else str(adapter.encrypted_paths(req["sandboxId"])[1])
+        return {
+            "State": {"Running": running},
+            "Config": {
+                "Image": adapter.IMAGE,
+                "User": "65534:65534",
+                "Labels": {
+                    f"{adapter.LABEL}.adapter": adapter.VERSION,
+                    f"{adapter.LABEL}.owner": req["ownerHash"],
+                    f"{adapter.LABEL}.computer": req["computerId"],
+                    f"{adapter.LABEL}.sandbox": req["sandboxId"],
+                    f"{adapter.LABEL}.encryption-mode": mode,
+                    f"{adapter.LABEL}.luks-uuid": self.SAMPLE_LUKS_UUID,
+                    f"{adapter.LABEL}.direct-exec": direct_exec,
+                },
+            },
+            "HostConfig": {
+                "Runtime": "runsc",
+                "Privileged": False,
+                "ReadonlyRootfs": True,
+                "NetworkMode": network,
+                "Binds": [],
+                "Devices": [],
+                "DeviceCgroupRules": [],
+                "CapAdd": [],
+                "CapDrop": ["ALL"],
+                "PortBindings": {},
+                "PidMode": "",
+                "UsernsMode": "",
+                "IpcMode": "private",
+                "UTSMode": "",
+                "CgroupnsMode": "private",
+                "NanoCpus": 10**9,
+                "CpuShares": 1024,
+                "Memory": 1024 * 1024 * 1024,
+                "MemorySwap": 1024 * 1024 * 1024,
+                "PidsLimit": 256,
+                "SecurityOpt": ["no-new-privileges:true"],
+                "Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=128m"},
+                "Mounts": [{
+                    "Type": "bind",
+                    "Source": mount_src,
+                    "Target": "/workspace",
+                    "ReadOnly": False,
+                    "BindOptions": {"NonRecursive": True, "Propagation": "rprivate"},
+                }],
+            },
+            "Mounts": [{
+                "Type": "bind",
+                "Source": mount_src,
+                "Destination": "/workspace",
+                "RW": True,
+                "Propagation": "rprivate",
+            }],
+            "NetworkSettings": {"Ports": {}},
+        }
+
+    def test_valid_input_enforces_encryption_schema_and_key_boundaries(self):
+        ok_luks_create = request("create") | {
+            "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048,
+            "encryption": {"mode": "luks2-loopback", "workspaceSizeMb": 1024, "dekBase64": self.SAMPLE_DEK_B64},
+        }
+        self.assertEqual(adapter.valid_input(ok_luks_create)["encryption"]["mode"], "luks2-loopback")
+
+        ok_ephemeral_create = request("create") | {
+            "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048,
+            "encryption": {"mode": "ephemeral-shred", "workspaceSizeMb": 512},
+        }
+        self.assertEqual(adapter.valid_input(ok_ephemeral_create)["encryption"]["mode"], "ephemeral-shred")
+
+        ok_luks_start = request("start") | {
+            "hostMemoryReserveMb": 2048,
+            "encryption": {"mode": "luks2-loopback", "dekBase64": self.SAMPLE_DEK_B64},
+        }
+        self.assertEqual(adapter.valid_input(ok_luks_start)["encryption"]["mode"], "luks2-loopback")
+
+        bad_cases = [
+            # ephemeral-shred MUST refuse any externally supplied DEK.
+            request("create") | {
+                "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048,
+                "encryption": {"mode": "ephemeral-shred", "workspaceSizeMb": 512, "dekBase64": self.SAMPLE_DEK_B64},
+            },
+            # luks2-loopback create requires DEK.
+            request("create") | {
+                "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048,
+                "encryption": {"mode": "luks2-loopback", "workspaceSizeMb": 512},
+            },
+            # DEK must be exact 64 bytes (88 base64 chars with ==).
+            request("create") | {
+                "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048,
+                "encryption": {"mode": "luks2-loopback", "workspaceSizeMb": 512, "dekBase64": base64.b64encode(b"short").decode()},
+            },
+            # DEK forbidden on stop/delete/status.
+            request("stop") | {"encryption": {"mode": "luks2-loopback", "dekBase64": self.SAMPLE_DEK_B64}},
+            request("delete") | {"encryption": {"mode": "luks2-loopback", "dekBase64": self.SAMPLE_DEK_B64}},
+            # encryption forbidden on exec and incompatible with requireDiskAdmission.
+            request("exec") | {"argv": ["/bin/true"], "encryption": {"mode": "luks2-loopback"}},
+            request("create") | {
+                "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048, "requireDiskAdmission": True,
+                "encryption": {"mode": "luks2-loopback", "workspaceSizeMb": 512, "dekBase64": self.SAMPLE_DEK_B64},
+            },
+            # workspaceSizeMb out of bounds or passed on start.
+            request("create") | {
+                "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048,
+                "encryption": {"mode": "ephemeral-shred", "workspaceSizeMb": 64},
+            },
+            request("start") | {
+                "hostMemoryReserveMb": 2048,
+                "encryption": {"mode": "luks2-loopback", "workspaceSizeMb": 512, "dekBase64": self.SAMPLE_DEK_B64},
+            },
+        ]
+        for bad in bad_cases:
+            with self.subTest(bad=bad), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.valid_input(bad)
+
+    def test_luks2_loopback_create_passes_dek_only_via_stdin_and_writes_secret_free_meta(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "encrypted-workspaces"
+            sysfs_dm_crypt = Path(directory) / "dm_crypt"
+            sysfs_dm_crypt.mkdir()
+            req = request("create") | {
+                "cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 2048,
+                "encryption": {"mode": "luks2-loopback", "workspaceSizeMb": 256, "dekBase64": self.SAMPLE_DEK_B64},
+            }
+            run_calls = []
+            stdin_calls = []
+
+            def fake_run(argv, *, check=True, capture=True, timeout=120):
+                run_calls.append(argv)
+                if argv[0] == "/sbin/losetup" and "--find" in argv:
+                    return subprocess.CompletedProcess(argv, 0, "/dev/loop7\n", "")
+                if argv[:2] == ["/sbin/cryptsetup", "luksUUID"]:
+                    return subprocess.CompletedProcess(argv, 0, f"{self.SAMPLE_LUKS_UUID}\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def fake_stdin_run(argv, stdin_bytes, *, check=True, timeout=60):
+                stdin_calls.append((argv, stdin_bytes))
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+            fake_statvfs = SimpleNamespace(f_bavail=4096 * 1024, f_frsize=4096)
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root), \
+                    mock.patch.object(adapter, "DM_CRYPT_SYSFS", sysfs_dm_crypt), \
+                    mock.patch.object(adapter, "run", side_effect=fake_run), \
+                    mock.patch.object(adapter, "run_with_stdin_bytes", side_effect=fake_stdin_run), \
+                    mock.patch.object(adapter.os, "statvfs", return_value=fake_statvfs), \
+                    mock.patch.object(adapter.os, "chown") as mock_chown:
+                meta = adapter.encrypted_workspace_create(req)
+
+            self.assertEqual(meta["mode"], "luks2-loopback")
+            self.assertEqual(meta["luksUuid"], self.SAMPLE_LUKS_UUID)
+            self.assertFalse(meta["allowDirectExec"])
+            # DEK passed strictly via stdin to luksFormat and luksOpen, never in argv.
+            self.assertEqual(len(stdin_calls), 2)
+            self.assertEqual(stdin_calls[0][0][:4], ["/sbin/cryptsetup", "luksFormat", "--batch-mode", "--type"])
+            self.assertEqual(stdin_calls[0][1], self.SAMPLE_DEK_BYTES)
+            self.assertEqual(stdin_calls[1][0][:4], ["/sbin/cryptsetup", "luksOpen", "--key-file", "-"])
+            self.assertEqual(stdin_calls[1][1], self.SAMPLE_DEK_BYTES)
+            for argv in run_calls + [c[0] for c in stdin_calls]:
+                for arg in argv:
+                    self.assertNotIn(self.SAMPLE_DEK_B64, arg)
+            # Loopback uses --direct-io=on and mount uses nodev,nosuid; mountpoint chowned to 65534:65534.
+            self.assertTrue(any("--direct-io=on" in argv for argv in run_calls))
+            self.assertTrue(any(argv[:3] == ["/bin/mount", "-o", "nodev,nosuid"] for argv in run_calls))
+            mock_chown.assert_called_once_with(root / "mounts" / req["sandboxId"], 65534, 65534)
+            # Metadata file is mode 0600 and contains zero key material.
+            meta_path = root / "meta" / f"{req['sandboxId']}.json"
+            self.assertEqual(stat.S_IMODE(meta_path.stat().st_mode), 0o600)
+            meta_raw = meta_path.read_text(encoding="utf-8")
+            self.assertNotIn(self.SAMPLE_DEK_B64, meta_raw)
+            self.assertNotIn("dek", meta_raw.lower())
+
+    def test_execute_refuses_direct_docker_exec_on_encrypted_sandbox_even_without_request_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "encrypted-workspaces"
+            req = request("exec") | {"argv": ["/bin/id"]}
+            item = self._encrypted_container_item(req, mode="luks2-loopback", direct_exec="disabled")
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root), \
+                    mock.patch.object(adapter, "require_helper_absent"), \
+                    mock.patch.object(adapter, "inspect_container", return_value=item), \
+                    mock.patch.object(adapter, "docker") as mock_docker, \
+                    redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit):
+                    adapter.execute(req)
+            self.assertIn("Direct host exec is disabled for encrypted sandboxes", err.getvalue())
+            mock_docker.assert_not_called()
+
+    def test_inspect_container_rejects_foreign_bind_mount_or_mode_mismatch_on_encrypted_sandbox(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "encrypted-workspaces"
+            req = request("status")
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root):
+                good_item = self._encrypted_container_item(req)
+                with mock.patch.object(adapter, "docker",
+                                       return_value=subprocess.CompletedProcess(["docker"], 0, json.dumps([good_item]), "")):
+                    inspected = adapter.inspect_container(adapter.names(req)[0], req)
+                self.assertEqual(inspected["Config"]["Labels"][f"{adapter.LABEL}.luks-uuid"], self.SAMPLE_LUKS_UUID)
+
+                foreign_mount_item = self._encrypted_container_item(req, mount_source="/etc")
+                with mock.patch.object(adapter, "docker",
+                                       return_value=subprocess.CompletedProcess(["docker"], 0, json.dumps([foreign_mount_item]), "")), \
+                        redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    adapter.inspect_container(adapter.names(req)[0], req)
+
+                mismatched_req = req | {"encryption": {"mode": "ephemeral-shred"}}
+                with mock.patch.object(adapter, "docker",
+                                       return_value=subprocess.CompletedProcess(["docker"], 0, json.dumps([good_item]), "")), \
+                        redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    adapter.inspect_container(adapter.names(req)[0], mismatched_req)
+
+    def test_shred_and_unlink_overwrites_luks_header_and_ephemeral_stop_forbids_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "encrypted-workspaces"
+            (root / "images").mkdir(parents=True, mode=0o700)
+            (root / "mounts").mkdir(parents=True, mode=0o700)
+            (root / "meta").mkdir(parents=True, mode=0o700)
+            req = request("stop")
+            image_path, mount_path, meta_path, _ = (
+                root / "images" / f"{req['sandboxId']}.luks2",
+                root / "mounts" / req["sandboxId"],
+                root / "meta" / f"{req['sandboxId']}.json",
+                f"{adapter.ENCRYPTED_MAPPER_PREFIX}{req['sandboxId']}",
+            )
+            image_path.write_bytes(b"LUKS\xba\xbe" + b"S" * 4090)
+            image_path.chmod(0o600)
+            mount_path.mkdir(mode=0o700)
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root):
+                adapter.write_encrypted_meta(req["sandboxId"], {
+                    "sandboxId": req["sandboxId"],
+                    "computerId": req["computerId"],
+                    "ownerHash": req["ownerHash"],
+                    "mode": "ephemeral-shred",
+                    "luksUuid": self.SAMPLE_LUKS_UUID,
+                    "sizeMb": 256,
+                    "allowDirectExec": False,
+                    "shredded": False,
+                })
+                overwritten = []
+                real_unlink = adapter.os.unlink
+
+                def capture_before_unlink(path):
+                    if Path(path) == image_path:
+                        overwritten.append(Path(path).read_bytes())
+                    return real_unlink(path)
+
+                with mock.patch.object(adapter, "is_mountpoint", return_value=False), \
+                        mock.patch.object(adapter, "attached_loop_devices", return_value=[]), \
+                        mock.patch.object(adapter.os, "unlink", side_effect=capture_before_unlink):
+                    adapter.encrypted_workspace_close(req, shred_image=True, remove_meta=False)
+
+                self.assertFalse(image_path.exists())
+                self.assertEqual(len(overwritten), 1)
+                self.assertNotIn(b"LUKS\xba\xbe", overwritten[0])
+                self.assertTrue(adapter.read_encrypted_meta(req["sandboxId"], required=True)["shredded"])
+
+                start_req = request("start") | {"hostMemoryReserveMb": 2048}
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    adapter.encrypted_workspace_open(start_req)
+                self.assertIn("Ephemeral encrypted sandboxes cannot be restarted after stop", err.getvalue())
+
+    def test_luks2_open_refuses_uuid_mismatch_and_unwinds_loop_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "encrypted-workspaces"
+            sysfs_dm_crypt = Path(directory) / "dm_crypt"
+            sysfs_dm_crypt.mkdir()
+            root.mkdir(mode=0o700)
+            root.chmod(0o700)
+            for child in ("images", "mounts", "meta"):
+                (root / child).mkdir(mode=0o700)
+                (root / child).chmod(0o700)
+            req = request("start") | {
+                "hostMemoryReserveMb": 2048,
+                "encryption": {"mode": "luks2-loopback", "dekBase64": self.SAMPLE_DEK_B64},
+            }
+            image_path = root / "images" / f"{req['sandboxId']}.luks2"
+            image_path.write_bytes(b"\x00" * 1024)
+            image_path.chmod(0o600)
+            run_calls = []
+
+            def fake_run(argv, *, check=True, capture=True, timeout=120):
+                run_calls.append(argv)
+                if argv[0] == "/sbin/losetup" and "--find" in argv:
+                    return subprocess.CompletedProcess(argv, 0, "/dev/loop9\n", "")
+                if argv[:2] == ["/sbin/cryptsetup", "luksUUID"]:
+                    return subprocess.CompletedProcess(argv, 0, "44444444-4444-4444-8444-444444444444\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root), \
+                    mock.patch.object(adapter, "DM_CRYPT_SYSFS", sysfs_dm_crypt), \
+                    mock.patch.object(adapter, "is_mountpoint", return_value=False), \
+                    mock.patch.object(adapter, "attached_loop_devices", return_value=[]), \
+                    mock.patch.object(adapter, "run", side_effect=fake_run):
+                adapter.write_encrypted_meta(req["sandboxId"], {
+                    "sandboxId": req["sandboxId"],
+                    "computerId": req["computerId"],
+                    "ownerHash": req["ownerHash"],
+                    "mode": "luks2-loopback",
+                    "luksUuid": self.SAMPLE_LUKS_UUID,
+                    "sizeMb": 256,
+                    "allowDirectExec": False,
+                    "shredded": False,
+                })
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    adapter.encrypted_workspace_open(req)
+            self.assertIn("LUKS2 UUID mismatch", err.getvalue())
+            self.assertIn(["/sbin/losetup", "-d", "/dev/loop9"], run_calls)
+
+
 if __name__ == "__main__":
     unittest.main()

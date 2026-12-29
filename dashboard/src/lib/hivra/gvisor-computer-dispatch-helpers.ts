@@ -59,6 +59,21 @@ export function previousAdapterLacksDiskAdmission(version: unknown, sha256: unkn
   );
 }
 
+/** Earlier adapter releases that predate bounded cpuOvercommitRatio support. */
+export function previousAdapterLacksCpuOvercommit(version: unknown, sha256: unknown): boolean {
+  return HIVRA_GVISOR_PREVIOUS_ADAPTERS.some(
+    (entry) =>
+      entry.version === version &&
+      entry.sha256 === sha256 &&
+      !("supportsCpuOvercommit" in entry && entry.supportsCpuOvercommit === true),
+  );
+}
+
+/** Earlier adapter releases that predate loopback LUKS2 encrypted workspace support. */
+export function previousAdapterLacksEncryptedWorkspace(version: unknown, sha256: unknown): boolean {
+  return previousAdapter(version, sha256);
+}
+
 export function resolveDispatchCpuOvercommitRatio(
   authority: {
     target: { capabilities: Record<string, unknown> };
@@ -69,10 +84,10 @@ export function resolveDispatchCpuOvercommitRatio(
   env: NodeJS.ProcessEnv = process.env,
 ): number | undefined {
   const adapter = authority.target.capabilities.adapter as { version?: unknown; sha256?: unknown } | undefined;
-  // Prior admitted adapters have a strict stdin key allowlist and do not accept
-  // cpuOvercommitRatio; omit it so hosts on earlier releases keep working at 1:1
-  // with zero downtime until prepared with the current adapter.
-  if (previousAdapter(adapter?.version, adapter?.sha256)) {
+  // Prior admitted adapters before bounded CPU overcommit have a strict stdin
+  // key allowlist and do not accept cpuOvercommitRatio; omit it so hosts on
+  // earlier releases keep working at 1:1 with zero downtime until prepared.
+  if (previousAdapterLacksCpuOvercommit(adapter?.version, adapter?.sha256)) {
     return undefined;
   }
   if (exactManaged) {
