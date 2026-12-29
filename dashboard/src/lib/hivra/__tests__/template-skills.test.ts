@@ -79,10 +79,12 @@ describe("snapshotInstalledTemplateSkillIds", () => {
   });
 
   it("reads /api/skills (Bearer when a token is present) and resolves to ids", async () => {
-    const spy = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ skills: [{ name: "1Password" }, { name: "Bankr X" }] }),
-    });
+    const spy = jest.fn().mockResolvedValue(
+      new Response(JSON.stringify({ skills: [{ name: "1Password" }, { name: "Bankr X" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
     global.fetch = spy as unknown as typeof fetch;
     const ids = await snapshotInstalledTemplateSkillIds("https://box.example/", "tok-123");
     expect(ids).toEqual(["sec-1pw"]); // bankr excluded
@@ -92,7 +94,12 @@ describe("snapshotInstalledTemplateSkillIds", () => {
   });
 
   it("omits the Authorization header when there's no token (legacy open box)", async () => {
-    const spy = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ skills: [] }) });
+    const spy = jest.fn().mockResolvedValue(
+      new Response(JSON.stringify({ skills: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
     global.fetch = spy as unknown as typeof fetch;
     await snapshotInstalledTemplateSkillIds("https://box.example", null);
     const opts = spy.mock.calls[0][1] as { headers: Record<string, string> };
@@ -100,12 +107,28 @@ describe("snapshotInstalledTemplateSkillIds", () => {
   });
 
   it("returns [] on a non-ok response", async () => {
-    global.fetch = jest.fn().mockResolvedValue({ ok: false, json: async () => ({}) }) as unknown as typeof fetch;
+    global.fetch = jest.fn().mockResolvedValue(
+      new Response("{}", { status: 500 }),
+    ) as unknown as typeof fetch;
     expect(await snapshotInstalledTemplateSkillIds("https://box.example", "t")).toEqual([]);
   });
 
   it("returns [] (never throws) on a transport error", async () => {
     global.fetch = jest.fn().mockRejectedValue(new Error("ECONNREFUSED")) as unknown as typeof fetch;
+    expect(await snapshotInstalledTemplateSkillIds("https://box.example", "t")).toEqual([]);
+  });
+
+  it("returns [] when a chunked /api/skills response exceeds the 2 MiB byte cap", async () => {
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunk = new Uint8Array(512 * 1024).fill(0x20);
+        for (let i = 0; i < 5; i++) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    global.fetch = jest.fn().mockResolvedValue(
+      new Response(oversizedStream, { status: 200 }),
+    ) as unknown as typeof fetch;
     expect(await snapshotInstalledTemplateSkillIds("https://box.example", "t")).toEqual([]);
   });
 
