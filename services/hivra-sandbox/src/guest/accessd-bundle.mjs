@@ -72,7 +72,9 @@ export function verifySignedLockdownReceipt(signedReceipt, guestPublicKeyPem, ex
     return { valid: false, reason: "guest_pubkey_mismatch" };
   }
   const sig = Buffer.from(signedReceipt.guestSig, "base64url");
-  if (sig.length !== 64) return { valid: false, reason: "invalid_signature_length" };
+  if (sig.length !== 64 || sig.toString("base64url") !== signedReceipt.guestSig) {
+    return { valid: false, reason: "invalid_signature_length" };
+  }
   const signingInput = Buffer.from(`${LOCKDOWN_RECEIPT_DOMAIN}${canonicalJson(p)}`, "utf8");
   if (!cryptoVerify(null, signingInput, pubKey, sig)) {
     return { valid: false, reason: "invalid_signature" };
@@ -80,21 +82,39 @@ export function verifySignedLockdownReceipt(signedReceipt, guestPublicKeyPem, ex
   return { valid: true, reason: null, payload: p };
 }
 
-export function signBreakGlassRevocationNotice({ grantId, jti, revokedAt }, controlPlanePrivateKeyPem) {
-  const payload = {
-    version: 1,
-    grantId: String(grantId),
-    jti: String(jti),
-    revokedAt: String(revokedAt || new Date().toISOString()),
+export function signBreakGlassRevocationNotice(
+  { instanceId, grantId, jti, revokedAt },
+  controlPlanePrivateKeyPem,
+) {
+  if (typeof instanceId !== "string" || !instanceId.trim()) {
+    throw new Error("Revocation notice requires non-empty instanceId.");
+  }
+  if (typeof grantId !== "string" || !grantId.trim()) {
+    throw new Error("Revocation notice requires non-empty grantId.");
+  }
+  if (typeof jti !== "string" || !jti.trim()) {
+    throw new Error("Revocation notice requires non-empty jti.");
+  }
+  const normalizedRevokedAt = String(revokedAt || new Date().toISOString());
+  const signedPayload = {
+    grantId: grantId.trim(),
+    instanceId: instanceId.trim(),
+    jti: jti.trim(),
+    revokedAt: normalizedRevokedAt,
   };
   const key = createPrivateKey(controlPlanePrivateKeyPem);
   if (key.asymmetricKeyType !== "ed25519") {
     throw new Error("Control-plane revocation signing key must be Ed25519.");
   }
-  const sig = cryptoSign(
+  const signature = cryptoSign(
     null,
-    Buffer.from(`${REVOKE_NOTICE_DOMAIN}${canonicalJson(payload)}`, "utf8"),
+    Buffer.from(`${REVOKE_NOTICE_DOMAIN}${canonicalJson(signedPayload)}`, "utf8"),
     key,
   ).toString("base64url");
-  return { payload, controlPlaneSig: sig };
+  return {
+    grantId: signedPayload.grantId,
+    jti: signedPayload.jti,
+    revokedAt: signedPayload.revokedAt,
+    signature,
+  };
 }

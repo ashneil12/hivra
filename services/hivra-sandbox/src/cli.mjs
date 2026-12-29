@@ -178,6 +178,7 @@ export async function runCli(argv, deps = {}) {
         const result = await driver.readAuditLog(handle, {
           verify: Boolean(flags.verify),
           guestPublicKeyPem: handle.guestPublicKeyPem,
+          signedToken: typeof flags.token === "string" ? flags.token : undefined,
         });
         writeOut(io, { ok: true, accessLog: result }, asJson);
         return 0;
@@ -203,7 +204,8 @@ export async function runCli(argv, deps = {}) {
         typeof flags["intel-root"] === "string" ||
         typeof flags["release-key"] === "string";
 
-      if (!hasConfidentialRoots && doc?.receipt?.payload?.lockdownVersion === 1 && doc?.guestPublicKeyPem) {
+      const lockdownReceipt = doc?.receipt ?? doc?.lockdownReceipt;
+      if (!hasConfidentialRoots && lockdownReceipt?.payload?.lockdownVersion === 1 && doc?.guestPublicKeyPem) {
         const expectedGuestSha =
           typeof flags["guest-pubkey-sha256"] === "string" ? flags["guest-pubkey-sha256"].trim().toLowerCase() : null;
         if (expectedGuestSha) {
@@ -213,7 +215,7 @@ export async function runCli(argv, deps = {}) {
             return 1;
           }
         }
-        const res = verifySignedLockdownReceipt(doc.receipt, doc.guestPublicKeyPem, {
+        const res = verifySignedLockdownReceipt(lockdownReceipt, doc.guestPublicKeyPem, {
           instanceId: targetId,
           accessdSha256: typeof flags["accessd-sha256"] === "string" ? flags["accessd-sha256"].trim().toLowerCase() : undefined,
         });

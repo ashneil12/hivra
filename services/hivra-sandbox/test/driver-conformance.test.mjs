@@ -11,6 +11,9 @@ import {
   createDefaultProviderRegistry,
   createSignedLockdownReceipt,
   runCli,
+  signReferenceManifest,
+  verifyReferenceManifest,
+  verifySignedLockdownReceipt,
 } from "../src/index.mjs";
 
 test("all 6 provider drivers satisfy the SandboxProviderDriver conformance contract", () => {
@@ -106,6 +109,50 @@ test("CLI providers --json and offline Tier 1 lockdown receipt attestation verif
     const vJson = JSON.parse(verifyOut);
     assert.equal(vJson.ok, true);
     assert.equal(vJson.tier, "standard-encrypted");
+
+    // Also accepts GET /api/v1/sandboxes/[id]/attestation shape ({ lockdownReceipt, guestPublicKeyPem })
+    const apiShapePath = path.join(tmp, "attestation-api.json");
+    fs.writeFileSync(
+      apiShapePath,
+      JSON.stringify({ lockdownReceipt: signed.receipt, guestPublicKeyPem: signed.guestPublicKeyPem }),
+    );
+    let apiVerifyOut = "";
+    const apiVerifyCode = await runCli(
+      ["attestation", "verify", instanceId, "--receipt", apiShapePath, "--json"],
+      { io: { stdout: (s) => { apiVerifyOut += s; }, stderr: () => {} } },
+    );
+    assert.equal(apiVerifyCode, 0);
+    assert.equal(JSON.parse(apiVerifyOut).ok, true);
+
+    // Non-canonical base64url signatures (e.g. trailing '=' padding or '+'/'/' chars) fail closed
+    const paddedReceipt = {
+      ...signed.receipt,
+      guestSig: `${signed.receipt.guestSig}=`,
+    };
+    assert.equal(
+      verifySignedLockdownReceipt(paddedReceipt, signed.guestPublicKeyPem, { instanceId }).valid,
+      false,
+    );
+    const relKeys = generateKeyPairSync("ed25519");
+    const signedManifest = signReferenceManifest(
+      {
+        version: 1,
+        publishedAt: "2026-12-29T00:00:00.000Z",
+        expiresAt: "2027-01-29T00:00:00.000Z",
+        hardware: "amd-sev-snp",
+        measurements: ["a".repeat(96)],
+      },
+      relKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    );
+    const relPubPem = relKeys.publicKey.export({ type: "spki", format: "pem" }).toString();
+    assert.equal(
+      verifyReferenceManifest(
+        { ...signedManifest, releaseSig: `${signedManifest.releaseSig}=` },
+        [relPubPem],
+        new Date("2026-12-29T08:00:00.000Z"),
+      ).valid,
+      false,
+    );
 
     // Wrong instance ID fails closed
     let badOut = "";

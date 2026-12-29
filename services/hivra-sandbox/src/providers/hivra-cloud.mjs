@@ -235,15 +235,37 @@ export function createHivraCloudDriver(config = {}) {
             "Pinned guestPublicKeyPem is required to verify the audit chain offline (refusing unpinned server key).",
           );
         }
-        const entries = Array.isArray(resp?.entries) ? resp.entries : null;
+        let entries = null;
+        if (Array.isArray(resp?.entries)) {
+          entries = resp.entries;
+        } else if (Array.isArray(resp?.events)) {
+          entries = resp.events
+            .filter((e) => e && typeof e === "object" && e.source === "guest_audit_chain")
+            .map((e) => ({
+              instanceId: e.instanceId ?? resp.instanceId ?? handle.instanceId,
+              seq: e.seq,
+              eventAt: e.eventAt,
+              actorClass: e.actorClass,
+              grantId: e.grantId ?? null,
+              channel: e.channel,
+              summary: e.summary ?? {},
+              prevHash: e.prevHash,
+              entryHash: e.entryHash,
+              guestSig: e.guestSig,
+            }))
+            .sort((a, b) => Number(a.seq) - Number(b.seq));
+        }
         if (!entries) {
-          throw new SandboxError("audit_chain_invalid", "Access log response missing entries array for verification.");
+          throw new SandboxError(
+            "audit_chain_invalid",
+            "Access log response missing entries or events array for verification.",
+          );
         }
         const check = verifyAuditChain(entries, pinnedKey, handle.instanceId);
         if (!check.valid) {
           throw new SandboxError("audit_chain_invalid", `Audit chain invalid: ${check.reason}`, check);
         }
-        return { ...resp, verified: true, verification: check };
+        return { ...resp, entries, verified: true, verification: check };
       }
       return resp;
     },

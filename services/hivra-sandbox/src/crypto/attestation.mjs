@@ -272,7 +272,9 @@ export function verifyReferenceManifest(signed, trustedReleasePublicKeysPem, now
   }
   const input = Buffer.from(`${MANIFEST_DOMAIN}${canonicalJson(signed.manifest)}`, "utf8");
   const sig = Buffer.from(signed.releaseSig, "base64url");
-  if (sig.length !== 64) return { valid: false, reason: "manifest_signature_invalid" };
+  if (sig.length !== 64 || sig.toString("base64url") !== signed.releaseSig) {
+    return { valid: false, reason: "manifest_signature_invalid" };
+  }
   const matched = trustedReleasePublicKeysPem.some((pem) => {
     try {
       const pub = createPublicKey(pem);

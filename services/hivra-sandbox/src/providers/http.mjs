@@ -222,12 +222,34 @@ export function createGuestAccessdOperations({ provider, fetchImpl = globalThis.
     },
 
     async revokeBreakGlass(handle, grantId, revocationNotice) {
+      const notice = revocationNotice && typeof revocationNotice === "object" ? revocationNotice : null;
+      if (
+        !notice ||
+        typeof notice.grantId !== "string" ||
+        notice.grantId !== grantId ||
+        typeof notice.jti !== "string" ||
+        !notice.jti ||
+        typeof notice.revokedAt !== "string" ||
+        !notice.revokedAt ||
+        typeof notice.signature !== "string" ||
+        !notice.signature
+      ) {
+        throw new SandboxError(
+          "invalid_request",
+          "revokeBreakGlass requires a signed revocationNotice ({ grantId, jti, revokedAt, signature }) matching grantId.",
+        );
+      }
       const resp = await providerJsonRequest({
         provider: `${provider}:accessd`,
         baseUrl: handle.accessdUrl,
-        path: `/v1/grants/${encodeURIComponent(grantId)}/revoke`,
+        path: "/v1/revocations",
         method: "POST",
-        body: revocationNotice ?? { grantId },
+        body: {
+          grantId: notice.grantId,
+          jti: notice.jti,
+          revokedAt: notice.revokedAt,
+          signature: notice.signature,
+        },
         fetchImpl,
         allowInsecureLoopback,
         blockSsrfTargets: true,
@@ -235,17 +257,38 @@ export function createGuestAccessdOperations({ provider, fetchImpl = globalThis.
       return {
         grantId,
         status: "revoked",
-        sessionsTerminated: Number(resp?.sessionsTerminated ?? 0),
-        revokedAt: resp?.revokedAt || new Date().toISOString(),
+        sessionsTerminated: Number(resp?.sessionsTerminated ?? resp?.killedPids ?? 0),
+        revokedAt: resp?.revokedAt || notice.revokedAt,
       };
     },
 
     async readAuditLog(handle, opts = {}) {
+      const token =
+        typeof opts.signedToken === "string" && opts.signedToken.trim()
+          ? opts.signedToken.trim()
+          : typeof handle?.signedToken === "string" && handle.signedToken.trim()
+            ? handle.signedToken.trim()
+            : null;
+      if (!token) {
+        throw new SandboxError(
+          "unauthorized",
+          "readAuditLog requires a signed workload or break-glass token (opts.signedToken or handle.signedToken) with logs:read scope.",
+        );
+      }
+      const query = new URLSearchParams();
+      if (opts.sinceSeq !== undefined && opts.sinceSeq !== null) {
+        query.set("sinceSeq", String(opts.sinceSeq));
+      }
+      if (opts.limit !== undefined && opts.limit !== null) {
+        query.set("limit", String(opts.limit));
+      }
+      const qs = query.toString() ? `?${query.toString()}` : "";
       const resp = await providerJsonRequest({
         provider: `${provider}:accessd`,
         baseUrl: handle.accessdUrl,
-        path: "/v1/audit-log",
+        path: `/v1/audit-log${qs}`,
         method: "GET",
+        headers: { authorization: `Bearer ${token}` },
         fetchImpl,
         allowInsecureLoopback,
         blockSsrfTargets: true,
