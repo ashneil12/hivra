@@ -86,12 +86,20 @@ function buildRow(overrides: RowOverrides = {}) {
   };
 }
 
-function mockSupabaseSelect(rows: ReturnType<typeof buildRow>[]) {
+function mockSupabaseSelect(
+  rows: ReturnType<typeof buildRow>[],
+  options: {
+    promoteResults?: Array<{ data: unknown[] | null; error: { message: string } | null }>;
+  } = {},
+) {
+  const promoteCalls: Array<Array<[string, string, unknown]>> = [];
+  const promoteQueue = [...(options.promoteResults ?? [{ data: [{ id: rows[0]?.id ?? "inst-1" }], error: null }])];
+
   // SELECT chain shape: .or(filter).not(...).lt(...).is(...).is(...)
-  // UPDATE chain shape:
-  //   recovered path → .update(...).eq("id", id).or(filter)         → terminal
-  //   auto-restart   → .update(...).eq("id", id)                    → terminal (awaited directly)
-  // So .eq() must return a thenable that ALSO exposes .or() for the recovered branch.
+  // UPDATE chain shapes:
+  //   recovered path → .update(...).eq("id", id).in("lifecycle_state", ...).is("deleted_at", null).is("scheduled_deletion_at", null).select("id")
+  //                    or branch 2: .eq("status", "redeploying")...
+  //   auto-restart   → .update(...).eq("id", id)[.eq("lifecycle_state", ...)][.is("deleted_at", null)][.select("id")]
   (supabaseAdmin!.from as jest.Mock).mockImplementation(() => {
     return {
       select: jest.fn().mockReturnValue({
@@ -105,16 +113,42 @@ function mockSupabaseSelect(rows: ReturnType<typeof buildRow>[]) {
           }),
         }),
       }),
-      update: jest.fn().mockImplementation(() => ({
-        eq: jest.fn().mockImplementation(() => {
-          const terminal = Promise.resolve({ error: null });
+      update: jest.fn().mockImplementation((patch: Record<string, unknown>) => {
+        const filters: Array<[string, string, unknown]> = [];
+        const isPromotion = patch.status === "running";
+        const buildThenable = (): unknown => {
+          const terminal = Promise.resolve({ data: [{ id: rows[0]?.id ?? "inst-1" }], error: null });
           return Object.assign(terminal, {
-            or: jest.fn().mockResolvedValue({ error: null }),
+            eq: jest.fn((col: string, val: unknown) => {
+              filters.push(["eq", col, val]);
+              return buildThenable();
+            }),
+            in: jest.fn((col: string, val: unknown) => {
+              filters.push(["in", col, val]);
+              return buildThenable();
+            }),
+            is: jest.fn((col: string, val: unknown) => {
+              filters.push(["is", col, val]);
+              return buildThenable();
+            }),
+            or: jest.fn((expr: string) => {
+              filters.push(["or", "", expr]);
+              return buildThenable();
+            }),
+            select: jest.fn(() => {
+              if (isPromotion) {
+                promoteCalls.push([...filters]);
+                return Promise.resolve(promoteQueue.shift() ?? { data: [], error: null });
+              }
+              return Promise.resolve({ data: [{ id: rows[0]?.id ?? "inst-1" }], error: null });
+            }),
           });
-        }),
-      })),
+        };
+        return buildThenable();
+      }),
     };
   });
+  return { promoteCalls };
 }
 
 beforeEach(() => {
@@ -204,16 +238,24 @@ describe("runRecoverStuckInstancesSweep", () => {
   it("recovers rows stuck at status=redeploying even when lifecycle_state still says active", async () => {
     // Regression for 2026-05-17 incident: the fleet-sync cron used to write
     // only `status` and leave lifecycle_state="active", so the older
-    // lifecycle-only filter missed them entirely. The widened OR filter
-    // catches status='redeploying' independently of lifecycle_state, and
-    // a successful /health probe flips them back to running.
-    mockSupabaseSelect([
-      buildRow({
-        status: "redeploying",
-        lifecycle_state: "active",
-        auto_restart_attempts: 0,
-      }),
-    ]);
+    // lifecycle-only filter missed them entirely. Two-branch promotion CAS
+    // tries lifecycle_state IN (failed,provisioning) first and falls back to
+    // status='redeploying' without using PostgREST .or() + .select().
+    const { promoteCalls } = mockSupabaseSelect(
+      [
+        buildRow({
+          status: "redeploying",
+          lifecycle_state: "active",
+          auto_restart_attempts: 0,
+        }),
+      ],
+      {
+        promoteResults: [
+          { data: [], error: null },
+          { data: [{ id: "inst-1" }], error: null },
+        ],
+      },
+    );
     mockedProbe.mockResolvedValue({
       response: { ok: true, text: async () => "" },
     });
@@ -222,6 +264,57 @@ describe("runRecoverStuckInstancesSweep", () => {
 
     expect(summary.recovered).toBe(1);
     expect(summary.restartAttempted).toBe(0);
+    expect(promoteCalls).toHaveLength(2);
+    expect(promoteCalls[0]).toEqual(
+      expect.arrayContaining([
+        ["eq", "id", "inst-1"],
+        ["in", "lifecycle_state", ["failed", "provisioning"]],
+        ["is", "deleted_at", null],
+        ["is", "scheduled_deletion_at", null],
+      ]),
+    );
+    expect(promoteCalls[1]).toEqual(
+      expect.arrayContaining([
+        ["eq", "id", "inst-1"],
+        ["eq", "status", "redeploying"],
+        ["is", "deleted_at", null],
+        ["is", "scheduled_deletion_at", null],
+      ]),
+    );
+    expect(promoteCalls.every((c) => !c.some(([op]) => op === "or"))).toBe(true);
+  });
+
+  it("skips promotion cleanly when both CAS branches return 0 rows (raced owner transition)", async () => {
+    mockSupabaseSelect([buildRow()], {
+      promoteResults: [
+        { data: [], error: null },
+        { data: [], error: null },
+      ],
+    });
+    mockedProbe.mockResolvedValue({
+      response: { ok: true, text: async () => "" },
+    });
+
+    const summary = await runRecoverStuckInstancesSweep();
+
+    expect(summary.recovered).toBe(0);
+    expect(summary.errors).toBe(0);
+    expect(mockedSoulSeedAfterReady).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits promotion on branch 1 database error without attempting branch 2", async () => {
+    const { promoteCalls } = mockSupabaseSelect([buildRow()], {
+      promoteResults: [{ data: null, error: { message: "db error" } }],
+    });
+    mockedProbe.mockResolvedValue({
+      response: { ok: true, text: async () => "" },
+    });
+
+    const summary = await runRecoverStuckInstancesSweep();
+
+    expect(summary.recovered).toBe(0);
+    expect(summary.errors).toBe(1);
+    expect(promoteCalls).toHaveLength(1);
   });
 
   it("recovers Hetzner-backed rows too (no infrastructure_provider gating)", async () => {

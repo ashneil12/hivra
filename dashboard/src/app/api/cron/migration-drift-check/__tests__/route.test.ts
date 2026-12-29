@@ -90,6 +90,7 @@ describe("GET /api/cron/migration-drift-check", () => {
       totalApplied: 0,
       missing: [],
       unexpected: [],
+      ignoredHistorical: [],
       versionMismatched: [],
     });
     const res = await responsePromise;
@@ -153,6 +154,7 @@ describe("GET /api/cron/migration-drift-check", () => {
         totalApplied: 0,
         missing: [],
         unexpected: [],
+        ignoredHistorical: [],
         versionMismatched: [],
       });
 
@@ -215,6 +217,7 @@ describe("GET /api/cron/migration-drift-check", () => {
         totalApplied: 0,
         missing: [],
         unexpected: [],
+        ignoredHistorical: [],
         versionMismatched: [],
       });
 
@@ -254,6 +257,9 @@ describe("GET /api/cron/migration-drift-check", () => {
       totalApplied: 5,
       missing: [],
       unexpected: [],
+      ignoredHistorical: [
+        { version: "20260429070604", name: "historical_one_off_repair" },
+      ],
       versionMismatched: [],
     });
 
@@ -263,7 +269,11 @@ describe("GET /api/cron/migration-drift-check", () => {
     const body = await res.json();
     expect(body.success).toBe(true);
     expect(body.data.missing).toEqual([]);
+    expect(body.data.ignoredHistorical).toEqual([
+      { version: "20260429070604", name: "historical_one_off_repair" },
+    ]);
     expect(body.data.cronWatchdog).toEqual({ checked: 1, stale: [] });
+    expect(log.warn).not.toHaveBeenCalled();
     expect(reportOpsEvent).not.toHaveBeenCalled();
     expect(recordCronHeartbeat).toHaveBeenCalledWith("migration-drift-check");
     expect(
@@ -286,6 +296,7 @@ describe("GET /api/cron/migration-drift-check", () => {
         { version: "20260512181000", name: "managed_venice_token_quotes" },
       ],
       unexpected: [{ version: "20260512000000", name: "out_of_band_change" }],
+      ignoredHistorical: [],
       versionMismatched: [],
     });
 
@@ -329,6 +340,7 @@ describe("GET /api/cron/migration-drift-check", () => {
       totalApplied: 0,
       missing: [{ version: "20260101000000", name: "alpha" }],
       unexpected: [],
+      ignoredHistorical: [],
       versionMismatched: [],
     });
     (reportOpsEvent as jest.Mock).mockRejectedValueOnce(new Error("ops down"));
@@ -441,6 +453,7 @@ describe("GET /api/cron/migration-drift-check", () => {
       totalApplied: 0,
       missing: [{ version: "20260101000000", name: "alpha" }],
       unexpected: [],
+      ignoredHistorical: [],
       versionMismatched: [],
     });
     jest.mocked(runCronHeartbeatWatchdog).mockRejectedValueOnce(

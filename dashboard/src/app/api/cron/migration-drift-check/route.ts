@@ -152,6 +152,7 @@ export async function GET(req: NextRequest) {
     totalApplied: result.totalApplied,
     missing: result.missing,
     unexpected: result.unexpected,
+    ignoredHistorical: result.ignoredHistorical,
     versionMismatched: result.versionMismatched,
     cronWatchdog,
   });

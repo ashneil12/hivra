@@ -86,6 +86,20 @@ const eslintConfig = defineConfig([
   },
   {
     files: [
+      "**/src/**/*.{ts,tsx,js,mjs}",
+    ],
+    ignores: [
+      "**/__tests__/**",
+      "**/__mocks__/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+    ],
+    rules: {
+      "hivra/no-postgrest-mutation-or-select": "error",
+    },
+  },
+  {
+    files: [
       "**/src/app/api/cron/**/*.ts",
       "**/src/lib/recovery/**/*.ts",
     ],

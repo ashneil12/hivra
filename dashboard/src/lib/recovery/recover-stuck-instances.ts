@@ -530,6 +530,98 @@ export async function runRecoverStuckRestoringSweep(): Promise<RecoverStuckResto
   return summary;
 }
 
+async function promoteRecoveredRow(
+  db: NonNullable<typeof supabaseAdmin>,
+  row: StuckInstanceRow,
+): Promise<"promoted" | "skipped" | "error"> {
+  const patch = {
+    ...buildInstanceLifecyclePatch("running"),
+    auto_restart_attempts: 0,
+  };
+  // Guard against racing a user-driven promotion or deletion: only write
+  // "running" if the row is STILL in a stuck state and not deleted/scheduled
+  // for deletion. Two-branch CAS avoids PostgREST < v14.4 (#3707/#4619)
+  // PATCH + .or() + .select() 42703.
+  const first = await db
+    .from("hermes_instances")
+    .update(patch)
+    .eq("id", row.id)
+    .in("lifecycle_state", ["failed", "provisioning"])
+    .is("deleted_at", null)
+    .is("scheduled_deletion_at", null)
+    .select("id");
+
+  if (first.error) {
+    log.warn("recover-stuck-instances update failed", {
+      source: "recover-stuck-instances",
+      failureType: "update_failed",
+      instanceId: row.id,
+      userId: row.user_id,
+      proxmoxVmid: row.proxmox_vmid,
+      proxmoxNode: row.proxmox_node,
+      fromStatus: row.status,
+      fromLifecycle: row.lifecycle_state,
+      errorMessage: first.error.message,
+    });
+    return "error";
+  }
+
+  let updated = first.data;
+  if (!Array.isArray(updated) || updated.length === 0) {
+    const second = await db
+      .from("hermes_instances")
+      .update(patch)
+      .eq("id", row.id)
+      .eq("status", "redeploying")
+      .is("deleted_at", null)
+      .is("scheduled_deletion_at", null)
+      .select("id");
+
+    if (second.error) {
+      log.warn("recover-stuck-instances update failed", {
+        source: "recover-stuck-instances",
+        failureType: "update_failed",
+        instanceId: row.id,
+        userId: row.user_id,
+        proxmoxVmid: row.proxmox_vmid,
+        proxmoxNode: row.proxmox_node,
+        fromStatus: row.status,
+        fromLifecycle: row.lifecycle_state,
+        errorMessage: second.error.message,
+      });
+      return "error";
+    }
+    updated = second.data;
+  }
+
+  if (!Array.isArray(updated) || updated.length === 0) {
+    return "skipped";
+  }
+
+  log.info("recover-stuck-instances recovered row", {
+    source: "recover-stuck-instances",
+    instanceId: row.id,
+    userId: row.user_id,
+    proxmoxVmid: row.proxmox_vmid,
+    proxmoxNode: row.proxmox_node,
+    fromStatus: row.status,
+    fromLifecycle: row.lifecycle_state,
+    gatewayUrl: row.gateway_url,
+  });
+  // Post-ready SOUL.md seed. This promotion IS the "slow provision came
+  // up after nobody was polling" path where the in-band seed lost the
+  // race to the agent's own factory-default write — heal it now instead
+  // of leaving the box factory-default until the 20-min reconcile cron.
+  // Best-effort by contract (never throws); webfree/paused/authored
+  // gating happens inside.
+  await reconcileSoulSeedAfterReady({
+    instanceId: row.id,
+    trigger: "recover_stuck_promote",
+    db,
+  });
+  return "promoted";
+}
+
 export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInstancesSummary> {
   const db = supabaseAdmin;
   if (!db) {
@@ -589,58 +681,12 @@ export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInsta
     async (row) => {
       const healthy = await probeHealth(row);
       if (healthy) {
-        const patch = {
-          ...buildInstanceLifecyclePatch("running"),
-          auto_restart_attempts: 0,
-        };
-        // Guard against racing a user-driven promotion: only write
-        // "running" if the row is STILL in a state we'd consider stuck.
-        // Mirrors the SELECT filter so we don't clobber a row that
-        // moved on between probe and write.
-        const { error: updateError } = await db
-          .from("hermes_instances")
-          .update(patch)
-          .eq("id", row.id)
-          .or("lifecycle_state.in.(failed,provisioning),status.eq.redeploying");
-
-        if (updateError) {
+        const promoted = await promoteRecoveredRow(db, row);
+        if (promoted === "promoted") {
+          recovered += 1;
+        } else if (promoted === "error") {
           errors += 1;
-          log.warn("recover-stuck-instances update failed", {
-            source: "recover-stuck-instances",
-            failureType: "update_failed",
-            instanceId: row.id,
-            userId: row.user_id,
-            proxmoxVmid: row.proxmox_vmid,
-            proxmoxNode: row.proxmox_node,
-            fromStatus: row.status,
-            fromLifecycle: row.lifecycle_state,
-            errorMessage: updateError.message,
-          });
-          return;
         }
-
-        recovered += 1;
-        log.info("recover-stuck-instances recovered row", {
-          source: "recover-stuck-instances",
-          instanceId: row.id,
-          userId: row.user_id,
-          proxmoxVmid: row.proxmox_vmid,
-          proxmoxNode: row.proxmox_node,
-          fromStatus: row.status,
-          fromLifecycle: row.lifecycle_state,
-          gatewayUrl: row.gateway_url,
-        });
-        // Post-ready SOUL.md seed. This promotion IS the "slow provision came
-        // up after nobody was polling" path where the in-band seed lost the
-        // race to the agent's own factory-default write — heal it now instead
-        // of leaving the box factory-default until the 20-min reconcile cron.
-        // Best-effort by contract (never throws); webfree/paused/authored
-        // gating happens inside.
-        await reconcileSoulSeedAfterReady({
-          instanceId: row.id,
-          trigger: "recover_stuck_promote",
-          db,
-        });
         return;
       }
 

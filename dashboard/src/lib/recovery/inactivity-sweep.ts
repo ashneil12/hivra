@@ -512,49 +512,33 @@ async function pauseInstance(
   // the shutdown landed, this write didn't, and ~33 free-tier boxes ground
   // through that loop hourly for a week.
   //
-  // The agent-side watermark is guarded here as well as in the recheck: a harvest
-  // landing a fresh Telegram message between the recheck and this write is the
-  // same "the user came back" event as a dashboard resume, and the row must not be
-  // labelled paused/inactivity when we now have proof it was in use.
-  const { data: pausedRows, error: updateError } = await supabase
-    .from("hermes_instances")
-    .update({
-      lifecycle_state: "paused",
-      paused_reason: "inactivity",
-      status: "stopped",
-      last_lifecycle_transition_at: new Date().toISOString(),
-    })
-    .eq("id", candidate.id)
-    .eq("lifecycle_state", "active")
-    .lt("last_activity_at", cutoffIso)
-    .or(
-      `last_agent_activity_at.is.null,last_agent_activity_at.lt.${cutoffIso}`
-    )
-    // last_agent_activity_at MUST stay in this projection because the .or()
-    // above references it. On a mutation that asks for a representation back,
-    // PostgREST resolves `or=` against the RETURNING projection rather than the
-    // base table, so a column filtered on but not selected raises
-    //   42703 column hermes_instances.last_agent_activity_at does not exist
-    // even though the column plainly exists. That is what broke this write from
-    // 2026-07-09 (#525) to 2026-07-16: the shutdown above had already run, the
-    // pause never got stamped, the row stayed active with a stopped VM, and
-    // recover-unhealthy-active-instances restarted it — an hourly
-    // stop/fail/restart loop across ~33 free-tier boxes. The plain .eq()/.lt()
-    // filters resolve against the base table and are unaffected, which is why
-    // only the .or() column is implicated. Verified against prod PostgREST: the
-    // or= still correctly restricts which rows are UPDATED (it is not merely a
-    // filter on what comes back), so the race guard's semantics are intact.
-    .select("id, last_agent_activity_at");
+  // Guard last_agent_activity_at with a two-branch CAS (.is null, then .lt cutoff)
+  // instead of .or() + .select() to avoid PostgREST < v14.4 (#3707/#4619) 42703.
+  const pausePatch = {
+    lifecycle_state: "paused",
+    paused_reason: "inactivity",
+    status: "stopped",
+    last_lifecycle_transition_at: new Date().toISOString(),
+  };
+  const pauseUpdate = () =>
+    supabase
+      .from("hermes_instances")
+      .update(pausePatch)
+      .eq("id", candidate.id)
+      .eq("lifecycle_state", "active")
+      .lt("last_activity_at", cutoffIso);
 
-  if (updateError) {
-    throw new Error(
-      `Failed to mark instance ${candidate.id} as paused: ${updateError.message}`
-    );
+  const firstPause = await pauseUpdate().is("last_agent_activity_at", null).select("id");
+  if (firstPause.error) {
+    throw new Error(`Failed to mark instance ${candidate.id} as paused: ${firstPause.error.message}`);
   }
-  if (!pausedRows || pausedRows.length === 0) {
-    return "raced";
+  if (firstPause.data && firstPause.data.length > 0) return "paused";
+
+  const secondPause = await pauseUpdate().lt("last_agent_activity_at", cutoffIso).select("id");
+  if (secondPause.error) {
+    throw new Error(`Failed to mark instance ${candidate.id} as paused: ${secondPause.error.message}`);
   }
-  return "paused";
+  return secondPause.data && secondPause.data.length > 0 ? "paused" : "raced";
 }
 
 export async function runInactivitySweep(

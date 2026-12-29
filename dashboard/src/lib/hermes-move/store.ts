@@ -36,15 +36,26 @@ export function createSupabaseMoveStore(): MoveStore {
       return check(res, "read move") as unknown as MoveRow | null;
     },
     async claimLease(id, leaseUntil, nowIso) {
-      const res = await db()
+      // Two-branch atomic CAS avoids PostgREST < v14.4 (#3707/#4619) PATCH + .or() + .select() 42703.
+      const first = await db()
         .from("hermes_computer_moves")
         .update({ lease_until: leaseUntil })
         .eq("id", id)
         .in("state", [...ACTIVE_STATES])
-        .or(`lease_until.is.null,lease_until.lt.${nowIso}`)
+        .is("lease_until", null)
         .select("*")
         .maybeSingle();
-      return check(res, "claim move lease") as unknown as MoveRow | null;
+      const firstRow = check(first, "claim move lease") as unknown as MoveRow | null;
+      if (firstRow) return firstRow;
+      const second = await db()
+        .from("hermes_computer_moves")
+        .update({ lease_until: leaseUntil })
+        .eq("id", id)
+        .in("state", [...ACTIVE_STATES])
+        .lt("lease_until", nowIso)
+        .select("*")
+        .maybeSingle();
+      return check(second, "claim move lease") as unknown as MoveRow | null;
     },
     async patchMove(id, patch: MovePatch) {
       check(await db().from("hermes_computer_moves").update(patch).eq("id", id).select("id"), "update move");

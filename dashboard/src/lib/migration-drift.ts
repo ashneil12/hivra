@@ -13,12 +13,17 @@ export interface MigrationDriftResult {
   totalApplied: number;
   missing: LocalMigrationEntry[];
   // `unexpected` is a prod-side migration whose name does not appear in
-  // the local manifest. We treat that as a warning, not a fatal — it
+  // the local manifest (and whose exact `(version, name)` pair is not in
+  // the historical allowlist). We treat that as a warning, not a fatal — it
   // typically means an out-of-band one-off (e.g. supabase studio editor,
   // emergency DDL during an incident) that hasn't been captured in the
   // repo yet. Worth surfacing so it eventually gets backfilled, but not
   // worth failing the build over.
   unexpected: AppliedMigration[];
+  // Applied ledger rows absent from the local manifest that matched an
+  // exact `(version, name)` entry in the historical allowlist. Exposed for
+  // observability without firing recurring unexpected-migration warnings.
+  ignoredHistorical: AppliedMigration[];
   // Local migrations whose VERSION timestamp in prod doesn't match the
   // filename version (typically because they were applied via the
   // supabase MCP `apply_migration` tool, which assigns a fresh timestamp
@@ -30,6 +35,24 @@ export interface MigrationDriftResult {
 export interface AppliedMigration {
   version: string;
   name: string;
+}
+
+export interface HistoricalAppliedMigration extends AppliedMigration {
+  reason?: string;
+}
+
+// Read-only exact `(version, name)` allowlist for verified historical
+// out-of-band ledger rows that should not trigger recurring drift warnings
+// (zero database DDL). Kept empty in public OSS; downstream deployments can
+// register their verified historical ledger pairs here without modifying
+// `supabase_migrations.schema_migrations`.
+export const HISTORICAL_APPLIED_MIGRATIONS: readonly HistoricalAppliedMigration[] =
+  [];
+
+export function migrationAllowlistKey(
+  entry: Pick<AppliedMigration, "version" | "name">
+): string {
+  return `${entry.version}:${entry.name}`;
 }
 
 interface VersionMismatch {
@@ -70,7 +93,8 @@ async function loadAppliedMigrations(
 
 export function diffMigrations(
   local: readonly LocalMigrationEntry[],
-  applied: readonly AppliedMigration[]
+  applied: readonly AppliedMigration[],
+  historicalAllowlist: readonly AppliedMigration[] = HISTORICAL_APPLIED_MIGRATIONS
 ): MigrationDriftResult {
   const appliedByName = new Map<string, AppliedMigration>();
   for (const row of applied) {
@@ -81,6 +105,10 @@ export function diffMigrations(
   for (const row of local) {
     localByName.set(row.name, row);
   }
+
+  const historicalKeys = new Set(
+    historicalAllowlist.map((entry) => migrationAllowlistKey(entry))
+  );
 
   const missing: LocalMigrationEntry[] = [];
   const versionMismatched: VersionMismatch[] = [];
@@ -100,9 +128,14 @@ export function diffMigrations(
   }
 
   const unexpected: AppliedMigration[] = [];
+  const ignoredHistorical: AppliedMigration[] = [];
   for (const row of applied) {
     if (!localByName.has(row.name)) {
-      unexpected.push(row);
+      if (historicalKeys.has(migrationAllowlistKey(row))) {
+        ignoredHistorical.push(row);
+      } else {
+        unexpected.push(row);
+      }
     }
   }
 
@@ -111,6 +144,7 @@ export function diffMigrations(
     totalApplied: applied.length,
     missing,
     unexpected,
+    ignoredHistorical,
     versionMismatched,
   };
 }
@@ -121,7 +155,7 @@ export async function runMigrationDriftCheck(): Promise<MigrationDriftResult> {
     throw new Error("Database not configured");
   }
   const applied = await loadAppliedMigrations(client);
-  return diffMigrations(LOCAL_MIGRATIONS, applied);
+  return diffMigrations(LOCAL_MIGRATIONS, applied, HISTORICAL_APPLIED_MIGRATIONS);
 }
 
 export const MIGRATION_DRIFT_LOG_SOURCE = LOG_SOURCE;

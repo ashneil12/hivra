@@ -808,24 +808,15 @@ describe("applyLiveUpdate", () => {
       lifecycle_state: "failed",
     });
     const filters = failed.filters;
-    // blocksInstanceLiveMutation's exclusions as or-filters: not deleted /
-    // scheduled, not in a blocked lifecycle, not a failed-archive row.
-    expect(filters).toContainEqual([
-      "or",
-      'status.is.null,status.not.in.("deleted","scheduled_for_deletion")',
-    ]);
-    expect(filters).toContainEqual([
-      "or",
-      'lifecycle_state.is.null,lifecycle_state.not.in.("cold_archived","pending_deletion","archiving","restoring","deleting","deleted")',
-    ]);
-    expect(filters).toContainEqual([
-      "or",
-      "lifecycle_state.neq.failed,archive_uri.is.null,archive_sha256.is.null,proxmox_vmid.not.is.null",
-    ]);
-    // Still in-flight under THIS attempt: redeploying with this attempt's
-    // transition stamp — a box-side callback verdict or another owner that
-    // moved the row rewrote both, so the stamp then stands down.
+    // Neither the pre-launch claim nor the launch-failure stamp may use .or()
+    // alongside .select("id") (PostgREST < v14.4 #3707/#4619 42703).
+    expect(claim.filters.some(([op]) => op === "or")).toBe(false);
+    expect(filters.some(([op]) => op === "or")).toBe(false);
+    // Still in-flight under THIS attempt: redeploying + provisioning with this
+    // attempt's transition stamp — strictly excluding deleted, blocked
+    // lifecycles, and failed-archive rows in a single .eq() query.
     expect(filters).toContainEqual(["eq", "status", "redeploying"]);
+    expect(filters).toContainEqual(["eq", "lifecycle_state", "provisioning"]);
     expect(filters).toContainEqual(["eq", "last_lifecycle_transition_at", attemptStamp]);
     // The guest-identity coordinates the boundary reads compared.
     expect(filters).toContainEqual(["eq", "proxmox_vmid", 201]);
@@ -835,6 +826,159 @@ describe("applyLiveUpdate", () => {
     expect(filters).toContainEqual(["eq", "ipv4_address", "10.250.0.1"]);
 
     consoleErrorSpy.mockRestore();
+  });
+
+  it("pins the null archive pointer (and uses zero .or()) when claiming a failed row without a proxmox_vmid", async () => {
+    (sshExec as jest.Mock).mockResolvedValue({ ok: true, stdout: "4242\n", stderr: "" });
+    const { supabase, writes } = liveUpdateDb({
+      snapshot: {
+        status: "failed",
+        lifecycle_state: "failed",
+        last_lifecycle_transition_at: "2026-01-01T00:00:00.000Z",
+        paused_reason: null,
+        gateway_url: "https://agent.example.com",
+        archive_uri: null,
+        archive_sha256: "abc",
+        proxmox_vmid: null,
+      },
+    });
+
+    const result = await applyLiveUpdate(
+      {
+        id: "inst-failed-no-vmid",
+        user_id: "user-123",
+        provider: "openai",
+        status: "failed",
+        lifecycle_state: "failed",
+        proxmox_vmid: null,
+        hetzner_server_id: 7,
+        api_key_encrypted: "enc-api-key",
+        api_server_key_encrypted: "enc-gateway",
+        config: {},
+      },
+      "127.0.0.1",
+      {},
+      supabase,
+      { initiator: USER_LIVE_UPDATE }
+    );
+
+    expect(result.applied).toBe(true);
+    expect(writes[0].filters).toContainEqual(["eq", "lifecycle_state", "failed"]);
+    expect(writes[0].filters).toContainEqual(["is", "proxmox_vmid", null]);
+    expect(writes[0].filters).toContainEqual(["is", "archive_uri", null]);
+    expect(writes[0].filters.some(([op]) => op === "or")).toBe(false);
+  });
+
+  it("refuses before claiming when the fresh pre-attempt snapshot moved into a blocked failed-archive state", async () => {
+    const { supabase, update } = liveUpdateDb({
+      snapshot: {
+        status: "failed",
+        lifecycle_state: "failed",
+        last_lifecycle_transition_at: "2026-01-01T00:00:00.000Z",
+        paused_reason: null,
+        gateway_url: "https://agent.example.com",
+        archive_uri: "s3://cold/archive.tar.zst",
+        archive_sha256: "deadbeef",
+        proxmox_vmid: null,
+      },
+    });
+
+    const result = await applyLiveUpdate(
+      {
+        id: "inst-failed-archived",
+        user_id: "user-123",
+        provider: "openai",
+        status: "failed",
+        lifecycle_state: "failed",
+        proxmox_vmid: null,
+        hetzner_server_id: 7,
+        api_key_encrypted: "enc-api-key",
+        api_server_key_encrypted: "enc-gateway",
+        config: {},
+      },
+      "127.0.0.1",
+      {},
+      supabase,
+      { initiator: USER_LIVE_UPDATE }
+    );
+
+    expect(result.applied).toBe(false);
+    expect(update).not.toHaveBeenCalled();
+    expect(sshExec).not.toHaveBeenCalled();
+  });
+
+  it("prefers fresh preAttemptRow.proxmox_vmid and refuses coordinate drift before attempting claim", async () => {
+    const { supabase: sb1, update: update1 } = liveUpdateDb({
+      snapshot: {
+        status: "failed",
+        lifecycle_state: "failed",
+        last_lifecycle_transition_at: "2026-01-01T00:00:00.000Z",
+        paused_reason: null,
+        gateway_url: "https://agent.example.com",
+        archive_uri: "s3://cold/archive.tar.zst",
+        archive_sha256: "deadbeef",
+        proxmox_vmid: 201,
+      },
+    });
+    const res1 = await applyLiveUpdate(
+      {
+        id: "inst-null-vs-vmid",
+        user_id: "user-123",
+        provider: "openai",
+        status: "failed",
+        lifecycle_state: "failed",
+        proxmox_vmid: null,
+        hetzner_server_id: 7,
+        api_key_encrypted: "enc-api-key",
+        api_server_key_encrypted: "enc-gateway",
+        config: {},
+      },
+      "127.0.0.1",
+      {},
+      sb1,
+      { initiator: USER_LIVE_UPDATE }
+    );
+    expect(res1).toMatchObject({
+      applied: false,
+      error: expect.stringContaining("moved or was restored"),
+    });
+    expect(update1).not.toHaveBeenCalled();
+
+    const { supabase: sb2, update: update2 } = liveUpdateDb({
+      snapshot: {
+        status: "failed",
+        lifecycle_state: "failed",
+        last_lifecycle_transition_at: "2026-01-01T00:00:00.000Z",
+        paused_reason: null,
+        gateway_url: "https://agent.example.com",
+        archive_uri: "s3://cold/archive.tar.zst",
+        archive_sha256: "deadbeef",
+        proxmox_vmid: null,
+      },
+    });
+    const res2 = await applyLiveUpdate(
+      {
+        id: "inst-vmid-vs-null",
+        user_id: "user-123",
+        provider: "openai",
+        status: "failed",
+        lifecycle_state: "failed",
+        proxmox_vmid: 201,
+        hetzner_server_id: 7,
+        api_key_encrypted: "enc-api-key",
+        api_server_key_encrypted: "enc-gateway",
+        config: {},
+      },
+      "127.0.0.1",
+      {},
+      sb2,
+      { initiator: USER_LIVE_UPDATE }
+    );
+    expect(res2).toMatchObject({
+      applied: false,
+      error: expect.stringContaining("moved or was restored"),
+    });
+    expect(update2).not.toHaveBeenCalled();
   });
 
   it("leaves the row's new owner alone when the launch-failure stamp matches nothing", async () => {

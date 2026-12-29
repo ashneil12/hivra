@@ -1,4 +1,8 @@
-import { diffMigrations } from "@/lib/migration-drift";
+import {
+  diffMigrations,
+  HISTORICAL_APPLIED_MIGRATIONS,
+  migrationAllowlistKey,
+} from "@/lib/migration-drift";
 
 describe("diffMigrations", () => {
   it("returns zero drift when local and applied match by name", () => {
@@ -15,6 +19,7 @@ describe("diffMigrations", () => {
 
     expect(result.missing).toEqual([]);
     expect(result.unexpected).toEqual([]);
+    expect(result.ignoredHistorical).toEqual([]);
     expect(result.versionMismatched).toEqual([]);
     expect(result.totalLocal).toBe(2);
     expect(result.totalApplied).toBe(2);
@@ -42,6 +47,7 @@ describe("diffMigrations", () => {
       "managed_venice_token_quotes",
     ]);
     expect(result.unexpected).toEqual([]);
+    expect(result.ignoredHistorical).toEqual([]);
   });
 
   it("flags applied migrations that don't exist in the local repo", () => {
@@ -62,6 +68,7 @@ describe("diffMigrations", () => {
         name: "emergency_index_for_incident_42",
       },
     ]);
+    expect(result.ignoredHistorical).toEqual([]);
   });
 
   it("flags version mismatch when the same migration name was applied with a different timestamp", () => {
@@ -103,5 +110,81 @@ describe("diffMigrations", () => {
     expect(result.missing).toEqual([]);
     expect(result.unexpected).toEqual([]);
     expect(result.versionMismatched).toHaveLength(1);
+  });
+
+  it("moves exact (version, name) allowlisted historical rows out of unexpected into ignoredHistorical", () => {
+    const local = [{ version: "20260101000000", name: "alpha" }];
+    const historical = {
+      version: "20260429070604",
+      name: "historical_one_off_repair",
+    };
+    const applied = [
+      { version: "20260101000000", name: "alpha" },
+      historical,
+    ];
+
+    const result = diffMigrations(local, applied, [historical]);
+
+    expect(result.missing).toEqual([]);
+    expect(result.unexpected).toEqual([]);
+    expect(result.ignoredHistorical).toEqual([historical]);
+    expect(migrationAllowlistKey(historical)).toBe(
+      "20260429070604:historical_one_off_repair"
+    );
+  });
+
+  it("still alerts when an allowlisted name is reused with a new version or an allowlisted version is reused with a new name", () => {
+    const local = [{ version: "20260101000000", name: "alpha" }];
+    const allowlist = [
+      { version: "20260429070604", name: "historical_one_off_repair" },
+    ];
+    const reusedNameNewVersion = {
+      version: "20261229120000",
+      name: "historical_one_off_repair",
+    };
+    const reusedVersionNewName = {
+      version: "20260429070604",
+      name: "unexpected_new_ddl",
+    };
+    const applied = [
+      { version: "20260101000000", name: "alpha" },
+      allowlist[0],
+      reusedNameNewVersion,
+      reusedVersionNewName,
+    ];
+
+    const result = diffMigrations(local, applied, allowlist);
+
+    expect(result.missing).toEqual([]);
+    expect(result.ignoredHistorical).toEqual([allowlist[0]]);
+    expect(result.unexpected).toEqual([
+      reusedNameNewVersion,
+      reusedVersionNewName,
+    ]);
+  });
+
+  it("never masks missing local migrations when an allowlist is supplied", () => {
+    const local = [
+      { version: "20260101000000", name: "alpha" },
+      { version: "20260102000000", name: "beta_missing" },
+    ];
+    const applied = [
+      { version: "20260101000000", name: "alpha" },
+      { version: "20260429070604", name: "historical_one_off_repair" },
+    ];
+
+    const result = diffMigrations(local, applied, [
+      { version: "20260429070604", name: "historical_one_off_repair" },
+      { version: "20260102000000", name: "beta_missing" },
+    ]);
+
+    expect(result.missing).toEqual([
+      { version: "20260102000000", name: "beta_missing" },
+    ]);
+    expect(result.unexpected).toEqual([]);
+    expect(result.ignoredHistorical).toEqual([
+      { version: "20260429070604", name: "historical_one_off_repair" },
+    ]);
+    expect(HISTORICAL_APPLIED_MIGRATIONS).toEqual([]);
   });
 });
