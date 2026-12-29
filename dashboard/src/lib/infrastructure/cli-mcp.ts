@@ -36,20 +36,8 @@ import {
   listHermesInstancesForUser,
   updateCustomServiceForUser,
 } from "@/lib/services/custom-services-service";
-import {
-  AUDIT_ACTOR_CLASSES,
-  BREAK_GLASS_GRANTEE_TYPES,
-  BREAK_GLASS_MAX_TTL_SECONDS,
-  BREAK_GLASS_MIN_TTL_SECONDS,
-  BREAK_GLASS_SCOPES,
-  BREAK_GLASS_TOKEN_PATTERN,
-  EncryptedAccessError,
-  createBreakGlassGrantForOwner,
-  listBreakGlassGrantsForOwner,
-  readInstanceAttestationForOwner,
-  readUnifiedAccessLogForOwner,
-  revokeBreakGlassGrantForOwner,
-} from "@/lib/security/encrypted-sandboxes";
+import { handleEncryptedAccessMcpTool } from "@/lib/infrastructure/cli-mcp-encrypted-access";
+import { EncryptedAccessError } from "@/lib/security/encrypted-sandboxes";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export {
@@ -125,47 +113,6 @@ const ExecOnComputerArgsSchema = z.object({
   (v) => !v.argv || v.argv.reduce((sum, item) => sum + Buffer.byteLength(item), 0) <= 16 * 1024,
   "Command arguments exceed 16 KB limit.",
 );
-
-const EncryptionPostureArgsSchema = z.object({
-  targetType: z.enum(["computer", "sandbox"]),
-  targetId: z.string().trim().min(1).max(120),
-}).strict();
-
-const ListAccessGrantsArgsSchema = z.object({
-  targetType: z.enum(["computer", "sandbox"]),
-  targetId: z.string().trim().min(1).max(120),
-  limit: z.number().int().min(1).max(100).optional(),
-}).strict();
-
-const ReadAccessLogArgsSchema = z.object({
-  targetType: z.enum(["computer", "sandbox"]),
-  targetId: z.string().trim().min(1).max(120),
-  verify: z.boolean().default(true),
-  limit: z.number().int().min(1).max(1000).optional(),
-  actorClass: z.enum(AUDIT_ACTOR_CLASSES).optional(),
-}).strict();
-
-const RevokeAccessGrantArgsSchema = z.object({
-  grantId: z.string().uuid(),
-  targetType: z.enum(["computer", "sandbox"]).optional(),
-  targetId: z.string().trim().min(1).max(120).optional(),
-}).strict();
-
-const RequestAccessGrantArgsSchema = z.object({
-  targetType: z.enum(["computer", "sandbox"]),
-  targetId: z.string().trim().min(1).max(120),
-  scopes: z.array(z.enum(BREAK_GLASS_SCOPES)).min(1).max(BREAK_GLASS_SCOPES.length),
-  ttlSeconds: z
-    .number()
-    .int()
-    .min(BREAK_GLASS_MIN_TTL_SECONDS)
-    .max(BREAK_GLASS_MAX_TTL_SECONDS)
-    .default(1800),
-  granteeType: z.enum(BREAK_GLASS_GRANTEE_TYPES).default("hivra_support"),
-  granteeLabel: z.string().trim().min(1).max(120),
-  granteeActorId: z.string().trim().min(1).max(120).optional(),
-  reason: z.string().trim().min(1).max(500),
-}).strict();
 
 function toolAllowed(resolved: ResolvedHubUser, tool: CliMcpToolDefinition): boolean {
   if (tool.anyScope) {
@@ -502,118 +449,19 @@ async function callCliMcpTool(
         return toolResult(execResult);
       }
 
-      case "hivra_get_encryption_posture": {
-        const parsed = EncryptionPostureArgsSchema.safeParse(args);
-        if (!parsed.success) {
-          return toolResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments." }, true);
-        }
-        const instanceId = await resolveCloudComputerId(context.resolved.userId, parsed.data.targetId);
-        const posture = await readInstanceAttestationForOwner({
-          userId: context.resolved.userId,
-          instanceId,
-        });
-        return toolResult(posture);
-      }
-
-      case "hivra_list_access_grants": {
-        const parsed = ListAccessGrantsArgsSchema.safeParse(args);
-        if (!parsed.success) {
-          return toolResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments." }, true);
-        }
-        const instanceId = await resolveCloudComputerId(context.resolved.userId, parsed.data.targetId);
-        const listed = await listBreakGlassGrantsForOwner({
-          userId: context.resolved.userId,
-          instanceId,
-          limit: parsed.data.limit,
-        });
-        return toolResult(listed);
-      }
-
-      case "hivra_read_access_log": {
-        const parsed = ReadAccessLogArgsSchema.safeParse(args);
-        if (!parsed.success) {
-          return toolResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments." }, true);
-        }
-        const instanceId = await resolveCloudComputerId(context.resolved.userId, parsed.data.targetId);
-        const logResult = await readUnifiedAccessLogForOwner({
-          userId: context.resolved.userId,
-          instanceId,
-          verify: parsed.data.verify,
-          limit: parsed.data.limit,
-          actorClass: parsed.data.actorClass ?? null,
-        });
-        return toolResult(logResult);
-      }
-
-      case "hivra_revoke_access_grant": {
-        const limited = context.checkRateLimit?.("cli_access_grant_revoke", 30, 60_000);
-        if (limited) return toolResult({ error: limited }, true);
-        const parsed = RevokeAccessGrantArgsSchema.safeParse(args);
-        if (!parsed.success) {
-          return toolResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments." }, true);
-        }
-        const expectedInstanceId = parsed.data.targetId
-          ? await resolveCloudComputerId(context.resolved.userId, parsed.data.targetId)
-          : undefined;
-        const revoked = await revokeBreakGlassGrantForOwner({
-          userId: context.resolved.userId,
-          grantId: parsed.data.grantId,
-          ...(expectedInstanceId ? { expectedInstanceId } : {}),
-        });
-        return toolResult(revoked);
-      }
-
+      case "hivra_get_encryption_posture":
+      case "hivra_list_access_grants":
+      case "hivra_read_access_log":
+      case "hivra_revoke_access_grant":
       case "hivra_request_access_grant": {
-        const limited = context.checkRateLimit?.("cli_access_grant_request", 10, 60_000);
-        if (limited) return toolResult({ error: limited }, true);
-        const parsed = RequestAccessGrantArgsSchema.safeParse(args);
-        if (!parsed.success) {
-          return toolResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments." }, true);
-        }
-        const instanceId = await resolveCloudComputerId(context.resolved.userId, parsed.data.targetId);
-        // Security invariant: MCP NEVER mints directly and NEVER receives raw hbg_ tokens.
-        const created = await createBreakGlassGrantForOwner({
+        const encryptedResult = await handleEncryptedAccessMcpTool(name, args, {
           userId: context.resolved.userId,
-          instanceId,
-          hubOrigin: context.hubUrl,
-          authChannel: "mcp",
-          sessionOrigin: "cli",
-          body: {
-            mode: "pending_approval",
-            scopes: parsed.data.scopes,
-            ttlSeconds: parsed.data.ttlSeconds,
-            granteeType: parsed.data.granteeType,
-            granteeLabel: parsed.data.granteeLabel,
-            ...(parsed.data.granteeActorId ? { granteeActorId: parsed.data.granteeActorId } : {}),
-            reason: parsed.data.reason,
-          },
+          hubUrl: context.hubUrl,
+          checkRateLimit: context.checkRateLimit,
+          resolveInstanceId: resolveCloudComputerId,
+          toolResult,
         });
-        if (created.kind !== "pending_approval") {
-          return toolResult(
-            {
-              error: "MCP temporary access requests must create a pending approval request.",
-              code: "step_up_required",
-            },
-            true,
-          );
-        }
-        const safePayload = {
-          grantId: created.grant.grantId,
-          status: created.grant.status,
-          targetType: created.grant.targetType,
-          targetId: created.grant.instanceId,
-          approvalUrl: created.approvalUrl,
-          expiresAt: created.approvalExpiresAt,
-          requestedTtlSeconds: created.grant.requestedTtlSeconds,
-          scopes: created.grant.scopes,
-          grantee: created.grant.grantee,
-          reason: created.grant.reason,
-          message: created.message,
-        };
-        if (BREAK_GLASS_TOKEN_PATTERN.test(JSON.stringify(safePayload))) {
-          return toolResult({ error: "Refused to return break-glass token material to MCP." }, true);
-        }
-        return toolResult(safePayload);
+        return encryptedResult ?? toolResult({ error: `Unknown tool: ${name}` }, true);
       }
 
       default:

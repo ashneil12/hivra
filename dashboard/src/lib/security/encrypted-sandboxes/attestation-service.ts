@@ -1,14 +1,14 @@
-import { supabaseAdmin } from "@/lib/supabase";
 import {
   verifyLockdownReceipt,
   type SignedLockdownReceipt,
 } from "./audit-chain";
-import { EncryptedAccessError } from "./errors";
 import {
+  getEncryptedAccessDb,
   loadInstanceEncryptionKey,
   loadOwnedInstance,
   resolveInstanceTargetType,
-} from "./access-grants-service";
+  type EncryptedAccessDbClient,
+} from "./access-grants-helpers";
 import { extractGuestPublicKeyPemFromReceipt } from "./access-log-service";
 import type {
   ConfidentialHardwareType,
@@ -16,9 +16,6 @@ import type {
   KekProvider,
   StorageMode,
 } from "./types";
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase admin client is untyped across service modules
-type Db = any;
 
 export interface Tier2AttestationQuoteSummary {
   hardware: ConfidentialHardwareType;
@@ -71,7 +68,7 @@ export type InstanceAttestationResponse =
     };
 
 export interface AttestationServiceDeps {
-  db?: Db;
+  db?: EncryptedAccessDbClient;
   guestPublicKeyPem?: string | null;
   now?: () => Date;
 }
@@ -176,15 +173,7 @@ export async function readInstanceAttestationForOwner(
   input: { userId: string; instanceId: string },
   deps: AttestationServiceDeps = {},
 ): Promise<InstanceAttestationResponse> {
-  const db = deps.db ?? supabaseAdmin;
-  if (!db) {
-    throw new EncryptedAccessError({
-      status: 503,
-      code: "service_unavailable",
-      message: "Database backend is temporarily unavailable. Retry shortly.",
-      retryable: true,
-    });
-  }
+  const db = getEncryptedAccessDb(deps);
 
   const nowIso = (deps.now ? deps.now() : new Date()).toISOString();
   const instance = await loadOwnedInstance(db, input.userId, input.instanceId);

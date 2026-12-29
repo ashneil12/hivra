@@ -52,6 +52,7 @@ import {
   sanitizeEncryptedAccessErrorMessage,
   signLockdownReceipt,
   verifyBreakGlassToken,
+  type EncryptedAccessDbClient,
 } from "@/lib/security/encrypted-sandboxes";
 import {
   CONSOLE_LOCK_COOKIE,
@@ -149,7 +150,7 @@ function createFakeDb(seed: Partial<FakeTables> = {}) {
       return out;
     };
 
-    const builder: Record<string, unknown> = {
+    const builder = {
       select() {
         return builder;
       },
@@ -171,7 +172,7 @@ function createFakeDb(seed: Partial<FakeTables> = {}) {
         filters.push((row) => row[col] !== val);
         return builder;
       },
-      in(col: string, vals: unknown[]) {
+      in(col: string, vals: readonly unknown[]) {
         filters.push((row) => vals.includes(row[col]));
         return builder;
       },
@@ -195,14 +196,21 @@ function createFakeDb(seed: Partial<FakeTables> = {}) {
         const res = execute();
         return { data: res[0] ?? null, error: res[0] ? null : { message: "No row" } };
       },
-      then(resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) {
+      then<TResult1 = { data: unknown; error: unknown }, TResult2 = never>(
+        resolve?: ((v: { data: unknown; error: unknown }) => TResult1 | PromiseLike<TResult1>) | null,
+        reject?: ((e: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+      ) {
         return Promise.resolve({ data: execute(), error: null }).then(resolve, reject);
       },
     };
     return builder;
   };
 
-  return { db: { from }, tables, insertedGrants };
+  const db: EncryptedAccessDbClient = {
+    from: (tableName: string) => from(tableName as keyof FakeTables),
+  };
+
+  return { db, tables, insertedGrants };
 }
 
 function makeSignedReceiptFixture(

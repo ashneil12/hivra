@@ -1,4 +1,3 @@
-import { supabaseAdmin } from "@/lib/supabase";
 import {
   AUDIT_CHAIN_GENESIS_PREV_HASH,
   verifyAuditChain,
@@ -8,14 +7,13 @@ import {
 import { computeEd25519PublicKeySha256 } from "./break-glass";
 import { EncryptedAccessError } from "./errors";
 import {
+  getEncryptedAccessDb,
   loadInstanceEncryptionKey,
   loadOwnedInstance,
   resolveInstanceTargetType,
-} from "./access-grants-service";
+  type EncryptedAccessDbClient,
+} from "./access-grants-helpers";
 import { AUDIT_ACTOR_CLASSES, type AuditActorClass } from "./types";
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase admin client is untyped across service modules
-type Db = any;
 
 interface AuditChainDbRow {
   id: number;
@@ -68,7 +66,7 @@ export interface UnifiedAccessLogResponse {
 }
 
 export interface AccessLogServiceDeps {
-  db?: Db;
+  db?: EncryptedAccessDbClient;
   guestPublicKeyPem?: string | null;
 }
 
@@ -101,15 +99,7 @@ export async function readUnifiedAccessLogForOwner(
   },
   deps: AccessLogServiceDeps = {},
 ): Promise<UnifiedAccessLogResponse> {
-  const db = deps.db ?? supabaseAdmin;
-  if (!db) {
-    throw new EncryptedAccessError({
-      status: 503,
-      code: "service_unavailable",
-      message: "Database backend is temporarily unavailable. Retry shortly.",
-      retryable: true,
-    });
-  }
+  const db = getEncryptedAccessDb(deps);
 
   const instance = await loadOwnedInstance(db, input.userId, input.instanceId);
   const targetType = resolveInstanceTargetType(instance);
