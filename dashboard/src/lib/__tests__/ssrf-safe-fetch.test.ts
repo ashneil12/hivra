@@ -167,7 +167,7 @@ describe("ssrfSafeLookup", () => {
 describe("privateNetworkSafeLookup", () => {
   beforeEach(() => mockLookup.mockReset());
 
-  it("allows RFC1918/CGNAT/ULA addresses while still blocking metadata, loopback, and unspecified", async () => {
+  it("allows RFC1918/CGNAT/ULA/loopback addresses while still blocking metadata, unspecified, and link-local", async () => {
     const runPrivate = (host: string): Promise<LookupResult> =>
       new Promise((resolve) => {
         privateNetworkSafeLookup(host, {}, (err, address, family) => resolve({ err, address, family }));
@@ -179,7 +179,10 @@ describe("privateNetworkSafeLookup", () => {
     resolveTo([{ address: "100.64.1.2", family: 4 }]);
     expect(await runPrivate("tailscale.internal")).toEqual({ err: null, address: "100.64.1.2", family: 4 });
 
-    for (const blockedIp of ["169.254.169.254", "100.100.100.200", "fd00:ec2::254", "127.0.0.1", "0.0.0.0", "fe80::1", "::1"]) {
+    resolveTo([{ address: "127.0.0.1", family: 4 }]);
+    expect(await runPrivate("local-gbrain.internal")).toEqual({ err: null, address: "127.0.0.1", family: 4 });
+
+    for (const blockedIp of ["169.254.169.254", "100.100.100.200", "fd00:ec2::254", "0.0.0.0", "fe80::1"]) {
       resolveTo([{ address: blockedIp, family: blockedIp.includes(":") ? 6 : 4 }]);
       const res = await runPrivate("rebind.internal");
       expect(res.err?.message).toContain("ssrf_blocked");
@@ -294,7 +297,10 @@ describe("env proxy delegation (NODE_USE_ENV_PROXY=1)", () => {
       ssrfSafeFetch("http://100.100.100.200/latest/meta-data/", {}, { allowPrivateNetwork: true }),
     ).rejects.toThrow(/ssrf_blocked/);
     await expect(
-      ssrfSafeFetch("http://127.0.0.1:8080/admin", {}, { allowPrivateNetwork: true }),
+      ssrfSafeFetch("http://0.0.0.0:8080/admin", {}, { allowPrivateNetwork: true }),
+    ).rejects.toThrow(/ssrf_blocked/);
+    await expect(
+      ssrfSafeFetch("http://127.0.0.1:8080/admin"),
     ).rejects.toThrow(/ssrf_blocked/);
     await expect(
       directSslipSafeFetch("https://user:pass@93-184-216-34.sslip.io/probe"),
