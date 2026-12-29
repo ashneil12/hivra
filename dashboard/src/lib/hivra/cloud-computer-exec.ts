@@ -11,6 +11,7 @@ import {
 } from "@/lib/agent-links/exec-program";
 import { resolveHivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
 import { executeGvisorComputerCommand, GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
+import { checkProxmoxInstanceEncryptionPosture } from "@/lib/hivra/proxmox-lockdown";
 import { wakeForUserAction } from "@/lib/hivra/sleep-aware";
 import { log } from "@/lib/logger";
 import { runProxmoxHostScriptWithStdin } from "@/lib/services/proxmox-instance-service";
@@ -46,6 +47,7 @@ function statusForErrorCode(code: string): number {
     case "not_ready":
     case "not_running":
     case "unsupported":
+    case "accessd_required":
       return 409;
     default:
       return 503;
@@ -227,6 +229,22 @@ export async function executeCloudComputerCommand(
     throw new CloudComputerExecError(
       "unsupported",
       `Command execution via CLI/preview proxy is not supported on ${substrate} computers yet.`,
+      409,
+    );
+  }
+
+  const posture = await checkProxmoxInstanceEncryptionPosture(computerId, record);
+  if (posture.status === "lookup_failed") {
+    throw new CloudComputerExecError(
+      "database_failed",
+      "Failed to verify computer encryption posture before execution.",
+      500,
+    );
+  }
+  if (posture.status === "locked") {
+    throw new CloudComputerExecError(
+      "accessd_required",
+      "This encrypted computer has zero standing host access; execute commands through in-guest hivra-accessd with an owner workload or temporary access token.",
       409,
     );
   }

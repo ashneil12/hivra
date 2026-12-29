@@ -54,6 +54,23 @@ PREPARED_RUNTIME="${HIVRA_PREPARED_RUNTIME:-}"
 PROV_DIR="${HIVRA_PROV_DIR:-/opt/hivra/provisioner}"
 STORAGE="${HIVRA_STORAGE:-local-lvm}"
 DISK_GB="${HIVRA_DISK_GB:-40}"
+ENCRYPTED_WORKSPACE="${HIVRA_ENCRYPTED_WORKSPACE:-0}"
+case "$ENCRYPTED_WORKSPACE" in 0|1) ;; *)
+  echo "[hivra-prov] invalid HIVRA_ENCRYPTED_WORKSPACE value (expected 0 or 1)" >&2
+  exit 1
+;; esac
+OS_DISK_GB="${HIVRA_OS_DISK_GB:-16}"
+[[ "$OS_DISK_GB" =~ ^[0-9]+$ ]] && [ "$OS_DISK_GB" -ge 8 ] && [ "$OS_DISK_GB" -le 256 ] \
+  || { echo "[hivra-prov] invalid HIVRA_OS_DISK_GB value" >&2; exit 1; }
+if [ "$ENCRYPTED_WORKSPACE" = "1" ] && [ -n "$STANDBY_ACTION" ]; then
+  echo "[hivra-prov] encrypted workspace cannot be combined with standby actions" >&2
+  exit 1
+fi
+ACCESSD_DIR="${HIVRA_ACCESSD_DIR:-${PROV_DIR}/accessd}"
+LOCKDOWN_LUKS_UUID=""
+LOCKDOWN_RECEIPT_JSON=""
+LOCKDOWN_GUEST_PUBKEY_SHA256=""
+LOCKDOWN_GUEST_PUBKEY_PEM=""
 CHAT_PORT="${HIVRA_CHAT_PORT:-8080}"
 NAMESERVERS="${HIVRA_NAMESERVERS:-185.12.64.1 185.12.64.2 1.1.1.1 8.8.8.8}"
 VM_KEY="${HIVRA_VM_SSH_KEY_PATH:-/etc/hivra/keys/vm-orchestrator}"
@@ -311,6 +328,15 @@ if [ -n "$SECRET_ENV_FILE" ]; then
     grep -q -m1 -E "^$1=" "$SECRET_ENV_FILE" 2>/dev/null || return 0
     read_secret_b64 "$1"
   }
+  # Raw base64 reader (no base64 -d) for binary secrets like the 512-bit LUKS2 DEK
+  # so NUL/LF bytes are never stripped by bash command substitution.
+  read_optional_raw_b64() {
+    local key="$1" line encoded
+    line="$(grep -m1 -E "^${key}=" "$SECRET_ENV_FILE" 2>/dev/null)" || return 0
+    encoded="${line#*=}"
+    [[ "$encoded" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || fail "secret input $key contains invalid base64"
+    printf '%s' "$encoded"
+  }
   HIVRA_TUNNEL_TOKEN="$(read_secret_b64 HIVRA_TUNNEL_TOKEN_B64)"
   HIVRA_TUNNEL_URL="$(read_secret_b64 HIVRA_TUNNEL_URL_B64)"
   HIVRA_MODEL_KEY="$(read_secret_b64 HIVRA_MODEL_KEY_B64)"
@@ -321,6 +347,11 @@ if [ -n "$SECRET_ENV_FILE" ]; then
   HIVRA_CALLBACK_URL="$(read_optional_secret_b64 HIVRA_CALLBACK_URL_B64)"
   HIVRA_CALLBACK_TOKEN="$(read_optional_secret_b64 HIVRA_CALLBACK_TOKEN_B64)"
   HIVRA_CALLBACK_AGENT_ID="$(read_optional_secret_b64 HIVRA_CALLBACK_AGENT_ID_B64)"
+  HIVRA_WORKSPACE_DEK_B64="$(read_optional_raw_b64 HIVRA_WORKSPACE_DEK_B64)"
+  HIVRA_LOCKDOWN_CP_PUBKEY="$(read_optional_secret_b64 HIVRA_LOCKDOWN_CP_PUBKEY_B64)"
+  HIVRA_LOCKDOWN_OWNER_PUBKEY="$(read_optional_secret_b64 HIVRA_LOCKDOWN_OWNER_PUBKEY_B64)"
+  HIVRA_LOCKDOWN_TENANT_ID="$(read_optional_secret_b64 HIVRA_LOCKDOWN_TENANT_ID_B64)"
+  HIVRA_LOCKDOWN_INSTANCE_ID="$(read_optional_secret_b64 HIVRA_LOCKDOWN_INSTANCE_ID_B64)"
   rm -f -- "$SECRET_ENV_FILE"
   SECRET_ENV_FILE=""
 else
@@ -334,10 +365,31 @@ else
   HIVRA_CALLBACK_URL="${HIVRA_CALLBACK_URL:-}"
   HIVRA_CALLBACK_TOKEN="${HIVRA_CALLBACK_TOKEN:-}"
   HIVRA_CALLBACK_AGENT_ID="${HIVRA_CALLBACK_AGENT_ID:-}"
+  HIVRA_WORKSPACE_DEK_B64="${HIVRA_WORKSPACE_DEK_B64:-}"
+  HIVRA_LOCKDOWN_CP_PUBKEY="${HIVRA_LOCKDOWN_CP_PUBKEY:-}"
+  HIVRA_LOCKDOWN_OWNER_PUBKEY="${HIVRA_LOCKDOWN_OWNER_PUBKEY:-}"
+  HIVRA_LOCKDOWN_TENANT_ID="${HIVRA_LOCKDOWN_TENANT_ID:-}"
+  HIVRA_LOCKDOWN_INSTANCE_ID="${HIVRA_LOCKDOWN_INSTANCE_ID:-}"
 fi
-# The reporter credential, catalog app spec, and callback token never leak to
-# child processes of this script.
-export -n HIVRA_ACTIVITY_TELEMETRY HIVRA_CATALOG_APP HIVRA_CALLBACK_URL HIVRA_CALLBACK_TOKEN HIVRA_CALLBACK_AGENT_ID
+# The reporter credential, catalog app spec, callback token, and workspace DEK
+# never leak to child processes of this script.
+export -n HIVRA_ACTIVITY_TELEMETRY HIVRA_CATALOG_APP HIVRA_CALLBACK_URL HIVRA_CALLBACK_TOKEN HIVRA_CALLBACK_AGENT_ID HIVRA_WORKSPACE_DEK_B64 HIVRA_LOCKDOWN_CP_PUBKEY HIVRA_LOCKDOWN_OWNER_PUBKEY
+if [ "$ENCRYPTED_WORKSPACE" = "1" ] && [ "$PROVISION_MODE" = install ]; then
+  HIVRA_LOCKDOWN_INSTANCE_ID="${HIVRA_LOCKDOWN_INSTANCE_ID:-${HIVRA_COMPUTER_ID:-$OPERATION_ID}}"
+  [[ "$HIVRA_LOCKDOWN_INSTANCE_ID" =~ $UUID_PATTERN ]] || fail "encrypted workspace requires a lowercase UUID instance id"
+  [ -n "${HIVRA_WORKSPACE_DEK_B64:-}" ] || fail "encrypted workspace requires HIVRA_WORKSPACE_DEK_B64"
+  [ -n "${HIVRA_LOCKDOWN_CP_PUBKEY:-}" ] || fail "encrypted workspace requires HIVRA_LOCKDOWN_CP_PUBKEY"
+  [ -n "${HIVRA_LOCKDOWN_TENANT_ID:-}" ] || fail "encrypted workspace requires HIVRA_LOCKDOWN_TENANT_ID"
+  for asset in hivra-accessd.mjs hivra-accessd.service hivra-proxmox-lockdown.py; do
+    [ -f "${ACCESSD_DIR}/${asset}" ] && [ ! -L "${ACCESSD_DIR}/${asset}" ] \
+      || fail "encrypted workspace asset ${asset} missing in ${ACCESSD_DIR}"
+  done
+  ACCESSD_SHA256="$(sha256sum "${ACCESSD_DIR}/hivra-accessd.mjs" | awk '{print $1}')"
+  ACCESSD_SERVICE_SHA256="$(sha256sum "${ACCESSD_DIR}/hivra-accessd.service" | awk '{print $1}')"
+  if [ -n "${HIVRA_EXPECTED_ACCESSD_SHA256:-}" ] && [ "$ACCESSD_SHA256" != "$HIVRA_EXPECTED_ACCESSD_SHA256" ]; then
+    fail "hivra-accessd.mjs digest mismatch"
+  fi
+fi
 HIVRA_COMPUTER_ID="${HIVRA_COMPUTER_ID:-}"
 HIVRA_CONTROL_ORIGIN="${HIVRA_CONTROL_ORIGIN:-}"
 validate_named_tunnel_input() {
@@ -385,7 +437,7 @@ fi
 
 if [ "$STANDBY_ACTION" != continue ]; then
 install -m 0600 "${VM_KEY}.pub" "$CIKEYS"
-if [ "$STANDBY_ACTION" != stage ] && [ -n "${HIVRA_OPERATOR_PUBLIC_KEY_PATH:-}" ] && [ -f "${HIVRA_OPERATOR_PUBLIC_KEY_PATH}" ]; then
+if [ "$ENCRYPTED_WORKSPACE" != "1" ] && [ "$STANDBY_ACTION" != stage ] && [ -n "${HIVRA_OPERATOR_PUBLIC_KEY_PATH:-}" ] && [ -f "${HIVRA_OPERATOR_PUBLIC_KEY_PATH}" ]; then
   cat "${HIVRA_OPERATOR_PUBLIC_KEY_PATH}" >> "$CIKEYS"
 fi
 
@@ -486,13 +538,26 @@ if [ "$CLONED_FROM_TEMPLATE" = "1" ]; then
   qm set "$VMID" --tags "$TAGS" --memory "$MEM_MB" --cores "$CORES" --cpu host     --cpulimit "$CPU_LIMIT" --net0 "virtio,bridge=${BRIDGE}"     --ipconfig0 "ip=${IP}/24,gw=${GW}" --ide2 "${STORAGE}:cloudinit"     --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS"     --nameserver "$NAMESERVERS" --agent enabled=1 ${CICUSTOM_ARGS[@]+"${CICUSTOM_ARGS[@]}"} >/dev/null
   CREATED=1
   write_allocation_receipt
-  qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
+  if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+    # Keep scsi0 at the fixed template OS size and attach a dedicated scsi1
+    # volume for per-instance LUKS2 customer workspace encryption.
+    qm set "$VMID" --scsi1 "${STORAGE}:${DISK_GB},discard=on,ssd=1" >/dev/null
+    if [ "$AGENT_KIND" != "linux-desktop" ]; then
+      qm set "$VMID" --delete serial0 --vga none >/dev/null 2>&1 || qm set "$VMID" --vga none >/dev/null
+    fi
+  else
+    qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
+  fi
   launch_stage disk_cloned
 else
+CONSOLE_ARGS=(--serial0 socket --vga serial0)
+if [ "$ENCRYPTED_WORKSPACE" = "1" ] && [ "$AGENT_KIND" != "linux-desktop" ]; then
+  CONSOLE_ARGS=(--vga none)
+fi
 qm create "$VMID" --name "hivra-cc-${VMID}" --memory "$MEM_MB" --cores "$CORES" --cpu host \
   --cpulimit "$CPU_LIMIT" \
   --tags "$TAGS" "${CREATE_OPTIONS[@]}" \
-  --net0 "virtio,bridge=${BRIDGE}" --scsihw virtio-scsi-single --serial0 socket --vga serial0 \
+  --net0 "virtio,bridge=${BRIDGE}" --scsihw virtio-scsi-single "${CONSOLE_ARGS[@]}" \
   --ostype l26 --agent enabled=1 >/dev/null
 # This receipt is emitted only after atomic VM creation stamped both ownership
 # tags. The dashboard never persists or rolls back a VMID merely observed in a
@@ -504,7 +569,12 @@ fi
 if [ "$PROVISION_MODE" = empty ]; then
   # A blank disk of the asked size; the storage box fills it. The guest already
   # carries its agent and guest agent, so no vendor data is attached.
-  qm set "$VMID" --scsi0 "${STORAGE}:${DISK_GB},discard=on,ssd=1" >/dev/null
+  if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+    qm set "$VMID" --scsi0 "${STORAGE}:${OS_DISK_GB},discard=on,ssd=1" >/dev/null
+    qm set "$VMID" --scsi1 "${STORAGE}:${DISK_GB},discard=on,ssd=1" >/dev/null
+  else
+    qm set "$VMID" --scsi0 "${STORAGE}:${DISK_GB},discard=on,ssd=1" >/dev/null
+  fi
   qm set "$VMID" --ide2 "${STORAGE}:cloudinit" >/dev/null
   qm set "$VMID" --ciupgrade 0 >/dev/null 2>&1 || true
   qm set "$VMID" --boot order=scsi0 --ciuser ubuntu --sshkeys "$CIKEYS" >/dev/null
@@ -519,15 +589,25 @@ if [ "$PROVISION_MODE" = empty ]; then
   rm -f -- "/var/lib/hivra-sleep/cold-${VMID}"
   release_allocation_lock
   log "done: vmid=$VMID ip=$IP kind=$AGENT_KIND mode=empty"
-  printf '{"vmid":%s,"ip":"%s","cores":%s,"mem_mb":%s,"agent_kind":"%s","disk_gb":%s,"empty":true,"ready":false}\n' \
-    "$VMID" "$IP" "$CORES" "$MEM_MB" "$AGENT_KIND" "$DISK_GB"
+  if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+    printf '{"vmid":%s,"ip":"%s","cores":%s,"mem_mb":%s,"agent_kind":"%s","disk_gb":%s,"encrypted_workspace":true,"empty":true,"ready":false}\n' \
+      "$VMID" "$IP" "$CORES" "$MEM_MB" "$AGENT_KIND" "$DISK_GB"
+  else
+    printf '{"vmid":%s,"ip":"%s","cores":%s,"mem_mb":%s,"agent_kind":"%s","disk_gb":%s,"empty":true,"ready":false}\n' \
+      "$VMID" "$IP" "$CORES" "$MEM_MB" "$AGENT_KIND" "$DISK_GB"
+  fi
   CREATED=0
   exit 0
 fi
 launch_stage disk_import_start
 qm set "$VMID" --scsi0 "${STORAGE}:0,import-from=${IMG},discard=on,ssd=1" >/dev/null
 launch_stage disk_imported
-qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
+if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+  qm disk resize "$VMID" scsi0 "${OS_DISK_GB}G" >/dev/null
+  qm set "$VMID" --scsi1 "${STORAGE}:${DISK_GB},discard=on,ssd=1" >/dev/null
+else
+  qm disk resize "$VMID" scsi0 "${DISK_GB}G" >/dev/null
+fi
 CICUSTOM_ARGS=()
 if [ -n "$CLOUD_INIT_SNIPPET" ]; then
   CICUSTOM_ARGS=(--cicustom "vendor=${CLOUD_INIT_SNIPPET_STORAGE}:snippets/$(basename "$CLOUD_INIT_SNIPPET")")
@@ -754,6 +834,34 @@ else
   fi
 fi
 launch_stage guest_bundle_transferred
+if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+  log "ensuring cryptsetup-bin, staging hivra-accessd, and formatting encrypted LUKS2 scsi1 workspace"
+  timeout --kill-after=15s 180s "${GSSH[@]}" "ubuntu@${IP}" \
+    'sudo -n /bin/sh -c '\''set -eu; command -v cryptsetup >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cryptsetup-bin)'\''' \
+    || fail "installing cryptsetup-bin in guest failed"
+  tar -C "$ACCESSD_DIR" -cf - hivra-accessd.mjs hivra-accessd.service hivra-proxmox-lockdown.py | \
+    timeout --kill-after=10s 120s "${GSSH[@]}" "ubuntu@${IP}" \
+    'sudo -n /bin/sh -c '\''set -eu; umask 077; /usr/bin/install -d -o root -g root -m 0700 /opt/hivra/accessd; /bin/tar --no-same-owner --no-same-permissions -xf - -C /opt/hivra/accessd'\''' \
+    || fail "transferring hivra-accessd lockdown bundle failed"
+  LOCKDOWN_FORMAT_OUT="$(printf '%s' "$HIVRA_WORKSPACE_DEK_B64" | python3 -I -B -c '
+import json, os, sys
+print(json.dumps({
+    "device": os.environ.get("HIVRA_SCSI1_DEVICE", "/dev/sdb"),
+    "dekBase64": sys.stdin.read().strip(),
+    "workspaceMount": "/var/lib/hivra-workspace",
+    "mapperName": "hivra-workspace",
+    "bindPaths": ["/home/ubuntu"],
+    "fsType": "ext4",
+}))
+' | timeout --kill-after=15s 180s "${GSSH[@]}" "ubuntu@${IP}" \
+    'sudo -n /usr/bin/python3 -I -B /opt/hivra/accessd/hivra-proxmox-lockdown.py format-workspace')" \
+    || fail "encrypted LUKS2 workspace formatting failed"
+  HIVRA_WORKSPACE_DEK_B64=""
+  LOCKDOWN_LUKS_UUID="$(printf '%s' "$LOCKDOWN_FORMAT_OUT" | python3 -I -B -c 'import json, sys; d = json.load(sys.stdin); assert d.get("ok") is True and isinstance(d.get("luksUuid"), str); print(d["luksUuid"])')" \
+    || fail "encrypted LUKS2 workspace returned an invalid LUKS UUID"
+  [[ "$LOCKDOWN_LUKS_UUID" =~ $UUID_PATTERN ]] || fail "encrypted LUKS2 workspace returned a non-UUID luksUuid"
+  launch_stage encrypted_workspace_mounted
+fi
 if [ "$STANDBY_ACTION" = continue ]; then
   standby_check_expiry
   standby_verify_config claimed
@@ -920,8 +1028,84 @@ SECRET_TMP="${SECRET_RESULT_FILE}.tmp.$$"
 install -m 0600 /dev/null "$SECRET_TMP"
 printf '%s\n' "$APITOKEN" > "$SECRET_TMP"
 mv "$SECRET_TMP" "$SECRET_RESULT_FILE"
+if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+  log "running post-bootstrap zero-standing-access lockdown ceremony"
+  ORCHESTRATOR_PUBKEY="$(cat "${VM_KEY}.pub")"
+  DISABLE_SERIAL=1
+  if [ "$AGENT_KIND" = "linux-desktop" ]; then DISABLE_SERIAL=0; fi
+  LOCKDOWN_OUT="$(printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s' \
+    "$HIVRA_LOCKDOWN_INSTANCE_ID" "$HIVRA_LOCKDOWN_TENANT_ID" "${HIVRA_ENV:-live}" \
+    "$LOCKDOWN_LUKS_UUID" "$ORCHESTRATOR_PUBKEY" "$HIVRA_LOCKDOWN_CP_PUBKEY" \
+    "${HIVRA_LOCKDOWN_OWNER_PUBKEY:-}" "${HIVRA_STRICT_OWNER_KEY_MODE:-0}" \
+    "$ACCESSD_SHA256" "$ACCESSD_SERVICE_SHA256" "$DISABLE_SERIAL" | python3 -I -B -c '
+import json, sys
+vals = sys.stdin.read().split("\0")
+print(json.dumps({
+    "instanceId": vals[0],
+    "tenantId": vals[1],
+    "environment": vals[2],
+    "luksUuid": vals[3],
+    "orchestratorPubkey": vals[4],
+    "controlPlanePubkeyPem": vals[5],
+    "ownerAuthPubkeyPem": vals[6] or None,
+    "strictOwnerKeyMode": vals[7] == "1",
+    "expectedAccessdSha256": vals[8],
+    "expectedAccessdServiceSha256": vals[9],
+    "disableSerialConsole": vals[10] == "1",
+}))
+' | timeout --kill-after=15s 180s "${GSSH[@]}" "ubuntu@${IP}" \
+    'sudo -n /usr/bin/python3 -I -B /opt/hivra/accessd/hivra-proxmox-lockdown.py lockdown')" \
+    || fail "guest post-bootstrap lockdown ceremony failed"
+  # Host-side surface elimination: strip cloud-init sshkeys, eject cloud-init
+  # CD-ROM immediately on the running VM, and queue ide2 slot removal.
+  qm set "$VMID" --delete sshkeys >/dev/null
+  qm set "$VMID" --ide2 none,media=cdrom >/dev/null 2>&1 || true
+  qm set "$VMID" --delete ide2 >/dev/null
+  if [ "$DISABLE_SERIAL" = "1" ]; then
+    qm set "$VMID" --delete serial0 --vga none >/dev/null 2>&1 || qm set "$VMID" --vga none >/dev/null
+  fi
+  VM_POST_LOCKDOWN_CFG="$(qm config "$VMID")" || fail "could not read VM config after lockdown"
+  printf '%s\0%s' "$LOCKDOWN_OUT" "$VM_POST_LOCKDOWN_CFG" | python3 -I -B -c '
+import json, sys
+raw_lockdown, qm_cfg = sys.stdin.read().split("\0", 1)
+lockdown_out = json.loads(raw_lockdown)
+print(json.dumps({
+    "lockdownReceipt": lockdown_out["lockdownReceipt"],
+    "guestPublicKeyPem": lockdown_out["guestPublicKeyPem"],
+    "expectedInstanceId": sys.argv[1],
+    "expectedLuksUuid": sys.argv[2],
+    "expectedAccessdSha256": sys.argv[3],
+    "requireSerialConsoleDisabled": sys.argv[4] == "1",
+    "qmConfig": qm_cfg,
+}))
+' "$HIVRA_LOCKDOWN_INSTANCE_ID" "$LOCKDOWN_LUKS_UUID" "$ACCESSD_SHA256" "$DISABLE_SERIAL" \
+    | python3 -I -B "${ACCESSD_DIR}/hivra-proxmox-lockdown.py" verify-receipt >/dev/null \
+    || fail "post-bootstrap lockdown receipt verification failed"
+  launch_stage lockdown_verified
+fi
 log "done: vmid=$VMID ip=$IP kind=$AGENT_KIND chat_url=${TUNNEL:-<none>} ready=$READY token=${APITOKEN:+set}"
-printf '{"vmid":%s,"ip":"%s","cores":%s,"mem_mb":%s,"agent_kind":"%s","chat_url":"%s","ready":%s}\n' \
-  "$VMID" "$IP" "$CORES" "$MEM_MB" "$AGENT_KIND" "$TUNNEL" "$READY"
+if [ "$ENCRYPTED_WORKSPACE" = "1" ]; then
+  printf '%s' "$LOCKDOWN_OUT" | python3 -I -B -c '
+import json, sys
+out = json.load(sys.stdin)
+print(json.dumps({
+    "vmid": int(sys.argv[1]),
+    "ip": sys.argv[2],
+    "cores": int(sys.argv[3]),
+    "mem_mb": int(sys.argv[4]),
+    "agent_kind": sys.argv[5],
+    "chat_url": sys.argv[6],
+    "ready": sys.argv[7] == "true",
+    "encrypted_workspace": True,
+    "luks_uuid": sys.argv[8],
+    "guest_pubkey_sha256": out["guestPubkeySha256"],
+    "guest_public_key_pem": out["guestPublicKeyPem"],
+    "lockdown_receipt": out["lockdownReceipt"],
+}, separators=(",", ":")))
+' "$VMID" "$IP" "$CORES" "$MEM_MB" "$AGENT_KIND" "$TUNNEL" "$READY" "$LOCKDOWN_LUKS_UUID"
+else
+  printf '{"vmid":%s,"ip":"%s","cores":%s,"mem_mb":%s,"agent_kind":"%s","chat_url":"%s","ready":%s}\n' \
+    "$VMID" "$IP" "$CORES" "$MEM_MB" "$AGENT_KIND" "$TUNNEL" "$READY"
+fi
 notify_provision_callback "ready"
 CREATED=0

@@ -3,9 +3,13 @@ import {
   AGE_RECIPIENT_RE,
   backupEncryptionEnvPrefix,
   buildAgeIdentityPrelude,
+  decryptColdArchiveWithTenantKek,
+  encryptColdArchiveWithTenantKek,
   isAgeEncryptedPath,
+  isTenantEnvelopeEncryptedPath,
   resolveAgeIdentity,
   resolveBackupEncryption,
+  resolveTenantColdBackupPolicy,
 } from "../backup-encryption";
 import { isValidColdArchiveUri, manifestPathFromArchiveUri, parseColdStorageManifest } from "../manifest";
 
@@ -166,7 +170,148 @@ describe("encrypted archive paths and manifests", () => {
     ["plain_sha256 without encryption", { archive_path: plainUri, plain_sha256: SHA_B }],
     ["encryption but plain name", { archive_path: plainUri, encryption: "age", plain_sha256: SHA_B }],
     [".age name but no encryption", { archive_path: ageUri }],
+    [".enc name but no encryption", { archive_path: `${plainUri}.enc` }],
+    ["tenant-envelope without wrapped_dek", { archive_path: `${plainUri}.enc`, encryption: "tenant-envelope", plain_sha256: SHA_B, kek_provider: "hivra-openbao", kek_ref: "kek_abc" }],
+    ["tenant-envelope with .age suffix", { archive_path: ageUri, encryption: "tenant-envelope", plain_sha256: SHA_B, kek_provider: "hivra-openbao", kek_ref: "kek_abc", wrapped_dek: "vault:v1:abc" }],
+    ["age with kek_provider", { archive_path: ageUri, encryption: "age", plain_sha256: SHA_B, kek_provider: "hivra-openbao" }],
   ])("rejects %s", (_n, extra) => {
     expect(() => parseColdStorageManifest(JSON.stringify({ ...base, ...extra }), "m")).toThrow(/Invalid cold-storage manifest/);
+  });
+
+  it("parses a per-tenant envelope-encrypted manifest (.enc)", () => {
+    const encUri = `${plainUri}.enc`;
+    expect(isTenantEnvelopeEncryptedPath(encUri)).toBe(true);
+    expect(isValidColdArchiveUri(encUri)).toBe(true);
+    expect(manifestPathFromArchiveUri(encUri)).toBe(`meta/${ID}/20260516T102940Z.json`);
+    const m = parseColdStorageManifest(
+      JSON.stringify({
+        ...base,
+        archive_path: encUri,
+        encryption: "tenant-envelope",
+        plain_sha256: SHA_B,
+        kek_provider: "hivra-openbao",
+        kek_ref: "kek_0123456789abcdef0123456789abcdef",
+        wrapped_dek: "vault:v1:ciphertext-placeholder",
+      }),
+      "m",
+    );
+    expect(m).toMatchObject({
+      archiveUri: encUri,
+      encryption: "tenant-envelope",
+      plainSha256: SHA_B,
+      kekProvider: "hivra-openbao",
+      kekRef: "kek_0123456789abcdef0123456789abcdef",
+      wrappedDek: "vault:v1:ciphertext-placeholder",
+    });
+  });
+});
+
+describe("per-tenant cold-storage envelope encryption", () => {
+  function createFakeOpenBaoTransit() {
+    const keys = new Map<string, number>();
+    return {
+      async ensureTransitKey(mount: string, keyName: string, token: string) {
+        if (!token) throw new Error("missing token");
+        if (!keys.has(keyName)) keys.set(keyName, 1);
+        return { mount, keyName, keyRef: `${mount}/keys/${keyName}` };
+      },
+      async wrapDek(_mount: string, keyName: string, plaintextDek: Buffer, token: string) {
+        if (!token) throw new Error("missing token");
+        if (!keys.has(keyName)) throw new Error(`missing key ${keyName}`);
+        return { ciphertext: `vault:v1:${keyName}:${plaintextDek.toString("base64")}`, keyVersion: 1 };
+      },
+      async unwrapDek(_mount: string, keyName: string, ciphertext: string, token: string) {
+        if (!token) throw new Error("missing token");
+        const prefix = `vault:v1:${keyName}:`;
+        if (!ciphertext.startsWith(prefix)) throw new Error("wrong tenant KEK");
+        return Buffer.from(ciphertext.slice(prefix.length), "base64");
+      },
+    };
+  }
+
+  it("enforces per-tenant envelope encryption by default on encrypted instances even when legacy HERMES_BACKUP_ENCRYPTION is unset", () => {
+    const res = resolveTenantColdBackupPolicy({
+      tenantId: "user_tenant_a",
+      encryptedInstance: true,
+      env: {},
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.policy.mode).toBe("tenant-envelope");
+      if (res.policy.mode === "tenant-envelope") {
+        expect(res.policy.kekProvider).toBe("hivra-openbao");
+        expect(res.policy.archiveSuffix).toBe(".enc");
+        expect(res.policy.kekRef).toMatch(/^kek_[0-9a-f]{32}$/);
+      }
+    }
+  });
+
+  it("encrypts and decrypts cold archives with per-tenant KEKs and fails closed on cross-tenant or AAD tampering", async () => {
+    const openbao = createFakeOpenBaoTransit();
+    const plaintext = Buffer.from("tar-zst-customer-workspace-snapshot-bytes", "utf8");
+    const archivePath = `paid/${ID}/data-20261229T070000Z.tar.zst.enc`;
+
+    const { ciphertext, metadata } = await encryptColdArchiveWithTenantKek({
+      plaintext,
+      instanceId: ID,
+      tenantId: "user_tenant_a",
+      archivePath,
+      vaultToken: "test-openbao-session-token",
+      openbao,
+    });
+    expect(ciphertext.includes(plaintext)).toBe(false);
+    expect(metadata.encryption).toBe("tenant-envelope");
+
+    const decrypted = await decryptColdArchiveWithTenantKek({
+      ciphertext,
+      instanceId: ID,
+      tenantId: "user_tenant_a",
+      archivePath,
+      metadata,
+      vaultToken: "test-openbao-session-token",
+      openbao,
+    });
+    expect(decrypted.equals(plaintext)).toBe(true);
+
+    // Cross-tenant decrypt must fail closed.
+    await expect(
+      decryptColdArchiveWithTenantKek({
+        ciphertext,
+        instanceId: ID,
+        tenantId: "user_tenant_b",
+        archivePath,
+        metadata,
+        vaultToken: "test-openbao-session-token",
+        openbao,
+      }),
+    ).rejects.toThrow(/Tenant KEK reference mismatch/);
+
+    // Tampered archive path (AAD mismatch) must fail GCM authentication.
+    await expect(
+      decryptColdArchiveWithTenantKek({
+        ciphertext,
+        instanceId: ID,
+        tenantId: "user_tenant_a",
+        archivePath: `paid/${ID}/data-20261229T070001Z.tar.zst.enc`,
+        metadata,
+        vaultToken: "test-openbao-session-token",
+        openbao,
+      }),
+    ).rejects.toThrow();
+
+    // Tampered ciphertext byte must fail SHA-256 pre-check.
+    const corrupted = Buffer.from(ciphertext);
+    corrupted[corrupted.length - 1] ^= 0xff;
+    await expect(
+      decryptColdArchiveWithTenantKek({
+        ciphertext: corrupted,
+        instanceId: ID,
+        tenantId: "user_tenant_a",
+        archivePath,
+        metadata,
+        vaultToken: "test-openbao-session-token",
+        openbao,
+      }),
+    ).rejects.toThrow(/SHA-256 mismatch/);
   });
 });
