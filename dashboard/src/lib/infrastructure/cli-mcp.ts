@@ -36,6 +36,8 @@ import {
   listHermesInstancesForUser,
   updateCustomServiceForUser,
 } from "@/lib/services/custom-services-service";
+import { handleEncryptedAccessMcpTool } from "@/lib/infrastructure/cli-mcp-encrypted-access";
+import { EncryptedAccessError } from "@/lib/security/encrypted-sandboxes";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export {
@@ -447,10 +449,35 @@ async function callCliMcpTool(
         return toolResult(execResult);
       }
 
+      case "hivra_get_encryption_posture":
+      case "hivra_list_access_grants":
+      case "hivra_read_access_log":
+      case "hivra_revoke_access_grant":
+      case "hivra_request_access_grant": {
+        const encryptedResult = await handleEncryptedAccessMcpTool(name, args, {
+          userId: context.resolved.userId,
+          hubUrl: context.hubUrl,
+          checkRateLimit: context.checkRateLimit,
+          resolveInstanceId: resolveCloudComputerId,
+          toolResult,
+        });
+        return encryptedResult ?? toolResult({ error: `Unknown tool: ${name}` }, true);
+      }
+
       default:
         return toolResult({ error: `Unknown tool: ${name}` }, true);
     }
   } catch (error) {
+    if (error instanceof EncryptedAccessError) {
+      return toolResult(
+        {
+          error: error.message,
+          code: error.code,
+          ...(error.details ? { details: error.details } : {}),
+        },
+        true,
+      );
+    }
     if (error instanceof GvisorComputerError) {
       return toolResult({ error: error.message, code: error.code }, true);
     }
@@ -582,6 +609,9 @@ const READ_ONLY_BATCH_TOOLS = new Set([
   "hivra_whoami",
   "hivra_list_instances",
   "hivra_list_computers",
+  "hivra_get_encryption_posture",
+  "hivra_list_access_grants",
+  "hivra_read_access_log",
 ]);
 
 function isReadOnlyMcpRpc(entry: unknown): boolean {
