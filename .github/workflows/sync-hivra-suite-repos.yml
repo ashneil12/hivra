@@ -1,0 +1,122 @@
+name: Sync Hivra Suite repositories
+
+# Mirrors verified standalone Apache-2.0 trees from the ashneil12/hivra monorepo
+# into the 7 standalone suite repositories (ashneil12/hivra-{memory,drive,fleet,
+# vault,mesh,beam,verify}).
+#
+# Guardrails:
+# - Defaults to --dry-run on manual dispatch (push=false) and on main pushes
+#   unless repository variable HIVRA_SUITE_SYNC_ENABLED is explicitly 'true'.
+# - Runs the full fail-closed staging, public-tree hygiene, forbidden-string,
+#   gitleaks, unit-test, and npm-pack allowlist gate before pushing.
+# - NEVER modifies repository visibility (strictly read-only GET visibility
+#   verification; fails closed unless target repos match expected_visibility).
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Suite repository to sync (all or single repo name)'
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - hivra-memory
+          - hivra-drive
+          - hivra-fleet
+          - hivra-vault
+          - hivra-mesh
+          - hivra-beam
+          - hivra-verify
+      push:
+        description: 'Push verified standalone trees to target repos (false = dry-run)'
+        type: boolean
+        default: false
+      expected_visibility:
+        description: 'Required target repository visibility (never flips repos public)'
+        type: choice
+        required: true
+        default: private
+        options:
+          - private
+          - any
+  push:
+    branches:
+      - main
+    paths:
+      - 'LICENSE'
+      - 'scripts/release/stage-hivra-suite-repos.mjs'
+      - 'scripts/release/sync-hivra-suite-repos.mjs'
+      - 'services/hivra-cli/src/**'
+      - 'services/hivra-agent-link/**'
+      - 'services/memory-worker/**'
+      - 'services/gbrain-self-host/**'
+      - 'services/host-connector/**'
+      - 'services/hivra-sessiond/**'
+      - 'services/hivra-drive/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-hivra-suite-repos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync-suite-repos:
+    name: Stage, verify, and sync Hivra Suite repos
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+
+      - name: Install verified Gitleaks 8.29.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location \
+            --output "$archive" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.29.1/gitleaks_8.29.1_linux_x64.tar.gz
+          echo 'e4eb209d04e20339d77122a3bdf9cd41351255cfb27ebcb75e85325e04f88924  '"$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+
+      - name: Run sync unit tests
+        run: node --test scripts/release/stage-hivra-suite-repos.test.mjs scripts/release/sync-hivra-suite-repos.test.mjs
+
+      - name: Stage, verify, and sync suite repositories
+        shell: bash
+        env:
+          HIVRA_SUITE_SYNC_TOKEN: ${{ secrets.HIVRA_SUITE_SYNC_TOKEN }}
+          INPUT_REPO: ${{ inputs.repo || 'all' }}
+          INPUT_PUSH: ${{ inputs.push || false }}
+          INPUT_EXPECTED_VISIBILITY: ${{ inputs.expected_visibility || 'private' }}
+          SYNC_ENABLED_VAR: ${{ vars.HIVRA_SUITE_SYNC_ENABLED || 'false' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          mode_flag="--dry-run"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_PUSH" == "true" ]]; then
+            mode_flag="--push"
+          elif [[ "$EVENT_NAME" == "push" && "$SYNC_ENABLED_VAR" == "true" ]]; then
+            mode_flag="--push"
+          fi
+
+          node scripts/release/sync-hivra-suite-repos.mjs \
+            --repo "$INPUT_REPO" \
+            --owner ashneil12 \
+            --branch main \
+            --expected-visibility "$INPUT_EXPECTED_VISIBILITY" \
+            "$mode_flag"

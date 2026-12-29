@@ -414,7 +414,12 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
   ], 'the skill release workflow only uses the reviewed checkout and upload-artifact actions');
-  assert.equal(actionCount, 63, 'review the complete workflow action inventory when it changes');
+  // 65: sync-hivra-suite-repos.yml adds one pinned actions/checkout and one pinned actions/setup-node.
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/sync-hivra-suite-repos.yml'), 'sync-hivra-suite-repos.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+  ], 'the suite-repo sync workflow only uses the reviewed checkout and setup-node actions');
+  assert.equal(actionCount, 65, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {
