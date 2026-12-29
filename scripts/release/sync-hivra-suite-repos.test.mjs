@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -25,7 +25,9 @@ test("parseCliArgs defaults to dry-run and private visibility and rejects invali
   assert.equal(defaults.expectedVisibility, "private");
   assert.equal(defaults.tokenEnv, "HIVRA_SUITE_SYNC_TOKEN");
 
+  assert.equal(parseCliArgs(["--apply"]).dryRun, false);
   assert.throws(() => parseCliArgs(["--dry-run", "--push"]), /Conflicting flags/);
+  assert.throws(() => parseCliArgs(["--dry-run", "--apply"]), /Conflicting flags/);
   assert.throws(() => parseCliArgs(["--owner", "--push"]), /requires a value/);
   assert.throws(() => parseCliArgs(["--branch", "../main"]), /Invalid target branch/);
   assert.throws(() => parseCliArgs(["--expected-visibility", "public"]), /Invalid --expected-visibility/);
@@ -203,4 +205,91 @@ test("sync-hivra-suite-repos.yml pins all Actions to 40-char SHAs and defaults t
   assert.match(yaml, /default:\s*private/);
   assert.match(yaml, /sha256sum --check --strict/);
   assert.doesNotMatch(yaml, /--force|\bgh\s+repo\s+edit\b|--visibility\s+public|"private"\s*:\s*false/i);
+});
+
+test("syncHivraSuiteRepos preserves 100755 executable bits, deletes stale files, and handles hivra-drive fail-closed + --drive-source", async () => {
+  await assert.rejects(
+    () =>
+      syncHivraSuiteRepos({
+        repo: "hivra-drive",
+        dryRun: true,
+        token: "",
+        runGitleaks: false,
+        requireGitleaks: false,
+      }),
+    /hivra-drive source directory not found/,
+  );
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-drive-sync-exec-"));
+  try {
+    const fakeDrive = path.join(tmpDir, "drive-src");
+    mkdirSync(path.join(fakeDrive, "bin"), { recursive: true });
+    mkdirSync(path.join(fakeDrive, "test"), { recursive: true });
+    writeFileSync(
+      path.join(fakeDrive, "package.json"),
+      JSON.stringify(
+        {
+          name: "@hivra/drive",
+          version: "0.1.0",
+          license: "Apache-2.0",
+          type: "module",
+          files: ["README.md", "LICENSE", "bin/"],
+          scripts: { test: "node --test test/smoke.test.mjs" },
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    writeFileSync(path.join(fakeDrive, "README.md"), "# hivra-drive\n\nMounted agent workspaces.\n");
+    writeFileSync(path.join(fakeDrive, "bin/hivra-drive.mjs"), "#!/usr/bin/env node\nconsole.log('ok');\n");
+    chmodSync(path.join(fakeDrive, "bin/hivra-drive.mjs"), 0o755);
+    writeFileSync(
+      path.join(fakeDrive, "test/smoke.test.mjs"),
+      'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("smoke", () => assert.equal(1 + 1, 2));\n',
+    );
+
+    const bareDir = path.join(tmpDir, "hivra-drive.git");
+    execFileSync("git", ["init", "--bare", "--initial-branch=main", bareDir], { stdio: "pipe" });
+
+    // Seed stale file on remote main
+    const seedDir = path.join(tmpDir, "seed");
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    execFileSync("git", ["clone", bareDir, seedDir], { stdio: "pipe", env: gitEnv });
+    execFileSync("git", ["-C", seedDir, "checkout", "-b", "main"], { stdio: "pipe", env: gitEnv });
+    writeFileSync(path.join(seedDir, "STALE_FILE.txt"), "stale\n");
+    execFileSync("git", ["-C", seedDir, "add", "STALE_FILE.txt"], { stdio: "pipe", env: gitEnv });
+    execFileSync("git", ["-C", seedDir, "commit", "-m", "seed"], { stdio: "pipe", env: gitEnv });
+    execFileSync("git", ["-C", seedDir, "push", "origin", "main"], { stdio: "pipe", env: gitEnv });
+
+    const pushRes = await syncHivraSuiteRepos({
+      repo: "hivra-drive",
+      driveSourceDir: fakeDrive,
+      dryRun: false,
+      token: "test-token",
+      runGitleaks: false,
+      requireGitleaks: false,
+      fetchRepoVisibility: async ({ owner, repoName }) => ({
+        fullName: `${owner}/${repoName}`,
+        private: true,
+        archived: false,
+        defaultBranch: "main",
+      }),
+      resolveRemoteUrl: () => bareDir,
+    });
+    assert.equal(pushRes.repos[0].status, "pushed");
+
+    const lsTree = execFileSync("git", ["--git-dir", bareDir, "ls-tree", "-r", "main"], {
+      encoding: "utf8",
+    });
+    assert.equal(lsTree.includes("STALE_FILE.txt"), false, "Stale file must be removed");
+    assert.match(lsTree, /^100755 blob [0-9a-f]{40}\tbin\/hivra-drive\.mjs$/m);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

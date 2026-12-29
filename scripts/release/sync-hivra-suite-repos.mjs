@@ -97,15 +97,20 @@ export function redactSecrets(text, secrets = []) {
 }
 
 function buildGitAuthEnv(token) {
+  const baseEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: os.devNull,
+  };
   if (!token) {
-    return { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, secrets: [] };
+    return { env: baseEnv, secrets: [] };
   }
   const encoded = Buffer.from(`x-access-token:${token}`, "utf8").toString("base64");
   const headerValue = `AUTHORIZATION: basic ${encoded}`;
   return {
     env: {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: "0",
+      ...baseEnv,
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
       GIT_CONFIG_VALUE_0: headerValue,
@@ -117,7 +122,12 @@ function buildGitAuthEnv(token) {
 function runGit(args, { cwd, env, secrets = [] } = {}) {
   const result = spawnSync("git", args, {
     cwd,
-    env: env || { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: env || {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: os.devNull,
+    },
     encoding: "utf8",
   });
   return {
@@ -311,6 +321,15 @@ function syncSingleVerifiedRepo({
 
   replaceWorkingTreeFromStage(stageDir, workDir);
   assertGitOk(["add", "-A"], { cwd: workDir, env: gitEnv, secrets });
+  for (const file of manifest.files || []) {
+    if (file.mode === "755") {
+      assertGitOk(["update-index", "--chmod=+x", "--", file.path], {
+        cwd: workDir,
+        env: gitEnv,
+        secrets,
+      });
+    }
+  }
   const porcelain = assertGitOk(["status", "--porcelain"], {
     cwd: workDir,
     env: gitEnv,
@@ -436,17 +455,31 @@ export async function syncHivraSuiteRepos({
   const { env: gitEnv, secrets } = buildGitAuthEnv(resolvedToken);
 
   try {
-    // 1. Fail-closed local staging + full hygiene/gitleaks/test/npm-pack gate
-    const staged = stageHivraSuiteRepos({
-      repo: validRepo,
-      sourceRoot,
-      outDir: stageRoot,
-      driveSourceDir,
-      check: false,
-      verify,
-      runGitleaks,
-      requireGitleaks,
-    });
+    // 1. Fail-closed local staging + full hygiene/gitleaks/test/npm-pack gate.
+    // Temporarily scrub the sync token from process.env so staging/test subprocesses
+    // (npm test, python3, npm pack, external --drive-source tests) never inherit it.
+    const hadTokenEnv = Object.prototype.hasOwnProperty.call(process.env, tokenEnv);
+    const savedTokenEnv = process.env[tokenEnv];
+    delete process.env[tokenEnv];
+    let staged;
+    try {
+      staged = stageHivraSuiteRepos({
+        repo: validRepo,
+        sourceRoot,
+        outDir: stageRoot,
+        driveSourceDir,
+        check: false,
+        verify,
+        runGitleaks,
+        requireGitleaks,
+      });
+    } finally {
+      if (hadTokenEnv) {
+        process.env[tokenEnv] = savedTokenEnv;
+      } else {
+        delete process.env[tokenEnv];
+      }
+    }
 
     const sourceSha = getSourceHeadSha(sourceRoot);
     const results = [];
@@ -583,7 +616,7 @@ export function parseCliArgs(argv) {
     } else if (arg === "--dry-run") {
       sawDryRun = true;
       opts.dryRun = true;
-    } else if (arg === "--push") {
+    } else if (arg === "--push" || arg === "--apply") {
       sawPush = true;
       opts.dryRun = false;
     } else if (arg === "--help" || arg === "-h") {
@@ -613,8 +646,10 @@ const isMain =
   realpathSync(path.resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
 
 if (isMain) {
+  let tokenEnvName = "HIVRA_SUITE_SYNC_TOKEN";
   try {
     const opts = parseCliArgs(process.argv.slice(2));
+    tokenEnvName = opts.tokenEnv || tokenEnvName;
     if (opts.help) {
       console.log(
         [
@@ -628,7 +663,7 @@ if (isMain) {
           "  --expected-visibility <private|any>    Default: private (never mutates visibility)",
           "  --token-env <ENV_VAR>                  Default: HIVRA_SUITE_SYNC_TOKEN",
           "  --dry-run                              Stage & verify without pushing (default)",
-          "  --push                                 Push verified standalone trees to target repos",
+          "  --push, --apply                        Push verified standalone trees to target repos",
         ].join("\n"),
       );
       process.exit(0);
@@ -636,7 +671,11 @@ if (isMain) {
     const result = await syncHivraSuiteRepos(opts);
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {
-    console.error(`ERROR: ${err?.message || err}`);
+    const rawToken = process.env[tokenEnvName] || "";
+    const secrets = rawToken
+      ? [rawToken, Buffer.from(`x-access-token:${rawToken}`, "utf8").toString("base64")]
+      : [];
+    console.error(`ERROR: ${redactSecrets(err?.message || err, secrets)}`);
     process.exit(1);
   }
 }
