@@ -155,16 +155,8 @@ function reservedIpv6Reason(hextets: number[]): string | null {
     return "link_local_v6";
   }
   // AWS IPv6 metadata endpoint fd00:ec2::254 (must stay blocked even when private ULA LANs are allowed).
-  if (
-    hextets[0] === 0xfd00 &&
-    hextets[1] === 0x0ec2 &&
-    hextets[2] === 0 &&
-    hextets[3] === 0 &&
-    hextets[4] === 0 &&
-    hextets[5] === 0 &&
-    hextets[6] === 0 &&
-    hextets[7] === 0x0254
-  ) {
+  const awsMetadataV6 = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+  if (hextets.every((part, idx) => part === awsMetadataV6[idx])) {
     return "cloud_metadata_v6";
   }
   // Unique-local fc00::/7.
