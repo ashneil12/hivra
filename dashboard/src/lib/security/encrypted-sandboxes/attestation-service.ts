@@ -137,6 +137,20 @@ function parseTier2AttestationQuote(
     referenceManifestUrl,
   };
 
+  if (raw.verified !== true) {
+    return {
+      quote,
+      verified: false,
+      reason: "Hardware attestation quote has not been cryptographically verified.",
+    };
+  }
+  if (!verifiedAt || !Number.isFinite(Date.parse(verifiedAt))) {
+    return {
+      quote,
+      verified: false,
+      reason: "Missing or invalid hardware attestation verification timestamp.",
+    };
+  }
   if (hardware !== expectedHardware) {
     return {
       quote,
@@ -170,13 +184,17 @@ function parseTier2AttestationQuote(
 }
 
 export async function readInstanceAttestationForOwner(
-  input: { userId: string; instanceId: string },
+  input: {
+    userId: string;
+    instanceId: string;
+    expectedTargetType?: "computer" | "sandbox";
+  },
   deps: AttestationServiceDeps = {},
 ): Promise<InstanceAttestationResponse> {
   const db = getEncryptedAccessDb(deps);
 
   const nowIso = (deps.now ? deps.now() : new Date()).toISOString();
-  const instance = await loadOwnedInstance(db, input.userId, input.instanceId);
+  const instance = await loadOwnedInstance(db, input.userId, input.instanceId, input.expectedTargetType);
   const targetType = resolveInstanceTargetType(instance);
   const encryption = await loadInstanceEncryptionKey(db, input.userId, instance.id);
 
@@ -210,17 +228,20 @@ export async function readInstanceAttestationForOwner(
     extractGuestPublicKeyPemFromReceipt(encryption.lockdown_receipt_json);
   const signedReceipt = extractSignedLockdownReceipt(encryption.lockdown_receipt_json);
 
-  let lockdownVerified = Boolean(encryption.lockdown_verified_at);
+  let lockdownVerified = false;
   let lockdownVerificationReason: string | null = null;
-  if (signedReceipt && guestPublicKeyPem) {
+  if (!encryption.lockdown_verified_at) {
+    lockdownVerificationReason = "Post-bootstrap lockdown receipt has not been verified yet.";
+  } else if (!signedReceipt || !guestPublicKeyPem) {
+    lockdownVerificationReason =
+      "Missing signed lockdown receipt or guest Ed25519 public key.";
+  } else {
     const check = verifyLockdownReceipt(signedReceipt, guestPublicKeyPem, {
       instanceId: instance.id,
       guestPubkeySha256: encryption.guest_pubkey_sha256,
     });
-    lockdownVerified = lockdownVerified && check.valid;
+    lockdownVerified = check.valid;
     lockdownVerificationReason = check.reason;
-  } else if (!lockdownVerified) {
-    lockdownVerificationReason = "Post-bootstrap lockdown receipt has not been verified yet.";
   }
 
   const isConfidential = encryption.encryption_tier !== "standard-encrypted";

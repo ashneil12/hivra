@@ -14,7 +14,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  return handleListAccessGrantsRoute(request, id);
+  return handleListAccessGrantsRoute(request, id, {}, "computer");
 }
 
 export async function POST(
@@ -22,5 +22,5 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  return handleCreateAccessGrantRoute(request, id);
+  return handleCreateAccessGrantRoute(request, id, {}, "computer");
 }

@@ -124,6 +124,7 @@ export interface CreateBreakGlassGrantInput {
   request?: Request;
   userId: string;
   instanceId: string;
+  expectedTargetType?: "computer" | "sandbox";
   hubOrigin: string;
   authChannel: BreakGlassStepUpRequest["authChannel"];
   sessionOrigin: BreakGlassStepUpRequest["sessionOrigin"];
@@ -140,7 +141,7 @@ export async function createBreakGlassGrantForOwner(
   const nowSeconds = Math.floor(nowDate.getTime() / 1000);
   const nowMs = nowSeconds * 1000;
 
-  const instance = await loadOwnedInstance(db, input.userId, input.instanceId);
+  const instance = await loadOwnedInstance(db, input.userId, input.instanceId, input.expectedTargetType);
   const targetType = resolveInstanceTargetType(instance);
   const encryption = await loadInstanceEncryptionKey(db, input.userId, instance.id);
 
@@ -248,6 +249,45 @@ export async function createBreakGlassGrantForOwner(
   }
 
   // Direct mint path: interactive step-up OR single-use owner-key signature required.
+  // Strict Owner-Key Mode or Tier 2 Confidential Compute MUST embed a verified owner
+  // Ed25519 signature inside the hbg_ frame (`owner_key_and_cp`, FLAG_HAS_OWNER_SIG = 1)
+  // so in-guest hivra-accessd accepts the token. Validate dual-sign inputs BEFORE
+  // consuming the single-use step-up challenge so incomplete requests fail closed cleanly.
+  const strictOwnerRequired =
+    Boolean(encryption.owner_auth_pubkey) || encryption.encryption_tier !== "standard-encrypted";
+  const wantOwnerTokenSig = strictOwnerRequired || Boolean(validated.ownerTokenSignatureBase64Url);
+
+  if (wantOwnerTokenSig) {
+    if (!encryption.owner_auth_pubkey) {
+      throw new EncryptedAccessError({
+        status: 403,
+        code: "owner_signature_invalid",
+        message:
+          "Strict Owner-Key Mode requires a registered owner Ed25519 public key before minting temporary access.",
+      });
+    }
+    if (
+      !validated.ownerTokenSignatureBase64Url ||
+      !validated.ownerTokenGrantId ||
+      !validated.ownerTokenJti ||
+      validated.ownerTokenIssuedAt === null
+    ) {
+      throw new EncryptedAccessError({
+        status: 403,
+        code: "owner_signature_invalid",
+        message:
+          "Strict Owner-Key Mode requires ownerTokenGrantId, ownerTokenJti, ownerTokenIssuedAt, and ownerTokenSignatureBase64Url to mint a dual-signed hbg_ token.",
+      });
+    }
+    if (Math.abs(validated.ownerTokenIssuedAt - nowSeconds) > 60) {
+      throw new EncryptedAccessError({
+        status: 403,
+        code: "owner_signature_invalid",
+        message: "ownerTokenIssuedAt must be within 60 seconds of current server time.",
+      });
+    }
+  }
+
   const verifier = deps.stepUpVerifier ?? getBreakGlassStepUpVerifier();
   const dummyRequest = input.request ?? new Request("https://hivra.invalid/api/v1/access-grants");
   const stepUpResult = await verifier.verify({
@@ -277,9 +317,6 @@ export async function createBreakGlassGrantForOwner(
     });
   }
 
-  // Strict Owner-Key Mode or Tier 2 Confidential Compute cannot silently downgrade to cp_signed without owner proof.
-  const strictOwnerRequired =
-    Boolean(encryption.owner_auth_pubkey) || encryption.encryption_tier !== "standard-encrypted";
   if (strictOwnerRequired && stepUpResult.authMode !== "owner_key") {
     throw new EncryptedAccessError({
       status: 403,
@@ -301,32 +338,66 @@ export async function createBreakGlassGrantForOwner(
     });
   }
 
-  const tokenEnv = deps.tokenEnvironment ?? resolveBreakGlassTokenEnvironment(env);
-  const minted = mintBreakGlassToken({
-    environment: tokenEnv,
-    grantId,
-    jti,
-    tenantId: input.userId,
-    targetType,
-    targetId: instance.id,
-    guestPubkeySha256: encryption.guest_pubkey_sha256,
-    grantee: {
-      type: validated.granteeType,
-      label: validated.granteeLabel,
-      actorId: validated.granteeActorId,
-    },
-    scopes: validated.scopes,
-    reason: validated.reason,
-    ttlSeconds: validated.ttlSeconds,
-    maxConcurrentSessions: validated.maxConcurrentSessions,
-    requireSessionRecording: validated.requireSessionRecording,
-    controlPlanePrivateKeyPem: cpPrivateKeyPem,
-    nowSeconds,
-  });
+  const effectiveGrantId = wantOwnerTokenSig && validated.ownerTokenGrantId ? validated.ownerTokenGrantId : grantId;
+  const effectiveJti = wantOwnerTokenSig && validated.ownerTokenJti ? validated.ownerTokenJti : jti;
+  const effectiveNowSeconds =
+    wantOwnerTokenSig && validated.ownerTokenIssuedAt !== null ? validated.ownerTokenIssuedAt : nowSeconds;
 
-  const ownerKeySigSha256 = stepUpResult.ownerKeySigSha256 ?? minted.ownerKeySigSha256;
+  const tokenEnv = deps.tokenEnvironment ?? resolveBreakGlassTokenEnvironment(env);
+  let minted;
+  try {
+    minted = mintBreakGlassToken({
+      environment: tokenEnv,
+      grantId: effectiveGrantId,
+      jti: effectiveJti,
+      tenantId: input.userId,
+      targetType,
+      targetId: instance.id,
+      guestPubkeySha256: encryption.guest_pubkey_sha256,
+      grantee: {
+        type: validated.granteeType,
+        label: validated.granteeLabel,
+        actorId: validated.granteeActorId,
+      },
+      scopes: validated.scopes,
+      reason: validated.reason,
+      ttlSeconds: validated.ttlSeconds,
+      maxConcurrentSessions: validated.maxConcurrentSessions,
+      requireSessionRecording: validated.requireSessionRecording,
+      controlPlanePrivateKeyPem: cpPrivateKeyPem,
+      ...(wantOwnerTokenSig
+        ? {
+            ownerPublicKeyPem: encryption.owner_auth_pubkey ?? undefined,
+            ownerSignatureBase64Url: validated.ownerTokenSignatureBase64Url ?? undefined,
+          }
+        : {}),
+      nowSeconds: effectiveNowSeconds,
+    });
+  } catch (err) {
+    if (wantOwnerTokenSig) {
+      throw new EncryptedAccessError({
+        status: 403,
+        code: "owner_signature_invalid",
+        message:
+          err instanceof Error && /owner/i.test(err.message)
+            ? err.message
+            : "Owner Ed25519 token signature verification failed.",
+      });
+    }
+    throw err;
+  }
+
+  if (strictOwnerRequired && (minted.payload.signerMode !== "owner_key_and_cp" || !minted.ownerKeySigSha256)) {
+    throw new EncryptedAccessError({
+      status: 403,
+      code: "owner_signature_invalid",
+      message: "Strict Owner-Key Mode requires a dual-signed owner_key_and_cp break-glass token.",
+    });
+  }
+
+  const ownerKeySigSha256 = minted.ownerKeySigSha256 ?? stepUpResult.ownerKeySigSha256;
   const authMode: BreakGlassAuthMode =
-    stepUpResult.authMode === "owner_key" || ownerKeySigSha256
+    minted.payload.signerMode === "owner_key_and_cp" || stepUpResult.authMode === "owner_key"
       ? "owner_key"
       : stepUpResult.authMode;
   const tokenExpiresIso = new Date(minted.payload.exp * 1000).toISOString();
@@ -335,8 +406,8 @@ export async function createBreakGlassGrantForOwner(
   const { data, error } = await db
     .from("hivra_break_glass_grants")
     .insert({
-      id: grantId,
-      jti,
+      id: effectiveGrantId,
+      jti: effectiveJti,
       instance_id: instance.id,
       user_id: input.userId,
       grantee_type: validated.granteeType,
@@ -397,7 +468,12 @@ export async function createBreakGlassGrantForOwner(
 }
 
 export async function listBreakGlassGrantsForOwner(
-  input: { userId: string; instanceId: string; limit?: number },
+  input: {
+    userId: string;
+    instanceId: string;
+    expectedTargetType?: "computer" | "sandbox";
+    limit?: number;
+  },
   deps: AccessGrantsServiceDeps = {},
 ): Promise<{
   instanceId: string;
@@ -407,7 +483,7 @@ export async function listBreakGlassGrantsForOwner(
 }> {
   const db = getEncryptedAccessDb(deps);
   const nowMs = (deps.now ? deps.now() : new Date()).getTime();
-  const instance = await loadOwnedInstance(db, input.userId, input.instanceId);
+  const instance = await loadOwnedInstance(db, input.userId, input.instanceId, input.expectedTargetType);
   const targetType = resolveInstanceTargetType(instance);
   const encryption = await loadInstanceEncryptionKey(db, input.userId, instance.id);
 
@@ -441,7 +517,12 @@ export async function listBreakGlassGrantsForOwner(
 }
 
 export async function revokeBreakGlassGrantForOwner(
-  input: { userId: string; grantId: string; expectedInstanceId?: string },
+  input: {
+    userId: string;
+    grantId: string;
+    expectedInstanceId?: string;
+    expectedTargetType?: "computer" | "sandbox";
+  },
   deps: AccessGrantsServiceDeps = {},
 ): Promise<RevokeBreakGlassGrantResult> {
   const db = getEncryptedAccessDb(deps);
@@ -449,140 +530,174 @@ export async function revokeBreakGlassGrantForOwner(
   const expectedInstanceId = input.expectedInstanceId
     ? assertValidUuid(input.expectedInstanceId, "instance ID")
     : null;
+  if (expectedInstanceId && input.expectedTargetType) {
+    await loadOwnedInstance(db, input.userId, expectedInstanceId, input.expectedTargetType);
+  }
   const nowDate = deps.now ? deps.now() : new Date();
   const nowIso = nowDate.toISOString();
 
-  const { data: existing, error: fetchError } = await db
-    .from("hivra_break_glass_grants")
-    .select("id, jti, instance_id, user_id, grantee_label, scopes, status, expires_at, revoked_at")
-    .eq("id", cleanGrantId)
-    .eq("user_id", input.userId)
-    .maybeSingle();
-
-  if (fetchError) {
-    throw new EncryptedAccessError({
-      status: 503,
-      code: "service_unavailable",
-      message: "Could not load temporary access grant. Retry shortly.",
-      retryable: true,
-    });
-  }
-  if (!existing || (expectedInstanceId && (existing as { instance_id?: string }).instance_id !== expectedInstanceId)) {
-    throw new EncryptedAccessError({
-      status: 404,
-      code: "not_found",
-      message: "Temporary access grant not found.",
-    });
-  }
-
-  const row = existing as Pick<
+  type RevokeGrantRow = Pick<
     BreakGlassGrantRow,
     "id" | "jti" | "instance_id" | "user_id" | "grantee_label" | "scopes" | "status" | "expires_at" | "revoked_at"
   >;
 
-  // Idempotent revocation when already revoked.
-  if (row.status === "revoked") {
-    return {
+  const loadGrantRow = async (): Promise<RevokeGrantRow> => {
+    const { data: existing, error: fetchError } = await db
+      .from("hivra_break_glass_grants")
+      .select("id, jti, instance_id, user_id, grantee_label, scopes, status, expires_at, revoked_at")
+      .eq("id", cleanGrantId)
+      .eq("user_id", input.userId)
+      .maybeSingle();
+
+    if (fetchError) {
+      throw new EncryptedAccessError({
+        status: 503,
+        code: "service_unavailable",
+        message: "Could not load temporary access grant. Retry shortly.",
+        retryable: true,
+      });
+    }
+    if (!existing || (expectedInstanceId && (existing as { instance_id?: string }).instance_id !== expectedInstanceId)) {
+      throw new EncryptedAccessError({
+        status: 404,
+        code: "not_found",
+        message: "Temporary access grant not found.",
+      });
+    }
+    return existing as RevokeGrantRow;
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const row = await loadGrantRow();
+
+    if (row.status === "revoked") {
+      return {
+        grantId: row.id,
+        jti: row.jti,
+        instanceId: row.instance_id,
+        status: "revoked",
+        sessionsTerminated: 0,
+        revokedAt: row.revoked_at ?? nowIso,
+        deliveryStatus: "delivered",
+        alreadyRevoked: true,
+      };
+    }
+
+    if (row.status === "expired") {
+      return {
+        grantId: row.id,
+        jti: row.jti,
+        instanceId: row.instance_id,
+        status: "revoked",
+        sessionsTerminated: 0,
+        revokedAt: row.expires_at,
+        deliveryStatus: "delivered",
+        alreadyRevoked: true,
+      };
+    }
+
+    // Compare-and-swap on the exact observed status (`pending_approval` or `active`) so a
+    // concurrent `pending_approval -> active` transition can never skip `pushAccessdRevocation`.
+    const observedStatus = row.status;
+    const { data: updated, error: updateError } = await db
+      .from("hivra_break_glass_grants")
+      .update({
+        status: "revoked",
+        revoked_at: nowIso,
+        revoked_by: input.userId,
+      })
+      .eq("id", row.id)
+      .eq("user_id", input.userId)
+      .eq("status", observedStatus)
+      .select("id, revoked_at")
+      .maybeSingle();
+
+    if (updateError) {
+      throw new EncryptedAccessError({
+        status: 503,
+        code: "service_unavailable",
+        message: "Could not revoke temporary access grant. Retry shortly.",
+        retryable: true,
+      });
+    }
+
+    if (!updated) {
+      // Status transitioned concurrently between SELECT and UPDATE; re-fetch and handle the live state.
+      continue;
+    }
+
+    const effectiveRevokedAt = String((updated as { revoked_at?: string }).revoked_at ?? nowIso);
+
+    if (observedStatus === "pending_approval") {
+      return {
+        grantId: row.id,
+        jti: row.jti,
+        instanceId: row.instance_id,
+        status: "revoked",
+        sessionsTerminated: 0,
+        revokedAt: effectiveRevokedAt,
+        deliveryStatus: "pending_canceled",
+        alreadyRevoked: false,
+      };
+    }
+
+    const pushResult = await pushAccessdRevocation({
+      instanceId: row.instance_id,
       grantId: row.id,
       jti: row.jti,
-      instanceId: row.instance_id,
-      status: "revoked",
-      sessionsTerminated: 0,
-      revokedAt: row.revoked_at ?? nowIso,
-      deliveryStatus: "delivered",
-      alreadyRevoked: true,
-    };
-  }
-
-  // Expired grants are terminal in Postgres (`guard_hivra_break_glass_grant_transition`);
-  // treat revocation as idempotently confirmed with 0 active sessions to kill.
-  if (row.status === "expired") {
-    return {
-      grantId: row.id,
-      jti: row.jti,
-      instanceId: row.instance_id,
-      status: "revoked",
-      sessionsTerminated: 0,
-      revokedAt: row.expires_at,
-      deliveryStatus: "delivered",
-      alreadyRevoked: true,
-    };
-  }
-
-  const wasPending = row.status === "pending_approval";
-
-  const { data: updated, error: updateError } = await db
-    .from("hivra_break_glass_grants")
-    .update({
-      status: "revoked",
-      revoked_at: nowIso,
-      revoked_by: input.userId,
-    })
-    .eq("id", row.id)
-    .eq("user_id", input.userId)
-    .in("status", ["pending_approval", "active"])
-    .select("id, revoked_at")
-    .maybeSingle();
-
-  if (updateError) {
-    throw new EncryptedAccessError({
-      status: 503,
-      code: "service_unavailable",
-      message: "Could not revoke temporary access grant. Retry shortly.",
-      retryable: true,
-    });
-  }
-
-  const effectiveRevokedAt = String((updated as { revoked_at?: string } | null)?.revoked_at ?? nowIso);
-
-  if (wasPending) {
-    return {
-      grantId: row.id,
-      jti: row.jti,
-      instanceId: row.instance_id,
-      status: "revoked",
-      sessionsTerminated: 0,
       revokedAt: effectiveRevokedAt,
-      deliveryStatus: "pending_canceled",
+      controlPlanePrivateKeyPem: deps.controlPlanePrivateKeyPem,
+      transport: deps.accessdTransport,
+      env: deps.env,
+    });
+
+    if (deps.onGrantEvent) {
+      const scopes = (Array.isArray(row.scopes) ? row.scopes : []).filter((s): s is BreakGlassScope =>
+        isBreakGlassScope(s),
+      );
+      await Promise.resolve(
+        deps.onGrantEvent({
+          kind: "revoked",
+          userId: input.userId,
+          instanceId: row.instance_id,
+          grantId: row.id,
+          granteeLabel: row.grantee_label,
+          scopes,
+          expiresAt: effectiveRevokedAt,
+        }),
+      ).catch(() => undefined);
+    }
+
+    return {
+      grantId: row.id,
+      jti: row.jti,
+      instanceId: row.instance_id,
+      status: "revoked",
+      sessionsTerminated: pushResult.sessionsTerminated,
+      revokedAt: effectiveRevokedAt,
+      deliveryStatus: pushResult.deliveryStatus,
       alreadyRevoked: false,
     };
   }
 
-  const pushResult = await pushAccessdRevocation({
-    instanceId: row.instance_id,
-    grantId: row.id,
-    jti: row.jti,
-    revokedAt: effectiveRevokedAt,
-    controlPlanePrivateKeyPem: deps.controlPlanePrivateKeyPem,
-    transport: deps.accessdTransport,
-    env: deps.env,
-  });
-
-  if (deps.onGrantEvent) {
-    const scopes = (Array.isArray(row.scopes) ? row.scopes : []).filter((s): s is BreakGlassScope =>
-      isBreakGlassScope(s),
-    );
-    await Promise.resolve(
-      deps.onGrantEvent({
-        kind: "revoked",
-        userId: input.userId,
-        instanceId: row.instance_id,
-        grantId: row.id,
-        granteeLabel: row.grantee_label,
-        scopes,
-        expiresAt: effectiveRevokedAt,
-      }),
-    ).catch(() => undefined);
+  const finalRow = await loadGrantRow();
+  if (finalRow.status === "revoked" || finalRow.status === "expired") {
+    return {
+      grantId: finalRow.id,
+      jti: finalRow.jti,
+      instanceId: finalRow.instance_id,
+      status: "revoked",
+      sessionsTerminated: 0,
+      revokedAt: finalRow.status === "revoked" ? (finalRow.revoked_at ?? nowIso) : finalRow.expires_at,
+      deliveryStatus: "delivered",
+      alreadyRevoked: true,
+    };
   }
 
-  return {
-    grantId: row.id,
-    jti: row.jti,
-    instanceId: row.instance_id,
-    status: "revoked",
-    sessionsTerminated: pushResult.sessionsTerminated,
-    revokedAt: effectiveRevokedAt,
-    deliveryStatus: pushResult.deliveryStatus,
-    alreadyRevoked: false,
-  };
+  throw new EncryptedAccessError({
+    status: 409,
+    code: "conflict",
+    message: "Temporary access grant changed state concurrently during revocation. Retry immediately.",
+    retryable: true,
+  });
 }

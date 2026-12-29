@@ -92,6 +92,34 @@ export function signAccessdRevocationPayload(params: {
   };
 }
 
+function isLoopbackOrInternalHost(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!normalized) return false;
+  if (normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1") {
+    return true;
+  }
+  if (
+    normalized.endsWith(".internal") ||
+    normalized.endsWith(".local") ||
+    normalized.endsWith(".lan")
+  ) {
+    return true;
+  }
+  // Single-label container/service DNS names (e.g., Docker Compose / OpenShip internal service names)
+  if (/^[a-z0-9][a-z0-9-]*$/i.test(normalized)) {
+    return true;
+  }
+  const ipv4 = normalized.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 127 || a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
 function resolveConfiguredAccessdBaseUrl(
   env: Record<string, string | undefined> = process.env,
 ): URL | null {
@@ -102,7 +130,10 @@ function resolveConfiguredAccessdBaseUrl(
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return null;
     }
-    if (parsed.username || parsed.password) {
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+      return null;
+    }
+    if (parsed.protocol === "http:" && !isLoopbackOrInternalHost(parsed.hostname)) {
       return null;
     }
     return parsed;
@@ -181,8 +212,9 @@ export async function pushAccessdRevocation(params: {
   }
 
   const fetchImpl = params.fetchImpl ?? globalThis.fetch;
+  const basePathPrefix = stripTrailingSlashes(baseUrl.pathname);
   const targetUrl = new URL(
-    `/instances/${encodeURIComponent(params.instanceId)}/v1/revocations`,
+    `${basePathPrefix}/instances/${encodeURIComponent(params.instanceId)}/v1/revocations`,
     `${stripTrailingSlashes(baseUrl.origin)}/`,
   ).toString();
   try {

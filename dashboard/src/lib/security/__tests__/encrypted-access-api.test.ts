@@ -43,6 +43,7 @@ import {
   handleReadAttestationRoute,
   handleRevokeAccessGrantRoute,
   hashBreakGlassToken,
+  pushAccessdRevocation,
   readInstanceAttestationForOwner,
   readUnifiedAccessLogForOwner,
   registerBreakGlassStepUpVerifier,
@@ -50,6 +51,7 @@ import {
   resolveSandboxSecurityContract,
   revokeBreakGlassGrantForOwner,
   sanitizeEncryptedAccessErrorMessage,
+  signBreakGlassTokenAsOwner,
   signLockdownReceipt,
   verifyBreakGlassToken,
   type EncryptedAccessDbClient,
@@ -733,7 +735,110 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
       ),
     ).rejects.toMatchObject({ status: 403, code: "owner_signature_invalid" });
 
-    // Valid single-use owner-key signature succeeds, and replay of same challenge fails closed!
+    // Strict Owner-Key Mode MUST fail closed if owner step-up signature is provided WITHOUT dual-signed hbg_ owner token signature
+    const challengeMissingTokenSig = "challenge-missing-tok-sig-123456";
+    const missingTokMsg = buildOwnerStepUpSignMessage({
+      userId: USER_ID,
+      targetId: COMPUTER_ID,
+      challenge: challengeMissingTokenSig,
+      scopes: ["logs:read"],
+      ttlSeconds: 600,
+    });
+    const missingTokStepUpSig = cryptoSign(null, missingTokMsg, ownerKeys.privateKeyPem).toString("base64url");
+    await expect(
+      createBreakGlassGrantForOwner(
+        {
+          userId: USER_ID,
+          instanceId: COMPUTER_ID,
+          hubOrigin: "https://hivra.cloud",
+          authChannel: "bearer",
+          sessionOrigin: "cli",
+          body: {
+            scopes: ["logs:read"],
+            ttlSeconds: 600,
+            granteeLabel: "Owner Debug",
+            reason: "Missing owner token signature",
+            ownerChallenge: challengeMissingTokenSig,
+            ownerSignatureBase64Url: missingTokStepUpSig,
+          },
+        },
+        {
+          db,
+          stepUpVerifier: verifier,
+          controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+          tokenEnvironment: "canary",
+          now: () => new Date(nowSec * 1000),
+        },
+      ),
+    ).rejects.toMatchObject({ status: 403, code: "owner_signature_invalid" });
+
+    // Tampered ownerTokenSignatureBase64Url MUST fail closed and persist nothing
+    const badGrantId = "88888888-8888-4888-8888-888888888888";
+    const badJti = "99999999-9999-4999-8999-999999999999";
+    const badChallenge = "challenge-tampered-tok-sig-12345";
+    const badStepUpSig = cryptoSign(
+      null,
+      buildOwnerStepUpSignMessage({
+        userId: USER_ID,
+        targetId: COMPUTER_ID,
+        challenge: badChallenge,
+        scopes: ["logs:read"],
+        ttlSeconds: 600,
+      }),
+      ownerKeys.privateKeyPem,
+    ).toString("base64url");
+    const wrongKeySigned = signBreakGlassTokenAsOwner(
+      {
+        environment: "canary",
+        grantId: badGrantId,
+        jti: badJti,
+        tenantId: USER_ID,
+        targetType: "computer",
+        targetId: COMPUTER_ID,
+        guestPubkeySha256,
+        grantee: { type: "hivra_support", label: "Owner Debug", actorId: "hivra_support" },
+        scopes: ["logs:read"],
+        reason: "Wrong owner key token signature",
+        ttlSeconds: 600,
+        nowSeconds: nowSec,
+      },
+      cpKeys.privateKeyPem, // signed by wrong key!
+    );
+    await expect(
+      createBreakGlassGrantForOwner(
+        {
+          userId: USER_ID,
+          instanceId: COMPUTER_ID,
+          hubOrigin: "https://hivra.cloud",
+          authChannel: "bearer",
+          sessionOrigin: "cli",
+          body: {
+            scopes: ["logs:read"],
+            ttlSeconds: 600,
+            granteeLabel: "Owner Debug",
+            reason: "Wrong owner key token signature",
+            ownerChallenge: badChallenge,
+            ownerSignatureBase64Url: badStepUpSig,
+            ownerTokenGrantId: badGrantId,
+            ownerTokenJti: badJti,
+            ownerTokenIssuedAt: nowSec,
+            ownerTokenSignatureBase64Url: wrongKeySigned.ownerTokenSignatureBase64Url,
+          },
+        },
+        {
+          db,
+          stepUpVerifier: verifier,
+          controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+          tokenEnvironment: "canary",
+          now: () => new Date(nowSec * 1000),
+        },
+      ),
+    ).rejects.toMatchObject({ status: 403, code: "owner_signature_invalid" });
+
+    // Valid single-use owner-key step-up + dual-signed hbg_ owner token signature succeeds,
+    // AND hivra-accessd verifyBreakGlassToken({ ownerPublicKeyPem, requireOwnerSignature: true }) PASSES!
+    const dualGrantId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const dualJti = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     const challenge = "challenge-single-use-1234567890";
     const msg = buildOwnerStepUpSignMessage({
       userId: USER_ID,
@@ -743,6 +848,23 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
       ttlSeconds: 600,
     });
     const ownerSig = cryptoSign(null, msg, ownerKeys.privateKeyPem).toString("base64url");
+    const ownerTokenSigned = signBreakGlassTokenAsOwner(
+      {
+        environment: "canary",
+        grantId: dualGrantId,
+        jti: dualJti,
+        tenantId: USER_ID,
+        targetType: "computer",
+        targetId: COMPUTER_ID,
+        guestPubkeySha256,
+        grantee: { type: "hivra_support", label: "Owner Debug", actorId: "hivra_support" },
+        scopes: ["logs:read"],
+        reason: "Verified owner key",
+        ttlSeconds: 600,
+        nowSeconds: nowSec,
+      },
+      ownerKeys.privateKeyPem,
+    );
     const okGrant = await createBreakGlassGrantForOwner(
       {
         userId: USER_ID,
@@ -757,16 +879,35 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
           reason: "Verified owner key",
           ownerChallenge: challenge,
           ownerSignatureBase64Url: ownerSig,
+          ownerTokenGrantId: dualGrantId,
+          ownerTokenJti: dualJti,
+          ownerTokenIssuedAt: nowSec,
+          ownerTokenSignatureBase64Url: ownerTokenSigned.ownerTokenSignatureBase64Url,
         },
       },
       {
         db,
         stepUpVerifier: verifier,
         controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+        tokenEnvironment: "canary",
         now: () => new Date(nowSec * 1000),
       },
     );
     expect(okGrant.kind).toBe("active");
+    if (okGrant.kind !== "active") throw new Error("Expected active grant");
+    const accessdStrictCheck = verifyBreakGlassToken({
+      token: okGrant.token,
+      expectedEnvironment: "canary",
+      controlPlanePublicKeyPem: cpKeys.publicKeyPem,
+      ownerPublicKeyPem: ownerKeys.publicKeyPem,
+      requireOwnerSignature: true,
+      expectedTargetId: COMPUTER_ID,
+      expectedTenantId: USER_ID,
+      expectedGuestPubkeySha256: guestPubkeySha256,
+      requiredScope: "logs:read",
+      nowSeconds: nowSec + 5,
+    });
+    expect(accessdStrictCheck).toMatchObject({ ok: true, ownerSigned: true });
 
     // Replaying the same challenge MUST fail closed
     await expect(
@@ -784,12 +925,17 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
             reason: "Replay probe",
             ownerChallenge: challenge,
             ownerSignatureBase64Url: ownerSig,
+            ownerTokenGrantId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            ownerTokenJti: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            ownerTokenIssuedAt: nowSec,
+            ownerTokenSignatureBase64Url: ownerTokenSigned.ownerTokenSignatureBase64Url,
           },
         },
         {
           db,
           stepUpVerifier: verifier,
           controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+          tokenEnvironment: "canary",
           now: () => new Date(nowSec * 1000),
         },
       ),
@@ -891,6 +1037,8 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
     expect(json.chainVerification).toMatchObject({ verified: true, valid: true, entryCount: 2, latestSeq: 2 });
     expect(json.staffAccessCount).toBe(1);
     expect(json.breakGlassSessions).toBe(1);
+    expect(json.truncated).toBe(false);
+    expect(json.chainTruncated).toBe(false);
     expect(json.events).toHaveLength(3);
 
     // Tamper with entry #2 summary_json -> MUST fail verification with brokenAtSeq = 2
@@ -942,6 +1090,7 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
           lockdown_receipt_json: sbxReceipt,
           lockdown_verified_at: "2026-12-29T06:01:00.000Z",
           attestation_quote_json: {
+            verified: true,
             hardware: "amd-sev-snp",
             verifiedAt: "2026-12-29T06:01:00.000Z",
             measurementDigest: "b".repeat(96),
@@ -994,6 +1143,43 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
       attestationVerified: false,
     });
 
+    // Unverified Tier 2 quote JSON (`verified` omitted or false) or missing `verifiedAt` MUST fail closed
+    (tables.hivra_instance_encryption_keys[1].attestation_quote_json as Record<string, unknown>).debugDisabled = true;
+    (tables.hivra_instance_encryption_keys[1].attestation_quote_json as Record<string, unknown>).verified = false;
+    const tier2Unverified = await readInstanceAttestationForOwner(
+      { userId: USER_ID, instanceId: SANDBOX_ID },
+      { db },
+    );
+    expect(tier2Unverified).toMatchObject({
+      encryptionTier: "confidential-sev-snp",
+      hardwareMemoryEncryption: false,
+      attestationVerified: false,
+    });
+
+    (tables.hivra_instance_encryption_keys[1].attestation_quote_json as Record<string, unknown>).verified = true;
+    (tables.hivra_instance_encryption_keys[1].attestation_quote_json as Record<string, unknown>).verifiedAt = "not-a-timestamp";
+    const tier2BadTimestamp = await readInstanceAttestationForOwner(
+      { userId: USER_ID, instanceId: SANDBOX_ID },
+      { db },
+    );
+    expect(tier2BadTimestamp).toMatchObject({
+      encryptionTier: "confidential-sev-snp",
+      hardwareMemoryEncryption: false,
+      attestationVerified: false,
+    });
+
+    // Missing signed lockdown receipt or guestPublicKeyPem MUST fail closed even when lockdown_verified_at is set
+    tables.hivra_instance_encryption_keys[0].lockdown_receipt_json = null;
+    const missingReceiptTier1 = await readInstanceAttestationForOwner(
+      { userId: USER_ID, instanceId: COMPUTER_ID },
+      { db },
+    );
+    expect(missingReceiptTier1).toMatchObject({
+      encryptionTier: "standard-encrypted",
+      lockdownVerified: false,
+      zeroStandingAccess: false,
+    });
+
     const legacy = await readInstanceAttestationForOwner(
       { userId: USER_ID, instanceId: LEGACY_ID },
       { db },
@@ -1004,6 +1190,234 @@ describe("Encrypted access REST API, break-glass grants, audit chain, attestatio
       zeroStandingAccess: false,
       hardwareMemoryEncryption: false,
     });
+  });
+
+  it("handles concurrent pending_approval -> active and active -> revoked transitions atomically via CAS during revocation", async () => {
+    const raceGrantId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const raceJti = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const { db: baseDb, tables } = createFakeDb({
+      hivra_break_glass_grants: [
+        {
+          id: raceGrantId,
+          jti: raceJti,
+          instance_id: COMPUTER_ID,
+          user_id: USER_ID,
+          grantee_label: "Support",
+          scopes: ["logs:read"],
+          status: "pending_approval",
+          expires_at: "2026-12-29T08:00:00.000Z",
+          revoked_at: null,
+        },
+      ],
+    });
+
+    // Intercept the first UPDATE so the grant transitions pending_approval -> active right before CAS runs
+    let simulatedApprovalOnce = false;
+    const raceDb: EncryptedAccessDbClient = {
+      from(tableName: string) {
+        const inner = baseDb.from(tableName);
+        return {
+          select: (cols?: string) => inner.select(cols),
+          insert: (vals: Record<string, unknown>) => inner.insert(vals),
+          update: (patch: Record<string, unknown>) => {
+            if (tableName === "hivra_break_glass_grants" && !simulatedApprovalOnce) {
+              simulatedApprovalOnce = true;
+              tables.hivra_break_glass_grants[0].status = "active";
+            }
+            return inner.update(patch);
+          },
+        };
+      },
+    };
+
+    const delivered: Array<{ instanceId: string; jti: string }> = [];
+    const result = await revokeBreakGlassGrantForOwner(
+      { userId: USER_ID, grantId: raceGrantId },
+      {
+        db: raceDb,
+        controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+        accessdTransport: async ({ instanceId, payload }) => {
+          delivered.push({ instanceId, jti: payload.jti });
+          return { delivered: true, sessionsTerminated: 1, deliveryStatus: "delivered" };
+        },
+      },
+    );
+
+    expect(result).toMatchObject({
+      grantId: raceGrantId,
+      status: "revoked",
+      sessionsTerminated: 1,
+      deliveryStatus: "delivered",
+      alreadyRevoked: false,
+    });
+    expect(delivered).toEqual([{ instanceId: COMPUTER_ID, jti: raceJti }]);
+
+    // Concurrent active -> revoked transition must return idempotent alreadyRevoked: true without pushing to accessd
+    const race2GrantId = "88888888-8888-4888-8888-888888888888";
+    const { db: baseDb2, tables: tables2 } = createFakeDb({
+      hivra_break_glass_grants: [
+        {
+          id: race2GrantId,
+          jti: "99999999-9999-4999-8999-999999999999",
+          instance_id: COMPUTER_ID,
+          user_id: USER_ID,
+          grantee_label: "Support",
+          scopes: ["logs:read"],
+          status: "active",
+          expires_at: "2026-12-29T08:00:00.000Z",
+          revoked_at: null,
+        },
+      ],
+    });
+    let simulatedRevokeOnce = false;
+    const raceDb2: EncryptedAccessDbClient = {
+      from(tableName: string) {
+        const inner = baseDb2.from(tableName);
+        return {
+          select: (cols?: string) => inner.select(cols),
+          insert: (vals: Record<string, unknown>) => inner.insert(vals),
+          update: (patch: Record<string, unknown>) => {
+            if (tableName === "hivra_break_glass_grants" && !simulatedRevokeOnce) {
+              simulatedRevokeOnce = true;
+              tables2.hivra_break_glass_grants[0].status = "revoked";
+              tables2.hivra_break_glass_grants[0].revoked_at = "2026-12-29T07:01:00.000Z";
+            }
+            return inner.update(patch);
+          },
+        };
+      },
+    };
+    const delivered2: unknown[] = [];
+    const res2 = await revokeBreakGlassGrantForOwner(
+      { userId: USER_ID, grantId: race2GrantId },
+      {
+        db: raceDb2,
+        controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+        accessdTransport: async (req) => {
+          delivered2.push(req);
+          return { delivered: true, sessionsTerminated: 1, deliveryStatus: "delivered" };
+        },
+      },
+    );
+    expect(res2).toMatchObject({
+      grantId: race2GrantId,
+      status: "revoked",
+      alreadyRevoked: true,
+      sessionsTerminated: 0,
+    });
+    expect(delivered2).toHaveLength(0);
+  });
+
+  it("enforces targetType route matching, flags truncated >1000 audit logs, and guards accessd gateway URL protocol and path prefix", async () => {
+    const { guestPubkeySha256, lockdownReceiptJson } = makeSignedReceiptFixture(COMPUTER_ID, guestKeys);
+    const manyEntries = Array.from({ length: 1001 }, (_, idx) => ({
+      id: idx + 1,
+      instance_id: COMPUTER_ID,
+      user_id: USER_ID,
+      seq: idx + 1,
+      event_at: "2026-12-29T06:00:00.000Z",
+      actor_class: "owner",
+      grant_id: null,
+      channel: "exec:bounded",
+      summary_json: { i: idx + 1 },
+      prev_hash: AUDIT_CHAIN_GENESIS_PREV_HASH,
+      entry_hash: "a".repeat(64),
+      guest_sig: "b".repeat(86),
+    }));
+    const { db } = createFakeDb({
+      hivra_agents: [
+        { id: COMPUTER_ID, user_id: USER_ID, name: "vm-1", status: "running", computer_substrate: "proxmox", gvisor_sandbox_id: null },
+        { id: SANDBOX_ID, user_id: USER_ID, name: "sbx-1", status: "running", computer_substrate: "gvisor", gvisor_sandbox_id: "55555555-5555-4555-8555-555555555555" },
+      ],
+      hivra_instance_encryption_keys: [
+        {
+          instance_id: COMPUTER_ID,
+          user_id: USER_ID,
+          encryption_tier: "standard-encrypted",
+          storage_mode: "persistent",
+          kek_provider: "hivra-openbao",
+          luks_uuid: LUKS_UUID,
+          guest_pubkey_sha256: guestPubkeySha256,
+          owner_auth_pubkey: null,
+          lockdown_receipt_json: lockdownReceiptJson,
+          lockdown_verified_at: "2026-12-29T06:01:00.000Z",
+          attestation_quote_json: null,
+          shredded_at: null,
+        },
+      ],
+      hivra_access_audit_chain: manyEntries,
+    });
+
+    // Mismatched route targetType MUST return 404 not_found
+    mockAuth.mockResolvedValue({ userId: USER_ID });
+    const wrongTypeRes = await handleReadAttestationRoute(
+      new NextRequest(`https://hivra.cloud/api/v1/sandboxes/${COMPUTER_ID}/attestation`),
+      COMPUTER_ID,
+      { db },
+      "sandbox",
+    );
+    expect(wrongTypeRes.status).toBe(404);
+    expect((await wrongTypeRes.json()).error.code).toBe("not_found");
+
+    const wrongTypeLogRes = await handleReadAccessLogRoute(
+      new NextRequest(`https://hivra.cloud/api/v1/computers/${SANDBOX_ID}/access-log`),
+      SANDBOX_ID,
+      { db },
+      "computer",
+    );
+    expect(wrongTypeLogRes.status).toBe(404);
+
+    // >1,000 audit entries MUST set truncated: true and chainTruncated: true
+    const truncatedLog = await readUnifiedAccessLogForOwner(
+      { userId: USER_ID, instanceId: COMPUTER_ID, expectedTargetType: "computer", verify: false },
+      { db },
+    );
+    expect(truncatedLog.truncated).toBe(true);
+    expect(truncatedLog.chainTruncated).toBe(true);
+
+    // accessd gateway URL refuses plaintext non-loopback http:// and preserves path prefix
+    const fetchedUrls: string[] = [];
+    const mockFetch = (async (url: string | URL) => {
+      fetchedUrls.push(String(url));
+      return new Response(JSON.stringify({ sessionsTerminated: 1 }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const refusedPublicHttp = await pushAccessdRevocation({
+      instanceId: COMPUTER_ID,
+      grantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      jti: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      revokedAt: "2026-12-29T07:00:00.000Z",
+      controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+      env: { HIVRA_ACCESSD_GATEWAY_URL: "http://gateway.example.com/accessd" },
+      fetchImpl: mockFetch,
+    });
+    expect(refusedPublicHttp.delivered).toBe(false);
+    expect(refusedPublicHttp.reason).toBe("accessd_gateway_unconfigured");
+    expect(fetchedUrls).toHaveLength(0);
+
+    const loopbackPrefix = await pushAccessdRevocation({
+      instanceId: COMPUTER_ID,
+      grantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      jti: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      revokedAt: "2026-12-29T07:00:00.000Z",
+      controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+      env: { HIVRA_ACCESSD_GATEWAY_URL: "http://127.0.0.1:8080/internal-gw/" },
+      fetchImpl: mockFetch,
+    });
+    expect(loopbackPrefix).toMatchObject({ delivered: true, sessionsTerminated: 1 });
+    expect(fetchedUrls[0]).toBe(`http://127.0.0.1:8080/internal-gw/instances/${COMPUTER_ID}/v1/revocations`);
+
+    const httpsPrefix = await pushAccessdRevocation({
+      instanceId: COMPUTER_ID,
+      grantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      jti: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      revokedAt: "2026-12-29T07:00:00.000Z",
+      controlPlanePrivateKeyPem: cpKeys.privateKeyPem,
+      env: { HIVRA_ACCESSD_GATEWAY_URL: "https://gw.hivra.cloud/accessd" },
+      fetchImpl: mockFetch,
+    });
+    expect(httpsPrefix).toMatchObject({ delivered: true, sessionsTerminated: 1 });
+    expect(fetchedUrls[1]).toBe(`https://gw.hivra.cloud/accessd/instances/${COMPUTER_ID}/v1/revocations`);
   });
 
   it("resolves Sandbox+CI security contract with ephemeral-shred default for CI tags and fail-closed capability_unsupported", () => {

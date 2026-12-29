@@ -84,6 +84,7 @@ export async function handleEncryptedAccessMcpTool(
       const posture = await readInstanceAttestationForOwner({
         userId: ctx.userId,
         instanceId,
+        expectedTargetType: parsed.data.targetType,
       });
       return ctx.toolResult(posture);
     }
@@ -97,6 +98,7 @@ export async function handleEncryptedAccessMcpTool(
       const listed = await listBreakGlassGrantsForOwner({
         userId: ctx.userId,
         instanceId,
+        expectedTargetType: parsed.data.targetType,
         limit: parsed.data.limit,
       });
       return ctx.toolResult(listed);
@@ -111,6 +113,7 @@ export async function handleEncryptedAccessMcpTool(
       const logResult = await readUnifiedAccessLogForOwner({
         userId: ctx.userId,
         instanceId,
+        expectedTargetType: parsed.data.targetType,
         verify: parsed.data.verify,
         limit: parsed.data.limit,
         actorClass: parsed.data.actorClass ?? null,
@@ -132,6 +135,7 @@ export async function handleEncryptedAccessMcpTool(
         userId: ctx.userId,
         grantId: parsed.data.grantId,
         ...(expectedInstanceId ? { expectedInstanceId } : {}),
+        ...(parsed.data.targetType ? { expectedTargetType: parsed.data.targetType } : {}),
       });
       return ctx.toolResult(revoked);
     }
@@ -148,6 +152,7 @@ export async function handleEncryptedAccessMcpTool(
       const created = await createBreakGlassGrantForOwner({
         userId: ctx.userId,
         instanceId,
+        expectedTargetType: parsed.data.targetType,
         hubOrigin: ctx.hubUrl,
         authChannel: "mcp",
         sessionOrigin: "cli",

@@ -72,6 +72,7 @@ export async function handleListAccessGrantsRoute(
   request: NextRequest,
   instanceId: string,
   deps: AccessGrantsServiceDeps = {},
+  expectedTargetType?: "computer" | "sandbox",
 ): Promise<NextResponse> {
   const requestId = generateEncryptedRequestId();
   try {
@@ -104,7 +105,7 @@ export async function handleListAccessGrantsRoute(
     }
 
     const result = await listBreakGlassGrantsForOwner(
-      { userId: principal.userId, instanceId, limit },
+      { userId: principal.userId, instanceId, expectedTargetType, limit },
       deps,
     );
     return encryptedApiJsonResponse(result, { status: 200, requestId });
@@ -117,6 +118,7 @@ export async function handleCreateAccessGrantRoute(
   request: NextRequest,
   instanceId: string,
   deps: AccessGrantsServiceDeps = {},
+  expectedTargetType?: "computer" | "sandbox",
 ): Promise<NextResponse> {
   const requestId = generateEncryptedRequestId();
   try {
@@ -170,6 +172,7 @@ export async function handleCreateAccessGrantRoute(
         request,
         userId: principal.userId,
         instanceId,
+        expectedTargetType,
         hubOrigin: resolvePublicHubOrigin(request),
         authChannel: principal.authChannel,
         sessionOrigin: principal.sessionOrigin,
@@ -256,6 +259,7 @@ export async function handleReadAccessLogRoute(
   request: NextRequest,
   instanceId: string,
   deps: AccessLogServiceDeps = {},
+  expectedTargetType?: "computer" | "sandbox",
 ): Promise<NextResponse> {
   const requestId = generateEncryptedRequestId();
   try {
@@ -304,7 +308,7 @@ export async function handleReadAccessLogRoute(
     }
 
     const result = await readUnifiedAccessLogForOwner(
-      { userId: principal.userId, instanceId, verify, limit, actorClass },
+      { userId: principal.userId, instanceId, expectedTargetType, verify, limit, actorClass },
       deps,
     );
     return encryptedApiJsonResponse(result, { status: 200, requestId });
@@ -317,6 +321,7 @@ export async function handleReadAttestationRoute(
   request: NextRequest,
   instanceId: string,
   deps: AttestationServiceDeps = {},
+  expectedTargetType?: "computer" | "sandbox",
 ): Promise<NextResponse> {
   const requestId = generateEncryptedRequestId();
   try {
@@ -335,7 +340,7 @@ export async function handleReadAttestationRoute(
     if (limited) return limited;
 
     const result = await readInstanceAttestationForOwner(
-      { userId: principal.userId, instanceId },
+      { userId: principal.userId, instanceId, expectedTargetType },
       deps,
     );
     return encryptedApiJsonResponse(result, { status: 200, requestId });

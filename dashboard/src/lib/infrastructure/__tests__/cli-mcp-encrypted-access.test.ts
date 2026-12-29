@@ -170,6 +170,15 @@ describe("MCP encrypted access & break-glass tools", () => {
     expect(parseToolText(batchArr[0]).encryptionTier).toBe("standard-encrypted");
     expect(parseToolText(batchArr[1]).grants).toEqual([]);
     expect(parseToolText(batchArr[2]).chainVerification).toMatchObject({ valid: true });
+    expect(mockReadInstanceAttestation).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceId: COMPUTER_ID, expectedTargetType: "computer" }),
+    );
+    expect(mockListBreakGlassGrants).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceId: SANDBOX_ID, expectedTargetType: "sandbox" }),
+    );
+    expect(mockReadUnifiedAccessLog).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceId: COMPUTER_ID, expectedTargetType: "computer" }),
+    );
 
     // hivra_request_access_grant forces mode=pending_approval and NEVER returns raw hbg_ tokens
     mockCreateBreakGlassGrant.mockResolvedValue({
@@ -212,6 +221,7 @@ describe("MCP encrypted access & break-glass tools", () => {
     );
     expect(mockCreateBreakGlassGrant).toHaveBeenCalledWith(
       expect.objectContaining({
+        expectedTargetType: "sandbox",
         authChannel: "mcp",
         body: expect.objectContaining({ mode: "pending_approval" }),
       }),

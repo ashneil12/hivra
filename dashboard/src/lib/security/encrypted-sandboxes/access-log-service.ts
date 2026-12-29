@@ -62,6 +62,8 @@ export interface UnifiedAccessLogResponse {
   staffAccessCount: number;
   breakGlassSessions: number;
   chainVerification: (AuditChainVerificationResult & { verified: boolean }) | null;
+  truncated: boolean;
+  chainTruncated: boolean;
   events: UnifiedAccessLogEvent[];
 }
 
@@ -93,6 +95,7 @@ export async function readUnifiedAccessLogForOwner(
   input: {
     userId: string;
     instanceId: string;
+    expectedTargetType?: "computer" | "sandbox";
     verify?: boolean;
     limit?: number;
     actorClass?: AuditActorClass | null;
@@ -101,10 +104,11 @@ export async function readUnifiedAccessLogForOwner(
 ): Promise<UnifiedAccessLogResponse> {
   const db = getEncryptedAccessDb(deps);
 
-  const instance = await loadOwnedInstance(db, input.userId, input.instanceId);
+  const instance = await loadOwnedInstance(db, input.userId, input.instanceId, input.expectedTargetType);
   const targetType = resolveInstanceTargetType(instance);
   const encryption = await loadInstanceEncryptionKey(db, input.userId, instance.id);
   const limit = Math.min(Math.max(input.limit ?? 200, 1), 1000);
+  const MAX_CHAIN_ROWS = 1000;
 
   const [chainRes, hostRes, grantRes] = await Promise.all([
     db
@@ -113,7 +117,7 @@ export async function readUnifiedAccessLogForOwner(
       .eq("instance_id", instance.id)
       .eq("user_id", input.userId)
       .order("seq", { ascending: true })
-      .limit(1000),
+      .limit(MAX_CHAIN_ROWS + 1),
     db
       .from("hivra_computer_access_log")
       .select("hour, actor_class, actor_label, channel, programs, count, first_at, last_at")
@@ -138,7 +142,9 @@ export async function readUnifiedAccessLogForOwner(
     });
   }
 
-  const chainRows = (Array.isArray(chainRes.data) ? chainRes.data : []) as AuditChainDbRow[];
+  const rawChainRows = (Array.isArray(chainRes.data) ? chainRes.data : []) as AuditChainDbRow[];
+  const chainTruncated = rawChainRows.length > MAX_CHAIN_ROWS;
+  const chainRows = chainTruncated ? rawChainRows.slice(0, MAX_CHAIN_ROWS) : rawChainRows;
   const hostRows = (Array.isArray(hostRes.data) ? hostRes.data : []) as HostAccessLogDbRow[];
   const grantRows = (Array.isArray(grantRes.data) ? grantRes.data : []) as Array<{
     id: string;
@@ -296,6 +302,8 @@ export async function readUnifiedAccessLogForOwner(
     staffAccessCount,
     breakGlassSessions: activeOrUsedBreakGlassGrantIds.size,
     chainVerification,
+    truncated: chainTruncated || filteredEvents.length > limit,
+    chainTruncated,
     events: filteredEvents.slice(0, limit),
   };
 }

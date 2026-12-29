@@ -140,6 +140,7 @@ test("hivra access grant creates pending_approval request, supports --sandbox an
   const calls = [];
   const opened = [];
   const fetchImpl = async (url, init) => {
+    assert.equal(init.redirect, "error");
     calls.push({ url, method: init.method, body: JSON.parse(init.body) });
     return mockJsonResponse(
       {
@@ -354,19 +355,103 @@ test("hivra attestation verify verifies Tier 1 Ed25519 receipt offline and fails
   assert.equal(badCode, 1);
   assert.equal(JSON.parse(badOut.toString()).offlineVerification.valid, false);
 
-  // Tier 2 with debugDisabled=false fails offline
-  const tier2Debug = verifyAttestationOffline({
-    ...validPosture,
-    encryptionTier: "confidential-sev-snp",
-    attestationVerified: true,
-    attestation: {
-      hardware: "amd-sev-snp",
-      debugDisabled: false,
-      measurementDigest: "c".repeat(96),
-      rawQuoteBase64: "R".repeat(64),
-    },
+  // Cross-instance receipt transplant: valid signed receipt for instance B returned for `verify <instanceA>` MUST fail closed
+  const OTHER_INSTANCE_ID = "99999999-9999-4999-8999-999999999999";
+  const otherInstancePosture = makeSignedTier1Posture(OTHER_INSTANCE_ID);
+  const transplantOut = makeBufferStream();
+  const transplantCode = await runCli(["attestation", "verify", COMPUTER_ID, "--json"], {
+    stdout: transplantOut,
+    stderr: makeBufferStream(),
+    cliDir,
+    env,
+    fetchImpl: async () => mockJsonResponse(otherInstancePosture),
   });
+  assert.equal(transplantCode, 1);
+  assert.equal(JSON.parse(transplantOut.toString()).offlineVerification.valid, false);
+
+  // Missing lockdownReceipt / guestPublicKeyPem / guestPubkeySha256 MUST fail closed even if server claims lockdownVerified: true
+  const missingReceipt = verifyAttestationOffline(
+    {
+      ...validPosture,
+      lockdownReceipt: null,
+      lockdownVerified: true,
+    },
+    { expectedInstanceId: COMPUTER_ID },
+  );
+  assert.equal(missingReceipt.valid, false);
+
+  const missingPubkey = verifyAttestationOffline(
+    {
+      ...validPosture,
+      guestPublicKeyPem: null,
+      lockdownVerified: true,
+    },
+    { expectedInstanceId: COMPUTER_ID },
+  );
+  assert.equal(missingPubkey.valid, false);
+
+  const missingPin = verifyAttestationOffline(
+    {
+      ...validPosture,
+      guestPubkeySha256: "",
+      lockdownVerified: true,
+    },
+    { expectedInstanceId: COMPUTER_ID },
+  );
+  assert.equal(missingPin.valid, false);
+
+  // Tier 2 with debugDisabled=false or invalid verifiedAt fails offline; valid Tier 2 notes quote status honestly
+  const tier2Debug = verifyAttestationOffline(
+    {
+      ...validPosture,
+      encryptionTier: "confidential-sev-snp",
+      attestationVerified: true,
+      attestation: {
+        hardware: "amd-sev-snp",
+        verifiedAt: "2026-12-29T06:01:00.000Z",
+        debugDisabled: false,
+        measurementDigest: "c".repeat(96),
+        rawQuoteBase64: "R".repeat(64),
+      },
+    },
+    { expectedInstanceId: COMPUTER_ID },
+  );
   assert.equal(tier2Debug.valid, false);
+
+  const tier2MissingVerifiedAt = verifyAttestationOffline(
+    {
+      ...validPosture,
+      encryptionTier: "confidential-sev-snp",
+      attestationVerified: true,
+      attestation: {
+        hardware: "amd-sev-snp",
+        verifiedAt: null,
+        debugDisabled: true,
+        measurementDigest: "c".repeat(96),
+        rawQuoteBase64: "R".repeat(64),
+      },
+    },
+    { expectedInstanceId: COMPUTER_ID },
+  );
+  assert.equal(tier2MissingVerifiedAt.valid, false);
+
+  const tier2Ok = verifyAttestationOffline(
+    {
+      ...validPosture,
+      encryptionTier: "confidential-sev-snp",
+      attestationVerified: true,
+      attestation: {
+        hardware: "amd-sev-snp",
+        verifiedAt: "2026-12-29T06:01:00.000Z",
+        debugDisabled: true,
+        measurementDigest: "c".repeat(96),
+        rawQuoteBase64: "R".repeat(64),
+      },
+    },
+    { expectedInstanceId: COMPUTER_ID },
+  );
+  assert.equal(tier2Ok.valid, true);
+  assert.equal(tier2Ok.tier2QuoteVerifiedOffline, false);
 
   // Legacy unencrypted fails offline
   const legacy = verifyAttestationOffline({

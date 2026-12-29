@@ -134,6 +134,10 @@ export interface ValidatedGrantCreatePayload {
   requireSessionRecording: boolean;
   ownerChallenge: string | null;
   ownerSignatureBase64Url: string | null;
+  ownerTokenGrantId: string | null;
+  ownerTokenJti: string | null;
+  ownerTokenIssuedAt: number | null;
+  ownerTokenSignatureBase64Url: string | null;
 }
 
 export function isSandboxInstanceRow(
@@ -195,6 +199,7 @@ export async function loadOwnedInstance(
   db: EncryptedAccessDbClient,
   userId: string,
   instanceId: string,
+  expectedTargetType?: "computer" | "sandbox",
 ): Promise<OwnedInstanceRow> {
   const cleanId = assertValidUuid(instanceId, "instance ID");
   const { data, error } = await db
@@ -220,7 +225,15 @@ export async function loadOwnedInstance(
       message: "Instance not found.",
     });
   }
-  return data as OwnedInstanceRow;
+  const row = data as OwnedInstanceRow;
+  if (expectedTargetType && resolveInstanceTargetType(row) !== expectedTargetType) {
+    throw new EncryptedAccessError({
+      status: 404,
+      code: "not_found",
+      message: expectedTargetType === "sandbox" ? "Sandbox not found." : "Computer not found.",
+    });
+  }
+  return row;
 }
 
 export async function loadInstanceEncryptionKey(
@@ -446,6 +459,33 @@ export function validateCreateBreakGlassGrantBody(raw: unknown): ValidatedGrantC
     typeof obj.ownerSignatureBase64Url === "string" && obj.ownerSignatureBase64Url.trim()
       ? obj.ownerSignatureBase64Url.trim()
       : null;
+  const ownerTokenGrantId =
+    obj.ownerTokenGrantId !== undefined && obj.ownerTokenGrantId !== null
+      ? assertValidUuid(String(obj.ownerTokenGrantId), "ownerTokenGrantId")
+      : null;
+  const ownerTokenJti =
+    obj.ownerTokenJti !== undefined && obj.ownerTokenJti !== null
+      ? assertValidUuid(String(obj.ownerTokenJti), "ownerTokenJti")
+      : null;
+  let ownerTokenIssuedAt: number | null = null;
+  if (obj.ownerTokenIssuedAt !== undefined && obj.ownerTokenIssuedAt !== null) {
+    if (
+      typeof obj.ownerTokenIssuedAt !== "number" ||
+      !Number.isInteger(obj.ownerTokenIssuedAt) ||
+      obj.ownerTokenIssuedAt <= 0
+    ) {
+      throw new EncryptedAccessError({
+        status: 400,
+        code: "validation_error",
+        message: "ownerTokenIssuedAt must be a positive Unix timestamp in seconds.",
+      });
+    }
+    ownerTokenIssuedAt = obj.ownerTokenIssuedAt;
+  }
+  const ownerTokenSignatureBase64Url =
+    typeof obj.ownerTokenSignatureBase64Url === "string" && obj.ownerTokenSignatureBase64Url.trim()
+      ? obj.ownerTokenSignatureBase64Url.trim()
+      : null;
 
   return {
     mode: modeRaw,
@@ -459,5 +499,9 @@ export function validateCreateBreakGlassGrantBody(raw: unknown): ValidatedGrantC
     requireSessionRecording: requireRecordingRaw,
     ownerChallenge,
     ownerSignatureBase64Url,
+    ownerTokenGrantId,
+    ownerTokenJti,
+    ownerTokenIssuedAt,
+    ownerTokenSignatureBase64Url,
   };
 }

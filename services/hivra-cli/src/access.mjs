@@ -255,6 +255,7 @@ async function apiRequest({ baseUrl, token, pathname, method = "GET", body, fetc
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      redirect: "error",
       signal: AbortSignal.timeout(DEFAULT_ACCESS_TIMEOUT_MS),
     });
   } catch (err) {
@@ -287,9 +288,19 @@ async function apiRequest({ baseUrl, token, pathname, method = "GET", body, fetc
   return { ok: true, status: response.status, data: parsed };
 }
 
-export function verifyAttestationOffline(posture) {
+export function verifyAttestationOffline(posture, options = {}) {
   if (!posture || typeof posture !== "object") {
     return { valid: false, reason: "Missing attestation response." };
+  }
+  const expectedInstanceId =
+    typeof options?.expectedInstanceId === "string" && options.expectedInstanceId.trim()
+      ? options.expectedInstanceId.trim()
+      : null;
+  if (expectedInstanceId && posture.instanceId !== expectedInstanceId) {
+    return {
+      valid: false,
+      reason: "Attestation response instanceId does not match requested target ID.",
+    };
   }
   if (posture.encryptionTier === "legacy-unencrypted") {
     return {
@@ -301,56 +312,79 @@ export function verifyAttestationOffline(posture) {
     return { valid: false, reason: "Instance is not encrypted at rest." };
   }
 
-  // Tier 1 offline cryptographic verification of the signed Lockdown Receipt when present.
-  if (posture.lockdownReceipt && posture.guestPublicKeyPem) {
-    const receipt = posture.lockdownReceipt;
-    const payload = receipt?.payload;
-    if (!payload || payload.lockdownVersion !== 1) {
-      return { valid: false, reason: "Unsupported lockdown receipt version." };
-    }
-    if (payload.instanceId !== posture.instanceId) {
-      return { valid: false, reason: "Lockdown receipt instanceId mismatch." };
-    }
-    if (
-      !payload.luksActive ||
-      !payload.sshKeysPurged ||
-      !payload.cloudInitDisabled ||
-      !payload.qgaExecDisabled
-    ) {
-      return { valid: false, reason: "Lockdown receipt indicates incomplete lockdown controls." };
-    }
-    let pubKey;
-    try {
-      pubKey = createPublicKey(posture.guestPublicKeyPem);
-    } catch {
-      return { valid: false, reason: "Invalid guest Ed25519 public key in attestation payload." };
-    }
-    if (pubKey.asymmetricKeyType !== "ed25519") {
-      return { valid: false, reason: "Guest public key is not Ed25519." };
-    }
-    const pubSha = createHash("sha256")
-      .update(pubKey.export({ type: "spki", format: "der" }))
-      .digest("hex");
-    if (
-      typeof posture.guestPubkeySha256 === "string" &&
-      SHA256_HEX_REGEX.test(posture.guestPubkeySha256) &&
-      pubSha !== posture.guestPubkeySha256.toLowerCase()
-    ) {
-      return { valid: false, reason: "Guest public key does not match pinned guestPubkeySha256." };
-    }
-    const sigBytes = Buffer.from(String(receipt.guestSig ?? ""), "base64url");
-    if (sigBytes.length !== 64) {
-      return { valid: false, reason: "Malformed lockdown receipt signature." };
-    }
-    const message = Buffer.from(`${LOCKDOWN_RECEIPT_DOMAIN}${canonicalJson(payload)}`, "utf8");
-    if (!cryptoVerify(null, message, pubKey, sigBytes)) {
-      return { valid: false, reason: "Lockdown receipt Ed25519 signature verification failed." };
-    }
-  } else if (posture.lockdownVerified !== true) {
+  // Fail closed unless a cryptographically signed Lockdown Receipt, guest Ed25519
+  // public key, and pinned guestPubkeySha256 fingerprint are all present and verified.
+  if (!posture.lockdownReceipt || typeof posture.lockdownReceipt !== "object") {
     return {
       valid: false,
-      reason: posture.lockdownVerificationReason || "Post-bootstrap lockdown is not verified.",
+      reason:
+        posture.lockdownVerificationReason ||
+        "Missing signed lockdown receipt for offline cryptographic verification.",
     };
+  }
+  if (typeof posture.guestPublicKeyPem !== "string" || !posture.guestPublicKeyPem.trim()) {
+    return {
+      valid: false,
+      reason: "Missing guest Ed25519 public key for offline lockdown receipt verification.",
+    };
+  }
+  if (
+    typeof posture.guestPubkeySha256 !== "string" ||
+    !SHA256_HEX_REGEX.test(posture.guestPubkeySha256)
+  ) {
+    return {
+      valid: false,
+      reason: "Missing or malformed pinned guestPubkeySha256 fingerprint.",
+    };
+  }
+
+  const receipt = posture.lockdownReceipt;
+  const payload = receipt?.payload;
+  if (!payload || payload.lockdownVersion !== 1) {
+    return { valid: false, reason: "Unsupported lockdown receipt version." };
+  }
+  if (payload.instanceId !== posture.instanceId) {
+    return { valid: false, reason: "Lockdown receipt instanceId mismatch." };
+  }
+  if (expectedInstanceId && payload.instanceId !== expectedInstanceId) {
+    return { valid: false, reason: "Lockdown receipt instanceId does not match requested target ID." };
+  }
+  if (
+    !payload.luksActive ||
+    !payload.sshKeysPurged ||
+    !payload.cloudInitDisabled ||
+    !payload.qgaExecDisabled
+  ) {
+    return { valid: false, reason: "Lockdown receipt indicates incomplete lockdown controls." };
+  }
+  if (
+    typeof payload.guestPubkeySha256 !== "string" ||
+    payload.guestPubkeySha256.toLowerCase() !== posture.guestPubkeySha256.toLowerCase()
+  ) {
+    return { valid: false, reason: "Lockdown receipt guestPubkeySha256 does not match pinned fingerprint." };
+  }
+  let pubKey;
+  try {
+    pubKey = createPublicKey(posture.guestPublicKeyPem);
+  } catch {
+    return { valid: false, reason: "Invalid guest Ed25519 public key in attestation payload." };
+  }
+  if (pubKey.asymmetricKeyType !== "ed25519") {
+    return { valid: false, reason: "Guest public key is not Ed25519." };
+  }
+  const pubSha = createHash("sha256")
+    .update(pubKey.export({ type: "spki", format: "der" }))
+    .digest("hex");
+  if (pubSha !== posture.guestPubkeySha256.toLowerCase()) {
+    return { valid: false, reason: "Guest public key does not match pinned guestPubkeySha256." };
+  }
+  const sigBytes = Buffer.from(String(receipt.guestSig ?? ""), "base64url");
+  if (sigBytes.length !== 64 || sigBytes.toString("base64url") !== String(receipt.guestSig ?? "")) {
+    return { valid: false, reason: "Malformed lockdown receipt signature." };
+  }
+  const message = Buffer.from(`${LOCKDOWN_RECEIPT_DOMAIN}${canonicalJson(payload)}`, "utf8");
+  if (!cryptoVerify(null, message, pubKey, sigBytes)) {
+    return { valid: false, reason: "Lockdown receipt Ed25519 signature verification failed." };
   }
 
   if (
@@ -378,15 +412,25 @@ export function verifyAttestationOffline(posture) {
     if (typeof quote.rawQuoteBase64 !== "string" || quote.rawQuoteBase64.length < 32) {
       return { valid: false, reason: "Missing raw hardware attestation quote." };
     }
+    if (typeof quote.verifiedAt !== "string" || !Number.isFinite(Date.parse(quote.verifiedAt))) {
+      return { valid: false, reason: "Missing or invalid hardware attestation verification timestamp." };
+    }
     if (posture.attestationVerified !== true) {
       return {
         valid: false,
         reason: posture.attestationVerificationReason || "Hardware attestation quote is unverified.",
       };
     }
+    return {
+      valid: true,
+      reason: null,
+      lockdownReceiptVerifiedOffline: true,
+      tier2QuoteVerifiedOffline: false,
+      note: "Tier 1 lockdown receipt verified cryptographically offline; Tier 2 hardware quote status reflects control-plane verification.",
+    };
   }
 
-  return { valid: true, reason: null };
+  return { valid: true, reason: null, lockdownReceiptVerifiedOffline: true };
 }
 
 function writeOutput(payload, { json, stdout, stderr, lines, isError = false }) {
@@ -831,7 +875,7 @@ export async function runAttestationCommand({
     return 1;
   }
 
-  const offline = verifyAttestationOffline(res.data);
+  const offline = verifyAttestationOffline(res.data, { expectedInstanceId: targetId });
   const lines = [
     `Instance:    ${res.data.instanceId}`,
     `Tier:        ${res.data.encryptionTier}`,
