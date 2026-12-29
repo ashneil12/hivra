@@ -632,4 +632,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261229013000", name: "gvisor_bounded_cpu_overcommit" },
   { version: "20261229060000", name: "encrypted_computers_break_glass_audit" },
   { version: "20261229080000", name: "provider_release_admission_2026_12_29_1" },
+  { version: "20261229100000", name: "provider_release_admission_2026_12_29_2" },
 ];

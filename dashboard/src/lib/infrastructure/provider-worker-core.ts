@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import release from "../../../provisioner-releases/2026.12.29.1.json";
+import release from "../../../provisioner-releases/2026.12.29.2.json";
 import type { FirstBootOperationScope } from "./first-boot-operations";
 import {
   parseProviderGuestClock,
@@ -14,7 +14,7 @@ import { providerGuestWorkerRecipe } from "./provider-guest-worker-recipes";
 export type ProviderGuestWorkerRecipe = ReturnType<typeof providerGuestWorkerRecipe>;
 export type ProviderGuestWorkerRecipeVersion = Parameters<typeof providerGuestWorkerRecipe>[0];
 
-export const CURRENT_PROVISIONER_VERSION = "2026.12.29.1" as const;
+export const CURRENT_PROVISIONER_VERSION = "2026.12.29.2" as const;
 export const CURRENT_PROVISIONER_RELEASE = release;
 
 export const sha256Hex = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
