@@ -55,7 +55,11 @@ const FORBIDDEN_STANDALONE_STRINGS = Object.freeze([
   { label: "em-dash-in-copy", pattern: /\u2014/, onlyFiles: USER_FACING_COPY_FILES },
   { label: "commercial-billing-route", pattern: /\/api\/billing\b|\/api\/ops\b|\/api\/webhooks\/(?:stripe|clerk|apple)\b/i },
   { label: "public-domain-in-copy", pattern: /\bpublic domain\b/i, onlyFiles: USER_FACING_COPY_FILES },
-  { label: "license-name-in-marketing-readme", pattern: /\bApache[- ]2\.0\b/i, onlyFiles: new Set(["README.md"]) },
+  {
+    label: "license-name-in-marketing-readme",
+    pattern: /\bApache[- ]2\.0\b|\bApache\s+License\b/i,
+    matchPath: (rel) => rel === "README.md" || /^services\/.+\/README\.md$/i.test(rel),
+  },
 ]);
 
 export const SUITE_REPO_NAMES = Object.freeze([
@@ -214,6 +218,9 @@ export const SUITE_SPECS = Object.freeze({
       {
         name: "Run hivra-sessiond Go unit tests",
         run: "cd services/hivra-sessiond && go test ./...",
+        env: {
+          GOTOOLCHAIN: "auto",
+        },
       },
     ],
   },
@@ -436,6 +443,12 @@ function buildStandaloneCiWorkflow(spec) {
   for (const step of spec.extraCiSteps || []) {
     lines.push(`      - name: ${step.name}`);
     lines.push(`        run: ${step.run}`);
+    if (step.env && Object.keys(step.env).length > 0) {
+      lines.push("        env:");
+      for (const [k, v] of Object.entries(step.env)) {
+        lines.push(`          ${k}: ${v}`);
+      }
+    }
     lines.push("");
   }
 
@@ -460,12 +473,22 @@ function buildStandaloneGitignore() {
 }
 
 function buildStandalonePackageJson(spec) {
+  const files = ["LICENSE", "README.md", "SECURITY.md"];
+  if (spec.cliEntryFiles && spec.cliEntryFiles.length > 0) {
+    files.push("services/hivra-cli/src/");
+  }
+  for (const dir of spec.serviceDirs || []) {
+    files.push(`${dir}/`);
+  }
+  files.push("!**/test/**", "!**/*.test.*", "!**/test_*.py", "!**/*_test.go");
+
   const pkg = {
     name: spec.packageName,
     version: spec.version,
     description: spec.description,
     license: "Apache-2.0",
     type: "module",
+    files,
     engines: {
       node: ">=22.0.0",
     },
@@ -561,7 +584,7 @@ function buildStandaloneReadme(spec) {
       "# Run the Node move-engine, bundle, sync, and session-bridge tests",
       "npm test",
       "",
-      "# Run the Go PTY session daemon tests (requires Go 1.22+)",
+      "# Run the Go PTY session daemon tests (requires Go 1.24+)",
       "cd services/hivra-sessiond && go test ./...",
       "```",
       "",
@@ -949,6 +972,7 @@ export function scanForbiddenStandaloneContent(stageDir, relPaths) {
     if (bytes.includes(0)) continue;
     const text = bytes.toString("utf8");
     for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
+      if (rule.matchPath && !rule.matchPath(rel)) continue;
       if (rule.onlyFiles && !rule.onlyFiles.has(rel)) continue;
       if (rule.exemptFiles && rule.exemptFiles.has(rel)) continue;
       if (rule.pattern.test(text)) {
@@ -1010,55 +1034,64 @@ function stageDriveAdapterRepo({
   const sourceFiles = collectRegularFiles(driveSourceDir);
   mkdirSync(stageDir, { recursive: true });
 
-  const stagedEntries = [];
-  const writeStaged = (rel, bytes, mode = 0o644) => {
-    const target = path.join(stageDir, rel);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, bytes);
-    chmodSync(target, mode);
-    stagedEntries.push({ path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
-  };
+  let succeeded = false;
+  try {
+    const stagedEntries = [];
+    const writeStaged = (rel, bytes, mode = 0o644) => {
+      const target = path.join(stageDir, rel);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+      chmodSync(target, mode);
+      stagedEntries.push({ path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
+    };
 
-  for (const file of sourceFiles) {
-    if (file.rel === ".github/workflows/ci.yml") continue;
-    let bytes = readFileSync(file.abs);
-    if (file.rel === "package.json") {
-      const pkg = JSON.parse(bytes.toString("utf8"));
-      pkg.repository = { type: "git", url: `https://github.com/${spec.targetRepo}.git` };
-      pkg.homepage = `https://github.com/${spec.targetRepo}#readme`;
-      pkg.bugs = { url: `https://github.com/${spec.targetRepo}/issues` };
-      delete pkg.private;
-      bytes = Buffer.from(`${JSON.stringify(pkg, null, 2)}\n`, "utf8");
-    } else if (file.rel === "LICENSE") {
-      bytes = licenseBytes;
-    } else if (file.rel === "README.md") {
-      let text = bytes.toString("utf8");
-      text = text.replace(/\u2014/g, " - ").replace(/\bApache[- ]2\.0\b/gi, "open-source");
-      bytes = Buffer.from(text, "utf8");
+    for (const file of sourceFiles) {
+      if (file.rel === ".github/workflows/ci.yml") continue;
+      let bytes = readFileSync(file.abs);
+      if (file.rel === "package.json") {
+        const pkg = JSON.parse(bytes.toString("utf8"));
+        pkg.repository = { type: "git", url: `https://github.com/${spec.targetRepo}.git` };
+        pkg.homepage = `https://github.com/${spec.targetRepo}#readme`;
+        pkg.bugs = { url: `https://github.com/${spec.targetRepo}/issues` };
+        delete pkg.private;
+        bytes = Buffer.from(`${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+      } else if (file.rel === "LICENSE") {
+        bytes = licenseBytes;
+      } else if (file.rel === "README.md") {
+        let text = bytes.toString("utf8");
+        text = text.replace(/\u2014/g, " - ").replace(/\bApache[- ]2\.0\b|\bApache\s+License\b/gi, "open-source");
+        bytes = Buffer.from(text, "utf8");
+      }
+      writeStaged(file.rel, bytes, file.mode);
     }
-    writeStaged(file.rel, bytes, file.mode);
-  }
 
-  if (!stagedEntries.some((e) => e.path === "LICENSE")) {
-    writeStaged("LICENSE", licenseBytes, 0o644);
-  }
-  if (!stagedEntries.some((e) => e.path === "SECURITY.md")) {
-    writeStaged("SECURITY.md", Buffer.from(buildStandaloneSecurityMd(spec), "utf8"), 0o644);
-  }
-  if (!stagedEntries.some((e) => e.path === ".gitignore")) {
-    writeStaged(".gitignore", Buffer.from(buildStandaloneGitignore(), "utf8"), 0o644);
-  }
-  writeStaged(".github/workflows/ci.yml", Buffer.from(buildStandaloneCiWorkflow(spec), "utf8"), 0o644);
+    if (!stagedEntries.some((e) => e.path === "LICENSE")) {
+      writeStaged("LICENSE", licenseBytes, 0o644);
+    }
+    if (!stagedEntries.some((e) => e.path === "SECURITY.md")) {
+      writeStaged("SECURITY.md", Buffer.from(buildStandaloneSecurityMd(spec), "utf8"), 0o644);
+    }
+    if (!stagedEntries.some((e) => e.path === ".gitignore")) {
+      writeStaged(".gitignore", Buffer.from(buildStandaloneGitignore(), "utf8"), 0o644);
+    }
+    writeStaged(".github/workflows/ci.yml", Buffer.from(buildStandaloneCiWorkflow(spec), "utf8"), 0o644);
 
-  return finalizeAndVerifyStage({
-    sourceRoot,
-    spec,
-    stageDir,
-    stagedEntries,
-    verify,
-    runGitleaks,
-    requireGitleaks,
-  });
+    const result = finalizeAndVerifyStage({
+      sourceRoot,
+      spec,
+      stageDir,
+      stagedEntries,
+      verify,
+      runGitleaks,
+      requireGitleaks,
+    });
+    succeeded = true;
+    return result;
+  } finally {
+    if (!succeeded) {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
+  }
 }
 
 function finalizeAndVerifyStage({
@@ -1113,7 +1146,31 @@ function finalizeAndVerifyStage({
       execFileSync("python3", spec.pythonTestArgs, { cwd: stageDir, stdio: "pipe", env: cleanTestEnv });
       pythonTestStatus = "pass";
     }
-    execFileSync("npm", ["pack", "--dry-run"], { cwd: stageDir, stdio: "pipe", env: cleanTestEnv });
+    const packStdout = execFileSync("npm", ["pack", "--dry-run", "--json"], {
+      cwd: stageDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: cleanTestEnv,
+    });
+    const packEntries = JSON.parse(packStdout);
+    if (!Array.isArray(packEntries) || packEntries.length !== 1 || !Array.isArray(packEntries[0]?.files)) {
+      throw new Error(`[${spec.repoName}] Unexpected npm pack --dry-run --json output.`);
+    }
+    const forbiddenPackPaths = packEntries[0].files
+      .map((f) => String(f.path || ""))
+      .filter(
+        (p) =>
+          p.startsWith(".github/") ||
+          /(?:^|\/)test\//.test(p) ||
+          /\.test\.[cm]?[jt]sx?$/.test(p) ||
+          /(?:^|\/)test_[^/]+\.py$/.test(p) ||
+          /_test\.go$/.test(p),
+      );
+    if (forbiddenPackPaths.length > 0) {
+      throw new Error(
+        `[${spec.repoName}] npm pack tarball contains forbidden CI/test files: ${JSON.stringify(forbiddenPackPaths)}`,
+      );
+    }
     npmPackDryRunStatus = "pass";
   }
 
@@ -1171,8 +1228,8 @@ export function stageSingleSuiteRepo(
     const resolvedDriveDir = driveSourceDir
       ? path.resolve(driveSourceDir)
       : path.join(sourceRoot, "services", "hivra-drive");
-    if (!existsSync(resolvedDriveDir)) {
-      if (skipMissingDrive) {
+    if (!pathExistsIncludingSymlink(resolvedDriveDir)) {
+      if (skipMissingDrive && !driveSourceDir) {
         return {
           stageDir: null,
           manifest: {
@@ -1202,7 +1259,8 @@ export function stageSingleSuiteRepo(
         `hivra-drive source directory not found at ${resolvedDriveDir}. Pass --drive-source <dir> when staging outside a checkout containing services/hivra-drive.`,
       );
     }
-    if (lstatSync(resolvedDriveDir).isSymbolicLink() || !lstatSync(resolvedDriveDir).isDirectory()) {
+    const driveStat = lstatSync(resolvedDriveDir);
+    if (driveStat.isSymbolicLink() || !driveStat.isDirectory()) {
       throw new Error("hivra-drive source root must be a regular directory (symlinks refused).");
     }
     const stageDir = assertSafeStageDir(sourceRoot, outDir);
@@ -1220,56 +1278,65 @@ export function stageSingleSuiteRepo(
   const stageDir = assertSafeStageDir(sourceRoot, outDir);
   mkdirSync(stageDir, { recursive: true });
 
-  const writtenPaths = new Set();
-  const stagedEntries = [];
-  const writeStaged = (rel, rawBytes, mode = 0o644) => {
-    if (writtenPaths.has(rel)) return;
-    writtenPaths.add(rel);
-    const bytes = sanitizeStagedBytes(rel, rawBytes);
-    const target = path.join(stageDir, rel);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, bytes);
-    chmodSync(target, mode);
-    stagedEntries.push({ path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
-  };
+  let succeeded = false;
+  try {
+    const writtenPaths = new Set();
+    const stagedEntries = [];
+    const writeStaged = (rel, rawBytes, mode = 0o644) => {
+      if (writtenPaths.has(rel)) return;
+      writtenPaths.add(rel);
+      const bytes = sanitizeStagedBytes(rel, rawBytes);
+      const target = path.join(stageDir, rel);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+      chmodSync(target, mode);
+      stagedEntries.push({ path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
+    };
 
-  // 1. Copy full service directories mapped to this tool
-  for (const serviceRel of spec.serviceDirs) {
-    const absServiceDir = path.join(sourceRoot, serviceRel);
-    if (lstatSync(absServiceDir).isSymbolicLink() || !lstatSync(absServiceDir).isDirectory()) {
-      throw new Error(`Service directory must be a regular directory: ${serviceRel}`);
+    // 1. Copy full service directories mapped to this tool
+    for (const serviceRel of spec.serviceDirs) {
+      const absServiceDir = path.join(sourceRoot, serviceRel);
+      if (lstatSync(absServiceDir).isSymbolicLink() || !lstatSync(absServiceDir).isDirectory()) {
+        throw new Error(`Service directory must be a regular directory: ${serviceRel}`);
+      }
+      for (const file of collectRegularFiles(absServiceDir)) {
+        writeStaged(`${serviceRel}/${file.rel}`, readFileSync(file.abs), file.mode);
+      }
     }
-    for (const file of collectRegularFiles(absServiceDir)) {
-      writeStaged(`${serviceRel}/${file.rel}`, readFileSync(file.abs), file.mode);
+
+    // 2. Copy CLI entry modules and their transitive relative-import closure
+    if (spec.cliEntryFiles.length > 0) {
+      for (const file of resolveCliImportClosure(sourceRoot, spec.cliEntryFiles)) {
+        writeStaged(file.rel, readFileSync(file.abs), file.mode);
+      }
+    }
+
+    // 3. Emit standalone repository scaffolding & runnable standalone test
+    const testFile = buildStandaloneTestFile(spec.repoName);
+    writeStaged(testFile.rel, Buffer.from(testFile.content, "utf8"), 0o644);
+    writeStaged("package.json", Buffer.from(buildStandalonePackageJson(spec), "utf8"), 0o644);
+    writeStaged("README.md", Buffer.from(buildStandaloneReadme(spec), "utf8"), 0o644);
+    writeStaged("LICENSE", licenseBytes, 0o644);
+    writeStaged("SECURITY.md", Buffer.from(buildStandaloneSecurityMd(spec), "utf8"), 0o644);
+    writeStaged(".gitignore", Buffer.from(buildStandaloneGitignore(), "utf8"), 0o644);
+    writeStaged(".github/workflows/ci.yml", Buffer.from(buildStandaloneCiWorkflow(spec), "utf8"), 0o644);
+
+    const result = finalizeAndVerifyStage({
+      sourceRoot,
+      spec,
+      stageDir,
+      stagedEntries,
+      verify,
+      runGitleaks,
+      requireGitleaks,
+    });
+    succeeded = true;
+    return result;
+  } finally {
+    if (!succeeded) {
+      rmSync(stageDir, { recursive: true, force: true });
     }
   }
-
-  // 2. Copy CLI entry modules and their transitive relative-import closure
-  if (spec.cliEntryFiles.length > 0) {
-    for (const file of resolveCliImportClosure(sourceRoot, spec.cliEntryFiles)) {
-      writeStaged(file.rel, readFileSync(file.abs), file.mode);
-    }
-  }
-
-  // 3. Emit standalone repository scaffolding & runnable standalone test
-  const testFile = buildStandaloneTestFile(spec.repoName);
-  writeStaged(testFile.rel, Buffer.from(testFile.content, "utf8"), 0o644);
-  writeStaged("package.json", Buffer.from(buildStandalonePackageJson(spec), "utf8"), 0o644);
-  writeStaged("README.md", Buffer.from(buildStandaloneReadme(spec), "utf8"), 0o644);
-  writeStaged("LICENSE", licenseBytes, 0o644);
-  writeStaged("SECURITY.md", Buffer.from(buildStandaloneSecurityMd(spec), "utf8"), 0o644);
-  writeStaged(".gitignore", Buffer.from(buildStandaloneGitignore(), "utf8"), 0o644);
-  writeStaged(".github/workflows/ci.yml", Buffer.from(buildStandaloneCiWorkflow(spec), "utf8"), 0o644);
-
-  return finalizeAndVerifyStage({
-    sourceRoot,
-    spec,
-    stageDir,
-    stagedEntries,
-    verify,
-    runGitleaks,
-    requireGitleaks,
-  });
 }
 
 export function stageHivraSuiteRepos({
@@ -1303,6 +1370,7 @@ export function stageHivraSuiteRepos({
   }
 
   const results = [];
+  let succeeded = false;
   try {
     for (const name of targets) {
       const repoOutDir = path.join(rootStageDir, name);
@@ -1313,7 +1381,7 @@ export function stageHivraSuiteRepos({
         verify: effectiveVerify,
         runGitleaks,
         requireGitleaks,
-        skipMissingDrive: repo === "all",
+        skipMissingDrive: repo === "all" && !driveSourceDir,
       });
       results.push(res.manifest);
     }
@@ -1328,9 +1396,10 @@ export function stageHivraSuiteRepos({
       skippedCount: results.filter((r) => r.status !== "staged").length,
       repos: results,
     };
+    succeeded = true;
     return { rootStageDir: ephemeral ? null : rootStageDir, manifest: suiteManifest };
   } finally {
-    if (ephemeral) {
+    if (ephemeral || !succeeded) {
       rmSync(rootStageDir, { recursive: true, force: true });
     }
   }
@@ -1346,16 +1415,23 @@ export function parseCliArgs(argv) {
   let list = false;
   let help = false;
 
+  const requireFlagValue = (flag, nextVal) => {
+    if (!nextVal || nextVal.startsWith("-")) {
+      throw new Error(`Missing value for ${flag}.`);
+    }
+    return nextVal;
+  };
+
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--repo" && argv[i + 1]) {
-      repo = argv[i + 1];
+    if (arg === "--repo") {
+      repo = requireFlagValue(arg, argv[i + 1]);
       i += 1;
-    } else if (arg === "--out" && argv[i + 1]) {
-      outDir = argv[i + 1];
+    } else if (arg === "--out") {
+      outDir = requireFlagValue(arg, argv[i + 1]);
       i += 1;
-    } else if (arg === "--drive-source" && argv[i + 1]) {
-      driveSourceDir = argv[i + 1];
+    } else if (arg === "--drive-source") {
+      driveSourceDir = requireFlagValue(arg, argv[i + 1]);
       i += 1;
     } else if (arg === "--check") {
       check = true;
