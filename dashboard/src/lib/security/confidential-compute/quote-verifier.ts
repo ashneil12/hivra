@@ -432,26 +432,29 @@ export function verifyConfidentialAttestation(
     if (entry.mrseam != null && entry.mrseam !== parsed.mrseamHex) return false;
     if (entry.rtmr0 != null && entry.rtmr0 !== parsed.rtmr0Hex) return false;
     if (entry.rtmr3 != null && entry.rtmr3 !== parsed.rtmr3Hex) return false;
-    if (entry.expectedQeMrSignerHex != null && entry.expectedQeMrSignerHex !== parsed.qeMrSignerHex) return false;
+    if (entry.expectedQeMrSignerHex !== parsed.qeMrSignerHex) return false;
+    if (entry.expectedQeIsvProdId !== parsed.qeIsvProdId) return false;
     return true;
   });
   if (matchingMeasurements.length === 0) {
     return failResult(
       "intel-tdx",
       "measurement_mismatch",
-      "Intel TDX MRTD/RTMR measurements do not match any entry in the signed Reference Measurements manifest.",
+      "Intel TDX MRTD/RTMR measurements or Quoting Enclave identity (MRSIGNER/ISVPRODID) do not match any entry in the signed Reference Measurements manifest.",
       parsed,
     );
   }
 
-  const tcbOk = matchingMeasurements.some((entry) =>
-    isTdxTcbSvnAtLeast(parsed.teeTcbSvnHex, entry.minTeeTcbSvnHex),
+  const tcbOk = matchingMeasurements.some(
+    (entry) =>
+      isTdxTcbSvnAtLeast(parsed.teeTcbSvnHex, entry.minTeeTcbSvnHex) &&
+      parsed.qeIsvSvn >= entry.minQeIsvSvn,
   );
   if (!tcbOk) {
     return failResult(
       "intel-tdx",
       "tcb_below_minimum",
-      `Intel TDX tee_tcb_svn (${parsed.teeTcbSvnHex}) is below the manifest minimum TCB SVN.`,
+      `Intel TDX tee_tcb_svn (${parsed.teeTcbSvnHex}) or QE ISVSVN (${parsed.qeIsvSvn}) is below the manifest minimum.`,
       parsed,
     );
   }

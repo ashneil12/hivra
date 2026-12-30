@@ -174,7 +174,7 @@ function isSensitiveRelativePath(relPath) {
   return false;
 }
 
-function resolveContainedPath(rootDir, requestedPath) {
+function normalizeContainedRelativePath(rootDir, requestedPath) {
   if (typeof requestedPath !== "string" || !requestedPath.trim() || requestedPath.includes("\0")) {
     return { ok: false, reason: "Invalid path." };
   }
@@ -185,30 +185,121 @@ function resolveContainedPath(rootDir, requestedPath) {
   const candidate = path.isAbsolute(requestedPath)
     ? path.resolve(requestedPath)
     : path.resolve(realRoot, requestedPath);
-  if (!fs.existsSync(candidate)) {
-    return { ok: false, reason: "Target file not found." };
-  }
-  const realTarget = fs.realpathSync(candidate);
-  const rel = path.relative(realRoot, realTarget);
+  const rel = path.relative(realRoot, candidate);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
     return { ok: false, reason: "Path escapes allowed root." };
   }
-  return { ok: true, realPath: realTarget, relativePath: rel };
+  const segments = rel.split(path.sep);
+  if (segments.length === 0 || segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    return { ok: false, reason: "Invalid path." };
+  }
+  return { ok: true, realRoot, relativePath: rel, segments };
 }
 
 /**
- * Opens a regular file without following symlinks and without blocking on FIFOs,
- * reading strictly at most `maxBytes` bytes into memory.
+ * Opens and reads a regular file strictly inside `rootDir` without following
+ * symlinks at ANY intermediate directory or final path component (eliminates
+ * intermediate-dir symlink TOCTOU while running as uid=0).
  */
-function readRegularFileBounded(filePath, maxBytes) {
-  const openFlags =
+function readContainedRegularFileBounded(rootDir, requestedPath, maxBytes) {
+  const normalized = normalizeContainedRelativePath(rootDir, requestedPath);
+  if (!normalized.ok) {
+    return normalized;
+  }
+  if (isSensitiveRelativePath(normalized.relativePath)) {
+    return { ok: false, reason: "sensitive_path_blocked" };
+  }
+
+  const { realRoot, relativePath, segments } = normalized;
+  const dirFlags =
+    fs.constants.O_RDONLY |
+    (fs.constants.O_DIRECTORY ?? 0) |
+    (fs.constants.O_NOFOLLOW ?? 0);
+  const fileFlags =
     fs.constants.O_RDONLY |
     (fs.constants.O_NOFOLLOW ?? 0) |
     (fs.constants.O_NONBLOCK ?? 0);
+
+  if (process.platform === "linux") {
+    let dirFd;
+    try {
+      dirFd = fs.openSync(realRoot, fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0));
+    } catch {
+      return { ok: false, reason: "open_failed" };
+    }
+    try {
+      for (let i = 0; i < segments.length - 1; i += 1) {
+        let nextFd;
+        try {
+          nextFd = fs.openSync(`/proc/self/fd/${dirFd}/${segments[i]}`, dirFlags);
+        } catch (err) {
+          if (err?.code === "ELOOP" || err?.code === "ENOTDIR") {
+            return { ok: false, reason: "symlink_blocked" };
+          }
+          if (err?.code === "ENOENT") {
+            return { ok: false, reason: "Target file not found." };
+          }
+          return { ok: false, reason: "open_failed" };
+        }
+        fs.closeSync(dirFd);
+        dirFd = nextFd;
+      }
+
+      const fileName = segments[segments.length - 1];
+      let fileFd;
+      try {
+        fileFd = fs.openSync(`/proc/self/fd/${dirFd}/${fileName}`, fileFlags);
+      } catch (err) {
+        if (err?.code === "ELOOP") {
+          return { ok: false, reason: "symlink_blocked" };
+        }
+        if (err?.code === "ENOENT") {
+          return { ok: false, reason: "Target file not found." };
+        }
+        return { ok: false, reason: "open_failed" };
+      }
+      try {
+        const stat = fs.fstatSync(fileFd);
+        if (!stat.isFile()) {
+          return { ok: false, reason: "not_regular_file" };
+        }
+        const targetLen = Math.min(stat.size, maxBytes);
+        const buf = Buffer.alloc(targetLen);
+        let offset = 0;
+        while (offset < targetLen) {
+          const n = fs.readSync(fileFd, buf, offset, targetLen - offset, offset);
+          if (n <= 0) break;
+          offset += n;
+        }
+        return { ok: true, relativePath, buffer: buf.subarray(0, offset) };
+      } finally {
+        fs.closeSync(fileFd);
+      }
+    } finally {
+      fs.closeSync(dirFd);
+    }
+  }
+
+  // Non-Linux fallback (dev machines): verify each intermediate segment is not a symlink
+  let walk = realRoot;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    walk = path.join(walk, segments[i]);
+    try {
+      const st = fs.lstatSync(walk);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        return { ok: false, reason: "symlink_blocked" };
+      }
+    } catch {
+      return { ok: false, reason: "Target file not found." };
+    }
+  }
+  const targetPath = path.join(walk, segments[segments.length - 1]);
   let fd;
   try {
-    fd = fs.openSync(filePath, openFlags);
-  } catch {
+    fd = fs.openSync(targetPath, fileFlags);
+  } catch (err) {
+    if (err?.code === "ELOOP") return { ok: false, reason: "symlink_blocked" };
+    if (err?.code === "ENOENT") return { ok: false, reason: "Target file not found." };
     return { ok: false, reason: "open_failed" };
   }
   try {
@@ -224,10 +315,38 @@ function readRegularFileBounded(filePath, maxBytes) {
       if (n <= 0) break;
       offset += n;
     }
-    return { ok: true, buffer: buf.subarray(0, offset) };
+    return { ok: true, relativePath, buffer: buf.subarray(0, offset) };
   } finally {
     fs.closeSync(fd);
   }
+}
+
+export function buildPrivilegeDroppedSpawnSpec({
+  resolvedExecutable,
+  args,
+  execUid,
+  execGid,
+  setprivPath = "/usr/bin/setpriv",
+}) {
+  if (execUid === undefined && execGid === undefined) {
+    return { command: resolvedExecutable, argv: args, usesSetpriv: false };
+  }
+  if (execUid !== undefined && (!Number.isInteger(execUid) || execUid <= 0)) {
+    throw new Error("execUid must be a positive integer when dropping privileges.");
+  }
+  if (execGid !== undefined && (!Number.isInteger(execGid) || execGid <= 0)) {
+    throw new Error("execGid must be a positive integer when dropping privileges.");
+  }
+  const argv = [
+    ...(execUid !== undefined ? [`--reuid=${execUid}`] : []),
+    ...(execGid !== undefined ? [`--regid=${execGid}`] : []),
+    "--clear-groups",
+    "--no-new-privs",
+    "--",
+    resolvedExecutable,
+    ...args,
+  ];
+  return { command: setprivPath, argv, usesSetpriv: true };
 }
 
 /**
@@ -534,10 +653,19 @@ export function createHivraAccessDaemon(config) {
   const keepaliveCheck = config.keepaliveCheck ?? null;
   const execUid = Number.isInteger(config.execUid) ? config.execUid : undefined;
   const execGid = Number.isInteger(config.execGid) ? config.execGid : undefined;
+  const setprivPath =
+    typeof config.setprivPath === "string" && config.setprivPath.trim()
+      ? config.setprivPath.trim()
+      : "/usr/bin/setpriv";
   if (typeof process.getuid === "function" && process.getuid() === 0) {
     if (!(Number.isInteger(execUid) && execUid > 0 && Number.isInteger(execGid) && execGid > 0)) {
       throw new Error(
         "hivra-accessd running as root requires non-zero execUid and execGid (HIVRA_EXEC_UID/HIVRA_EXEC_GID) to drop child privileges.",
+      );
+    }
+    if (!fs.existsSync(setprivPath)) {
+      throw new Error(
+        `hivra-accessd running as root requires ${setprivPath} to clear supplementary groups before exec.`,
       );
     }
   }
@@ -1028,11 +1156,22 @@ export function createHivraAccessDaemon(config) {
           HOME: workspaceDir,
           LANG: "C.UTF-8",
         },
-        ...(execUid !== undefined ? { uid: execUid } : {}),
-        ...(execGid !== undefined ? { gid: execGid } : {}),
       };
 
-      const child = spawn(resolvedExecutable, args, spawnOpts);
+      const spawnSpec = buildPrivilegeDroppedSpawnSpec({
+        resolvedExecutable,
+        args,
+        execUid,
+        execGid,
+        setprivPath,
+      });
+      if (spawnSpec.usesSetpriv && !fs.existsSync(spawnSpec.command)) {
+        appendAudit("denied", channel, { reason: "exec_isolation_unavailable", grantId }, grantId);
+        resolve({ status: 500, body: { error: "exec_isolation_unavailable" } });
+        return;
+      }
+
+      const child = spawn(spawnSpec.command, spawnSpec.argv, spawnOpts);
       if (grantId) {
         registerGrantChild(grantId, auth.payload.jti, auth.payload.exp, child);
       }
@@ -1225,14 +1364,7 @@ export function createHivraAccessDaemon(config) {
         respondJson(res, 400, { error: err.message });
         return;
       }
-      const resolved = resolveContainedPath(logDir, body?.file);
-      if (!resolved.ok || isSensitiveRelativePath(resolved.relativePath)) {
-        const reason = !resolved.ok ? resolved.reason : "sensitive_path_blocked";
-        appendAudit("denied", "logs:read", { reason }, auth.payload?.grantId ?? null);
-        respondJson(res, 403, { error: "path_denied", reason });
-        return;
-      }
-      const readRes = readRegularFileBounded(resolved.realPath, MAX_LOG_READ_BYTES);
+      const readRes = readContainedRegularFileBounded(logDir, body?.file, MAX_LOG_READ_BYTES);
       if (!readRes.ok) {
         appendAudit("denied", "logs:read", { reason: readRes.reason }, auth.payload?.grantId ?? null);
         respondJson(res, 403, { error: "path_denied", reason: readRes.reason });
@@ -1242,10 +1374,10 @@ export function createHivraAccessDaemon(config) {
       appendAudit(
         auth.actorClass,
         "logs:read",
-        { file: resolved.relativePath, bytes: Buffer.byteLength(content, "utf8") },
+        { file: readRes.relativePath, bytes: Buffer.byteLength(content, "utf8") },
         auth.payload?.grantId ?? null,
       );
-      respondJson(res, 200, { file: resolved.relativePath, content });
+      respondJson(res, 200, { file: readRes.relativePath, content });
       return;
     }
 
@@ -1262,14 +1394,7 @@ export function createHivraAccessDaemon(config) {
         respondJson(res, 400, { error: err.message });
         return;
       }
-      const resolved = resolveContainedPath(workspaceDir, body?.path);
-      if (!resolved.ok || isSensitiveRelativePath(resolved.relativePath)) {
-        const reason = !resolved.ok ? resolved.reason : "sensitive_path_blocked";
-        appendAudit("denied", "files:read", { reason }, auth.payload?.grantId ?? null);
-        respondJson(res, 403, { error: "path_denied", reason });
-        return;
-      }
-      const readRes = readRegularFileBounded(resolved.realPath, MAX_FILE_READ_BYTES);
+      const readRes = readContainedRegularFileBounded(workspaceDir, body?.path, MAX_FILE_READ_BYTES);
       if (!readRes.ok) {
         appendAudit("denied", "files:read", { reason: readRes.reason }, auth.payload?.grantId ?? null);
         respondJson(res, 403, { error: "path_denied", reason: readRes.reason });
@@ -1278,10 +1403,10 @@ export function createHivraAccessDaemon(config) {
       appendAudit(
         auth.actorClass,
         "files:read",
-        { path: resolved.relativePath, bytes: readRes.buffer.length },
+        { path: readRes.relativePath, bytes: readRes.buffer.length },
         auth.payload?.grantId ?? null,
       );
-      respondJson(res, 200, { path: resolved.relativePath, content: readRes.buffer.toString("utf8") });
+      respondJson(res, 200, { path: readRes.relativePath, content: readRes.buffer.toString("utf8") });
       return;
     }
 
@@ -1548,6 +1673,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     : undefined;
   const execUid = env.HIVRA_EXEC_UID !== undefined ? Number(env.HIVRA_EXEC_UID) : undefined;
   const execGid = env.HIVRA_EXEC_GID !== undefined ? Number(env.HIVRA_EXEC_GID) : undefined;
+  const testSetprivPath =
+    env.NODE_ENV === "test" &&
+    (typeof process.getuid !== "function" || process.getuid() !== 0) &&
+    typeof env.HIVRA_SETPRIV_PATH === "string" &&
+    env.HIVRA_SETPRIV_PATH.trim()
+      ? env.HIVRA_SETPRIV_PATH.trim()
+      : undefined;
 
   const daemon = createHivraAccessDaemon({
     instanceId: env.HIVRA_INSTANCE_ID ?? "",
@@ -1564,6 +1696,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     ...(keepaliveCheck ? { keepaliveCheck } : {}),
     ...(Number.isInteger(execUid) && execUid > 0 ? { execUid } : {}),
     ...(Number.isInteger(execGid) && execGid > 0 ? { execGid } : {}),
+    ...(testSetprivPath ? { setprivPath: testSetprivPath } : {}),
     lockdownPosture: {
       luksActive: env.HIVRA_LUKS_ACTIVE === "true",
       luksUuid: env.HIVRA_LUKS_UUID ?? null,
