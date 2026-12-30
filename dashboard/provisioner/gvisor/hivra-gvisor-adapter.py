@@ -3,6 +3,7 @@
 
 import base64
 import binascii
+import errno
 import fcntl
 import hashlib
 import ipaddress
@@ -277,6 +278,38 @@ def shred_and_unlink_file(path):
     os.unlink(path)
 
 
+def committed_unallocated_encrypted_bytes(images_dir):
+    committed = 0
+    try:
+        entries = list(os.scandir(images_dir))
+    except FileNotFoundError:
+        return 0
+    for entry in entries:
+        if not entry.name.endswith(".luks2"):
+            continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        allocated_bytes = getattr(st, "st_blocks", 0) * 512
+        if st.st_size > allocated_bytes:
+            committed += st.st_size - allocated_bytes
+    return committed
+
+
+def allocate_encrypted_image_file(fd, size_bytes):
+    if hasattr(os, "posix_fallocate"):
+        try:
+            os.posix_fallocate(fd, 0, size_bytes)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS):
+                fail("Insufficient host storage for encrypted loopback workspace")
+    os.ftruncate(fd, size_bytes)
+
+
 def encrypted_workspace_create(request):
     enc = request["encryption"]
     mode = enc["mode"]
@@ -291,9 +324,12 @@ def encrypted_workspace_create(request):
             or os.path.lexists(mount_path) or os.path.lexists(mapper_dev)):
         fail("Encrypted workspace resources already exist for this sandbox")
     size_bytes = size_mb * 1024 * 1024
-    stat_res = os.statvfs(ENCRYPTED_WORKSPACE_ROOT / "images")
+    images_dir = ENCRYPTED_WORKSPACE_ROOT / "images"
+    stat_res = os.statvfs(images_dir)
     avail_bytes = stat_res.f_bavail * stat_res.f_frsize
-    if avail_bytes < size_bytes + ENCRYPTED_FREE_HEADROOM_BYTES:
+    committed_unallocated = committed_unallocated_encrypted_bytes(images_dir)
+    effective_avail_bytes = max(0, avail_bytes - committed_unallocated)
+    if effective_avail_bytes < size_bytes + ENCRYPTED_FREE_HEADROOM_BYTES:
         fail("Insufficient host storage for encrypted loopback workspace")
     dek = bytearray(os.urandom(64)) if mode == "ephemeral-shred" else decode_dek_bytearray(enc["dekBase64"])
     loop_dev = None
@@ -303,12 +339,12 @@ def encrypted_workspace_create(request):
     created_mount_dir = False
     try:
         fd = os.open(image_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        created_image = True
         try:
-            os.ftruncate(fd, size_bytes)
+            allocate_encrypted_image_file(fd, size_bytes)
             os.fsync(fd)
         finally:
             os.close(fd)
-        created_image = True
         loop_out = run(["/sbin/losetup", "--find", "--show", "--direct-io=on", str(image_path)], timeout=30).stdout.strip()
         if not LOOP_DEVICE_RE.fullmatch(loop_out):
             fail("Could not allocate loopback device for encrypted workspace")
@@ -316,6 +352,7 @@ def encrypted_workspace_create(request):
         run_with_stdin_bytes(
             ["/sbin/cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2",
              "--cipher", "aes-xts-plain64", "--key-size", "512", "--hash", "sha256",
+             "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000",
              "--key-file", "-", loop_dev],
             bytes(dek),
             timeout=60,
@@ -364,7 +401,10 @@ def encrypted_workspace_create(request):
             try:
                 shred_and_unlink_file(image_path)
             except (OSError, SystemExit):
-                pass
+                try:
+                    os.unlink(image_path)
+                except OSError:
+                    pass
         try:
             os.unlink(meta_path)
         except OSError:
@@ -1615,6 +1655,13 @@ def delete(request, *, emit=True):
     if volume_exists:
         docker("volume", "rm", volume)
     if encrypted_exists:
+        meta = read_encrypted_meta(request["sandboxId"], required=False)
+        if meta is not None:
+            if (meta.get("ownerHash") != request["ownerHash"]
+                    or meta.get("computerId") != request["computerId"]):
+                fail("Encrypted workspace ownership mismatch")
+        elif item is None:
+            fail("Refusing to shred orphaned encrypted workspace without verified ownership metadata")
         encrypted_workspace_close(request, shred_image=True, remove_meta=True)
     if (inspect_container(name, request, required=False)
             or inspect_helper(request, required=False)

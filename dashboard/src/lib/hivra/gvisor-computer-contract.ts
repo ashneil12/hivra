@@ -34,6 +34,13 @@ export const HIVRA_GVISOR_PREVIOUS_ADAPTERS = [
     supportsDiskAdmission: true,
     supportsCpuOvercommit: true,
   },
+  {
+    version: "2026.10.20.1",
+    sha256: "45f988a3cfdae3a01b51e7bdb846280fbd0dc3640c4a498db70eac56fb75359b",
+    egressGuardSha256: "c3edf3cbd45f8beaa92fcbd1410dd1eeb1187cfda34588e1af2c76ada877ef38",
+    supportsDiskAdmission: true,
+    supportsCpuOvercommit: true,
+  },
 ] as const;
 export const HIVRA_GVISOR_CPU_OVERCOMMIT_MIN = 1 as const;
 export const HIVRA_GVISOR_CPU_OVERCOMMIT_MAX = 4 as const;

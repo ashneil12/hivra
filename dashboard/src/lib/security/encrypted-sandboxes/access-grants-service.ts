@@ -29,6 +29,7 @@ import {
   type BreakGlassTokenEnvironment,
 } from "./break-glass";
 import { EncryptedAccessError } from "./errors";
+import { BREAK_GLASS_MAX_TTL_SECONDS } from "./types";
 import {
   createFailClosedLocalBreakGlassVerifier,
   type BreakGlassStepUpRequest,
@@ -284,6 +285,13 @@ export async function createBreakGlassGrantForOwner(
         status: 403,
         code: "owner_signature_invalid",
         message: "ownerTokenIssuedAt must be within 60 seconds of current server time.",
+      });
+    }
+    if (validated.ownerTokenIssuedAt + validated.ttlSeconds > nowSeconds + BREAK_GLASS_MAX_TTL_SECONDS) {
+      throw new EncryptedAccessError({
+        status: 403,
+        code: "owner_signature_invalid",
+        message: "Break-glass token expiry must not exceed 4 hours from current server time.",
       });
     }
   }

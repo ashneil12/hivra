@@ -1,9 +1,10 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createPrivateKey, generateKeyPairSync, randomUUID, sign as cryptoSign } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   canonicalJson,
   mintBreakGlassToken,
@@ -612,6 +613,133 @@ describe("hivra-accessd — Real Daemon Process, Instant Kill & Tamper-Evident A
       expect(revokeEntries).toHaveLength(1);
     } finally {
       await proc2.stop();
+    }
+  });
+
+  it("clears supplementary groups via setpriv --clear-groups on exec:bounded and blocks intermediate-dir symlink escapes in files:read/logs:read", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-accessd-sec-"));
+    try {
+      const stateDir = path.join(tmpDir, "state");
+      const workspaceDir = path.join(tmpDir, "workspace");
+      const logDir = path.join(tmpDir, "logs");
+      const outsideDir = path.join(tmpDir, "outside");
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.mkdirSync(path.join(workspaceDir, "nested"), { recursive: true });
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideDir, "secret.txt"), "top-secret-outside");
+      fs.writeFileSync(path.join(workspaceDir, "nested", "ok.txt"), "ok-nested");
+      // Intermediate directory symlinks pointing outside workspaceDir / logDir
+      fs.symlinkSync(outsideDir, path.join(workspaceDir, "escape-dir"));
+      fs.symlinkSync(outsideDir, path.join(logDir, "escape-logdir"));
+
+      // Mock setpriv wrapper script that records argv and executes the command after "--"
+      const fakeSetpriv = path.join(tmpDir, "fake-setpriv.sh");
+      const capturedArgsFile = path.join(tmpDir, "setpriv-args.txt");
+      fs.writeFileSync(
+        fakeSetpriv,
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${capturedArgsFile}"\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = "--" ]; then shift; break; fi\n  shift\ndone\nexec "$@"\n`,
+        { mode: 0o755 },
+      );
+
+      const cp = makeEd25519Pair();
+      const instanceId = "33333333-3333-4333-8333-333333333333";
+      const tenantId = "user_sec_test";
+      const cpPubFile = path.join(tmpDir, "cp.pub");
+      fs.writeFileSync(cpPubFile, cp.publicKeyPem, { mode: 0o600 });
+
+      // Directly test buildPrivilegeDroppedSpawnSpec via Node ESM import
+      const accessdUrl = pathToFileURL(ACCESSD_PATH).href;
+      const specCheck = execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { buildPrivilegeDroppedSpawnSpec } from ${JSON.stringify(accessdUrl)};
+           const s = buildPrivilegeDroppedSpawnSpec({ resolvedExecutable: "/usr/bin/id", args: ["-Gn"], execUid: 1001, execGid: 1001 });
+           console.log(JSON.stringify(s));`,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(JSON.parse(specCheck.trim())).toEqual({
+        command: "/usr/bin/setpriv",
+        argv: ["--reuid=1001", "--regid=1001", "--clear-groups", "--no-new-privs", "--", "/usr/bin/id", "-Gn"],
+        usesSetpriv: true,
+      });
+
+      // Boot accessd with execUid/execGid + fakeSetpriv and verify live exec + symlink blocking
+      const proc = await startAccessdProcess({
+        HIVRA_INSTANCE_ID: instanceId,
+        HIVRA_TENANT_ID: tenantId,
+        HIVRA_ACCESSD_STATE_DIR: stateDir,
+        HIVRA_WORKSPACE_DIR: workspaceDir,
+        HIVRA_LOG_DIR: logDir,
+        HIVRA_CP_PUBLIC_KEY_FILE: cpPubFile,
+        HIVRA_ENV: "canary",
+        HIVRA_EXEC_UID: "1001",
+        HIVRA_EXEC_GID: "1001",
+        HIVRA_SETPRIV_PATH: fakeSetpriv,
+      });
+      try {
+        const grant = mintBreakGlassToken({
+          environment: "canary",
+          tenantId,
+          targetType: "sandbox",
+          targetId: instanceId,
+          guestPubkeySha256: proc.guestPubkeySha256,
+          grantee: { type: "hivra_support", label: "Support", actorId: "staff_sec" },
+          scopes: ["exec:bounded", "files:read", "logs:read"],
+          reason: "Security isolation test",
+          ttlSeconds: 300,
+          controlPlanePrivateKeyPem: cp.privateKeyPem,
+        });
+
+        const execRes = await fetch(`${proc.baseUrl}/v1/exec`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${grant.token}` },
+          body: JSON.stringify({ argv: ["echo", "setpriv-ok"] }),
+        });
+        expect(execRes.status).toBe(200);
+        const execBody = await execRes.json();
+        expect(execBody.stdout.trim()).toBe("setpriv-ok");
+        const setprivLines = fs.readFileSync(capturedArgsFile, "utf8").trim().split("\n");
+        expect(setprivLines.slice(0, 5)).toEqual([
+          "--reuid=1001",
+          "--regid=1001",
+          "--clear-groups",
+          "--no-new-privs",
+          "--",
+        ]);
+        expect(setprivLines[setprivLines.length - 1]).toBe("setpriv-ok");
+
+        // Valid nested file succeeds
+        const okNested = await fetch(`${proc.baseUrl}/v1/files/read`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${grant.token}` },
+          body: JSON.stringify({ path: "nested/ok.txt" }),
+        });
+        expect(okNested.status).toBe(200);
+        expect((await okNested.json()).content).toBe("ok-nested");
+
+        // Intermediate-dir symlink escape blocked in files:read AND logs:read
+        const fileSymlink = await fetch(`${proc.baseUrl}/v1/files/read`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${grant.token}` },
+          body: JSON.stringify({ path: "escape-dir/secret.txt" }),
+        });
+        expect(fileSymlink.status).toBe(403);
+
+        const logSymlink = await fetch(`${proc.baseUrl}/v1/logs/read`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${grant.token}` },
+          body: JSON.stringify({ file: "escape-logdir/secret.txt" }),
+        });
+        expect(logSymlink.status).toBe(403);
+      } finally {
+        await proc.stop();
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

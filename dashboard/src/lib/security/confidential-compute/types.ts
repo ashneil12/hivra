@@ -12,6 +12,8 @@ export const CONFIDENTIAL_HARDWARE_VALUES: readonly ConfidentialHardware[] = [
 
 export const CONFIDENTIAL_REPORT_DATA_DOMAIN = "hivra-confidential-attest-v1";
 export const REFERENCE_MEASUREMENTS_DOMAIN = "hivra-confidential-measurements-v1\0";
+/** Intel TDX Quoting Enclave (QE3) ISV Product ID per Intel DCAP specification. */
+export const INTEL_TDX_QE3_ISV_PROD_ID = 2 as const;
 
 export function isConfidentialHardware(value: unknown): value is ConfidentialHardware {
   return value === "amd-sev-snp" || value === "intel-tdx";
@@ -50,8 +52,12 @@ export interface TdxReferenceMeasurement {
   rtmr3?: string | null;
   /** Minimum 16-byte TEE TCB SVN (32 lowercase hex chars, byte-wise >= check). */
   minTeeTcbSvnHex: string;
-  /** Optional expected 32-byte Intel QE MRSIGNER (64 lowercase hex chars). */
-  expectedQeMrSignerHex?: string | null;
+  /** Mandatory expected 32-byte Intel TDX QE3 MRSIGNER (64 lowercase hex chars). */
+  expectedQeMrSignerHex: string;
+  /** Mandatory expected Intel TDX QE3 ISV Product ID (must be 2). */
+  expectedQeIsvProdId: number;
+  /** Mandatory minimum Intel TDX QE3 ISVSVN (uint16 >= 1). */
+  minQeIsvSvn: number;
 }
 
 export interface ReferenceMeasurementsManifest {

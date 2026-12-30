@@ -6,6 +6,7 @@ import {
   verify as cryptoVerify,
 } from "node:crypto";
 import {
+  INTEL_TDX_QE3_ISV_PROD_ID,
   REFERENCE_MEASUREMENTS_DOMAIN,
   type ReferenceMeasurementsManifest,
   type SevSnpReferenceMeasurement,
@@ -108,8 +109,23 @@ function validateTdxEntry(entry: TdxReferenceMeasurement): string | null {
       return "TDX MRSEAM/RTMR fields must be 96 lowercase hex chars when present.";
     }
   }
-  if (entry.expectedQeMrSignerHex != null && !SHA256_HEX_RE.test(entry.expectedQeMrSignerHex)) {
-    return "TDX expectedQeMrSignerHex must be 64 lowercase hex chars when present.";
+  if (typeof entry.expectedQeMrSignerHex !== "string" || !SHA256_HEX_RE.test(entry.expectedQeMrSignerHex)) {
+    return "TDX reference measurement must pin expectedQeMrSignerHex as 64 lowercase hex chars.";
+  }
+  if (
+    typeof entry.expectedQeIsvProdId !== "number" ||
+    !Number.isInteger(entry.expectedQeIsvProdId) ||
+    entry.expectedQeIsvProdId !== INTEL_TDX_QE3_ISV_PROD_ID
+  ) {
+    return `TDX reference measurement must pin expectedQeIsvProdId to ${INTEL_TDX_QE3_ISV_PROD_ID} (Intel TDX QE3).`;
+  }
+  if (
+    typeof entry.minQeIsvSvn !== "number" ||
+    !Number.isInteger(entry.minQeIsvSvn) ||
+    entry.minQeIsvSvn < 1 ||
+    entry.minQeIsvSvn > 65535
+  ) {
+    return "TDX reference measurement must pin minQeIsvSvn as an integer in 1..65535.";
   }
   return null;
 }

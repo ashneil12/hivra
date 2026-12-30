@@ -35,7 +35,8 @@ Usage: build-confidential-image.sh \
   [--accessd-rootfs-rel <relpath, default usr/local/lib/hivra/hivra-accessd.mjs>] \
   [--sev-snp-launch-digest <96-hex>] \
   [--sev-min-tcb <bl,tee,snp,ucode>] \
-  [--tdx-mrtd <96-hex> --tdx-rtmr1 <96-hex> --tdx-rtmr2 <96-hex>] \
+  [--tdx-mrtd <96-hex> --tdx-rtmr1 <96-hex> --tdx-rtmr2 <96-hex> --tdx-qe-mrsigner <64-hex> --tdx-min-qe-isv-svn <uint16>] \
+  [--tdx-qe-isv-prod-id <2>] \
   [--tdx-mrseam <96-hex>] [--tdx-rtmr0 <96-hex>] [--tdx-rtmr3 <96-hex>] \
   [--tdx-min-tcb-svn <32-hex>] \
   [--rootfs-image <path> --verity-hash-image <path> | --dm-verity-root-hash <64-hex>]
@@ -65,6 +66,9 @@ TDX_RTMR1=""
 TDX_RTMR2=""
 TDX_RTMR3=""
 TDX_MIN_TCB_SVN="04010000000000000000000000000000"
+TDX_QE_MRSIGNER=""
+TDX_QE_ISV_PROD_ID="2"
+TDX_MIN_QE_ISV_SVN=""
 RELEASE_SIGNING_KEY=""
 OUTPUT_MANIFEST=""
 
@@ -93,6 +97,9 @@ while [[ $# -gt 0 ]]; do
     --tdx-rtmr2) TDX_RTMR2="$2"; shift 2 ;;
     --tdx-rtmr3) TDX_RTMR3="$2"; shift 2 ;;
     --tdx-min-tcb-svn) TDX_MIN_TCB_SVN="$2"; shift 2 ;;
+    --tdx-qe-mrsigner) TDX_QE_MRSIGNER="$2"; shift 2 ;;
+    --tdx-qe-isv-prod-id) TDX_QE_ISV_PROD_ID="$2"; shift 2 ;;
+    --tdx-min-qe-isv-svn) TDX_MIN_QE_ISV_SVN="$2"; shift 2 ;;
     --release-signing-key) RELEASE_SIGNING_KEY="$2"; shift 2 ;;
     --output-manifest) OUTPUT_MANIFEST="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -215,7 +222,8 @@ python3 - "$RELEASE_ID" "$PUBLISHED_AT" "$EXPIRES_AT" "$KERNEL_VERSION" \
   "$OVMF_PATH" "$KERNEL_PATH" "$INITRD_PATH" "$DM_VERITY_ROOT_HASH" \
   "$ACCESSD_PATH" "$SEV_SNP_LAUNCH_DIGEST" "$SEV_MIN_TCB" \
   "$TDX_MRTD" "$TDX_MRSEAM" "$TDX_RTMR0" "$TDX_RTMR1" "$TDX_RTMR2" "$TDX_RTMR3" \
-  "$TDX_MIN_TCB_SVN" "$RELEASE_SIGNING_KEY" "$OUTPUT_MANIFEST" <<'PY'
+  "$TDX_MIN_TCB_SVN" "$TDX_QE_MRSIGNER" "$TDX_QE_ISV_PROD_ID" "$TDX_MIN_QE_ISV_SVN" \
+  "$RELEASE_SIGNING_KEY" "$OUTPUT_MANIFEST" <<'PY'
 import base64
 import datetime
 import hashlib
@@ -245,6 +253,9 @@ from pathlib import Path
     tdx_rtmr2,
     tdx_rtmr3,
     tdx_min_tcb_svn,
+    tdx_qe_mrsigner,
+    tdx_qe_isv_prod_id_raw,
+    tdx_min_qe_isv_svn_raw,
     signing_key_path,
     output_manifest_path,
 ) = sys.argv[1:]
@@ -306,11 +317,28 @@ if tdx_mrtd:
         raise SystemExit("TDX manifest requires both --tdx-rtmr1 (kernel) and --tdx-rtmr2 (initrd/dm-verity) as 96 lowercase hex chars")
     if not re.fullmatch(r"[0-9a-f]{32}", tdx_min_tcb_svn):
         raise SystemExit("Invalid --tdx-min-tcb-svn (expected 32 lowercase hex chars)")
+    if not re.fullmatch(r"[0-9a-f]{64}", tdx_qe_mrsigner):
+        raise SystemExit("TDX manifest requires --tdx-qe-mrsigner (expected 64 lowercase hex chars)")
+    try:
+        tdx_qe_isv_prod_id = int(tdx_qe_isv_prod_id_raw)
+    except ValueError as exc:
+        raise SystemExit("Invalid --tdx-qe-isv-prod-id (expected integer 2 for Intel TDX QE3)") from exc
+    if tdx_qe_isv_prod_id != 2:
+        raise SystemExit("Invalid --tdx-qe-isv-prod-id (must be 2 for Intel TDX QE3)")
+    try:
+        tdx_min_qe_isv_svn = int(tdx_min_qe_isv_svn_raw)
+    except ValueError as exc:
+        raise SystemExit("TDX manifest requires --tdx-min-qe-isv-svn (expected integer 1..65535)") from exc
+    if not (1 <= tdx_min_qe_isv_svn <= 65535):
+        raise SystemExit("Invalid --tdx-min-qe-isv-svn (must be in 1..65535)")
     entry = {
         "mrtd": tdx_mrtd,
         "rtmr1": tdx_rtmr1,
         "rtmr2": tdx_rtmr2,
         "minTeeTcbSvnHex": tdx_min_tcb_svn,
+        "expectedQeMrSignerHex": tdx_qe_mrsigner,
+        "expectedQeIsvProdId": tdx_qe_isv_prod_id,
+        "minQeIsvSvn": tdx_min_qe_isv_svn,
     }
     for key, val in (("mrseam", tdx_mrseam), ("rtmr0", tdx_rtmr0), ("rtmr3", tdx_rtmr3)):
         if val:
