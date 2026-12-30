@@ -57,6 +57,7 @@ describe("dependency security", () => {
     ["js-yaml", { "3": "3.15.2", "4": "4.3.2" }],
     ["brace-expansion", { "1": "1.1.21", "5": "5.0.12" }],
     ["semver", { "6": "6.3.2", "7": "7.8.6" }],
+    ["minimatch", { "3": "3.1.5", "11": "11.0.25" }],
   ] as const)("keeps every %s major line on its reviewed patch", (name, floors) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);
