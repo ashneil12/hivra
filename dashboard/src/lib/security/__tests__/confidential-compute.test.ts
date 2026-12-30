@@ -234,6 +234,8 @@ function buildSignedTdxDcapV4Quote(params: {
   teeTcbSvnHex?: string;
   qeDebugEnabled?: boolean;
   qeMrSignerHex?: string;
+  qeIsvProdId?: number;
+  qeIsvSvn?: number;
   corruptQeAkBinding?: boolean;
   trailingGarbageBytes?: number;
 }): Buffer {
@@ -270,8 +272,8 @@ function buildSignedTdxDcapV4Quote(params: {
   const qeReportBody = Buffer.alloc(TDX_QE_REPORT_BODY_BYTES);
   qeReportBody.writeBigUInt64LE(params.qeDebugEnabled ? (1n << 1n) : 0n, 48);
   Buffer.from(params.qeMrSignerHex ?? "7".repeat(64), "hex").copy(qeReportBody, 128);
-  qeReportBody.writeUInt16LE(2, 256); // ISVPRODID
-  qeReportBody.writeUInt16LE(1, 258); // ISVSVN
+  qeReportBody.writeUInt16LE(params.qeIsvProdId ?? 2, 256); // ISVPRODID (2 = Intel TDX QE3)
+  qeReportBody.writeUInt16LE(params.qeIsvSvn ?? 1, 258); // ISVSVN
   const akHash = createHash("sha256").update(akRaw64).update(qeAuthData).digest();
   if (params.corruptQeAkBinding) {
     akHash[0] ^= 0xff;
@@ -362,6 +364,8 @@ describe("Tier 2 Confidential Compute (AMD SEV-SNP & Intel TDX DCAP v4 attestati
         rtmr2: TDX_RTMR2,
         minTeeTcbSvnHex: "04010000000000000000000000000000",
         expectedQeMrSignerHex: QE_MRSIGNER,
+        expectedQeIsvProdId: 2,
+        minQeIsvSvn: 1,
       },
     ],
   };
@@ -656,6 +660,115 @@ describe("Tier 2 Confidential Compute (AMD SEV-SNP & Intel TDX DCAP v4 attestati
         expectedTeeEphemPubDerBase64: guestEphem.publicKeyDerBase64,
       }),
     ).toMatchObject({ valid: false, reason: "measurement_mismatch" });
+
+    // Negative QE identity forgery tests (rogue SGX enclave MRSIGNER, wrong ISVPRODID, downgraded ISVSVN)
+    const rogueQeMrSigner = buildSignedTdxDcapV4Quote({
+      pckLeafPrivateKeyPem: intelChain.leafPrivateKeyPem,
+      pckCertChainPem: intelChain.chainPem,
+      reportData,
+      mrtdHex: TDX_MRTD,
+      rtmr0Hex: TDX_RTMR0,
+      rtmr1Hex: TDX_RTMR1,
+      rtmr2Hex: TDX_RTMR2,
+      qeMrSignerHex: "9".repeat(64),
+    });
+    expect(
+      verifyConfidentialAttestation({
+        hardware: "intel-tdx",
+        instanceId: INSTANCE_A,
+        rawQuoteBase64: rogueQeMrSigner.toString("base64"),
+        certChainPem: intelChain.chainPem,
+        trustedHardwareRootCAsPem: [intelChain.rootCertPem],
+        signedReferenceManifest: signedManifest,
+        trustedReleasePublicKeysPem: [releasePublicPem],
+        expectedNonce: challenge.nonce,
+        expectedTeeEphemPubDerBase64: guestEphem.publicKeyDerBase64,
+      }),
+    ).toMatchObject({ valid: false, reason: "measurement_mismatch" });
+
+    const rogueQeProdId = buildSignedTdxDcapV4Quote({
+      pckLeafPrivateKeyPem: intelChain.leafPrivateKeyPem,
+      pckCertChainPem: intelChain.chainPem,
+      reportData,
+      mrtdHex: TDX_MRTD,
+      rtmr0Hex: TDX_RTMR0,
+      rtmr1Hex: TDX_RTMR1,
+      rtmr2Hex: TDX_RTMR2,
+      qeIsvProdId: 1,
+    });
+    expect(
+      verifyConfidentialAttestation({
+        hardware: "intel-tdx",
+        instanceId: INSTANCE_A,
+        rawQuoteBase64: rogueQeProdId.toString("base64"),
+        certChainPem: intelChain.chainPem,
+        trustedHardwareRootCAsPem: [intelChain.rootCertPem],
+        signedReferenceManifest: signedManifest,
+        trustedReleasePublicKeysPem: [releasePublicPem],
+        expectedNonce: challenge.nonce,
+        expectedTeeEphemPubDerBase64: guestEphem.publicKeyDerBase64,
+      }),
+    ).toMatchObject({ valid: false, reason: "measurement_mismatch" });
+
+    const higherSvnManifest = signReferenceMeasurementsManifest(
+      {
+        ...baseManifest,
+        tdx: [{ ...baseManifest.tdx[0], minQeIsvSvn: 3 }],
+      },
+      releasePrivatePem,
+    );
+    const downgradedQeSvn = buildSignedTdxDcapV4Quote({
+      pckLeafPrivateKeyPem: intelChain.leafPrivateKeyPem,
+      pckCertChainPem: intelChain.chainPem,
+      reportData,
+      mrtdHex: TDX_MRTD,
+      rtmr0Hex: TDX_RTMR0,
+      rtmr1Hex: TDX_RTMR1,
+      rtmr2Hex: TDX_RTMR2,
+      qeIsvSvn: 2,
+    });
+    expect(
+      verifyConfidentialAttestation({
+        hardware: "intel-tdx",
+        instanceId: INSTANCE_A,
+        rawQuoteBase64: downgradedQeSvn.toString("base64"),
+        certChainPem: intelChain.chainPem,
+        trustedHardwareRootCAsPem: [intelChain.rootCertPem],
+        signedReferenceManifest: higherSvnManifest,
+        trustedReleasePublicKeysPem: [releasePublicPem],
+        expectedNonce: challenge.nonce,
+        expectedTeeEphemPubDerBase64: guestEphem.publicKeyDerBase64,
+      }),
+    ).toMatchObject({ valid: false, reason: "tcb_below_minimum" });
+
+    // Manifest validation refuses TDX entries missing QE identity pinning or using non-QE3 ISVPRODID
+    expect(() =>
+      signReferenceMeasurementsManifest(
+        {
+          ...baseManifest,
+          tdx: [{ ...baseManifest.tdx[0], expectedQeMrSignerHex: "" }],
+        },
+        releasePrivatePem,
+      ),
+    ).toThrow(/expectedQeMrSignerHex/);
+    expect(() =>
+      signReferenceMeasurementsManifest(
+        {
+          ...baseManifest,
+          tdx: [{ ...baseManifest.tdx[0], expectedQeIsvProdId: 1 }],
+        },
+        releasePrivatePem,
+      ),
+    ).toThrow(/expectedQeIsvProdId/);
+    expect(() =>
+      signReferenceMeasurementsManifest(
+        {
+          ...baseManifest,
+          tdx: [{ ...baseManifest.tdx[0], minQeIsvSvn: 0 }],
+        },
+        releasePrivatePem,
+      ),
+    ).toThrow(/minQeIsvSvn/);
   });
 
   it("refuses fail-closed on SEV-SNP DEBUG=1, MIGRATE_MA=1, launch_tcb downgrade, unknown hardware, cross-curve cert, swapped key, untrusted root, and tampered manifest without unwrapping DEK", async () => {
@@ -970,6 +1083,12 @@ describe("Tier 2 Confidential Compute (AMD SEV-SNP & Intel TDX DCAP v4 attestati
         TDX_RTMR1,
         "--tdx-rtmr2",
         TDX_RTMR2,
+        "--tdx-qe-mrsigner",
+        QE_MRSIGNER,
+        "--tdx-qe-isv-prod-id",
+        "2",
+        "--tdx-min-qe-isv-svn",
+        "1",
         "--release-signing-key",
         keyFile,
         "--output-manifest",

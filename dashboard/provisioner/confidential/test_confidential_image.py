@@ -332,6 +332,12 @@ class BuildConfidentialImageTests(unittest.TestCase):
             "c" * 96,
             "--tdx-rtmr2",
             "d" * 96,
+            "--tdx-qe-mrsigner",
+            "7" * 64,
+            "--tdx-qe-isv-prod-id",
+            "2",
+            "--tdx-min-qe-isv-svn",
+            "1",
             "--release-signing-key",
             str(fx["key_path"]),
             "--output-manifest",
@@ -359,6 +365,9 @@ class BuildConfidentialImageTests(unittest.TestCase):
             self.assertTrue(manifest["qgaExecAbsent"])
             self.assertEqual(manifest["tdx"][0]["rtmr1"], "c" * 96)
             self.assertEqual(manifest["tdx"][0]["rtmr2"], "d" * 96)
+            self.assertEqual(manifest["tdx"][0]["expectedQeMrSignerHex"], "7" * 64)
+            self.assertEqual(manifest["tdx"][0]["expectedQeIsvProdId"], 2)
+            self.assertEqual(manifest["tdx"][0]["minQeIsvSvn"], 1)
             canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             sig_padded = signed["releaseSig"] + "=" * (-len(signed["releaseSig"]) % 4)
             sig = base64.urlsafe_b64decode(sig_padded)
@@ -415,6 +424,23 @@ class BuildConfidentialImageTests(unittest.TestCase):
             r_kconf = self._run_builder(fx, tmp / "fail-kconf.json")
             self.assertNotEqual(r_kconf.returncode, 0)
             self.assertIn("CONFIG_SEV_GUEST=y", r_kconf.stderr)
+            fx["kconf"].write_text(
+                "CONFIG_AMD_MEM_ENCRYPT=y\nCONFIG_SEV_GUEST=y\nCONFIG_INTEL_TDX_GUEST=y\nCONFIG_DM_VERITY=y\n",
+                encoding="utf-8",
+            )
+
+            # 7. Invalid TDX QE identity pinning -> refused
+            r_qe_prod = self._run_builder(fx, tmp / "fail-qe-prod.json", ["--tdx-qe-isv-prod-id", "1"])
+            self.assertNotEqual(r_qe_prod.returncode, 0)
+            self.assertIn("--tdx-qe-isv-prod-id", r_qe_prod.stderr)
+
+            r_qe_svn = self._run_builder(fx, tmp / "fail-qe-svn.json", ["--tdx-min-qe-isv-svn", "0"])
+            self.assertNotEqual(r_qe_svn.returncode, 0)
+            self.assertIn("--tdx-min-qe-isv-svn", r_qe_svn.stderr)
+
+            r_qe_mrsigner = self._run_builder(fx, tmp / "fail-qe-mrsigner.json", ["--tdx-qe-mrsigner", "not-hex"])
+            self.assertNotEqual(r_qe_mrsigner.returncode, 0)
+            self.assertIn("--tdx-qe-mrsigner", r_qe_mrsigner.stderr)
 
 
 if __name__ == "__main__":

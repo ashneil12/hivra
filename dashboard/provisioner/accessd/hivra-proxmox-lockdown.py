@@ -635,8 +635,8 @@ def run_guest_lockdown(
 
     if not UUID_RE.fullmatch(instance_id):
         raise LockdownError("instanceId must be a valid UUID.")
-    if not tenant_id or len(tenant_id) > 128 or "\n" in tenant_id:
-        raise LockdownError("tenantId must be a non-empty single-line string.")
+    if not re.fullmatch(r"[A-Za-z0-9._:@-]{1,128}", tenant_id):
+        raise LockdownError("tenantId must match ^[A-Za-z0-9._:@-]{1,128}$.")
     if env_name not in ("live", "canary"):
         raise LockdownError("environment must be 'live' or 'canary'.")
     if not UUID_RE.fullmatch(luks_uuid):
@@ -947,16 +947,19 @@ def verify_proxmox_qm_config_lockdown(
     for line in active_lines:
         if line.startswith("sshkeys:"):
             return False, "Proxmox VM active config still contains sshkeys after bootstrap."
-        if line.startswith("ide2:"):
-            val = line.split(":", 1)[1].strip()
+        if re.match(r"^(?:(?:ide|sata|scsi)[0-9]+|cdrom):", line):
+            slot, val = line.split(":", 1)
+            val = val.strip()
             # On a live VM, `qm set --ide2 none,media=cdrom` ejects cloud-init media
             # while `--delete ide2` records the slot removal under [PENDING].
-            if "cloudinit" in val or not val.startswith("none"):
-                return False, "Proxmox VM active config still attaches cloud-init media on ide2."
+            is_ejected = val == "none" or val.startswith("none,")
+            if "cloudinit" in val or (("media=cdrom" in val or slot == "cdrom") and not is_ejected):
+                return False, f"Proxmox VM active config still attaches cloud-init or CD-ROM media on {slot}."
         if line.startswith("cicustom:"):
             return False, "Proxmox VM active config still contains cicustom vendor snippet."
-        if require_headless_console_off and line.startswith("serial0:"):
-            return False, "Headless Proxmox VM active config still exposes serial0 console."
+        if require_headless_console_off and re.match(r"^serial[0-3]:", line):
+            slot = line.split(":", 1)[0]
+            return False, f"Headless Proxmox VM active config still exposes {slot} console."
         if line.startswith("vga:") and line.split(":", 1)[1].strip() == "none":
             vga_none = True
         if line.startswith("scsi1:"):

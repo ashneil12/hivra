@@ -1687,6 +1687,109 @@ class EncryptedLoopbackWorkspaceTests(unittest.TestCase):
                     adapter.dispatch_tier_guard(tier_req)
                 self.assertIn("do not support tier handoff", err.getvalue())
 
+    def test_encrypted_workspace_create_uses_pbkdf2_and_blocks_sparse_overcommit(self):
+        req = request("create") | {
+            "encryption": {
+                "mode": "luks2-loopback",
+                "workspaceSizeMb": 512,
+                "dekBase64": self.SAMPLE_DEK_B64,
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "images").mkdir(mode=0o700)
+            (root / "mounts").mkdir(mode=0o700)
+            (root / "meta").mkdir(mode=0o700)
+            sysfs_dm_crypt = root / "dm_crypt"
+            sysfs_dm_crypt.mkdir()
+
+            # Pre-existing sparse 4 GiB .luks2 image (0 allocated blocks) on a host with 2 GiB free
+            # must prevent overcommitting another 512 MiB workspace.
+            existing_sparse = root / "images" / "existing.luks2"
+            with open(existing_sparse, "wb") as fh:
+                adapter.os.ftruncate(fh.fileno(), 4 * 1024 * 1024 * 1024)
+            fake_statvfs = SimpleNamespace(f_bavail=512 * 1024, f_frsize=4096)  # 2 GiB free
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root), \
+                    mock.patch.object(adapter, "DM_CRYPT_SYSFS", sysfs_dm_crypt), \
+                    mock.patch.object(adapter.os, "statvfs", return_value=fake_statvfs):
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    adapter.encrypted_workspace_create(req)
+                self.assertIn("Insufficient host storage", err.getvalue())
+
+            # Remove sparse file; verify luksFormat uses --pbkdf pbkdf2 --pbkdf-force-iterations 1000
+            # and posix_fallocate is called to preallocate bytes.
+            existing_sparse.unlink()
+            stdin_calls = []
+            fallocate_calls = []
+
+            def fake_fallocate(_fd, offset, length):
+                fallocate_calls.append((offset, length))
+
+            def fake_run(argv, *, check=True, capture=True, timeout=120):
+                if argv[0] == "/sbin/losetup" and "--find" in argv:
+                    return subprocess.CompletedProcess(argv, 0, "/dev/loop9\n", "")
+                if argv[:2] == ["/sbin/cryptsetup", "luksUUID"]:
+                    return subprocess.CompletedProcess(argv, 0, f"{self.SAMPLE_LUKS_UUID}\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def fake_stdin_run(argv, stdin_bytes, *, check=True, timeout=60):
+                stdin_calls.append(argv)
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root), \
+                    mock.patch.object(adapter, "DM_CRYPT_SYSFS", sysfs_dm_crypt), \
+                    mock.patch.object(adapter.os, "statvfs", return_value=fake_statvfs), \
+                    mock.patch.object(adapter.os, "posix_fallocate", side_effect=fake_fallocate), \
+                    mock.patch.object(adapter.os, "chown"), \
+                    mock.patch.object(adapter, "run", side_effect=fake_run), \
+                    mock.patch.object(adapter, "run_with_stdin_bytes", side_effect=fake_stdin_run):
+                adapter.encrypted_workspace_create(req)
+
+            self.assertEqual(fallocate_calls, [(0, 512 * 1024 * 1024)])
+            luks_format_argv = stdin_calls[0]
+            self.assertIn("--pbkdf", luks_format_argv)
+            self.assertEqual(luks_format_argv[luks_format_argv.index("--pbkdf") + 1], "pbkdf2")
+            self.assertIn("--pbkdf-force-iterations", luks_format_argv)
+            self.assertEqual(luks_format_argv[luks_format_argv.index("--pbkdf-force-iterations") + 1], "1000")
+
+    def test_delete_refuses_shredding_orphaned_encrypted_workspace_with_mismatched_owner(self):
+        req = request("delete")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "images").mkdir(mode=0o700)
+            (root / "mounts").mkdir(mode=0o700)
+            (root / "meta").mkdir(mode=0o700)
+            image_path = root / "images" / f"{req['sandboxId']}.luks2"
+            image_path.write_bytes(b"victim-encrypted-disk")
+            image_path.chmod(0o600)
+
+            with mock.patch.object(adapter, "ENCRYPTED_WORKSPACE_ROOT", root), \
+                    mock.patch.object(adapter, "inspect_container", return_value=None), \
+                    mock.patch.object(adapter, "inspect_helper", return_value=None), \
+                    mock.patch.object(adapter, "inspect_resource", return_value=False):
+                # 1. Wrong ownerHash in metadata -> fail closed, image untouched
+                adapter.write_encrypted_meta(req["sandboxId"], {
+                    "sandboxId": req["sandboxId"],
+                    "computerId": req["computerId"],
+                    "ownerHash": "f" * 64,
+                    "mode": "luks2-loopback",
+                    "luksUuid": self.SAMPLE_LUKS_UUID,
+                    "sizeMb": 256,
+                    "allowDirectExec": False,
+                    "shredded": False,
+                })
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    adapter.delete(req, emit=False)
+                self.assertIn("ownership mismatch", err.getvalue())
+                self.assertTrue(image_path.exists())
+
+                # 2. Missing metadata with no container -> fail closed, image untouched
+                (root / "meta" / f"{req['sandboxId']}.json").unlink()
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    adapter.delete(req, emit=False)
+                self.assertIn("without verified ownership metadata", err.getvalue())
+                self.assertTrue(image_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

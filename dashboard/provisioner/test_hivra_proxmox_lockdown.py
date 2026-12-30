@@ -389,6 +389,48 @@ class LockdownCeremonyTests(unittest.TestCase):
                 lockdown.verify_proxmox_qm_config_lockdown(pending_only_vga, require_headless_console_off=True)[0]
             )
 
+            # Negative: cloudinit on sata0 or serial1 console must be rejected.
+            sata_cloudinit = (
+                "agent: enabled=1\n"
+                "sata0: local-lvm:vm-9501-cloudinit,media=cdrom\n"
+                "scsi0: local-lvm:vm-9501-disk-0,discard=on,ssd=1\n"
+                "scsi1: local-lvm:vm-9501-disk-1,discard=on,ssd=1\n"
+                "vga: none\n"
+            )
+            self.assertFalse(
+                lockdown.verify_proxmox_qm_config_lockdown(sata_cloudinit, require_headless_console_off=True)[0]
+            )
+            serial1_cfg = (
+                "agent: enabled=1\n"
+                "serial1: socket\n"
+                "scsi0: local-lvm:vm-9501-disk-0,discard=on,ssd=1\n"
+                "scsi1: local-lvm:vm-9501-disk-1,discard=on,ssd=1\n"
+                "vga: none\n"
+            )
+            self.assertFalse(
+                lockdown.verify_proxmox_qm_config_lockdown(serial1_cfg, require_headless_console_off=True)[0]
+            )
+            none_prefix_iso = (
+                "agent: enabled=1\n"
+                "ide2: none-iso:iso/seed.iso,media=cdrom\n"
+                "scsi0: local-lvm:vm-9501-disk-0,discard=on,ssd=1\n"
+                "scsi1: local-lvm:vm-9501-disk-1,discard=on,ssd=1\n"
+                "vga: none\n"
+            )
+            self.assertFalse(
+                lockdown.verify_proxmox_qm_config_lockdown(none_prefix_iso, require_headless_console_off=True)[0]
+            )
+            legacy_cdrom = (
+                "agent: enabled=1\n"
+                "cdrom: local:iso/seed.iso\n"
+                "scsi0: local-lvm:vm-9501-disk-0,discard=on,ssd=1\n"
+                "scsi1: local-lvm:vm-9501-disk-1,discard=on,ssd=1\n"
+                "vga: none\n"
+            )
+            self.assertFalse(
+                lockdown.verify_proxmox_qm_config_lockdown(legacy_cdrom, require_headless_console_off=True)[0]
+            )
+
             # Negative: tampered receipt payload fails Ed25519 signature verification.
             tampered = json.loads(json.dumps(out["lockdownReceipt"]))
             tampered["payload"]["luksUuid"] = "00000000-0000-4000-8000-000000000fff"
