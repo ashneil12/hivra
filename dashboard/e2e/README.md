@@ -63,7 +63,7 @@ lookup of the public Canary deployment revision is separate from these tests.
 
 This does not change protected CI or the [managed release process](../../docs/release/MANAGED-HOSTING-RELEASES.md).
 It must not publish a `launch-sweep` status or replace a required sweep.
-The proposed [Promote gate](https://github.com/ashneil12/hivra/pull/593) stays
+The proposed [Promote gate](https://github.com/hivra-cloud/hivra/pull/593) stays
 held until an isolated runner using an approved auth path records a passing
 sweep on the exact served Canary revision. Live auth and release sweeps still require
 the explicit opt-in above; changed-agent installers need isolated execution and bounded, revocable

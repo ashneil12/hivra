@@ -159,7 +159,7 @@ describe("getOpenHivraAirdrop", () => {
     expect(open).not.toBeNull();
     expect(open?.snapshot).toEqual({
       block: 53005062,
-      url: "https://github.com/ashneil12/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
+      url: "https://github.com/hivra-cloud/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
       takenAt: "2026-10-23T23:51:11.000Z",
     });
     expect(open?.airdrop.data.final).toBe(true);

@@ -3,7 +3,7 @@
 # one command here, and nothing runs until you approve that command in Hivra.
 # The bridge only dials out to Hivra; nothing on your router or firewall
 # changes. Run it as yourself, not with sudo. Source:
-# https://github.com/ashneil12/hivra/tree/canary/services/host-connector
+# https://github.com/hivra-cloud/hivra/tree/canary/services/host-connector
 set -euo pipefail
 umask 077
 origin='@@ORIGIN@@'

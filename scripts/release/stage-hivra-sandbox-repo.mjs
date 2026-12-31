@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Deterministic local staging & hygiene verification for the standalone
- * open-source repository `ashneil12/hivra-sandbox` (Apache-2.0).
+ * open-source repository `hivra-cloud/hivra-sandbox` (Apache-2.0).
  *
  * STRICT PUBLISH HOLD:
  * This script stages and verifies the standalone repository strictly inside a
@@ -538,7 +538,7 @@ export function stageHivraSandboxRepo({
 
     const manifest = {
       schemaVersion: 1,
-      targetRepo: "ashneil12/hivra-sandbox",
+      targetRepo: "hivra-cloud/hivra-sandbox",
       publishHold: true,
       remotesConfigured: 0,
       outDir: ephemeralParent ? null : stageDir,
@@ -611,7 +611,7 @@ function main() {
   if (parsed.help) {
     process.stdout.write(
       [
-        "Stage and verify standalone ashneil12/hivra-sandbox locally (STRICT PUBLISH HOLD: 0 remotes, 0 push).",
+        "Stage and verify standalone hivra-cloud/hivra-sandbox locally (STRICT PUBLISH HOLD: 0 remotes, 0 push).",
         "",
         "Usage:",
         "  node scripts/release/stage-hivra-sandbox-repo.mjs --verify",

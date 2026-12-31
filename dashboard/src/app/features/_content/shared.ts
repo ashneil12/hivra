@@ -6,7 +6,7 @@ export const ENTRY_SIZE_PROSE = formatPlanSize("entry");
 export const LARGER_SIZE_PROSE = formatPlanSize("larger");
 
 /** Where the source code is (owner decision 2026-09-30): the repository, described as open source and self-hostable. */
-export const REPOSITORY_URL = "https://github.com/ashneil12/hivra";
+export const REPOSITORY_URL = "https://github.com/hivra-cloud/hivra";
 
 /** Hermes' own guide to `hermes claw migrate`; Hivra has no OpenClaw import of its own. Checked 2026-10-20. */
 export const HERMES_OPENCLAW_MIGRATION_GUIDE = "https://hermes-agent.nousresearch.com/docs/guides/migrate-from-openclaw";

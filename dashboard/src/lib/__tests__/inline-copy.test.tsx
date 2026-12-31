@@ -50,7 +50,7 @@ describe("Inline", () => {
   it("routes links by kind: app routes through next/link, others as plain anchors, external in a new tab", () => {
     render(
       <p>
-        <Inline text="[app](/changelog) [doc](/docs/litepaper/index.html) [txt](/.well-known/security.txt) [mail](mailto:a@b.test) [out](https://github.com/ashneil12/hivra)" />
+        <Inline text="[app](/changelog) [doc](/docs/litepaper/index.html) [txt](/.well-known/security.txt) [mail](mailto:a@b.test) [out](https://github.com/hivra-cloud/hivra)" />
       </p>,
     );
     expect(screen.getByRole("link", { name: "app" })).toHaveAttribute("data-next-link");

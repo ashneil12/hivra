@@ -61,7 +61,7 @@ export const HIVRA_AIRDROP: HivraAirdropConfig = {
   senderAddress: "0x3B954866d4329E19C1B9165774c88508f2fefA0c",
   snapshotBlock: 53005062,
   snapshotTakenAt: "2026-10-23T23:51:11Z",
-  snapshotUrl: "https://github.com/ashneil12/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
+  snapshotUrl: "https://github.com/hivra-cloud/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
   claim: {
     campaignUrl: "https://app.sablier.com/airdrops/campaign/0x4131ab8f9797bb4887a72470b8af48fbec37522f-8453",
     opensAt: "2026-10-29T13:30:00Z",
@@ -77,5 +77,5 @@ export const HIVRA_AIRDROP: HivraAirdropConfig = {
 export const SNAPSHOT_URL_ALLOWED_LOCATIONS: readonly { host: string; pathPrefix: string }[] = [
   { host: "hivra.cloud", pathPrefix: "/" },
   { host: "canary.hermesos.cloud", pathPrefix: "/" },
-  { host: "github.com", pathPrefix: "/ashneil12/hivra/" },
+  { host: "github.com", pathPrefix: "/hivra-cloud/hivra/" },
 ];

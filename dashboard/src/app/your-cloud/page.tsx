@@ -68,7 +68,7 @@ export default function YourCloudPage() {
               <h3>Agree access before setup</h3>
               <p>You sign in to your own accounts and approve owner-only steps. We agree any temporary operator access and how it will be removed. You do not share your account passwords with us.</p>
               <p>Model providers and connected services still receive the data your agent sends them. We agree access and credential responsibilities before setup.</p>
-              <p>Hivra is open source. <a href="https://github.com/ashneil12/hivra" target="_blank" rel="noopener noreferrer">View the source</a>.</p>
+              <p>Hivra is open source. <a href="https://github.com/hivra-cloud/hivra" target="_blank" rel="noopener noreferrer">View the source</a>.</p>
             </div>
           </section>
           <section className={styles.enquiry} aria-labelledby="pilot-enquiry">

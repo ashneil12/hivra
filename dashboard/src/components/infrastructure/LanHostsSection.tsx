@@ -795,7 +795,7 @@ export function LanHostsSection() {
             </button>
           </div>
           <p style={{ margin: 0, opacity: 0.8 }}>
-            With the <a href="https://github.com/ashneil12/hivra/tree/main/services/hivra-cli#install-from-source">Hivra CLI installed</a>, run this command within five minutes to sign in and connect your coding agents.
+            With the <a href="https://github.com/hivra-cloud/hivra/tree/main/services/hivra-cli#install-from-source">Hivra CLI installed</a>, run this command within five minutes to sign in and connect your coding agents.
           </p>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <code

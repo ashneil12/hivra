@@ -280,7 +280,7 @@ describe("/about copy (token surfaces off, the production default)", () => {
     await renderAbout(false);
     const region = screen.getByRole("region", { name: ABOUT_HEADINGS.contact });
     const expected: Array<[string, string]> = [
-      ["GitHub", "https://github.com/ashneil12/hivra"],
+      ["GitHub", "https://github.com/hivra-cloud/hivra"],
       ["Pricing", "/pricing"],
       ["Status", "/status"],
       ["Security", "/security"],
@@ -309,7 +309,7 @@ describe("/about copy (token surfaces off, the production default)", () => {
     ]);
     // The repository is linked in the open source section too, under its address.
     const openSource = screen.getByRole("region", { name: ABOUT_HEADINGS.openSource });
-    expect(within(openSource).getByRole("link", { name: REPOSITORY_LABEL })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(within(openSource).getByRole("link", { name: REPOSITORY_LABEL })).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
   });
 
   it("points every internal link at a page the app serves, and never at /litepaper", async () => {

@@ -11,23 +11,23 @@ import {
 const ALL_PUBLISHED: DesktopDownloads = {
   macos: {
     status: "published",
-    href: "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+    href: "https://github.com/hivra-cloud/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
     label: "macOS",
   },
   windows: {
     status: "published",
-    href: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
+    href: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
     label: "Windows",
   },
   linux: {
     status: "published",
-    href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+    href: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
     actionLabel: "Download AppImage",
     label: "Linux",
     alternates: [
       {
         label: "Download .deb (Ubuntu / Debian)",
-        href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+        href: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
       },
     ],
   },
@@ -144,7 +144,7 @@ describe("resolveSidebarDesktopDownload", () => {
       ...ALL_PUBLISHED,
       linux: {
         status: "published",
-        href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+        href: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
         label: "Linux",
       },
     };

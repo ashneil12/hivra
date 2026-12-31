@@ -246,7 +246,7 @@ describe("/agents hub", () => {
 
   it("links the repository for the source and self-hosting, and names no licence", () => {
     const { container } = render(<AgentsIndexPage />);
-    const repoLinks = [...container.querySelectorAll('main a[href="https://github.com/ashneil12/hivra"]')];
+    const repoLinks = [...container.querySelectorAll('main a[href="https://github.com/hivra-cloud/hivra"]')];
     expect(repoLinks.map((a) => a.textContent)).toEqual(["Hivra's source", "self-hosting"]);
     for (const link of repoLinks) expect(link).toHaveAttribute("target", "_blank");
     expect(container.querySelector("main")!.textContent).not.toMatch(/public domain|licen[cs]e|\b(?:MIT|Apache|GPL)\b/i);

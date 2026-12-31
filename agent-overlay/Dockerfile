@@ -85,7 +85,7 @@ COPY --from=web /out/ /opt/hermes/hermes_cli/
 RUN chmod -R a+rX /opt/hermes/hivra_overlay /opt/hermes/plugins /opt/hermes/tools /opt/hermes/skills /opt/hermes/gateway /opt/hermes/hermes_cli/webchat_dist /opt/hermes/hermes_cli/web_dist_dash
 
 LABEL org.opencontainers.image.title="hivra-hermes" \
-      org.opencontainers.image.source="https://github.com/ashneil12/hivra" \
+      org.opencontainers.image.source="https://github.com/hivra-cloud/hivra" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${UPSTREAM_TAG}+hivra.${OVERLAY_VERSION}" \
       io.hivra.upstream.tag="${UPSTREAM_TAG}" \

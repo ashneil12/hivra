@@ -160,7 +160,7 @@ export function buildUniversalAgentJoinPack({
   const optionA = preset.surface === "local"
     ? "1. Run: hivra setup --agent " + preset.id + " --accept-memory-consent (add --no-mcp for pure Zero-MCP mode)."
     : [
-        "From a checkout of https://github.com/ashneil12/hivra, install Agent Link: npm install --global ./services/hivra-agent-link",
+        "From a checkout of https://github.com/hivra-cloud/hivra, install Agent Link: npm install --global ./services/hivra-agent-link",
         "1. Enroll this agent once (generates a local Ed25519 key; single-use join nonce):",
         "   " + cliInitCommand,
         "2. Load your owner's Shared Memory brief:",

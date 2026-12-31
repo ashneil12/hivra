@@ -1614,7 +1614,7 @@ describe("LiteAgentApp", () => {
           sourceKind: "github_releases",
           sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
           sourceLabel: "Release notes",
-          compareUrl: "https://github.com/ashneil12/hivra/blob/canary/pin.txt",
+          compareUrl: "https://github.com/hivra-cloud/hivra/blob/canary/pin.txt",
           compareLabel: "Hivra pin",
           pingCriteria: body.pingCriteria,
           originSessionId: body.originSessionId ?? null,
@@ -1629,7 +1629,7 @@ describe("LiteAgentApp", () => {
           lastPingReason: "Hermes v0.9.1 is newer than Hivra pin v0.9.0",
           lastPingLinks: [
             { label: "Release notes", url: "https://github.com/NousResearch/hermes-agent/releases/tag/v0.9.1" },
-            { label: "Hivra pin", url: "https://github.com/ashneil12/hivra/blob/canary/pin.txt" },
+            { label: "Hivra pin", url: "https://github.com/hivra-cloud/hivra/blob/canary/pin.txt" },
           ],
           recentChecks: [
             {
@@ -1670,7 +1670,7 @@ describe("LiteAgentApp", () => {
                   what: "Watch Hermes releases against Hivra pin",
                   sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
                   sourceLabel: "Release notes",
-                  compareUrl: "https://github.com/ashneil12/hivra/blob/canary/pin.txt",
+                  compareUrl: "https://github.com/hivra-cloud/hivra/blob/canary/pin.txt",
                   compareLabel: "Hivra pin",
                   pingCriteria: "Only ping if Hermes shipped a newer release than Hivra pins",
                   intervalMinutes: 1440,

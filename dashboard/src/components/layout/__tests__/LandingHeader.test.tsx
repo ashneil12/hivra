@@ -127,7 +127,7 @@ describe("LandingHeader", () => {
     expect(screen.getByRole("link", { name: "Litepaper" })).toHaveAttribute("href", "/docs/litepaper/index.html");
     expect(screen.getByRole("link", { name: "Litepaper" })).not.toHaveAttribute("data-next-link");
     expect(screen.getByRole("link", { name: "Blog" })).toHaveAttribute("data-next-link");
-    expect(screen.getByRole("link", { name: "Hivra on GitHub" })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(screen.getByRole("link", { name: "Hivra on GitHub" })).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
   });
 
   // ── Auth-aware CTAs ───────────────────────────────────────────────────────

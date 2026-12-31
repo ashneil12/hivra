@@ -174,7 +174,7 @@ How it works, and why it fails closed:
 
 - Emails, X posts and anything posted off-site.
 - Search-engine and archive copies of the documents made before the change.
-- **The copies in the public GitHub repository.** `ashneil12/hivra` is public.
+- **The copies in the public GitHub repository.** `hivra-cloud/hivra` is public.
   Its root holds `LITEPAPER.md`, `WHITEPAPER.md` and `TOKENOMICS.md` in full, and
   `docs/litepaper/index.html` holds the full page. GitHub and
   `raw.githubusercontent.com` serve them to every country, and they stay in git

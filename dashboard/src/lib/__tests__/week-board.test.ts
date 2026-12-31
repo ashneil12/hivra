@@ -46,7 +46,7 @@ describe("shippedThisWeek", () => {
     expect(shippedThisWeek(pulls, NOW)[0]).toMatchObject({
       title: "Midweek",
       mergedAt: "2026-10-21T08:00:00.000Z",
-      url: "https://github.com/ashneil12/hivra/pull/3",
+      url: "https://github.com/hivra-cloud/hivra/pull/3",
     });
   });
 
@@ -74,7 +74,7 @@ describe("stuckPulls", () => {
         number: 11,
         title: "Still drafting",
         reason: "Draft",
-        url: "https://github.com/ashneil12/hivra/pull/11",
+        url: "https://github.com/hivra-cloud/hivra/pull/11",
       },
     ]);
   });

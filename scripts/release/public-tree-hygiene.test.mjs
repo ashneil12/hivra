@@ -424,7 +424,7 @@ test('blocks private managed-hosting paths in public or unknown repositories (fa
   );
 
   // Only an explicit ashneil12/hivra-cloud origin may hold those managed-only paths.
-  execFileSync('git', ['-C', f.root, 'remote', 'add', 'origin', 'https://github.com/ashneil12/hivra.git']);
+  execFileSync('git', ['-C', f.root, 'remote', 'add', 'origin', 'https://github.com/hivra-cloud/hivra.git']);
   assert.equal(inspectPublicTree(f.root).length, privateSamples.length);
   execFileSync('git', ['-C', f.root, 'remote', 'set-url', 'origin', 'https://github.com/ashneil12/hivra-cloud.git']);
   assert.deepEqual(inspectPublicTree(f.root), []);

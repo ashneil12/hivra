@@ -56,7 +56,7 @@ describe("docs hub", () => {
     const copy = docCopy(DOCS["connect-your-own-server"]);
 
     expect(copy).toContain("When you connect a server to hosted Hivra, Hivra still runs the dashboard and database.");
-    expect(copy).toContain("[self-host quickstart](https://github.com/ashneil12/hivra/blob/main/docs/self-host/QUICKSTART.md)");
+    expect(copy).toContain("[self-host quickstart](https://github.com/hivra-cloud/hivra/blob/main/docs/self-host/QUICKSTART.md)");
     expect(copy).toContain("single-operator Docker Compose stack");
   });
 

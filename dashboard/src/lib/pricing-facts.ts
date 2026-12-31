@@ -1,7 +1,7 @@
 import { ENTRY_PLAN_PRICE, LARGER_PLAN_PRICE } from "@/lib/blog/plan-facts";
 import { PLANS } from "@/lib/subscription/plans";
 
-export const SELF_HOST_SOURCE_URL = "https://github.com/ashneil12/hivra";
+export const SELF_HOST_SOURCE_URL = "https://github.com/hivra-cloud/hivra";
 
 export interface HostedSize {
   planKey: "operator" | "fleet";

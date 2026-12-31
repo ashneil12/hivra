@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const REPO = "ashneil12/hivra";
+const REPO = "hivra-cloud/hivra";
 const LEDGER = "dashboard/catalog-curation/candidates.jsonl";
 const LIB = "dashboard/src/lib/hivra";
 const SCHEMA = LIB + "/catalog-manifests/schema.ts";
@@ -98,7 +98,7 @@ function api(endpoint) {
 
 function snapshot() {
   const remote = cmd("git", ["remote", "get-url", "origin"]).trim();
-  if (!["https://github.com/ashneil12/hivra.git", "https://github.com/ashneil12/hivra", "git@github.com:ashneil12/hivra.git"].includes(remote)) {
+  if (!["https://github.com/hivra-cloud/hivra.git", "https://github.com/hivra-cloud/hivra", "git@github.com:hivra-cloud/hivra.git"].includes(remote)) {
     throw new Error("origin must be the public Hivra repository");
   }
   const refs = cmd("git", ["ls-remote", "--heads", "origin", "refs/heads/canary", "refs/heads/curation/*", "refs/heads/catalog-intake/*"])

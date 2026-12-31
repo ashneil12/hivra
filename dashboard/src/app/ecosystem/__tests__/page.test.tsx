@@ -253,7 +253,7 @@ describe("/ecosystem token surfaces", () => {
     // The closing links that need no token page stay.
     expect(screen.getByRole("link", { name: "Launch a computer" })).toHaveAttribute("href", PUBLIC_START_HREF);
     expect(screen.getByRole("link", { name: "See the roadmap" })).toHaveAttribute("href", "/roadmap");
-    expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
   });
 
   it("shows the token section, the launchpad note and the litepaper link when the switch is on and the viewer is not blocked", async () => {
@@ -332,7 +332,7 @@ describe("/ecosystem copy rules", () => {
       if (href.startsWith("#")) continue;
       if (href === LITEPAPER_HREF) continue;
       if (href.startsWith("https://")) {
-        expect(href).toBe("https://github.com/ashneil12/hivra");
+        expect(href).toBe("https://github.com/hivra-cloud/hivra");
         continue;
       }
       const segment = href.split("/")[1];

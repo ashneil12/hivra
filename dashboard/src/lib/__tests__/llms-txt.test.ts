@@ -78,7 +78,7 @@ describe("buildLlmsTxt", () => {
       expect(txt).toContain(`(${SITE}${path})`);
     }
     expect(txt).toContain(`(${PUBLIC_REPOSITORY_URL})`);
-    expect(txt).toContain("(https://github.com/ashneil12/hivra/blob/main/docs/self-host/QUICKSTART.md)");
+    expect(txt).toContain("(https://github.com/hivra-cloud/hivra/blob/main/docs/self-host/QUICKSTART.md)");
     expect(txt).toContain(`[Why I'm building Hivra](${SITE}/why-hivra): The founder's note`);
     expect(txt).not.toContain("The evolution of HermesOS into Hivra");
   });

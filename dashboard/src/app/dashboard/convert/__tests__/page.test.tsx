@@ -44,7 +44,7 @@ describe("/dashboard/convert", () => {
     expect(screen.getByTestId("convert-snapshot-block")).toHaveTextContent("Snapshot block: 53005062");
     expect(screen.getByRole("link", { name: "View the published snapshot" })).toHaveAttribute(
       "href",
-      "https://github.com/ashneil12/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
+      "https://github.com/hivra-cloud/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
     );
     // No campaign link is configured, so nothing on this page may point at Sablier.
     for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href") ?? "").not.toMatch(/sablier/i);

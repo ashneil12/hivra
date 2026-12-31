@@ -140,7 +140,7 @@ describe("/roadmap with the token surfaces visible", () => {
     expect(main.getByRole("link", { name: /^explore hivra/i })).toHaveAttribute("href", "/about");
     expect(main.getByRole("link", { name: /^start a computer/i })).toHaveAttribute("href", "/sign-up");
     const source = main.getByRole("link", { name: "open source" });
-    expect(source).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(source).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
     expect(source).toHaveAttribute("target", "_blank");
   });
 

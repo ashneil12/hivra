@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/pty"
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/session"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/agent"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/pty"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/session"
 )
 
 const (

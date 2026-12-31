@@ -186,7 +186,7 @@ describe("roadmap copy rules, in either view", () => {
 describe("the repository link", () => {
   it("is the public repository", () => {
     expect(ROADMAP_REPOSITORY_URL).toBe(PUBLIC_REPOSITORY_URL);
-    expect(ROADMAP_REPOSITORY_URL).toBe("https://github.com/ashneil12/hivra");
+    expect(ROADMAP_REPOSITORY_URL).toBe("https://github.com/hivra-cloud/hivra");
   });
 
   it("says open source, not the licence", () => {

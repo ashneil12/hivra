@@ -485,7 +485,7 @@ describe('checkInstructionsDrift fixtures', () => {
 });
 
 describe('live repository instructions-drift check', () => {
-  it('passes with zero drift violations on ashneil12/hivra', () => {
+  it('passes with zero drift violations on hivra-cloud/hivra', () => {
     const result = checkInstructionsDrift({ root: REPO_ROOT });
     assert.equal(result.status, 'pass', JSON.stringify(result.violations, null, 2));
     assert.ok(result.checkedFiles.includes('AGENTS.md'));

@@ -3,10 +3,10 @@
 > **For AI Agents:** Read this document to understand everything Hivra does, how to set it up for your human, how to coordinate with sibling local and cloud agents, and how to guide a user step by step in plain English.
 >
 > - **Live URL:** `https://hivra.cloud/agent-guide.md`
-> - **Raw GitHub URL:** `https://raw.githubusercontent.com/ashneil12/hivra/main/HIVRA_AGENT_GUIDE.md`
+> - **Raw GitHub URL:** `https://raw.githubusercontent.com/hivra-cloud/hivra/main/HIVRA_AGENT_GUIDE.md`
 > - **Cloud quick-launch script:** `https://hivra.cloud/setup.md`
-> - **Authoritative availability source of truth:** [`docs/STATUS.md`](https://github.com/ashneil12/hivra/blob/main/docs/STATUS.md) (when any doc disagrees with `docs/STATUS.md` about what launches or where it runs, `docs/STATUS.md` wins)
-> - **Open-source repository:** `https://github.com/ashneil12/hivra`
+> - **Authoritative availability source of truth:** [`docs/STATUS.md`](https://github.com/hivra-cloud/hivra/blob/main/docs/STATUS.md) (when any doc disagrees with `docs/STATUS.md` about what launches or where it runs, `docs/STATUS.md` wins)
+> - **Open-source repository:** `https://github.com/hivra-cloud/hivra`
 
 ---
 
@@ -31,7 +31,7 @@ When a user says *"help me set up Hivra"* or *"what can Hivra do?"*, ask **at mo
 | --- | --- | --- |
 | **Connect their local coding agents + Shared Memory + Agent Mesh** | Install CLI & run unified setup (or 1-click **Install CLI** in Hivra Desktop) | `hivra login && hivra setup --accept-memory-consent` |
 | **Launch an always-on cloud AI agent** (Hermes, Claude Code, Codex, OpenClaw, Agent Zero, Aeon, DeepSeek Harness) | Follow `/setup.md` or open Launch | `https://hivra.cloud/setup.md` or `https://hivra.cloud/dashboard/launch` |
-| **Self-host the Hivra control plane on their own machine / VPS** (single-operator Docker Compose stack, ~350 MB RAM) | Run 1-command Docker installer | `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh \| bash -s -- --yes --json` |
+| **Self-host the Hivra control plane on their own machine / VPS** (single-operator Docker Compose stack, ~350 MB RAM) | Run 1-command Docker installer | `curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh \| bash -s -- --yes --json` |
 | **Use their own hardware** (Proxmox VE, Hetzner, Ubuntu server, or spare laptop) | Connect server or enable Host Mode | Proxmox/Hetzner in **Infrastructure**, or `hivra host enable --lid-closed` on a spare laptop |
 | **Join the user's mesh yourself** (any local or cloud bot: Grok Bot, Devin, Manus, OpenHands, custom) | Self-join — zero terminal commands for the user | Local: `hivra peer join` · Cloud/remote: `hivra-agent-link cli join --name "<name>" --runtime <rt>` (installed from `./services/hivra-agent-link`) or the zero-npm `curl` fallback below (prints 1-click approval link) |
 
@@ -297,13 +297,13 @@ Inside the Hivra dashboard and web chat:
 Runs Postgres 17 + PostgREST + Caddy + Hivra Dashboard in ~350 MB RAM with Docker Compose v2 and browser first-run setup (no external cloud account required):
 ```bash
 # Dry-run prerequisite check
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --dry-run --json
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --dry-run --json
 
 # Local install (http://127.0.0.1:3000)
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --yes --json
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --yes --json
 
 # VPS / home server with automatic Let's Encrypt HTTPS
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --yes --domain hivra.example.com --json
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --yes --domain hivra.example.com --json
 ```
 Note: Installing the dashboard gives you the control plane; launching agents also requires supported compute (connected Proxmox VE / Hetzner server).
 
@@ -322,7 +322,7 @@ Note: Installing the dashboard gives you the control plane; launching agents als
 
 ## 13. Local MCP Server Tool Map (71 Tools via `hivra mcp`)
 
-Any MCP-capable client can connect locally with `hivra mcp` after [installing the CLI](https://github.com/ashneil12/hivra/tree/main/services/hivra-cli#install-from-source) (zero secrets in config):
+Any MCP-capable client can connect locally with `hivra mcp` after [installing the CLI](https://github.com/hivra-cloud/hivra/tree/main/services/hivra-cli#install-from-source) (zero secrets in config):
 
 - **Guide & Diagnostics (4):** `hivra_guide`, `hivra_status`, `hivra_doctor`, `hivra_list_cli_keys`
 - **Shared Memory & Checkpoints (7):** `hivra_memory_brief`, `hivra_memory_recall`, `hivra_memory_remember`, `hivra_memory_checkpoint`, `hivra_memory_gbrain`, `hivra_memory_sync_cloud`, `hivra_memory_backfill`

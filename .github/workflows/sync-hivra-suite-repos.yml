@@ -1,7 +1,7 @@
 name: Sync Hivra Suite repositories
 
-# Mirrors verified standalone Apache-2.0 trees from the ashneil12/hivra monorepo
-# into the 7 standalone suite repositories (ashneil12/hivra-{memory,drive,fleet,
+# Mirrors verified standalone Apache-2.0 trees from the hivra-cloud/hivra monorepo
+# into the 7 standalone suite repositories (hivra-cloud/hivra-{memory,drive,fleet,
 # vault,mesh,beam,verify}).
 #
 # Guardrails:
@@ -118,7 +118,7 @@ jobs:
 
           node scripts/release/sync-hivra-suite-repos.mjs \
             --repo "$INPUT_REPO" \
-            --owner ashneil12 \
+            --owner hivra-cloud \
             --branch main \
             --expected-visibility "$INPUT_EXPECTED_VISIBILITY" \
             "$mode_flag"

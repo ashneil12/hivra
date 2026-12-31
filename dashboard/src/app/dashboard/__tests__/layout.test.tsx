@@ -191,14 +191,14 @@ describe("DashboardLayout", () => {
   });
 
   it("tailors the sidebar desktop download link to the visitor's OS when published", async () => {
-    const winUrl = "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe";
+    const winUrl = "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe";
     const env = jest.replaceProperty(process, "env", {
       ...process.env,
       HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
       HIVRA_AUTH_MODE: "hosted",
       HIVRA_WINDOWS_DOWNLOAD_URL: winUrl,
-      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
-      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
     });
     try {
       mockedHeaders.mockResolvedValue({
@@ -232,7 +232,7 @@ describe("DashboardLayout", () => {
       render(await DashboardLayout({ children: <div>Child</div> }));
       expect(screen.getByTestId("layout-wrapper")).toHaveAttribute(
         "data-mac-download-href",
-        "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+        "https://github.com/hivra-cloud/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
       );
       expect(screen.getByTestId("layout-wrapper")).toHaveAttribute("data-desktop-download", "");
     } finally {

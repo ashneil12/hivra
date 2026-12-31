@@ -5,13 +5,13 @@
 Run the standalone self-host stack (`postgres:17-alpine` + `postgrest` + `caddy` + prebuilt Hivra image). It requires only Docker Compose v2, uses ~250–350 MB RAM, needs no Node.js or Supabase CLI on the host, and finishes operator setup in your browser.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash
 ```
 
 To expose Hivra on your own domain with automatic Let's Encrypt HTTPS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --domain hivra.example.com
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --domain hivra.example.com
 ```
 
 Or build directly from a local git checkout:
@@ -66,7 +66,7 @@ Use a clean source checkout and an interactive terminal. If you don't have the
 source yet, clone it first:
 
 ```bash
-git clone https://github.com/ashneil12/hivra.git
+git clone https://github.com/hivra-cloud/hivra.git
 cd hivra
 ```
 

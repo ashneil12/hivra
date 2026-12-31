@@ -23,7 +23,7 @@ const WORKFLOW_PATH = path.resolve(
 test("parseCliArgs defaults to dry-run and private visibility and rejects invalid flags", () => {
   const defaults = parseCliArgs([]);
   assert.equal(defaults.repo, "all");
-  assert.equal(defaults.owner, "ashneil12");
+  assert.equal(defaults.owner, "hivra-cloud");
   assert.equal(defaults.branch, "main");
   assert.equal(defaults.dryRun, true);
   assert.equal(defaults.expectedVisibility, "private");
@@ -41,12 +41,12 @@ test("parseCliArgs defaults to dry-run and private visibility and rejects invali
 
 test("assertRepoVisibilityAllowed fails closed on public or archived repos under private guard", () => {
   assert.doesNotThrow(() =>
-    assertRepoVisibilityAllowed({ fullName: "ashneil12/hivra-vault", private: true, archived: false }, "private"),
+    assertRepoVisibilityAllowed({ fullName: "hivra-cloud/hivra-vault", private: true, archived: false }, "private"),
   );
   assert.throws(
     () =>
       assertRepoVisibilityAllowed(
-        { fullName: "ashneil12/hivra-vault", private: false, archived: false },
+        { fullName: "hivra-cloud/hivra-vault", private: false, archived: false },
         "private",
       ),
     /Visibility guard blocked sync/,
@@ -54,13 +54,13 @@ test("assertRepoVisibilityAllowed fails closed on public or archived repos under
   assert.throws(
     () =>
       assertRepoVisibilityAllowed(
-        { fullName: "ashneil12/hivra-vault", private: true, archived: true },
+        { fullName: "hivra-cloud/hivra-vault", private: true, archived: true },
         "any",
       ),
     /archived repository/,
   );
   assert.doesNotThrow(() =>
-    assertRepoVisibilityAllowed({ fullName: "ashneil12/hivra-vault", private: false, archived: false }, "any"),
+    assertRepoVisibilityAllowed({ fullName: "hivra-cloud/hivra-vault", private: false, archived: false }, "any"),
   );
 });
 
@@ -322,7 +322,7 @@ test("fetchGitHubRepoVisibility disables redirects, enforces timeout and exact f
   await assert.rejects(
     () =>
       fetchGitHubRepoVisibility({
-        owner: "ashneil12",
+        owner: "hivra-cloud",
         repoName: "hivra-vault",
         token: "test-token",
         fetchImpl: async (_url, init) => {
@@ -338,7 +338,7 @@ test("fetchGitHubRepoVisibility disables redirects, enforces timeout and exact f
   await assert.rejects(
     () =>
       fetchGitHubRepoVisibility({
-        owner: "ashneil12",
+        owner: "hivra-cloud",
         repoName: "hivra-vault",
         token: "test-token",
         fetchImpl: async () => ({
@@ -353,7 +353,7 @@ test("fetchGitHubRepoVisibility disables redirects, enforces timeout and exact f
   await assert.rejects(
     () =>
       fetchGitHubRepoVisibility({
-        owner: "ashneil12",
+        owner: "hivra-cloud",
         repoName: "hivra-vault",
         token: "test-token",
         fetchImpl: async () => ({
@@ -371,21 +371,21 @@ test("fetchGitHubRepoVisibility disables redirects, enforces timeout and exact f
   );
 
   const okMeta = await fetchGitHubRepoVisibility({
-    owner: "ashneil12",
+    owner: "hivra-cloud",
     repoName: "hivra-vault",
     token: "test-token",
     fetchImpl: async () => ({
       status: 200,
       ok: true,
       json: async () => ({
-        full_name: "ashneil12/hivra-vault",
+        full_name: "hivra-cloud/hivra-vault",
         private: true,
         archived: false,
         default_branch: "main",
       }),
     }),
   });
-  assert.equal(okMeta.fullName, "ashneil12/hivra-vault");
+  assert.equal(okMeta.fullName, "hivra-cloud/hivra-vault");
   assert.equal(okMeta.private, true);
 });
 
@@ -428,7 +428,7 @@ test("syncHivraSuiteRepos --repo all --push runs two-phase preflight so zero com
           },
           resolveRemoteUrl,
         }),
-      /Visibility guard blocked sync for ashneil12\/hivra-verify/,
+      /Visibility guard blocked sync for hivra-cloud\/hivra-verify/,
     );
 
     assert.ok(visibilityChecks.includes("hivra-memory"), "Expected earlier repo visibility check");

@@ -21,7 +21,7 @@ import ActionLinksDefault, { ActionLinks, isExternalHref, type ActionLink } from
 const ITEMS: ActionLink[] = [
   { label: "Start with Hivra Cloud", href: "/sign-up", kind: "primary", cta: "closing-start" },
   { label: "See pricing", href: "/pricing", kind: "secondary" },
-  { label: "Read the source", href: "https://github.com/ashneil12/hivra", kind: "secondary", cta: "closing-source" },
+  { label: "Read the source", href: "https://github.com/hivra-cloud/hivra", kind: "secondary", cta: "closing-source" },
 ];
 
 describe("ActionLinks", () => {
@@ -29,7 +29,7 @@ describe("ActionLinks", () => {
     render(<ActionLinks items={ITEMS} />);
     const links = screen.getAllByRole("link");
     expect(links.map((link) => link.textContent)).toEqual(["Start with Hivra Cloud", "See pricing", "Read the source"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/sign-up", "/pricing", "https://github.com/ashneil12/hivra"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/sign-up", "/pricing", "https://github.com/hivra-cloud/hivra"]);
   });
 
   it("marks the button and the text links so a stylesheet and a test can tell them apart", () => {
@@ -114,7 +114,7 @@ describe("ActionLinks", () => {
 
 describe("isExternalHref", () => {
   it.each([
-    ["https://github.com/ashneil12/hivra", true],
+    ["https://github.com/hivra-cloud/hivra", true],
     ["http://example.org", true],
     ["//example.org/guide", true],
     ["https://hivra.cloud/pricing", false],

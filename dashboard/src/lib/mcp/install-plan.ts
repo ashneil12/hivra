@@ -163,7 +163,7 @@ export function planInstall(
     steps.push({
       title: "Check local machine prerequisites (read-only)",
       kind: "run",
-      command: `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --check --port ${port}`,
+      command: `curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --check --port ${port}`,
     });
     steps.push({
       title: "Evaluate preflight report",
@@ -173,7 +173,7 @@ export function planInstall(
     steps.push({
       title: "Install self-hosted Hivra locally (confirm with user first)",
       kind: "confirm_run",
-      command: `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --local --port ${port} --yes`,
+      command: `curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --local --port ${port} --yes`,
       note: "Show this command to the user and wait for explicit approval before executing.",
     });
   } else if (target === "self_host_vps" && ssh) {
@@ -181,7 +181,7 @@ export function planInstall(
     steps.push({
       title: "Inspect remote Linux server (read-only)",
       kind: "run",
-      command: `${sshCmd} 'curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --check'`,
+      command: `${sshCmd} 'curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --check'`,
     });
     steps.push({
       title: "Evaluate server preflight report",
@@ -202,7 +202,7 @@ export function planInstall(
     if (tunnel) {
       flags.push("--tunnel-token", "<PASTE_TOKEN_IN_YOUR_OWN_TERMINAL>");
     }
-    const remoteCmd = `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- ${flags.join(" ")}`;
+    const remoteCmd = `curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- ${flags.join(" ")}`;
     steps.push({
       title: "Install Hivra self-host stack (confirm with user first)",
       kind: "confirm_run",
@@ -223,7 +223,7 @@ export function planInstall(
       title: "Inspect local capabilities with the Hivra CLI",
       kind: "confirm_run",
       command: "hivra doctor",
-      note: "Install the CLI from the public repository first: https://github.com/ashneil12/hivra/tree/main/services/hivra-cli#install-from-source",
+      note: "Install the CLI from the public repository first: https://github.com/hivra-cloud/hivra/tree/main/services/hivra-cli#install-from-source",
     });
     steps.push({
       title: "Enable outbound-only Host Mode",

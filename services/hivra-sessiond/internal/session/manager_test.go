@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/osc"
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/pty"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/osc"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/pty"
 )
 
 func TestSessionLifecycleStatusInboxAndRestore(t *testing.T) {

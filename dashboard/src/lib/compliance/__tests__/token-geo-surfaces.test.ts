@@ -1,5 +1,5 @@
 /**
- * Completeness check for the open-source ashneil12/hivra repository:
+ * Completeness check for the open-source hivra-cloud/hivra repository:
  * Commercial billing, token-geo, and hosted payment routes live in private
  * ashneil12/hivra-cloud. Every remaining API route in this public repository
  * that mentions a token, wallet, deposit, Bankr or crypto must be classified
