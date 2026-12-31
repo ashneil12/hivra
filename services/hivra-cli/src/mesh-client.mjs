@@ -2374,17 +2374,18 @@ export async function runAgentHook({
     summary,
     capabilities,
   };
-  const ephemeralHookPresence = classifyEphemeralEntry(presencePayload, { homeDir });
 
-  // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
+  // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start.
+  // Let the daemon evaluate aliases, allowBaseDir, and ephemeral rules so aliased peers and interactive prompts never drop inbox messages.
   const [tickRes, brief] = await Promise.all([
-    meshSocketExists && !ephemeralHookPresence.ephemeral
+    meshSocketExists
       ? meshHttpRequest({
           socketPath,
           method: "POST",
           reqPath: "/v1/hook-tick",
           body: {
             presence: presencePayload,
+            hook_event: event,
             ack: wantsInbox,
             include_peers: event === "session-start" && !isSessionResume,
             include_delta: event === "prompt",

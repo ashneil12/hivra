@@ -26,7 +26,7 @@ const HOMEBREW_PREFIXES = ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linu
 
 function assertSafeServicePath(value, label) {
   const str = String(value || "");
-  if (!str || /[\r\n\0]/.test(str)) {
+  if (!str || /[\x00-\x1F\x7F]/.test(str)) {
     throw new Error(`Invalid ${label}: must not be empty or contain control characters.`);
   }
   return str;
@@ -81,6 +81,9 @@ function escapeSystemdArg(value) {
 
 function escapeSystemdPath(value) {
   const str = assertSafeServicePath(value, "systemd path");
+  if (str.endsWith("\\")) {
+    throw new Error("Invalid systemd path: must not end with a trailing backslash.");
+  }
   return str.replace(/%/g, "%%");
 }
 
@@ -109,7 +112,11 @@ export function resolveMeshAutostartConfig({
   cliEntryPath = resolveDefaultMeshCliEntryPath(),
   existsSync = fs.existsSync,
 } = {}) {
-  const safeHome = assertSafeServicePath(homeDir, "homeDir");
+  const rawHome = assertSafeServicePath(homeDir, "homeDir");
+  const safeHome =
+    platform === "win32" || /^[A-Za-z]:[\\/]/.test(rawHome)
+      ? rawHome
+      : assertSafeServicePath(path.resolve(rawHome), "homeDir");
   const safeNode = normalizeHomebrewNodePath(assertSafeServicePath(nodePath, "nodePath"), existsSync);
   const entry = assertSafeServicePath(path.resolve(cliEntryPath), "cliEntryPath");
   const logDir = path.join(safeHome, ".local", "state", "hivra");
@@ -207,6 +214,54 @@ export function getMeshAutostartStatus({ homeDir = os.homedir(), platform = proc
   };
 }
 
+function assertNotSymlinkOrWrongType(targetPath, expectedType, label) {
+  let st = null;
+  try {
+    st = fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`Refusing to use symlinked ${label}: ${targetPath}`);
+  }
+  if (expectedType === "dir" && !st.isDirectory()) {
+    throw new Error(`Refusing to use non-directory ${label}: ${targetPath}`);
+  }
+  if (expectedType === "file" && !st.isFile()) {
+    throw new Error(`Refusing to use non-regular file ${label}: ${targetPath}`);
+  }
+  return st;
+}
+
+export function restartManagedMeshService({
+  homeDir = os.homedir(),
+  platform = process.platform,
+  execImpl = execFileSync,
+} = {}) {
+  const status = getMeshAutostartStatus({ homeDir, platform });
+  if (!status.enabled) {
+    return { restarted: false, managed: false, kind: status.kind };
+  }
+  try {
+    if (platform === "linux") {
+      execImpl("systemctl", ["--user", "daemon-reload"], { stdio: "ignore", timeout: 4000 });
+      execImpl("systemctl", ["--user", "restart", "hivra-mesh.service"], { stdio: "ignore", timeout: 6000 });
+      return { restarted: true, managed: true, kind: "systemd-user" };
+    }
+    if (platform === "darwin") {
+      const uid = typeof process.getuid === "function" ? process.getuid() : null;
+      if (uid !== null) {
+        execImpl("launchctl", ["kickstart", "-k", `gui/${uid}/cloud.hivra.mesh`], { stdio: "ignore", timeout: 6000 });
+        return { restarted: true, managed: true, kind: "launchd" };
+      }
+    }
+  } catch {
+    // Fall back to unmanaged restart if service manager is unavailable in this session.
+  }
+  return { restarted: false, managed: false, kind: status.kind };
+}
+
 export function enableMeshAutostart({
   homeDir = os.homedir(),
   platform = process.platform,
@@ -221,18 +276,28 @@ export function enableMeshAutostart({
   let serviceLoaded = false;
 
   if (!dryRun) {
-    let existingStat = null;
-    try {
-      existingStat = fs.lstatSync(cfg.filePath);
-    } catch (err) {
-      if (err?.code !== "ENOENT") throw err;
-    }
-    if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
-      throw new Error(`Refusing to write mesh autostart unit to non-regular or symlinked path: ${cfg.filePath}`);
-    }
+    const unitParent = path.dirname(cfg.filePath);
+    assertNotSymlinkOrWrongType(unitParent, "dir", "mesh autostart directory");
+    const existingStat = assertNotSymlinkOrWrongType(cfg.filePath, "file", "mesh autostart unit");
+    assertNotSymlinkOrWrongType(cfg.logDir, "dir", "mesh log directory");
+    assertNotSymlinkOrWrongType(path.join(cfg.logDir, "mesh.log"), "file", "mesh log file");
     const existed = Boolean(existingStat);
-    fs.mkdirSync(path.dirname(cfg.filePath), { recursive: true, mode: 0o755 });
+
+    if (existed && !skipSystemCtl && platform === "darwin") {
+      try {
+        execImpl("launchctl", ["unload", cfg.filePath], { stdio: "ignore", timeout: 4000 });
+      } catch {
+        // Best-effort unload BEFORE overwriting existing launchd plist.
+      }
+    }
+
+    fs.mkdirSync(unitParent, { recursive: true, mode: 0o755 });
     fs.mkdirSync(cfg.logDir, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(cfg.logDir, 0o700);
+    } catch {
+      // Ignore on platforms without POSIX chmod.
+    }
     const tmp = `${cfg.filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
     try {
       fs.writeFileSync(tmp, cfg.content, { encoding: "utf8", mode: 0o644, flag: "wx" });
@@ -254,18 +319,16 @@ export function enableMeshAutostart({
     if (!skipSystemCtl) {
       try {
         if (platform === "darwin") {
-          if (existed) {
-            try {
-              execImpl("launchctl", ["unload", cfg.filePath], { stdio: "ignore", timeout: 4000 });
-            } catch {
-              // Best-effort unload before reload.
-            }
-          }
           execImpl("launchctl", ["load", "-w", cfg.filePath], { stdio: "ignore", timeout: 4000 });
           serviceLoaded = true;
         } else if (platform === "linux") {
           execImpl("systemctl", ["--user", "daemon-reload"], { stdio: "ignore", timeout: 4000 });
-          execImpl("systemctl", ["--user", "enable", "--now", "hivra-mesh.service"], { stdio: "ignore", timeout: 4000 });
+          if (existed) {
+            execImpl("systemctl", ["--user", "enable", "hivra-mesh.service"], { stdio: "ignore", timeout: 4000 });
+            execImpl("systemctl", ["--user", "restart", "hivra-mesh.service"], { stdio: "ignore", timeout: 6000 });
+          } else {
+            execImpl("systemctl", ["--user", "enable", "--now", "hivra-mesh.service"], { stdio: "ignore", timeout: 4000 });
+          }
           serviceLoaded = true;
         }
       } catch {
@@ -293,15 +356,8 @@ export function disableMeshAutostart({
   execImpl = execFileSync,
 } = {}) {
   const cfg = resolveMeshAutostartConfig({ homeDir, platform });
-  let existingStat = null;
-  try {
-    existingStat = fs.lstatSync(cfg.filePath);
-  } catch (err) {
-    if (err?.code !== "ENOENT") throw err;
-  }
-  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
-    throw new Error(`Refusing to disable mesh autostart on non-regular or symlinked path: ${cfg.filePath}`);
-  }
+  assertNotSymlinkOrWrongType(path.dirname(cfg.filePath), "dir", "mesh autostart directory");
+  const existingStat = assertNotSymlinkOrWrongType(cfg.filePath, "file", "mesh autostart unit");
   const existed = Boolean(existingStat);
 
   if (!dryRun && existed) {

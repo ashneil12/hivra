@@ -6606,7 +6606,7 @@ test("#1741 Signal-vs-noise filter, unified hivra mesh CLI, zero-ID targeting, a
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-1741-ux-"));
   const cliDir = path.join(tmpDir, ".hivra");
   const socketPath = path.join(tmpDir, "mesh.sock");
-  const realRepoA = path.join(tmpDir, "hivra-cloud");
+  const realRepoA = path.join(tmpDir, "example-app");
   const realRepoB = path.join(tmpDir, "example-runner");
   fs.mkdirSync(realRepoA, { recursive: true });
   fs.mkdirSync(realRepoB, { recursive: true });
@@ -6657,19 +6657,19 @@ test("#1741 Signal-vs-noise filter, unified hivra mesh CLI, zero-ID targeting, a
   try {
     // Seed 2 real coding threads + 5 noisy disposable subagents/offline/root peers
     daemon.store.upsertPresence({
-      peer_id: "local:antigravity:hivra-cloud:1111aaaa",
+      peer_id: "local:antigravity:example-app:1111aaaa",
       runtime: "antigravity",
       repo_root: realRepoA,
-      repo_label: "hivra-cloud",
+      repo_label: "example-app",
       session_ref: "conv-agy-codeword-1",
       state: "idle",
       summary: "Fix Base retry delays & quotes",
     });
     daemon.store.upsertPresence({
-      peer_id: "local:claude-code:hivra-cloud:2222bbbb",
+      peer_id: "local:claude-code:example-app:2222bbbb",
       runtime: "claude-code",
       repo_root: realRepoA,
-      repo_label: "hivra-cloud",
+      repo_label: "example-app",
       session_ref: "sess-claude-a",
       state: "working",
       summary: "Review Drive top-bar layout",
@@ -6716,7 +6716,7 @@ test("#1741 Signal-vs-noise filter, unified hivra mesh CLI, zero-ID targeting, a
     assert.match(meshDefault.out, /Fix Base retry delays/);
     assert.doesNotMatch(meshDefault.out, /LATEST BROWSER REPL RESULT/);
     assert.doesNotMatch(meshDefault.out, /Custom Browser/);
-    assert.doesNotMatch(meshDefault.out, /local:antigravity:hivra-cloud:1111aaaa/);
+    assert.doesNotMatch(meshDefault.out, /local:antigravity:example-app:1111aaaa/);
     assert.match(meshDefault.out, /Showing 2 coding threads · 4 background runs hidden \(--all to show\)/);
 
     // 2. `--all` reveals hidden noise peers; `--verbose` shows raw peer IDs
@@ -6727,7 +6727,7 @@ test("#1741 Signal-vs-noise filter, unified hivra mesh CLI, zero-ID targeting, a
 
     const meshVerbose = await run(["mesh", "ls", "--verbose", "--socket", socketPath]);
     assert.equal(meshVerbose.code, 0);
-    assert.match(meshVerbose.out, /local:antigravity:hivra-cloud:1111aaaa/);
+    assert.match(meshVerbose.out, /local:antigravity:example-app:1111aaaa/);
 
     // 3. `hivra peer ls --json` stays 100% backward-compatible & clean JSON (also filtered by default)
     const peerLsJson = await run(["peer", "ls", "--socket", socketPath, "--json"]);
@@ -6949,5 +6949,715 @@ test("#1741 Signal-vs-noise filter, unified hivra mesh CLI, zero-ID targeting, a
   } finally {
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("#1767 Post-#1422 P1+P2 regressions: shadow-HOME socket/TCC/claude-resume/env-remap, cloud knownLocalPeers & targeting hijacks, Step-8 findLocalSessionById, hook alias/prompts, observe inbox & link tier/feature gates, autostart hardening", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  const {
+    enableMeshAutostart,
+    resolveMeshAutostartConfig,
+    restartManagedMeshService,
+  } = await import("../src/mesh-autostart.mjs");
+  const {
+    resolvesToMacOsTccPath,
+    resolveSafeWakeCwd,
+    WakeManager,
+  } = await import("../src/mesh-wake.mjs");
+  const { findLocalSessionById } = await import("../src/mesh-sessions.mjs");
+  const { resolveMeshTarget } = await import("../src/mesh-targeting.mjs");
+  const { saveFeatures } = await import("../src/config.mjs");
+  const { readAgentPolicy, writeAgentPolicy } = await import("../src/session-bridge.mjs");
+  const { callHubTool } = await import("../src/mcp-server.mjs");
+  const { encodeClaudeProjectDir } = await import("../src/session-adapters/claude-code.mjs");
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-1767-reg-"));
+  const homeDir = path.join(tmpRoot, "home");
+  const cliDir = path.join(homeDir, ".hivra");
+  const socketPath = path.join(tmpRoot, "custom-mesh.sock");
+  fs.mkdirSync(cliDir, { recursive: true });
+
+  try {
+    // -------------------------------------------------------------------------
+    // 1. [Theo P1-4] TCC uncollapsed `..`, NFC/NFD normalization, EACCES fail-closed, TCC built.cwd reject
+    // -------------------------------------------------------------------------
+    const icloudTarget = path.join(homeDir, "Library", "Mobile Documents", "com~apple~CloudDocs", "skills", "sync");
+    const docsDir = path.join(homeDir, "Documents");
+    const safeProjects = path.join(homeDir, "Projects", "safe");
+    const claudeSkills = path.join(homeDir, ".claude", "skills");
+    fs.mkdirSync(icloudTarget, { recursive: true });
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.mkdirSync(safeProjects, { recursive: true });
+    fs.mkdirSync(claudeSkills, { recursive: true });
+
+    // Symlink using `../../Documents/../Projects/safe` — macOS kernel still traverses Documents!
+    const dotdotLink = path.join(claudeSkills, "dotdot-tcc");
+    fs.symlinkSync("../../Documents/../Projects/safe", dotdotLink);
+    assert.equal(resolvesToMacOsTccPath(dotdotLink, homeDir), true, "uncollapsed .. through Documents must fail closed");
+
+    // Unicode NFC homeDir vs NFD symlink target
+    const nfcHome = path.join(tmpRoot, "caf\u00e9-home");
+    const nfdTarget = path.join(tmpRoot, "cafe\u0301-home", "Documents", "skill");
+    fs.mkdirSync(path.join(nfcHome, ".claude", "skills"), { recursive: true });
+    fs.mkdirSync(path.join(nfcHome, "Documents", "skill"), { recursive: true });
+    const nfdLink = path.join(nfcHome, ".claude", "skills", "nfd-link");
+    fs.symlinkSync(nfdTarget, nfdLink);
+    assert.equal(resolvesToMacOsTccPath(nfdLink, nfcHome), true, "NFC vs NFD TCC root must match");
+
+    // EACCES fail-closed check (skip only when running as root uid 0 where chmod 0o000 is bypassed)
+    if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
+      const deniedParent = path.join(homeDir, "restricted-dir");
+      const deniedChild = path.join(deniedParent, "child");
+      fs.mkdirSync(deniedParent, { recursive: true });
+      fs.writeFileSync(deniedChild, "x");
+      fs.chmodSync(deniedParent, 0o000);
+      try {
+        assert.equal(resolvesToMacOsTccPath(deniedChild, homeDir), true, "EACCES during lstat must fail closed");
+      } finally {
+        fs.chmodSync(deniedParent, 0o700);
+      }
+    }
+
+    // TCC-protected built.cwd rejected on darwin
+    assert.equal(resolveSafeWakeCwd(docsDir, { homeDir, platform: "darwin" }), path.resolve(homeDir));
+
+    // -------------------------------------------------------------------------
+    // 2. [Quinn P1-1 + Quinn P1-3 + Theo P1-4] WakeManager HIVRA_MESH_SOCKET, omitted homeDir,
+    //    symlinked cwd remap, claude --resume shadow project bridge, runtime env var remap, secret scrub & _explicitSilence
+    // -------------------------------------------------------------------------
+    const icloudLink = path.join(claudeSkills, "icloud-skill");
+    fs.symlinkSync(icloudTarget, icloudLink);
+    const claudeHomeProjSlug = encodeClaudeProjectDir(path.resolve(homeDir));
+    const claudeRealProjDir = path.join(homeDir, ".claude", "projects", claudeHomeProjSlug);
+    fs.mkdirSync(claudeRealProjDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeRealProjDir, "sess-claude-home-1.jsonl"),
+      JSON.stringify({ sessionId: "sess-claude-home-1", cwd: homeDir, type: "user", message: { content: "Home session" } }) + "\n",
+    );
+    const cwdSymlinkToHome = path.join(tmpRoot, "home-alias-link");
+    fs.symlinkSync(homeDir, cwdSymlinkToHome);
+
+    let capturedSpawn = null;
+    let shadowProjectExistsDuringSpawn = false;
+    let shadowProjectContainsSession = false;
+    const wm = new WakeManager({
+      homeDir,
+      socketPath,
+      platform: "darwin",
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        CLAUDE_CONFIG_DIR: path.join(homeDir, ".claude"),
+        CODEX_HOME: path.join(homeDir, ".codex"),
+        GEMINI_CLI_HOME: path.join(homeDir, ".gemini"),
+        XDG_CONFIG_HOME: path.join(homeDir, ".config"),
+        PWD: homeDir,
+      },
+      buildCommand: (peer) => ({
+        bin: "claude",
+        args: ["-p", "ping", "--output-format", "stream-json", "--resume", peer.session_ref],
+        cwd: peer.repo_root,
+        streamJson: true,
+      }),
+      spawnImpl: (bin, args, opts) => {
+        capturedSpawn = { bin, args, opts };
+        const expectedShadowSlug = encodeClaudeProjectDir(path.resolve(opts.cwd));
+        const shadowProjPath = path.join(opts.env.HOME, ".claude", "projects", expectedShadowSlug);
+        shadowProjectExistsDuringSpawn = fs.existsSync(shadowProjPath);
+        shadowProjectContainsSession = fs.existsSync(path.join(shadowProjPath, "sess-claude-home-1.jsonl"));
+        const child = new EventEmitter();
+        child.pid = 89001;
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.kill = () => true;
+        setImmediate(() => {
+          child.stdout.write(JSON.stringify({ type: "result", result: "CLAUDE_HOME_RESUME_OK" }) + "\n");
+          child.stdout.end();
+          child.emit("close", 0, null);
+        });
+        return child;
+      },
+    });
+
+    const claudeWakeRes = await wm.enqueueWake({
+      peer: {
+        peer_id: "local:claude-code:home:1111",
+        runtime: "claude-code",
+        repo_root: cwdSymlinkToHome,
+        session_ref: "sess-claude-home-1",
+      },
+      envelope: {
+        message_id: "m-claude-home-1",
+        from_peer_id: "local:lead",
+        to_peer_id: "local:claude-code:home:1111",
+        body: "check",
+      },
+      sync: true,
+    }).promise;
+
+    assert.equal(claudeWakeRes.woken, true);
+    assert.equal(claudeWakeRes.answer, "CLAUDE_HOME_RESUME_OK");
+    assert.ok(capturedSpawn, "spawnImpl should have been called");
+    assert.equal(capturedSpawn.opts.env.HIVRA_MESH_SOCKET, socketPath, "HIVRA_MESH_SOCKET must propagate to woken child");
+    assert.notEqual(path.resolve(capturedSpawn.opts.cwd), path.resolve(homeDir), "symlinked home cwd must remap to shadow HOME");
+    assert.equal(capturedSpawn.opts.cwd, capturedSpawn.opts.env.HOME, "cwd must equal shadow HOME");
+    assert.equal(capturedSpawn.opts.env.PWD, capturedSpawn.opts.cwd, "PWD must remap to shadow cwd");
+    assert.equal(capturedSpawn.opts.env.CLAUDE_CONFIG_DIR, path.join(capturedSpawn.opts.env.HOME, ".claude"));
+    assert.equal(capturedSpawn.opts.env.CODEX_HOME, path.join(capturedSpawn.opts.env.HOME, ".codex"));
+    assert.equal(capturedSpawn.opts.env.GEMINI_CLI_HOME, path.join(capturedSpawn.opts.env.HOME, ".gemini"));
+    assert.equal(capturedSpawn.opts.env.XDG_CONFIG_HOME, path.join(capturedSpawn.opts.env.HOME, ".config"));
+    assert.equal(shadowProjectExistsDuringSpawn, true, "shadow .claude/projects must bridge encoded shadowHome slug");
+    assert.equal(shadowProjectContainsSession, true, "claude --resume session JSONL must be reachable under shadow HOME");
+    // Real ~/.claude/projects must NOT be polluted with ephemeral hivra-wake-home-* dirs
+    const realProjectEntries = fs.readdirSync(path.join(homeDir, ".claude", "projects"));
+    assert.equal(realProjectEntries.some((n) => n.includes("hivra-wake-home")), false);
+    // Ephemeral shadow HOME must be cleaned up after wake finishes
+    assert.equal(fs.existsSync(capturedSpawn.opts.env.HOME), false);
+
+    // Stage 1 Audit regressions: case-variant CLAUDE_CONFIG_DIR must never escape shadowHome via `..`,
+    // and a TCC-linked project dir under ~/.claude/projects must NOT be symlinked into shadowHome.
+    const tccProjHome = path.join(tmpRoot, "CaseHome");
+    fs.mkdirSync(path.join(tccProjHome, "Library", "Mobile Documents", "com~apple~CloudDocs", "skills"), { recursive: true });
+    fs.mkdirSync(path.join(tccProjHome, "Documents", "secret-proj"), { recursive: true });
+    fs.mkdirSync(path.join(tccProjHome, ".claude", "skills"), { recursive: true });
+    fs.mkdirSync(path.join(tccProjHome, ".claude", "projects"), { recursive: true });
+    fs.symlinkSync(
+      path.join(tccProjHome, "Library", "Mobile Documents", "com~apple~CloudDocs", "skills"),
+      path.join(tccProjHome, ".claude", "skills", "cloud-skill"),
+    );
+    const tccProjSlug = encodeClaudeProjectDir(path.resolve(tccProjHome));
+    fs.symlinkSync(
+      path.join(tccProjHome, "Documents", "secret-proj"),
+      path.join(tccProjHome, ".claude", "projects", tccProjSlug),
+    );
+    let caseSpawnOpts = null;
+    let tccProjectWasBridged = false;
+    const caseWm = new WakeManager({
+      homeDir: tccProjHome,
+      socketPath,
+      platform: "darwin",
+      env: {
+        ...process.env,
+        HOME: tccProjHome,
+        CLAUDE_CONFIG_DIR: path.join(path.dirname(tccProjHome), "casehome", ".claude"),
+        CODEX_HOME: path.join(tccProjHome, "Documents", "codex"),
+      },
+      buildCommand: () => ({ bin: "claude", args: ["-p", "ping", "--output-format", "stream-json"], cwd: tccProjHome, streamJson: true }),
+      spawnImpl: (_bin, _args, opts) => {
+        caseSpawnOpts = opts;
+        const shadowSlug = encodeClaudeProjectDir(path.resolve(opts.cwd));
+        tccProjectWasBridged = fs.existsSync(path.join(opts.env.HOME, ".claude", "projects", shadowSlug));
+        const child = new EventEmitter();
+        child.pid = 89009;
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.kill = () => true;
+        setImmediate(() => {
+          child.stdout.write(JSON.stringify({ type: "result", result: "SAFE_CASE_OK" }) + "\n");
+          child.stdout.end();
+          child.emit("close", 0, null);
+        });
+        return child;
+      },
+    });
+    const caseRes = await caseWm.enqueueWake({
+      peer: { peer_id: "local:claude-code:case:1", runtime: "claude-code", repo_root: tccProjHome },
+      envelope: { message_id: "m-case-1", from_peer_id: "local:lead", to_peer_id: "local:claude-code:case:1", body: "hi" },
+      sync: true,
+    }).promise;
+    assert.equal(caseRes.woken, true);
+    assert.equal(caseSpawnOpts.env.CLAUDE_CONFIG_DIR, path.join(caseSpawnOpts.env.HOME, ".claude"), "case-variant CLAUDE_CONFIG_DIR must stay inside shadowHome");
+    assert.equal(caseSpawnOpts.env.CODEX_HOME, undefined, "TCC-pointed CODEX_HOME must be scrubbed");
+    assert.equal(tccProjectWasBridged, false, "TCC-linked ~/.claude/projects/<slug> must NOT be symlinked into shadowHome");
+
+    // Omitted homeDir in WakeManager defaults to os.homedir() without throwing or leaking
+    const defaultHomeWm = new WakeManager({
+      buildCommand: () => ({ bin: "node", args: ["-v"], cwd: tmpRoot, streamJson: false }),
+      spawnImpl: () => {
+        const child = new EventEmitter();
+        child.pid = 89002;
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.kill = () => true;
+        setImmediate(() => {
+          child.stdout.write("OK\n");
+          child.stdout.end();
+          child.emit("close", 0, null);
+        });
+        return child;
+      },
+    });
+    assert.equal(defaultHomeWm.homeDir, os.homedir());
+    const cancelRes = defaultHomeWm.enqueueWake({
+      peer: { peer_id: "local:codex:a:1", runtime: "codex" },
+      envelope: { message_id: "m-cancel-1", from_peer_id: "local:lead", to_peer_id: "local:codex:a:1", body: "hi" },
+      silenceTimeoutMs: 12_000,
+    });
+    const snap = defaultHomeWm.exportSnapshot();
+    assert.equal(snap.queued[0]?.explicit_silence, true);
+    const fakeSecret = `${"sk"}-ant-${"api03"}-${"x".repeat(32)}`;
+    const cancelled = defaultHomeWm.cancelWake(cancelRes.wake.wake_id, `Aborted with token ${fakeSecret}`);
+    assert.equal(cancelled.cancelled, true);
+    assert.equal((cancelled.wake.error || "").includes(fakeSecret), false);
+
+    // -------------------------------------------------------------------------
+    // 3. [Quinn P1-2] syncWithCloudBridge filters ephemeral/offline knownLocalPeers
+    // -------------------------------------------------------------------------
+    const brainDir = path.join(cliDir, "brain-link");
+    fs.mkdirSync(brainDir, { recursive: true });
+    const { ensureAgentKeyPair, saveConfig } = await import("../../hivra-agent-link/src/key-store.mjs");
+    const { publicKey: testPubKey } = ensureAgentKeyPair(brainDir);
+    saveConfig(brainDir, {
+      gatewayUrl: "http://127.0.0.1:49994",
+      orgId: "00000000-0000-4000-8000-000000000011",
+      principalId: "00000000-0000-4000-8000-000000000023",
+      publicKey: testPubKey,
+    });
+    saveFeatures({ "agent-mesh": true, "peer-wake": true, "cloud-peer-wake": true }, cliDir);
+    const pushedCloudPresences = [];
+    const cloudDaemonSock = path.join(tmpRoot, "cloud-filter.sock");
+    const cloudDaemon = await startMeshDaemon({
+      socketPath: cloudDaemonSock,
+      cliDir,
+      brainStateDir: brainDir,
+      homeDir,
+      enableCloudBridge: true,
+      autoWakeOnSend: true,
+      cloudSyncIntervalMs: 60_000,
+      fetchImpl: async (url, opts) => {
+        const u = String(url);
+        if (u.endsWith("/api/agent-network/brain/challenge")) {
+          return new Response(JSON.stringify({ nonce: "n-1767" }), { status: 200 });
+        }
+        if (u.endsWith("/api/agent-network/brain/token")) {
+          return new Response(JSON.stringify({ accessToken: "tok-1767", expiresIn: 3600 }), { status: 200 });
+        }
+        if (u.endsWith("/api/agent-network/mesh/presence") && opts?.method === "POST") {
+          const parsed = JSON.parse(opts.body);
+          if (Array.isArray(parsed.peers)) pushedCloudPresences.push(...parsed.peers);
+          else pushedCloudPresences.push(parsed);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true, peers: [], messages: [] }), { status: 200 });
+      },
+    });
+    try {
+      const realWorkRepo = path.join(homeDir, "Projects", "billing-app");
+      fs.mkdirSync(realWorkRepo, { recursive: true });
+      // Real wakeable local peer
+      cloudDaemon.store.upsertPresence({
+        peer_id: "local:claude-code:billing-app:1111",
+        runtime: "claude-code",
+        repo_root: realWorkRepo,
+        repo_label: "billing-app",
+        session_ref: "sess-real-1",
+        state: "idle",
+        summary: "Working on billing",
+      });
+      // Ephemeral temp wakeable peer
+      cloudDaemon.store.upsertPresence({
+        peer_id: "local:antigravity:t:noise111",
+        runtime: "antigravity",
+        repo_root: "/private/var/folders/b4/abc/T",
+        repo_label: "T",
+        session_ref: "conv-noise-1",
+        state: "idle",
+        summary: "LATEST BROWSER REPL RESULT",
+      });
+      // Offline wakeable peer
+      cloudDaemon.store.upsertPresence({
+        peer_id: "local:claude-code:billing-app:offline1",
+        runtime: "claude-code",
+        repo_root: realWorkRepo,
+        repo_label: "billing-app",
+        session_ref: "sess-off-1",
+        state: "offline",
+        summary: "Finished session",
+      });
+      // Expire active localPeers so syncWithCloudBridge exercises knownLocalPeers path
+      cloudDaemon.store.localPeers.clear();
+      await cloudDaemon.syncWithCloudBridge({ force: true });
+      const pushedIds = pushedCloudPresences.map((p) => p.peer_id);
+      assert.ok(pushedIds.includes("local:claude-code:billing-app:1111"), "real idle peer must remain cloud-wakeable");
+      assert.equal(pushedIds.includes("local:antigravity:t:noise111"), false, "ephemeral knownLocalPeer must NOT resurrect to cloud");
+      assert.equal(pushedIds.includes("local:claude-code:billing-app:offline1"), false, "offline knownLocalPeer must NOT resurrect to cloud");
+    } finally {
+      await cloudDaemon.stop();
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. [Theo P1-1 + Quinn P1-4 + Theo P1-5] Cloud targeting hijacks, offline-alias hijack,
+    //    Step-8 findLocalSessionById past 250/300 cap + self-exclusion + DI + _fromSession strip
+    // -------------------------------------------------------------------------
+    const targetDaemon = await startMeshDaemon({
+      socketPath,
+      cliDir,
+      homeDir,
+      enableCloudBridge: false,
+    });
+    try {
+      // Cloud peer_id must require canonical cloud: prefix and reject virtual needles
+      assert.throws(
+        () => targetDaemon.store.upsertPresence({ peer_id: "latest", runtime: "claude-code", state: "working" }, { location: "cloud" }),
+        /cloud:/i,
+      );
+      targetDaemon.store.replaceCloudPeers([
+        { peer_id: "latest", location: "cloud", runtime: "claude-code" },
+        { peer_id: "cloud:claude-code:remote-box", location: "cloud", runtime: "claude-code", repo_label: "payments", host_label: "remote-box" },
+      ]);
+      assert.equal(targetDaemon.store.cloudPeers.has("latest"), false);
+      assert.equal(targetDaemon.store.cloudPeers.has("cloud:claude-code:remote-box"), true);
+
+      // Offline alias must NOT be hijacked by unrelated online peer summary (including with --cloud!)
+      targetDaemon.store.setAliases({ reviewer: "local:claude-code:app:offline99", prodbox: "cloud:claude-code:offline-box" });
+      targetDaemon.store.upsertPresence({
+        peer_id: "local:codex:other:2222",
+        runtime: "codex",
+        repo_root: safeProjects,
+        repo_label: "safe",
+        state: "working",
+        summary: "Add reviewer checklist",
+      });
+      targetDaemon.store.upsertPresence(
+        {
+          peer_id: "cloud:claude-code:other-cloud",
+          runtime: "claude-code",
+          repo_label: "misc",
+          host_label: "other-cloud",
+          state: "working",
+          summary: "Check prodbox status",
+        },
+        { location: "cloud" },
+      );
+      const offlineAliasRes = await resolveMeshTarget("reviewer", {
+        socketPath,
+        homeDir,
+        cliDir,
+        discoverSessionsImpl: () => ({ sessions: [], hiddenCount: 0 }),
+      });
+      assert.equal(offlineAliasRes.status, "none");
+      assert.match(offlineAliasRes.error, /offline/i);
+      const offlineCloudAliasRes = await resolveMeshTarget("prodbox", {
+        socketPath,
+        homeDir,
+        cliDir,
+        location: "cloud",
+        discoverSessionsImpl: () => ({ sessions: [], hiddenCount: 0 }),
+      });
+      assert.equal(offlineCloudAliasRes.status, "none", "offline cloud alias must not be hijacked under --cloud");
+      assert.match(offlineCloudAliasRes.error, /offline/i);
+      targetDaemon.store.cloudPeers.delete("cloud:claude-code:other-cloud");
+      targetDaemon.store.localPeers.clear();
+      targetDaemon.store.setAliases({});
+
+      // Unflagged `hivra mesh send payments ...` must NOT bypass --cloud guard via POST /v1/messages!
+      const unflaggedCloudSend = await (async () => {
+        let out = "";
+        let err = "";
+        const code = await runCli(["mesh", "send", "payments", "secret note", "--no-git", "--socket", socketPath, "--json"], {
+          cliDir,
+          homeDir,
+          stdout: { write: (s) => { out += s; } },
+          stderr: { write: (s) => { err += s; } },
+        });
+        return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+      })();
+      assert.equal(unflaggedCloudSend.code, 1, "unflagged send to cloud-only repo must fail closed");
+      assert.equal(unflaggedCloudSend.json?.code, "cloud_target_requires_flag");
+      // Direct store.resolvePeer also fails closed for unflagged cloud repo_label match
+      const directCloudResolve = targetDaemon.store.resolvePeer("payments");
+      assert.equal(directCloudResolve.status, "none");
+      assert.equal(directCloudResolve.code, "cloud_target_requires_flag");
+
+      // With 0 online local peers, 1 resumable local `payments` session, and 1 cloud `payments` peer:
+      // unflagged `latest` and `payments` MUST fail closed (ambiguous) instead of silently routing to cloud!
+      const injectedSessions = [
+        {
+          runtime: "claude-code",
+          session_id: "sess-local-payments-1",
+          cwd: path.join(homeDir, "Projects", "payments"),
+          repo_label: "payments",
+          title: "Refactor checkout webhooks",
+          updated_at: new Date().toISOString(),
+        },
+      ];
+      let discoverCalls = 0;
+      const countingDiscover = () => {
+        discoverCalls += 1;
+        return { sessions: injectedSessions, hiddenCount: 0 };
+      };
+      const unflaggedLatest = await resolveMeshTarget("latest", {
+        socketPath,
+        homeDir,
+        cliDir,
+        autoRegister: false,
+        discoverSessionsImpl: countingDiscover,
+      });
+      assert.equal(unflaggedLatest.status, "ambiguous", "unflagged latest must fail closed when local resumable session exists");
+      const unflaggedPayments = await resolveMeshTarget("payments", {
+        socketPath,
+        homeDir,
+        cliDir,
+        autoRegister: false,
+        discoverSessionsImpl: countingDiscover,
+      });
+      assert.equal(unflaggedPayments.status, "ambiguous", "unflagged repo_label must fail closed when local resumable session exists");
+      // Explicit --cloud succeeds cleanly
+      const explicitCloud = await resolveMeshTarget("payments", {
+        socketPath,
+        homeDir,
+        cliDir,
+        location: "cloud",
+        autoRegister: false,
+        discoverSessionsImpl: countingDiscover,
+      });
+      assert.equal(explicitCloud.status, "matched");
+      assert.equal(explicitCloud.peer.peer_id, "cloud:claude-code:remote-box");
+
+      // Step-8 repo/title match strips internal _fromSession and honors discoverSessionsImpl DI (no real disk scan)
+      targetDaemon.store.cloudPeers.clear();
+      const repoOnlyMatch = await resolveMeshTarget("payments", {
+        socketPath,
+        homeDir,
+        cliDir,
+        autoRegister: false,
+        discoverSessionsImpl: countingDiscover,
+      });
+      assert.equal(repoOnlyMatch.status, "matched");
+      assert.equal(Object.hasOwn(repoOnlyMatch.peer, "_fromSession"), false, "_fromSession must be stripped");
+
+      // Uncapped direct Claude (>255 files) & Codex (>305 files) exact session_id lookup in findLocalSessionById
+      const deepHome = path.join(tmpRoot, "deep-sessions-home");
+      const deepClaudeProj = path.join(deepHome, ".claude", "projects", "-tmp-deep");
+      const deepCodexDir = path.join(deepHome, ".codex", "sessions", "2026", "12", "31");
+      fs.mkdirSync(deepClaudeProj, { recursive: true });
+      fs.mkdirSync(deepCodexDir, { recursive: true });
+      const oldTime = new Date(Date.now() - 86_400_000);
+      const oldClaudeFile = path.join(deepClaudeProj, "sess-old-claude-999.jsonl");
+      fs.writeFileSync(
+        oldClaudeFile,
+        JSON.stringify({ sessionId: "sess-old-claude-999", cwd: safeProjects, type: "user", message: { content: "Older Claude thread" } }) + "\n",
+      );
+      fs.utimesSync(oldClaudeFile, oldTime, oldTime);
+      for (let i = 0; i < 260; i += 1) {
+        fs.writeFileSync(
+          path.join(deepClaudeProj, `sess-newer-claude-${String(i).padStart(3, "0")}.jsonl`),
+          JSON.stringify({ sessionId: `sess-newer-claude-${i}`, cwd: safeProjects, type: "user", message: { content: `Newer ${i}` } }) + "\n",
+        );
+      }
+      const oldCodexFile = path.join(deepCodexDir, "rollout-2026-01-01-11111111-2222-3333-4444-555555555555.jsonl");
+      fs.writeFileSync(
+        oldCodexFile,
+        JSON.stringify({ type: "session_meta", payload: { id: "11111111-2222-3333-4444-555555555555", cwd: safeProjects } }) + "\n",
+      );
+      fs.utimesSync(oldCodexFile, oldTime, oldTime);
+      for (let i = 0; i < 310; i += 1) {
+        fs.writeFileSync(
+          path.join(deepCodexDir, `rollout-2026-12-31-${String(i).padStart(4, "0")}.jsonl`),
+          JSON.stringify({ type: "session_meta", payload: { id: `codex-new-${i}`, cwd: safeProjects } }) + "\n",
+        );
+      }
+      const foundOldClaude = findLocalSessionById("sess-old-claude-999", { homeDir: deepHome });
+      assert.equal(foundOldClaude?.session_id, "sess-old-claude-999", "Claude exact ID must resolve past 250 cap");
+      const foundOldCodex = findLocalSessionById("11111111-2222-3333-4444-555555555555", { homeDir: deepHome });
+      assert.equal(foundOldCodex?.session_id, "11111111-2222-3333-4444-555555555555", "Codex exact ID must resolve past 300 cap");
+
+      // [Theo P1-5] Self-routing bypass blocked in Step 8 findLocalSessionById
+      targetDaemon.store.upsertPresence({
+        peer_id: "local:claude-code:safe:self999",
+        runtime: "claude-code",
+        repo_root: safeProjects,
+        session_ref: "sess-old-claude-999",
+        state: "working",
+      });
+      const selfLookup = await resolveMeshTarget("sess-old-claude-999", {
+        socketPath,
+        homeDir: deepHome,
+        cliDir,
+        fromPeerId: "local:claude-code:safe:self999",
+        autoRegister: false,
+      });
+      assert.equal(selfLookup.status, "none", "caller must not match its own session_ref via findLocalSessionById");
+
+      // -------------------------------------------------------------------------
+      // 5. [Quinn P1-5] runAgentHook delivers inbox for aliased peers & interactive prompts
+      // -------------------------------------------------------------------------
+      const aliasCwd = "/private/var/folders/b4/abc/T";
+      const aliasPeerId = deriveLocalPeerId({ runtime: "claude-code", cwd: aliasCwd, sessionRef: "alias-sess-1" });
+      targetDaemon.store.setAliases({ mypin: aliasPeerId });
+      targetDaemon.store.enqueueMessage({
+        from_peer_id: "local:lead",
+        to_peer_id: aliasPeerId,
+        body: "Aliased inbox delivery check",
+      });
+      const aliasedHook = await runAgentHook({
+        runtime: "claude-code",
+        event: "prompt",
+        stdinPayload: {
+          cwd: aliasCwd,
+          prompt: "Check aliased inbox",
+          session_id: "alias-sess-1",
+        },
+        cwd: aliasCwd,
+        homeDir,
+        cliDir,
+        socketPath,
+      });
+      assert.equal(aliasedHook.emitted, true, "aliased peer in ephemeral cwd must still receive hook inbox");
+      assert.match(aliasedHook.additionalContext || "", /Aliased inbox delivery check/);
+
+      const interactivePeerId = deriveLocalPeerId({ runtime: "claude-code", cwd: safeProjects });
+      targetDaemon.store.enqueueMessage({
+        from_peer_id: "local:lead",
+        to_peer_id: interactivePeerId,
+        body: "Interactive prompt inbox check",
+      });
+      const interactiveHook = await runAgentHook({
+        runtime: "claude-code",
+        event: "prompt",
+        stdinPayload: {
+          cwd: safeProjects,
+          prompt: "smoke test: verify login endpoint",
+        },
+        cwd: safeProjects,
+        homeDir,
+        cliDir,
+        socketPath,
+      });
+      assert.equal(interactiveHook.emitted, true, "interactive prompt starting with 'smoke test:' must still receive inbox");
+      assert.match(interactiveHook.additionalContext || "", /Interactive prompt inbox check/);
+
+      // -------------------------------------------------------------------------
+      // 6. [Theo P1-3] hivra_peer_inbox respects observe tier (blocks default ack, allows mark_read:false read-only)
+      // -------------------------------------------------------------------------
+      writeAgentPolicy("observe", { homeDir });
+      targetDaemon.store.enqueueMessage({
+        from_peer_id: "local:lead",
+        to_peer_id: "local:claude-code:safe:obs1",
+        body: "Unread under observe",
+      });
+      const obsDrainAttempt = await callHubTool(
+        "hivra_peer_inbox",
+        { peer_id: "local:claude-code:safe:obs1" },
+        { homeDir, cliDir, env: { ...process.env, HOME: homeDir, HIVRA_MESH_SOCKET: socketPath } },
+      );
+      assert.equal(obsDrainAttempt.isError, true, "hivra_peer_inbox without mark_read:false must be blocked under observe");
+      assert.equal(JSON.parse(obsDrainAttempt.content[0].text).code, "permission_denied");
+      // Verify unread message was NOT drained
+      assert.equal(targetDaemon.store.inboxes.get("local:claude-code:safe:obs1")?.filter((m) => m.status === "queued").length, 1);
+
+      const obsPeek = await callHubTool(
+        "hivra_peer_inbox",
+        { peer_id: "local:claude-code:safe:obs1", mark_read: false },
+        { homeDir, cliDir, env: { ...process.env, HOME: homeDir, HIVRA_MESH_SOCKET: socketPath } },
+      );
+      assert.equal(Boolean(obsPeek.isError), false, "hivra_peer_inbox with mark_read:false must succeed under observe");
+      assert.equal(JSON.parse(obsPeek.content[0].text).count, 1);
+      assert.equal(targetDaemon.store.inboxes.get("local:claude-code:safe:obs1")?.filter((m) => m.status === "queued").length, 1);
+
+      // -------------------------------------------------------------------------
+      // 7. [Theo P1-2] hivra mesh link preserves observe tier & enforces agent-mesh feature gate
+      // -------------------------------------------------------------------------
+      const runMainCli = async (args) => {
+        let out = "";
+        let err = "";
+        const code = await runCli(args, {
+          cliDir,
+          homeDir,
+          stdout: { write: (s) => { out += s; } },
+          stderr: { write: (s) => { err += s; } },
+        });
+        return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+      };
+
+      // With observe policy + agent-mesh enabled: omitting --tier MUST preserve observe (never escalate to workspace-coop!)
+      saveFeatures({ "agent-mesh": true }, cliDir);
+      writeAgentPolicy("observe", { homeDir });
+      const linkMain = await runMainCli(["mesh", "link", "--no-hooks", "--no-mcp", "--socket", socketPath, "--json"]);
+      assert.equal(linkMain.code, 0, linkMain.out || linkMain.err);
+      assert.equal(readAgentPolicy({ homeDir }).tier, "observe", "hivra mesh link must preserve observe tier when --tier omitted");
+
+      // With agent-mesh disabled: link, restart, serve, autostart enable must fail closed
+      saveFeatures({ "agent-mesh": false }, cliDir);
+      for (const cmdArgs of [
+        ["mesh", "link", "--no-hooks", "--no-mcp", "--socket", socketPath, "--json"],
+        ["mesh", "restart", "--socket", socketPath, "--json"],
+        ["mesh", "serve", "--socket", socketPath, "--json"],
+        ["mesh", "autostart", "enable", "--dry-run", "--json"],
+      ]) {
+        const res = await runMainCli(cmdArgs);
+        assert.equal(res.code, 1, `hivra ${cmdArgs.join(" ")} must fail when agent-mesh disabled`);
+        assert.equal(res.json?.disabled, "agent-mesh");
+      }
+      saveFeatures({ "agent-mesh": true }, cliDir);
+      writeAgentPolicy("workspace-coop", { homeDir });
+    } finally {
+      await targetDaemon.stop();
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. [Quinn P1-6 + Theo P2-1] mesh-autostart hardening: control chars, trailing \,
+    //    logDir 0o700 tighten, symlink refusal, macOS unload-before-write, Linux restart-on-upgrade
+    // -------------------------------------------------------------------------
+    assert.throws(() => resolveMeshAutostartConfig({ homeDir: "/tmp/bad\x07home", platform: "linux" }), /control characters/i);
+    assert.throws(() => resolveMeshAutostartConfig({ homeDir: "/tmp/bad-trailing\\", platform: "linux" }), /trailing backslash/i);
+
+    const linuxHome = path.join(tmpRoot, "linux-autostart-home");
+    const preLogDir = path.join(linuxHome, ".local", "state", "hivra");
+    fs.mkdirSync(preLogDir, { recursive: true, mode: 0o755 });
+    fs.chmodSync(preLogDir, 0o755);
+    const linuxCalls = [];
+    const linuxExec = (bin, args) => { linuxCalls.push([bin, ...args]); };
+    // Fresh install -> daemon-reload + enable --now
+    enableMeshAutostart({ homeDir: linuxHome, platform: "linux", execImpl: linuxExec });
+    assert.equal(fs.statSync(preLogDir).mode & 0o777, 0o700, "pre-existing logDir must be tightened to 0o700");
+    assert.ok(linuxCalls.some((c) => c.join(" ") === "systemctl --user enable --now hivra-mesh.service"));
+    // Upgrade existing unit -> daemon-reload + enable + restart (NOT enable --now no-op!)
+    linuxCalls.length = 0;
+    enableMeshAutostart({ homeDir: linuxHome, platform: "linux", execImpl: linuxExec });
+    assert.ok(linuxCalls.some((c) => c.join(" ") === "systemctl --user restart hivra-mesh.service"), "existing systemd unit must be restarted on upgrade");
+    // Managed restart helper
+    linuxCalls.length = 0;
+    const managedRes = restartManagedMeshService({ homeDir: linuxHome, platform: "linux", execImpl: linuxExec });
+    assert.equal(managedRes.restarted, true);
+    assert.equal(managedRes.managed, true);
+    assert.ok(linuxCalls.some((c) => c.join(" ") === "systemctl --user restart hivra-mesh.service"));
+
+    // macOS unload-before-overwrite ordering
+    const macHome = path.join(tmpRoot, "mac-autostart-home");
+    const macEvents = [];
+    enableMeshAutostart({ homeDir: macHome, platform: "darwin", skipSystemCtl: true });
+    const plistPath = resolveMeshAutostartConfig({ homeDir: macHome, platform: "darwin" }).filePath;
+    fs.writeFileSync(plistPath, "OLD-PLIST");
+    enableMeshAutostart({
+      homeDir: macHome,
+      platform: "darwin",
+      execImpl: (bin, args) => {
+        const contentAtCall = fs.readFileSync(plistPath, "utf8");
+        macEvents.push({ cmd: `${bin} ${args[0]}`, sawOld: contentAtCall === "OLD-PLIST" });
+      },
+    });
+    assert.deepEqual(macEvents, [
+      { cmd: "launchctl unload", sawOld: true },
+      { cmd: "launchctl load", sawOld: false },
+    ]);
+
+    // Symlinked logDir refused
+    const symHome = path.join(tmpRoot, "sym-autostart-home");
+    fs.mkdirSync(path.join(symHome, ".local", "state"), { recursive: true });
+    fs.symlinkSync(tmpRoot, path.join(symHome, ".local", "state", "hivra"));
+    assert.throws(
+      () => enableMeshAutostart({ homeDir: symHome, platform: "linux", skipSystemCtl: true }),
+      /symlinked/i,
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

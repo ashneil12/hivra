@@ -98,6 +98,7 @@ import {
   disableMeshAutostart,
   enableMeshAutostart,
   getMeshAutostartStatus,
+  restartManagedMeshService,
 } from "./mesh-autostart.mjs";
 import { runMeshMcpServer } from "./mesh-mcp.mjs";
 import { discoverLocalSessions, discoverLocalSessionsWithMeta } from "./mesh-sessions.mjs";
@@ -1203,17 +1204,58 @@ export async function runCli(
       return 0;
     }
 
-    if (action === "restart") {
-      await stopMeshDaemon({ socketPath });
-      const res = await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+    const requireMeshEnabled = () => {
+      if (isFeatureEnabled("agent-mesh", stateDir)) return true;
       emit(
-        { ok: !res.warning, restarted: true, ...res },
+        { ok: false, disabled: "agent-mesh", error: 'Feature "agent-mesh" is disabled. Enable it with: hivra features enable agent-mesh' },
+        { json, stdout, lines: ['DISABLED  Feature "agent-mesh" is off. Run `hivra features enable agent-mesh` to re-enable.'] },
+      );
+      return false;
+    };
+
+    if (action === "restart") {
+      if (!requireMeshEnabled()) return 1;
+      const hasCustomSocketEnv = Boolean(
+        (typeof process.env.HIVRA_MESH_SOCKET === "string" && process.env.HIVRA_MESH_SOCKET.trim()) ||
+          (typeof process.env.HIVRA_RUNTIME_DIR === "string" && process.env.HIVRA_RUNTIME_DIR.trim()),
+      );
+      const defaultSocket = resolveMeshSocketPath({ homeDir, env: {} });
+      let managedRes = null;
+      if (
+        !process.env.NODE_TEST_CONTEXT &&
+        !hasCustomSocketEnv &&
+        typeof flags.socket !== "string" &&
+        path.resolve(socketPath) === path.resolve(defaultSocket)
+      ) {
+        managedRes = restartManagedMeshService({ homeDir });
+      }
+      let res;
+      if (managedRes?.restarted) {
+        let healthy = false;
+        const pollDeadline = Date.now() + 3500;
+        while (Date.now() < pollDeadline) {
+          if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 300 })) {
+            healthy = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        res = healthy
+          ? { started: true, managed: true, kind: managedRes.kind, socketPath }
+          : await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+      } else {
+        await stopMeshDaemon({ socketPath });
+        res = await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+      }
+      emit(
+        { ok: !res.warning, restarted: !res.warning, ...res },
         { json, stdout, lines: [`RESTARTED  Hivra local agent mesh (${res.socketPath})`] },
       );
       return res.warning ? 1 : 0;
     }
 
     if (action === "serve" || action === "daemon") {
+      if (!requireMeshEnabled()) return 1;
       const daemon = await startMeshDaemon({
         socketPath,
         cliDir: stateDir,
@@ -1263,6 +1305,7 @@ export async function runCli(
         return 0;
       }
       if (subAction === "enable") {
+        if (!requireMeshEnabled()) return 1;
         const res = enableMeshAutostart({ homeDir, dryRun, skipSystemCtl: flagBool(flags["no-systemctl"]) });
         emit(res, {
           json,
@@ -1297,6 +1340,7 @@ export async function runCli(
     }
 
     if (action === "link") {
+      if (!requireMeshEnabled()) return 1;
       const dryRun = flagBool(flags["dry-run"]);
       const rawAgentFlag =
         typeof flags.agent === "string" && flags.agent.trim()
@@ -1307,11 +1351,18 @@ export async function runCli(
       const requestedAgents = rawAgentFlag
         ? rawAgentFlag.split(",").map((a) => a.trim()).filter(Boolean)
         : null;
+      const existingPolicy = readAgentPolicy({ homeDir, env: process.env });
+      const resolvedTier =
+        typeof flags.tier === "string" && flags.tier.trim()
+          ? flags.tier.trim()
+          : existingPolicy?.exists && existingPolicy.tier
+            ? existingPolicy.tier
+            : "workspace-coop";
       const agentInstall = installHivraForAgents({
         agents: requestedAgents,
         homeDir,
         stateDir,
-        tier: typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop",
+        tier: resolvedTier,
         includeMcp: !flagBool(flags["no-mcp"]),
         installHooks: !flagBool(flags["no-hooks"]),
         dryRun,
@@ -1562,11 +1613,11 @@ export async function runCli(
         );
         return 1;
       }
-      if (resolved.status === "none" && isVirtualTargetNeedle(rawTarget)) {
+      if (resolved.status === "none" && (isVirtualTargetNeedle(rawTarget) || resolved.code === "cloud_target_requires_flag")) {
         const msg = resolved.error || `No thread matched "${rawTarget}".`;
         const hint = resolved.recovery_hint || "Run: hivra mesh ls";
         emit(
-          { ok: false, code: "peer_not_found", error: msg, recovery_hint: hint },
+          { ok: false, code: resolved.code || "peer_not_found", error: msg, recovery_hint: hint },
           { json, stdout, lines: [msg, hint] },
         );
         return 1;

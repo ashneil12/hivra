@@ -62,17 +62,54 @@ export function formatRelativeAge(isoString, { nowMs = Date.now() } = {}) {
   return `${days}d ago`;
 }
 
-const EPHEMERAL_PROMPT_PATTERNS = [
+export const KNOWN_RUNTIME_SHORTHANDS = new Set([
+  "antigravity",
+  "agy",
+  "claude",
+  "claude-code",
+  "codex",
+  "dot",
+  "opencode",
+  "cursor",
+  "gemini",
+  "gemini-cli",
+  "hermes",
+]);
+
+export function isVirtualTargetNeedle(raw) {
+  const lower = String(raw || "").trim().toLowerCase();
+  if (!lower) return true;
+  if (lower === "latest" || lower.startsWith("latest:")) return true;
+  if (/^\d+$/.test(lower)) return true;
+  if (KNOWN_RUNTIME_SHORTHANDS.has(lower)) return true;
+  return false;
+}
+
+const HARD_AUTOMATED_PROMPT_PATTERNS = [
   /^LATEST\s+BROWSER\s+REPL\s+RESULT\b/i,
   /^You\s+are\s+an?\s+isolated\s+(?:[A-Za-z0-9_-]+\s+)?(?:browser|vision)\b/i,
   /^(?:\/plan\s+)?You\s+are\s+(?:[A-Za-z0-9_-]+\s+)?Browser's\s+(?:fast\s+JS-REPL|autonomous\s+coding-agent)\b/i,
   /^You\s+are\s+a\s+strict,\s*fair\s+benchmark\s+evaluator\b/i,
   /^Inspect\s+ONLY\s+the\s+screenshot\b/i,
+  /^\[HIVRA\s+PEER\s+(?:QUESTION|MESSAGE)\b/i,
+];
+
+const INTERACTIVE_PRONE_EPHEMERAL_PROMPT_PATTERNS = [
   /^Audit\s+ONLY\b/i,
   /^Return\s+ONLY\s+JSON\b/i,
   /^smoke\s+test(?:\s*[:—-]|$)/i,
-  /^\[HIVRA\s+PEER\s+(?:QUESTION|MESSAGE)\b/i,
 ];
+
+const EPHEMERAL_PROMPT_PATTERNS = [
+  ...HARD_AUTOMATED_PROMPT_PATTERNS,
+  ...INTERACTIVE_PRONE_EPHEMERAL_PROMPT_PATTERNS,
+];
+
+export function isHardAutomatedPromptText(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return false;
+  return HARD_AUTOMATED_PROMPT_PATTERNS.some((re) => re.test(text));
+}
 
 function normalizePosixPath(rawPath) {
   return String(rawPath || "").trim().replaceAll("\\", "/");
@@ -200,19 +237,20 @@ export function classifyEphemeralEntry(entry, { homeDir = os.homedir(), allowCwd
     return { ephemeral: true, reason: "ephemeral_prompt" };
   }
 
-  const peerId = String(entry.peer_id || entry.peerId || "").trim().toLowerCase();
-  if (/^local:[^:]+:t(?::|$)/.test(peerId)) {
-    return { ephemeral: true, reason: "temp_peer_id" };
-  }
-
   const rawPath = entry.repo_root ?? entry.repoRoot ?? entry.cwd ?? null;
+  let pathCheck = null;
   if (rawPath) {
     const matchesExplicitCwd =
       allowCwd && typeof allowCwd === "string" && path.resolve(String(rawPath)) === path.resolve(allowCwd);
     if (!matchesExplicitCwd) {
-      const pathCheck = isEphemeralWorkspacePath(String(rawPath), { homeDir, allowBaseDir });
+      pathCheck = isEphemeralWorkspacePath(String(rawPath), { homeDir, allowBaseDir });
       if (pathCheck.ephemeral) return pathCheck;
     }
+  }
+
+  const peerId = String(entry.peer_id || entry.peerId || "").trim().toLowerCase();
+  if (/^local:[^:]+:t(?::|$)/.test(peerId) && (!rawPath || pathCheck?.ephemeral)) {
+    return { ephemeral: true, reason: "temp_peer_id" };
   }
 
   // Root-fallback synthetic workspace peer with no real repo context

@@ -359,11 +359,11 @@ export async function handleMeshMcpToolCall(
         true,
       );
     }
-    if (resolved.status === "none" && isVirtualTargetNeedle(rawTarget)) {
+    if (resolved.status === "none" && (isVirtualTargetNeedle(rawTarget) || resolved.code === "cloud_target_requires_flag")) {
       return toolResult(
         {
           ok: false,
-          code: "peer_not_found",
+          code: resolved.code || "peer_not_found",
           error: resolved.error || `Target "${rawTarget}" not found.`,
           recovery_hint: resolved.recovery_hint || "Run: hivra mesh ls",
         },

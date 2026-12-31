@@ -284,6 +284,52 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
           );
         }
 
+        if (entry1.repoName === "hivra-mesh") {
+          // #1767 regressions on staged standalone hivra-mesh: observe tier preservation & agent-mesh feature gate
+          const meshTestHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-1767-"));
+          try {
+            const meshCliDir = path.join(meshTestHome, ".hivra");
+            fs.mkdirSync(meshCliDir, { recursive: true });
+            const policyDir = path.join(meshTestHome, ".config", "hivra");
+            fs.mkdirSync(policyDir, { recursive: true });
+            fs.writeFileSync(
+              path.join(policyDir, "agent-policy.json"),
+              JSON.stringify({ version: 1, tier: "observe", updatedAt: new Date().toISOString() }, null, 2),
+              { mode: 0o600 },
+            );
+            fs.writeFileSync(
+              path.join(meshCliDir, "features.json"),
+              JSON.stringify({ version: 1, features: { "agent-mesh": true } }, null, 2),
+            );
+            const envBase = { ...process.env, HOME: meshTestHome, XDG_CONFIG_HOME: path.join(meshTestHome, ".config"), HIVRA_CLI_DIR: meshCliDir };
+            const linkDryRes = spawnSync(
+              process.execPath,
+              [binPath, "link", "--no-hooks", "--no-mcp", "--dry-run", "--home", meshTestHome, "--cli-dir", meshCliDir, "--json"],
+              { encoding: "utf8", env: envBase },
+            );
+            assert.equal(linkDryRes.status, 0, linkDryRes.stdout || linkDryRes.stderr);
+            const linkDryJson = JSON.parse(linkDryRes.stdout);
+            assert.equal(linkDryJson.data?.agents?.tier, "observe", "standalone hivra-mesh link must preserve observe tier when --tier omitted");
+
+            fs.writeFileSync(
+              path.join(meshCliDir, "features.json"),
+              JSON.stringify({ version: 1, features: { "agent-mesh": false } }, null, 2),
+            );
+            for (const subArgs of [
+              ["link", "--no-hooks", "--no-mcp", "--dry-run", "--home", meshTestHome, "--cli-dir", meshCliDir, "--json"],
+              ["restart", "--home", meshTestHome, "--cli-dir", meshCliDir, "--json"],
+              ["serve", "--home", meshTestHome, "--cli-dir", meshCliDir, "--json"],
+              ["autostart", "enable", "--dry-run", "--home", meshTestHome, "--cli-dir", meshCliDir, "--json"],
+            ]) {
+              const gatedRes = spawnSync(process.execPath, [binPath, ...subArgs], { encoding: "utf8", env: envBase });
+              assert.equal(gatedRes.status, 1, `standalone hivra-mesh ${subArgs[0]} must fail closed when agent-mesh disabled`);
+              assert.equal(JSON.parse(gatedRes.stdout).disabled, "agent-mesh");
+            }
+          } finally {
+            fs.rmSync(meshTestHome, { recursive: true, force: true });
+          }
+        }
+
         if (entry1.repoName === "hivra-beam") {
           const sessiondReadme = fs.readFileSync(path.join(stagedRepoDir, "services/hivra-sessiond/README.md"), "utf8");
           assert.doesNotMatch(sessiondReadme, /\u2014/);

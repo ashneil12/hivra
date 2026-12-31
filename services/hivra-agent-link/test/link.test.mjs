@@ -2507,4 +2507,21 @@ it("#1741 peer-roster signal-vs-noise classifier, human thread table, relative a
   assert.match(ambig, /1\./);
   assert.match(ambig, /2\./);
   assert.match(ambig, /hivra mesh ask 1/);
+
+  // #1767 P2: `:t:` peer ID with a valid non-temp repo_root (e.g. projects/t) is NOT hidden,
+  // while `:t:` with no repo_root or temp repo_root IS still hidden as temp_peer_id.
+  assert.equal(
+    classifyEphemeralEntry(
+      { peer_id: "local:claude-code:t:abcd1234", repo_root: "/Users/example/Projects/t", state: "working", summary: "Working in repo t" },
+      { homeDir },
+    ).ephemeral,
+    false,
+  );
+  assert.equal(
+    classifyEphemeralEntry(
+      { peer_id: "local:antigravity:t:ef9c7e33", state: "working", summary: "No repo root" },
+      { homeDir },
+    ).reason,
+    "temp_peer_id",
+  );
 });
