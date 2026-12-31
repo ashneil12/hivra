@@ -65,7 +65,7 @@ jobs:
         run: |
           docker build \
             --label "org.opencontainers.image.revision=$REVISION" \
-            --label "org.opencontainers.image.source=https://github.com/hivra-cloud/hivra" \
+            --label "org.opencontainers.image.source=https://github.com/ashneil12/hivra" \
             -t "$IMAGE" .
       - name: Match the customer VMs' user-namespace policy
         # Customer guests run Ubuntu 24.04 with AppArmor restricting
