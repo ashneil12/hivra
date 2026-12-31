@@ -185,7 +185,16 @@ export const SUITE_SPECS = Object.freeze({
       "./egress-proxy": "./services/hivra-cli/src/egress-proxy.mjs",
       "./redactor": "./services/hivra-cli/src/redactor.mjs",
     },
-    bin: {},
+    bin: {
+      "hivra-vault": "./bin/hivra-vault.mjs",
+    },
+    extraFiles: [
+      {
+        src: "scripts/release/suite-assets/hivra-vault/bin/hivra-vault.mjs",
+        dest: "bin/hivra-vault.mjs",
+        mode: 0o755,
+      },
+    ],
     testCommand: "node --test test/standalone-vault.test.mjs",
     extraCiSteps: [],
   },
@@ -210,7 +219,16 @@ export const SUITE_SPECS = Object.freeze({
       "./mesh-wake": "./services/hivra-cli/src/mesh-wake.mjs",
       "./mesh-autostart": "./services/hivra-cli/src/mesh-autostart.mjs",
     },
-    bin: {},
+    bin: {
+      "hivra-mesh": "./bin/hivra-mesh.mjs",
+    },
+    extraFiles: [
+      {
+        src: "scripts/release/suite-assets/hivra-mesh/bin/hivra-mesh.mjs",
+        dest: "bin/hivra-mesh.mjs",
+        mode: 0o755,
+      },
+    ],
     testCommand: "node --test test/standalone-mesh.test.mjs",
     extraCiSteps: [],
   },
@@ -233,7 +251,16 @@ export const SUITE_SPECS = Object.freeze({
       "./project-sync": "./services/hivra-cli/src/project-sync.mjs",
       "./session-bridge": "./services/hivra-cli/src/session-bridge.mjs",
     },
-    bin: {},
+    bin: {
+      "hivra-beam": "./bin/hivra-beam.mjs",
+    },
+    extraFiles: [
+      {
+        src: "scripts/release/suite-assets/hivra-beam/bin/hivra-beam.mjs",
+        dest: "bin/hivra-beam.mjs",
+        mode: 0o755,
+      },
+    ],
     testCommand: "node --test test/standalone-beam.test.mjs",
     extraCiSteps: [
       {
@@ -277,7 +304,16 @@ export const SUITE_SPECS = Object.freeze({
       "./qa": "./services/hivra-cli/src/qa/index.mjs",
       "./accountability": "./services/hivra-cli/src/accountability/index.mjs",
     },
-    bin: {},
+    bin: {
+      "hivra-verify": "./bin/hivra-verify.mjs",
+    },
+    extraFiles: [
+      {
+        src: "scripts/release/suite-assets/hivra-verify/bin/hivra-verify.mjs",
+        dest: "bin/hivra-verify.mjs",
+        mode: 0o755,
+      },
+    ],
     testCommand: "node --test test/standalone-verify.test.mjs",
     extraCiSteps: [],
   },
@@ -437,6 +473,13 @@ function sanitizeStagedBytes(relPath, bytes) {
         /`dashboard\/bootstrap\/local-bridge\/`/g,
         "[the Hivra control plane (`local-bridge`)](https://github.com/ashneil12/hivra/tree/main/dashboard/bootstrap/local-bridge)",
       );
+  } else if (relPath === "services/hivra-sessiond/README.md") {
+    next = next
+      .replace(/\u2014/g, " - ")
+      .replace(
+        /\(\.\.\/\.\.\/docs\/superpowers\/specs\/2026-12-03-rex-class-sessions-and-agent-stack\.md\)/g,
+        "(https://github.com/ashneil12/hivra/blob/main/docs/superpowers/specs/2026-12-03-rex-class-sessions-and-agent-stack.md)",
+      );
   } else if (relPath === "services/hivra-cli/src/host-daemon.mjs") {
     next = next.replace(
       /\n  "https:\/\/canary\.hermesos\.cloud": \{\n    origin: "https:\/\/canary\.hermesos\.cloud",\n    claimUrl: "https:\/\/canary\.hermesos\.cloud\/api\/infrastructure\/lan-hosts\/claim",\n  \},/g,
@@ -512,7 +555,7 @@ function buildStandaloneGitignore() {
   return ["node_modules/", "*.tgz", ".DS_Store", "__pycache__/", "*.pyc", ""].join("\n");
 }
 
-function buildStandalonePackageJson(spec) {
+function buildStandalonePackageJson(spec, extraClosureDirs = []) {
   const files = ["LICENSE", "README.md", "SECURITY.md"];
   if (
     spec.bin &&
@@ -525,6 +568,11 @@ function buildStandalonePackageJson(spec) {
   }
   for (const dir of spec.serviceDirs || []) {
     files.push(`${dir}/`);
+  }
+  for (const dir of extraClosureDirs) {
+    if (!files.includes(dir)) {
+      files.push(dir);
+    }
   }
   files.push("!**/test/**", "!**/*.test.*", "!**/test_*.py", "!**/*_test.go");
 
@@ -739,63 +787,267 @@ function buildStandaloneReadme(spec) {
       "```",
     ],
     "hivra-vault": [
-      "## Quick Start",
+      "Protect AI coding agents and automation runs with deterministic secret redaction, a capability-scoped filesystem path broker that blocks credential leaks, and a domain-allowlist HTTP/CONNECT egress proxy with DNS-rebinding SSRF protection.",
+      "",
+      "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "# Run the standalone vault security tests",
-      "npm test",
+      "git clone https://github.com/ashneil12/hivra-vault.git",
+      "cd hivra-vault",
+      "",
+      "# Option A: run the standalone CLI directly from the checkout",
+      'node bin/hivra-vault.mjs redact --text "token=hvk_live_demo1234567890 url=https://user:pass@example.test/api"',
+      "node bin/hivra-vault.mjs check-path .env --root .",
+      "node bin/hivra-vault.mjs check-egress 169.254.169.254",
+      "node bin/hivra-vault.mjs check-egress api.github.com",
+      "",
+      "# Option B: install the `hivra-vault` command globally from source",
+      "npm install -g .",
+      "hivra-vault --version",
+      "```",
+      "",
+      "### CLI Commands (`hivra-vault`)",
+      "",
+      "```bash",
+      'hivra-vault redact [--text <str> | --file <path>] [--secret <val>]... [--secret-env <VAR>]... [--from-env] [--json]',
+      "hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--capability <cap>] [--strict] [--json]",
+      "hivra-vault check-egress <host-or-url> [--allow <domain,...>] [--strict] [--json]",
+      "hivra-vault proxy [--host 127.0.0.1] [--port 8080] [--allow api.github.com,registry.npmjs.org] [--json]",
+      "hivra-vault --version",
+      "```",
+      "",
+      "### Programmatic Node ESM Example",
+      "",
+      "```bash",
+      'node --input-type=module -e \'',
+      '  import { SecretRedactor } from "./services/hivra-cli/src/redactor.mjs";',
+      '  import { createCapabilityBroker } from "./services/hivra-cli/src/capability-broker.mjs";',
+      '  import { isDomainAllowed, isReservedOrPrivateAddress } from "./services/hivra-cli/src/egress-proxy.mjs";',
+      '  const redactor = new SecretRedactor(["my-api-key-999999"]);',
+      '  console.log(redactor.redactText("key=my-api-key-999999 https://user:pass@example.test"));',
+      '  const broker = createCapabilityBroker({ allowedRoots: [process.cwd()], requireAllowedRoots: true });',
+      '  console.log("README.md:", broker.checkPath("README.md").allowed, ".env:", broker.checkPath(".env").allowed);',
+      '  console.log("SSRF 127.0.0.1 blocked:", isReservedOrPrivateAddress("127.0.0.1"), "github allowed:", isDomainAllowed("api.github.com", ["*.github.com"]));',
+      "'",
       "```",
       "",
       "### Included Components",
       "",
-      "- `services/hivra-cli/src/redactor.mjs`: Deterministic secret redaction for tokens, URL credentials, headers, and PEM keys.",
-      "- `services/hivra-cli/src/capability-broker.mjs`: Capability-scoped file access broker that denies sensitive credential paths.",
-      "- `services/hivra-cli/src/egress-proxy.mjs`: Domain-allowlist HTTP/CONNECT proxy that blocks private and loopback SSRF targets.",
+      "| Component | Path | What it provides |",
+      "| --- | --- | --- |",
+      "| **Vault CLI** | `bin/hivra-vault.mjs` | Zero-dep CLI for secret redaction, path policy checks, egress checks, and running the allowlist proxy |",
+      "| **Secret Redactor** | `services/hivra-cli/src/redactor.mjs` | Deterministic scrubbing for tokens, URL credentials, Authorization/Cookie headers, PEM keys, and env secrets |",
+      "| **Capability Broker** | `services/hivra-cli/src/capability-broker.mjs` | Symlink-safe workspace root enforcement blocking `.env`, `.ssh`, `.aws`, `.gnupg`, `.kube`, and `.hivra` credentials |",
+      "| **Egress Proxy** | `services/hivra-cli/src/egress-proxy.mjs` | Domain-allowlist HTTP/CONNECT proxy blocking private, loopback, link-local, metadata, and DNS-rebinding SSRF targets |",
+      "",
+      "### Development & Tests",
+      "",
+      "```bash",
+      "npm test",
+      "```",
     ],
     "hivra-mesh": [
-      "## Quick Start",
+      "Connect local and cloud coding-agent sessions over a zero-dependency Unix-socket HTTP mesh daemon with deterministic peer IDs, bounded hop depth, presence TTLs, wake queues, local session discovery, and OS login autostart.",
+      "",
+      "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "# Run the standalone mesh tests",
-      "npm test",
+      "git clone https://github.com/ashneil12/hivra-mesh.git",
+      "cd hivra-mesh",
+      "",
+      "# Option A: run the standalone CLI directly from the checkout",
+      "node bin/hivra-mesh.mjs status",
+      "node bin/hivra-mesh.mjs peer-id --runtime codex",
+      "node bin/hivra-mesh.mjs sessions --limit 5",
+      "node bin/hivra-mesh.mjs autostart preview",
+      "",
+      "# Option B: install the `hivra-mesh` command globally from source",
+      "npm install -g .",
+      "hivra-mesh --version",
+      "```",
+      "",
+      "### CLI Commands (`hivra-mesh`)",
+      "",
+      "```bash",
+      "hivra-mesh status [--socket <path>] [--json]                          # Daemon health, socket path, and protocol invariants",
+      "hivra-mesh peer-id [--runtime <name>] [--cwd <dir>] [--json]          # Deterministic local peer ID and git branch",
+      "hivra-mesh sessions [--runtime all|claude-code|codex|antigravity]     # Discover recent local coding-agent sessions",
+      "hivra-mesh peers [--socket <path>] [--location local|cloud] [--json]  # List active peers on a running mesh daemon",
+      "hivra-mesh autostart [status|preview|enable|disable] [--dry-run]      # Manage systemd / launchd / Windows startup unit",
+      "hivra-mesh serve [--socket <path>] [--no-cloud] [--json]              # Start local mesh HTTP daemon (Ctrl+C to stop; alias: daemon)",
+      "hivra-mesh stop [--socket <path>] [--json]                            # Gracefully stop a running mesh daemon",
+      "hivra-mesh --version",
+      "```",
+      "",
+      "### Programmatic Node ESM Example",
+      "",
+      "```bash",
+      'node --input-type=module -e \'',
+      '  import { deriveLocalPeerId } from "./services/hivra-cli/src/mesh-client.mjs";',
+      '  import { MAX_HOP_DEPTH, DEFAULT_PRESENCE_TTL_MS } from "./services/hivra-cli/src/mesh-daemon.mjs";',
+      '  import { resolveMeshAutostartConfig } from "./services/hivra-cli/src/mesh-autostart.mjs";',
+      '  console.log("Peer ID:", deriveLocalPeerId({ runtime: "codex", cwd: process.cwd() }));',
+      '  console.log("Invariants:", { MAX_HOP_DEPTH, DEFAULT_PRESENCE_TTL_MS });',
+      '  console.log("Autostart unit:", resolveMeshAutostartConfig().kind);',
+      "'",
       "```",
       "",
       "### Included Components",
       "",
-      "- `services/hivra-cli/src/mesh-daemon.mjs`: Local mesh HTTP daemon with hop limits, TTLs, and artifact relay.",
-      "- `services/hivra-cli/src/mesh-client.mjs`: Peer discovery, presence reporting, and context-aware messaging client.",
-      "- `services/hivra-cli/src/mesh-sessions.mjs`, `mesh-wake.mjs`, `mesh-autostart.mjs`: Local session discovery, wake queueing, and daemon autostart.",
+      "| Component | Path | What it provides |",
+      "| --- | --- | --- |",
+      "| **Mesh CLI** | `bin/hivra-mesh.mjs` | Zero-dep CLI for mesh daemon lifecycle, peer IDs, local session discovery, peer inspection, and autostart |",
+      "| **Mesh Daemon** | `services/hivra-cli/src/mesh-daemon.mjs` | Local Unix-socket HTTP mesh server with hop-depth limits, TTLs, SSE events, and artifact relay |",
+      "| **Mesh Client & Sessions** | `services/hivra-cli/src/mesh-client.mjs`, `mesh-sessions.mjs` | Peer discovery, presence reporting, context-aware messaging, and Claude/Codex/Antigravity session scanning |",
+      "| **Wake & Autostart** | `services/hivra-cli/src/mesh-wake.mjs`, `mesh-autostart.mjs` | Bounded wake queueing and cross-platform systemd, launchd, and Windows startup unit generation |",
+      "",
+      "### Development & Tests",
+      "",
+      "```bash",
+      "npm test",
+      "```",
     ],
     "hivra-beam": [
-      "## Quick Start",
+      "Move active coding-agent workspaces and sessions cleanly between local laptops and remote cloud computers with secret-scrubbed move bundles, SHA-256-verified portable ZIP bundles, validated Mutagen sync plans, and a zero-dependency Go PTY session daemon.",
+      "",
+      "## 60-Second Quick Start (Fresh Clone, Node 22+ & Go 1.24+)",
       "",
       "```bash",
-      "# Run the Node move-engine, bundle, sync, and session-bridge tests",
+      "git clone https://github.com/ashneil12/hivra-beam.git",
+      "cd hivra-beam",
+      "",
+      "# Option A: run the standalone CLI directly from the checkout",
+      "node bin/hivra-beam.mjs inspect",
+      "node bin/hivra-beam.mjs pack --out /tmp/workspace.bundle.b64",
+      "node bin/hivra-beam.mjs unpack /tmp/workspace.bundle.b64",
+      "node bin/hivra-beam.mjs sync plan --slug my-app --alpha . --peer worker@host.example:/srv/my-app",
+      "",
+      "# Option B: install the `hivra-beam` command globally from source",
+      "npm install -g .",
+      "hivra-beam --version",
+      "```",
+      "",
+      "### CLI Commands (`hivra-beam`)",
+      "",
+      "```bash",
+      "hivra-beam inspect [--cwd <dir>] [--runtime auto|claude-code|codex] [--json]  # Git state, secret exclusions, policy & daemon status",
+      "hivra-beam pack [--cwd <dir>] [--out <file>] [--move-id <id>] [--json]        # Build secret-scrubbed gzipped move bundle (mode 0600)",
+      "hivra-beam unpack <bundle-file> [--json]                                      # Inspect move bundle contents safely without applying",
+      "hivra-beam bundle export --workspace <dir> [--out <file.zip>] [--json]        # Export SHA-256-verified portable workspace ZIP bundle",
+      "hivra-beam bundle import --bundle <file.zip> --target <dir> [--json]          # Verify checksums & safely unpack portable ZIP bundle",
+      "hivra-beam sync plan --slug <slug> --alpha <dir> --peer <user@host:/path>     # Generate validated Mutagen remote sync command",
+      "hivra-beam policy [show | set <observe|workspace-coop|fleet-operator>]        # Read or update local agent permission tier",
+      "hivra-beam --version",
+      "```",
+      "",
+      "### Build & Test the Go PTY Session Daemon (`services/hivra-sessiond/`, Go 1.24+)",
+      "",
+      "Build the zero-dependency standard-library Go PTY daemon and companion CLI directly from source:",
+      "",
+      "```bash",
+      "cd services/hivra-sessiond",
+      "go test -v -race ./...",
+      "go build -o bin/hivra-sessiond ./cmd/hivra-sessiond",
+      "go build -o bin/hivra ./cmd/hivra",
+      "./bin/hivra-sessiond --help",
+      "```",
+      "",
+      "See [`services/hivra-sessiond/README.md`](services/hivra-sessiond/README.md) for persistent terminal attach, pane capture, and port-forward usage.",
+      "",
+      "### Programmatic Node ESM Example",
+      "",
+      "```bash",
+      'node --input-type=module -e \'',
+      '  import { buildMoveBundle, isSecretPath, unpackMoveBundle } from "./services/hivra-cli/src/move-engine.mjs";',
+      '  console.log(".env blocked:", isSecretPath(".env"), "src/index.mjs allowed:", !isSecretPath("src/index.mjs"));',
+      '  const packed = buildMoveBundle({ cwd: process.cwd(), runtime: "codex", moveId: "beam-demo-01" });',
+      '  const info = unpackMoveBundle(packed.bundleBase64);',
+      '  console.log("Packed & verified:", info.moveId, "sha256:", packed.manifest.content_sha256.slice(0, 16));',
+      "'",
+      "```",
+      "",
+      "### Included Components",
+      "",
+      "| Component | Path | What it provides |",
+      "| --- | --- | --- |",
+      "| **Beam CLI** | `bin/hivra-beam.mjs` | Zero-dep CLI for workspace inspection, move bundle pack/unpack, portable ZIP bundles, Mutagen sync plans, and policy tiers |",
+      "| **Move & Bundle Engine** | `services/hivra-cli/src/` | `move-engine.mjs`, `portable-bundle.mjs`, `project-sync.mjs`, and `session-bridge.mjs` |",
+      "| **Go PTY Session Daemon** | `services/hivra-sessiond/` | Stdlib-only Go 1.24+ persistent PTY multiplexer daemon (`hivra-sessiond`) and CLI companion (`hivra`) |",
+      "",
+      "### Development & Tests",
+      "",
+      "```bash",
+      "# Node CLI and module tests",
       "npm test",
       "",
-      "# Run the Go PTY session daemon tests (requires Go 1.24+)",
+      "# Go PTY session daemon unit tests (requires Go 1.24+)",
       "cd services/hivra-sessiond && go test ./...",
       "```",
-      "",
-      "### Included Components",
-      "",
-      "- `services/hivra-sessiond/`: Go PTY session daemon and CLI companion for persistent remote sessions.",
-      "- `services/hivra-cli/src/move-engine.mjs`: Secret-safe workspace packaging and local-to-cloud session move engine.",
-      "- `services/hivra-cli/src/portable-bundle.mjs`, `project-sync.mjs`, `session-bridge.mjs`: Portable agent bundles, project sync, and session API bridge.",
     ],
     "hivra-verify": [
-      "## Quick Start",
+      "Hold autonomous coding agents to verifiable proof with machine-checkable goal contracts, partial-claim detection, cryptographically signed QA receipts, git diff anti-cheat audits, and immutable task contracts.",
+      "",
+      "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "# Run the standalone verification and accountability tests",
-      "npm test",
+      "git clone https://github.com/ashneil12/hivra-verify.git",
+      "cd hivra-verify",
+      "",
+      "# Option A: run the standalone CLI directly from the checkout",
+      'node bin/hivra-verify.mjs goal-check --expected-count 5 --text "Completed 5 of 5 targets"',
+      'node bin/hivra-verify.mjs check-command "npm test"',
+      "node bin/hivra-verify.mjs qa-plan init --out /tmp/qa-plan.json",
+      'node bin/hivra-verify.mjs receipt build --title "Release Smoke" --scenario cli-smoke:pass --out /tmp/qa-receipt.json',
+      "node bin/hivra-verify.mjs receipt verify /tmp/qa-receipt.json",
+      "",
+      "# Option B: install the `hivra-verify` command globally from source",
+      "npm install -g .",
+      "hivra-verify --version",
+      "```",
+      "",
+      "### CLI Commands (`hivra-verify`)",
+      "",
+      "```bash",
+      'hivra-verify goal-check [--expect <expr>]... [--expected-count <n>] [--text <str>]... [--json]  # Evaluate goal contract & catch partial claims',
+      'hivra-verify check-command "<cmd>" [--strict-verify] [--protected <glob,...>] [--json]          # Block --no-verify, || true, | cat, or protected edits',
+      "hivra-verify qa-plan init [--env local|cloud_computer|ephemeral_vm] [--out <file.json>]         # Generate & hash deterministic QA plan",
+      "hivra-verify qa-plan validate <plan.json> [--json]                                              # Validate QA plan schema and SHA-256",
+      'hivra-verify receipt build --title <title> [--scenario <id:pass|fail>]... [--hmac-env <VAR>]    # Build signed QA verification receipt',
+      "hivra-verify receipt verify <receipt.json> [--hmac-env <VAR>] [--json]                          # Verify receipt digest, coverage, and verdict",
+      "hivra-verify diff-audit [--cwd <dir>] [--json]                                                  # Catch added suppressions, skipped tests, and stubs",
+      'hivra-verify contract create --goal "<text>" [--risk tiny|normal|high] [--req "<text>"]...      # Lock an immutable HMAC-signed task contract',
+      "hivra-verify contract status [--cwd <dir>] [--json]                                             # Inspect active task contract integrity",
+      "hivra-verify --version",
+      "```",
+      "",
+      "### Programmatic Node ESM Example",
+      "",
+      "```bash",
+      'node --input-type=module -e \'',
+      '  import { detectPartialClaimsInTexts } from "./services/hivra-cli/src/goal-contract.mjs";',
+      '  import { buildQaReceipt, captureBuildStamp, verifyQaReceipt } from "./services/hivra-cli/src/qa/index.mjs";',
+      '  import { inspectCommandForCheats } from "./services/hivra-cli/src/accountability/index.mjs";',
+      '  console.log("Partial claim caught:", detectPartialClaimsInTexts(["Completed 2 of 5 targets"]).partials);',
+      '  console.log("Cheat blocked:", inspectCommandForCheats({ command: "npm test || true" }).blocked);',
+      '  const receipt = buildQaReceipt({ runId: "demo-1", plan: { title: "Demo" }, planSha256: "abc", build: captureBuildStamp(), scenarios: [{ id: "s1", status: "pass", required: true, requiredBoundary: "installed_binary", executedAgainst: "installed_binary" }], totalDurationMs: 1 });',
+      '  console.log("Receipt valid:", verifyQaReceipt(receipt).valid);',
+      "'",
       "```",
       "",
       "### Included Components",
       "",
-      "- `services/hivra-cli/src/goal-contract.mjs`: Machine-checkable goal contracts and partial-claim detection.",
-      "- `services/hivra-cli/src/qa/`: Browser QA plans, CDP runner helpers, and signed verification receipts.",
-      "- `services/hivra-cli/src/accountability/`: Immutable task contracts, diff audits, protected test suites, and failure ledgers.",
+      "| Component | Path | What it provides |",
+      "| --- | --- | --- |",
+      "| **Verify CLI** | `bin/hivra-verify.mjs` | Zero-dep CLI for goal contracts, command anti-cheat checks, QA plans, signed receipts, diff audits, and task contracts |",
+      "| **Goal Contracts** | `services/hivra-cli/src/goal-contract.mjs` | Machine-checkable numeric/state assertions, JSON path evaluation, and partial-claim detection |",
+      "| **QA Harness & Receipts** | `services/hivra-cli/src/qa/` | Deterministic QA plans, boundary enforcement, and SHA-256 / HMAC-SHA256 tamper-evident verification receipts |",
+      "| **Accountability Gates** | `services/hivra-cli/src/accountability/` | Immutable read-only contracts, diff audits, command cheat detection, protected suites, and failure ledgers |",
+      "",
+      "### Development & Tests",
+      "",
+      "```bash",
+      "npm test",
+      "```",
     ],
   };
 
@@ -1093,9 +1345,12 @@ test("hivra-fleet daemon starts with real nodeId/daemonPort/pairingCode and exit
       return {
         rel: "test/standalone-vault.test.mjs",
         content: `import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { REDACTED_MASK, SecretRedactor } from "../services/hivra-cli/src/redactor.mjs";
 import {
@@ -1106,6 +1361,9 @@ import {
   isDomainAllowed,
   isReservedOrPrivateAddress,
 } from "../services/hivra-cli/src/egress-proxy.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const VAULT_BIN = path.join(REPO_ROOT, "bin", "hivra-vault.mjs");
 
 test("hivra-vault SecretRedactor scrubs tokens and URL credentials while preserving benign public hub URL", () => {
   const syntheticToken = ["hvk", "live", "a1b2c3d4e5f6g7h8i9j0"].join("_");
@@ -1147,6 +1405,165 @@ test("hivra-vault capability broker denies sensitive paths and egress proxy bloc
   assert.equal(isReservedOrPrivateAddress("192.168.1.1"), true);
   assert.equal(isReservedOrPrivateAddress("93.184.216.34"), false);
 });
+
+test("hivra-vault standalone CLI runs --help, --version, redact, check-path, check-egress, symlinked bin, EPIPE, and invalid-arg exit 2", () => {
+  const helpOut = execFileSync(process.execPath, [VAULT_BIN, "--help"], { encoding: "utf8" });
+  assert.match(helpOut, /hivra-vault redact/);
+  assert.match(helpOut, /hivra-vault proxy/);
+
+  const verOut = execFileSync(process.execPath, [VAULT_BIN, "--version"], { encoding: "utf8" });
+  assert.match(verOut, /^hivra-vault v\\d+\\.\\d+\\.\\d+/);
+
+  // Symlinked global bin execution (simulates npm install -g .)
+  const linkDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-vault-symlink-"));
+  try {
+    const symlinkBin = path.join(linkDir, "hivra-vault");
+    fs.symlinkSync(VAULT_BIN, symlinkBin);
+    const symOut = JSON.parse(
+      execFileSync(process.execPath, [symlinkBin, "check-egress", "api.github.com", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(symOut.ok, true);
+    assert.equal(symOut.data.allowed, true);
+  } finally {
+    fs.rmSync(linkDir, { recursive: true, force: true });
+  }
+
+  // Redact via stdin + --secret-env
+  const synthetic = ["hvk", "live", "z9y8x7w6v5u4t3s2r1q0"].join("_");
+  const redactRes = spawnSync(
+    process.execPath,
+    [VAULT_BIN, "redact", "--secret-env", "TEST_VAULT_SECRET", "--json"],
+    {
+      input: \`token=\${synthetic} custom=super-secret-inline-999\\n\`,
+      encoding: "utf8",
+      env: { ...process.env, TEST_VAULT_SECRET: "super-secret-inline-999" },
+    },
+  );
+  assert.equal(redactRes.status, 0);
+  const redactJson = JSON.parse(redactRes.stdout);
+  assert.equal(redactJson.ok, true);
+  assert.equal(redactJson.data.changed, true);
+  assert.ok(!redactJson.data.redacted.includes(synthetic));
+  assert.ok(!redactJson.data.redacted.includes("super-secret-inline-999"));
+
+  // Check path policy: workspace file allowed, .env denied (exit 1 with --strict)
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-vault-cli-ws-"));
+  try {
+    fs.writeFileSync(path.join(ws, "app.txt"), "ok\\n");
+    fs.writeFileSync(path.join(ws, ".env"), "KEY=1\\n");
+    const allowRes = JSON.parse(
+      execFileSync(process.execPath, [VAULT_BIN, "check-path", path.join(ws, "app.txt"), "--root", ws, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(allowRes.data.allowed, true);
+
+    const denyRes = spawnSync(
+      process.execPath,
+      [VAULT_BIN, "check-path", path.join(ws, ".env"), "--root", ws, "--strict", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(denyRes.status, 1);
+    assert.equal(JSON.parse(denyRes.stdout).data.allowed, false);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+
+  // Check egress: metadata IP blocked with --strict (exit 1)
+  const ssrfRes = spawnSync(
+    process.execPath,
+    [VAULT_BIN, "check-egress", "http://169.254.169.254/latest/meta-data", "--strict", "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(ssrfRes.status, 1);
+  const ssrfJson = JSON.parse(ssrfRes.stdout);
+  assert.equal(ssrfJson.data.allowed, false);
+  assert.equal(ssrfJson.data.reason, "private_or_reserved_blocked");
+
+  // EPIPE safety when piped to a closed reader
+  const epipeRes = spawnSync(
+    "sh",
+    ["-c", \`"\${process.execPath}" --no-warnings "\${VAULT_BIN}" --help | head -n 1\`],
+    { encoding: "utf8" },
+  );
+  assert.equal(epipeRes.status, 0);
+  assert.doesNotMatch(epipeRes.stderr, /EPIPE|Error:|Unhandled/i);
+
+  // Invalid flags / args exit 2
+  for (const badArgs of [
+    ["bogus-cmd"],
+    ["redact", "--text", "--json"],
+    ["redact", "--text", "a", "--file", "b"],
+    ["check-path"],
+    ["check-egress"],
+    ["proxy", "--port="],
+    ["proxy", "--port", "99999"],
+    ["--json=true"],
+  ]) {
+    const res = spawnSync(process.execPath, [VAULT_BIN, ...badArgs, "--json"], { encoding: "utf8" });
+    assert.equal(res.status, 2, \`Expected exit 2 for \${badArgs.join(" ")}\`);
+    assert.equal(JSON.parse(res.stdout).ok, false);
+  }
+});
+
+test("hivra-vault proxy starts live, denies private SSRF HTTP request with 403, and exits 0 cleanly on SIGINT", async () => {
+  const child = spawn(
+    process.execPath,
+    [VAULT_BIN, "proxy", "--host", "127.0.0.1", "--port", "0", "--allow", "api.github.com", "--json"],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let errBuf = "";
+  child.stderr.on("data", (chunk) => { errBuf += chunk.toString("utf8"); });
+
+  const startup = await new Promise((resolve, reject) => {
+    let buf = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(\`Proxy startup timeout. stdout=\${buf} stderr=\${errBuf}\`));
+    }, 8_000);
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      try {
+        const parsed = JSON.parse(buf);
+        clearTimeout(timer);
+        resolve(parsed);
+      } catch {}
+    });
+    child.on("exit", (code, signal) => {
+      clearTimeout(timer);
+      reject(new Error(\`Proxy exited early (code=\${code}, signal=\${signal}): \${errBuf}\`));
+    });
+  });
+
+  assert.equal(startup.ok, true);
+  assert.equal(startup.status, "running");
+  assert.ok(Number.isInteger(startup.data.port) && startup.data.port > 0);
+
+  // Send real HTTP proxy request to blocked loopback IP -> expect 403
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port: startup.data.port, method: "GET", path: "http://127.0.0.1:80/" },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(status, 403);
+
+  const exitRes = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("Proxy did not exit cleanly on SIGINT"));
+    }, 6_000);
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal });
+    });
+    child.kill("SIGINT");
+  });
+  assert.equal(exitRes.code, 0);
+});
 `,
       };
 
@@ -1154,6 +1571,11 @@ test("hivra-vault capability broker denies sensitive paths and egress proxy bloc
       return {
         rel: "test/standalone-mesh.test.mjs",
         content: `import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   DEFAULT_MESSAGE_TTL_MS,
@@ -1167,6 +1589,9 @@ import {
 import { parseAgyConversationsOutput } from "../services/hivra-cli/src/mesh-sessions.mjs";
 import { resolveMeshAutostartConfig } from "../services/hivra-cli/src/mesh-autostart.mjs";
 import { DEFAULT_WAKE_SILENCE_MS, MAX_WAKE_QUEUE_PER_PEER } from "../services/hivra-cli/src/mesh-wake.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MESH_BIN = path.join(REPO_ROOT, "bin", "hivra-mesh.mjs");
 
 test("hivra-mesh invariants, peer ID derivation, and session parsing work standalone", () => {
   assert.ok(Number.isInteger(MAX_HOP_DEPTH) && MAX_HOP_DEPTH >= 1);
@@ -1188,6 +1613,140 @@ test("hivra-mesh invariants, peer ID derivation, and session parsing work standa
   const autostart = resolveMeshAutostartConfig();
   assert.ok(autostart && typeof autostart === "object");
 });
+
+test("hivra-mesh standalone CLI runs --help, --version, status, peer-id, sessions, autostart preview, symlinked bin, EPIPE, and invalid-arg exit 2", () => {
+  const helpOut = execFileSync(process.execPath, [MESH_BIN, "--help"], { encoding: "utf8" });
+  assert.match(helpOut, /hivra-mesh serve/);
+  assert.match(helpOut, /hivra-mesh peer-id/);
+
+  const verOut = execFileSync(process.execPath, [MESH_BIN, "--version"], { encoding: "utf8" });
+  assert.match(verOut, /^hivra-mesh v\\d+\\.\\d+\\.\\d+/);
+
+  const linkDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-symlink-"));
+  try {
+    const symlinkBin = path.join(linkDir, "hivra-mesh");
+    fs.symlinkSync(MESH_BIN, symlinkBin);
+    const symPeer = JSON.parse(
+      execFileSync(process.execPath, [symlinkBin, "peer-id", "--runtime", "codex", "--cwd", linkDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(symPeer.ok, true);
+    assert.match(symPeer.data.peerId, /^local:codex:/);
+  } finally {
+    fs.rmSync(linkDir, { recursive: true, force: true });
+  }
+
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hm-cli-"));
+  try {
+    const statusJson = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "status", "--home", tmpHome, "--socket", path.join(tmpHome, "m.sock"), "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(statusJson.ok, true);
+    assert.equal(statusJson.data.running, false);
+    assert.equal(statusJson.data.invariants.maxHopDepth, MAX_HOP_DEPTH);
+
+    const sessionsJson = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "sessions", "--home", tmpHome, "--runtime", "codex", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(sessionsJson.ok, true);
+    assert.equal(Array.isArray(sessionsJson.data.sessions), true);
+
+    const previewJson = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "autostart", "preview", "--home", tmpHome, "--platform", "linux", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(previewJson.ok, true);
+    assert.equal(previewJson.data.kind, "systemd-user");
+    assert.match(previewJson.data.content, /ExecStart=/);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  const epipeRes = spawnSync(
+    "sh",
+    ["-c", \`"\${process.execPath}" --no-warnings "\${MESH_BIN}" --help | head -n 1\`],
+    { encoding: "utf8" },
+  );
+  assert.equal(epipeRes.status, 0);
+  assert.doesNotMatch(epipeRes.stderr, /EPIPE|Error:|Unhandled/i);
+
+  for (const badArgs of [
+    ["bogus-cmd"],
+    ["sessions", "--runtime", "unknown-rt"],
+    ["sessions", "--limit", "999"],
+    ["peers", "--location", "mars"],
+    ["autostart", "preview", "--platform", "amiga"],
+    ["autostart", "bogus-sub"],
+    ["status", "extra-arg"],
+    ["--json=1"],
+  ]) {
+    const res = spawnSync(process.execPath, [MESH_BIN, ...badArgs, "--json"], { encoding: "utf8" });
+    assert.equal(res.status, 2, \`Expected exit 2 for \${badArgs.join(" ")}\`);
+    assert.equal(JSON.parse(res.stdout).ok, false);
+  }
+});
+
+test("hivra-mesh serve starts live Unix-socket daemon, answers status/peers, and exits 0 cleanly on SIGINT", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hm-srv-"));
+  const sockPath = path.join(tmpDir, "m.sock");
+  try {
+    const child = spawn(
+      process.execPath,
+      [MESH_BIN, "serve", "--socket", sockPath, "--cli-dir", tmpDir, "--home", tmpDir, "--no-cloud", "--no-persist", "--json"],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let errBuf = "";
+    child.stderr.on("data", (chunk) => { errBuf += chunk.toString("utf8"); });
+
+    const startup = await new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(\`Mesh serve startup timeout. stdout=\${buf} stderr=\${errBuf}\`));
+      }, 10_000);
+      child.stdout.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        try {
+          const parsed = JSON.parse(buf);
+          clearTimeout(timer);
+          resolve(parsed);
+        } catch {}
+      });
+      child.on("exit", (code, signal) => {
+        clearTimeout(timer);
+        reject(new Error(\`Mesh serve exited early (code=\${code}, signal=\${signal}): \${errBuf}\`));
+      });
+    });
+
+    assert.equal(startup.ok, true);
+    assert.equal(startup.status, "running");
+    assert.equal(startup.data.socketPath, sockPath);
+
+    const liveStatus = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "status", "--socket", sockPath, "--home", tmpDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(liveStatus.data.running, true);
+
+    const livePeers = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "peers", "--socket", sockPath, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(livePeers.ok, true);
+    assert.equal(Array.isArray(livePeers.data.peers), true);
+
+    const exitRes = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("Mesh daemon did not exit cleanly on SIGINT"));
+      }, 8_000);
+      child.once("exit", (code, signal) => {
+        clearTimeout(timer);
+        resolve({ code, signal });
+      });
+      child.kill("SIGINT");
+    });
+    assert.equal(exitRes.code, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
 `,
       };
 
@@ -1195,9 +1754,11 @@ test("hivra-mesh invariants, peer ID derivation, and session parsing work standa
       return {
         rel: "test/standalone-beam.test.mjs",
         content: `import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   buildMoveBundle,
@@ -1214,6 +1775,9 @@ import {
   PERMISSION_TIERS,
   normalizePermissionTier,
 } from "../services/hivra-cli/src/session-bridge.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const BEAM_BIN = path.join(REPO_ROOT, "bin", "hivra-beam.mjs");
 
 test("hivra-beam blocks secret paths and round-trips workspace move bundles", () => {
   assert.equal(isSecretPath(".env"), true);
@@ -1257,6 +1821,107 @@ test("hivra-beam project-sync and session-bridge validators enforce safe slugs a
   assert.equal(normalizePermissionTier("observe"), "observe");
   assert.throws(() => normalizePermissionTier("invalid-tier"));
 });
+
+test("hivra-beam standalone CLI runs --help, --version, inspect, pack/unpack, bundle export/import, sync plan, policy, symlinked bin, EPIPE, and invalid-arg exit 2", () => {
+  const helpOut = execFileSync(process.execPath, [BEAM_BIN, "--help"], { encoding: "utf8" });
+  assert.match(helpOut, /hivra-beam pack/);
+  assert.match(helpOut, /services\\/hivra-sessiond/);
+
+  const verOut = execFileSync(process.execPath, [BEAM_BIN, "--version"], { encoding: "utf8" });
+  assert.match(verOut, /^hivra-beam v\\d+\\.\\d+\\.\\d+/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-beam-cli-"));
+  try {
+    const wsDir = path.join(tmp, "ws");
+    const homeDir = path.join(tmp, "home");
+    const importDir = path.join(tmp, "imported");
+    fs.mkdirSync(wsDir, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.writeFileSync(path.join(wsDir, "app.mjs"), "export const ok = true;\\n");
+    fs.writeFileSync(path.join(wsDir, ".env"), "SECRET=excluded\\n");
+
+    // Symlinked bin execution
+    const symlinkBin = path.join(tmp, "hivra-beam");
+    fs.symlinkSync(BEAM_BIN, symlinkBin);
+    const inspectJson = JSON.parse(
+      execFileSync(process.execPath, [symlinkBin, "inspect", "--cwd", wsDir, "--home", homeDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(inspectJson.ok, true);
+    assert.ok(inspectJson.data.excludedSecretPaths.includes(".env"));
+
+    // Pack + unpack move bundle
+    const bundleFile = path.join(tmp, "move.b64");
+    const packJson = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "pack", "--cwd", wsDir, "--move-id", "beam-cli-01", "--out", bundleFile, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(packJson.ok, true);
+    assert.equal(packJson.data.moveId, "beam-cli-01");
+    assert.ok(packJson.data.manifest.excluded_secret_paths.includes(".env"));
+
+    const unpackJson = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "unpack", bundleFile, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(unpackJson.ok, true);
+    assert.equal(unpackJson.data.moveId, "beam-cli-01");
+    assert.equal(unpackJson.data.untrackedFilesCount, 1);
+
+    // Portable ZIP bundle export + import
+    const zipFile = path.join(tmp, "agent.zip");
+    const exportJson = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "bundle", "export", "--workspace", wsDir, "--name", "demo-ws", "--out", zipFile, "--secret-key", "OPENAI_API_KEY", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(exportJson.ok, true);
+    assert.equal(exportJson.data.fileCount, 1);
+
+    const importJson = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "bundle", "import", "--bundle", zipFile, "--target", importDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(importJson.ok, true);
+    assert.deepEqual(importJson.data.importedFiles, ["app.mjs"]);
+    assert.equal(fs.existsSync(path.join(importDir, ".env")), false);
+
+    // Sync plan + policy set/show
+    const syncJson = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "sync", "plan", "--slug", "demo-app", "--alpha", wsDir, "--peer", "dev@host.example:/srv/demo", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(syncJson.ok, true);
+    assert.equal(syncJson.data.sessionName, "hivra-demo-app");
+
+    const setPol = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "policy", "set", "workspace-coop", "--home", homeDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(setPol.data.tier, "workspace-coop");
+    const showPol = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "policy", "show", "--home", homeDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(showPol.data.tier, "workspace-coop");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  const epipeRes = spawnSync(
+    "sh",
+    ["-c", \`"\${process.execPath}" --no-warnings "\${BEAM_BIN}" --help | head -n 1\`],
+    { encoding: "utf8" },
+  );
+  assert.equal(epipeRes.status, 0);
+  assert.doesNotMatch(epipeRes.stderr, /EPIPE|Error:|Unhandled/i);
+
+  for (const badArgs of [
+    ["bogus-cmd"],
+    ["inspect", "--runtime", "invalid-rt"],
+    ["pack", "--move-id", "../bad"],
+    ["unpack"],
+    ["bundle", "bogus"],
+    ["sync", "plan", "--slug", "demo-app", "--alpha", "/tmp/a", "--peer", "/bare/local"],
+    ["policy", "set", "root-admin"],
+    ["--json=true"],
+  ]) {
+    const res = spawnSync(process.execPath, [BEAM_BIN, ...badArgs, "--json"], { encoding: "utf8" });
+    assert.equal(res.status, 2, \`Expected exit 2 for \${badArgs.join(" ")}\`);
+    assert.equal(JSON.parse(res.stdout).ok, false);
+  }
+});
 `,
       };
 
@@ -1264,6 +1929,11 @@ test("hivra-beam project-sync and session-bridge validators enforce safe slugs a
       return {
         rel: "test/standalone-verify.test.mjs",
         content: `import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   compareValues,
@@ -1273,6 +1943,9 @@ import {
 } from "../services/hivra-cli/src/goal-contract.mjs";
 import { buildQaReceipt, verifyQaReceipt } from "../services/hivra-cli/src/qa/receipt.mjs";
 import { hasGitNoVerifyFlag, inspectCommandForCheats } from "../services/hivra-cli/src/accountability/diff-audit.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const VERIFY_BIN = path.join(REPO_ROOT, "bin", "hivra-verify.mjs");
 
 test("hivra-verify goal contracts, JSON path evaluation, and partial-claim detection work standalone", () => {
   const contract = normalizeGoalContract({ expectedCount: 3, expectedState: "done" });
@@ -1291,18 +1964,166 @@ test("hivra-verify goal contracts, JSON path evaluation, and partial-claim detec
 
 test("hivra-verify signs and verifies QA receipts and detects accountability cheat commands", () => {
   const receipt = buildQaReceipt({
-    plan: { targetUrl: "http://127.0.0.1:3000", checks: [] },
-    results: [],
-    passed: true,
+    runId: "test-run-1",
+    plan: { title: "Smoke Plan" },
+    planSha256: "abc123",
+    build: { headSha: "non-git", treeHash: "non-git", dirty: false, dirtyHash: null },
+    scenarios: [
+      {
+        id: "smoke",
+        status: "pass",
+        required: true,
+        requiredBoundary: "installed_binary",
+        executedAgainst: "installed_binary",
+      },
+    ],
+    totalDurationMs: 1,
   });
   assert.ok(receipt);
   const verified = verifyQaReceipt(receipt);
-  assert.ok(verified && typeof verified === "object");
+  assert.equal(verified.valid, true);
 
   assert.equal(hasGitNoVerifyFlag("git commit --no-verify -m test"), true);
   assert.equal(hasGitNoVerifyFlag("git commit -m test"), false);
-  const cheatCheck = inspectCommandForCheats("npm test || true");
-  assert.ok(cheatCheck && typeof cheatCheck === "object");
+  const cheatCheck = inspectCommandForCheats({ command: "npm test || true" });
+  assert.equal(cheatCheck.blocked, true);
+});
+
+test("hivra-verify standalone CLI runs --help, --version, goal-check, check-command, qa-plan, signed/tampered receipts, contract, symlinked bin, EPIPE, and exit 2 errors", () => {
+  const helpOut = execFileSync(process.execPath, [VERIFY_BIN, "--help"], { encoding: "utf8" });
+  assert.match(helpOut, /hivra-verify goal-check/);
+  assert.match(helpOut, /hivra-verify receipt build/);
+
+  const verOut = execFileSync(process.execPath, [VERIFY_BIN, "--version"], { encoding: "utf8" });
+  assert.match(verOut, /^hivra-verify v\\d+\\.\\d+\\.\\d+/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-verify-cli-"));
+  try {
+    // Symlinked global bin execution
+    const symlinkBin = path.join(tmp, "hivra-verify");
+    fs.symlinkSync(VERIFY_BIN, symlinkBin);
+
+    // Goal-check: passing 5/5 -> exit 0; partial 2/5 -> exit 1
+    const passGoal = JSON.parse(
+      execFileSync(process.execPath, [symlinkBin, "goal-check", "--expected-count", "5", "--text", "Completed 5 of 5 targets", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(passGoal.ok, true);
+
+    const failGoal = spawnSync(
+      process.execPath,
+      [VERIFY_BIN, "goal-check", "--expected-count", "5", "--text", "Completed 2 of 5 targets", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(failGoal.status, 1);
+    assert.equal(JSON.parse(failGoal.stdout).ok, false);
+
+    // Check-command: clean -> exit 0; cheat -> exit 1
+    const cleanCmd = JSON.parse(
+      execFileSync(process.execPath, [VERIFY_BIN, "check-command", "npm test", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(cleanCmd.ok, true);
+    assert.equal(cleanCmd.data.blocked, false);
+
+    const cheatCmd = spawnSync(
+      process.execPath,
+      [VERIFY_BIN, "check-command", "git commit --no-verify -m bypass", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(cheatCmd.status, 1);
+    assert.equal(JSON.parse(cheatCmd.stdout).data.blocked, true);
+
+    // QA plan init + validate
+    const planFile = path.join(tmp, "plan.json");
+    const initPlan = JSON.parse(
+      execFileSync(process.execPath, [VERIFY_BIN, "qa-plan", "init", "--cwd", tmp, "--out", planFile, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(initPlan.ok, true);
+    const valPlan = JSON.parse(
+      execFileSync(process.execPath, [VERIFY_BIN, "qa-plan", "validate", planFile, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(valPlan.ok, true);
+    assert.equal(valPlan.data.planSha256, initPlan.data.planSha256);
+
+    // HMAC-signed receipt build -> verify pass -> tamper -> verify fail (exit 1)
+    const receiptFile = path.join(tmp, "receipt.json");
+    const hmacEnv = { ...process.env, VERIFY_TEST_HMAC: "test-hmac-signing-key-2026" };
+    const builtRec = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [VERIFY_BIN, "receipt", "build", "--title", "Release Gate", "--scenario", "cli-smoke:pass", "--hmac-env", "VERIFY_TEST_HMAC", "--out", receiptFile, "--json"],
+        { encoding: "utf8", env: hmacEnv },
+      ),
+    );
+    assert.equal(builtRec.ok, true);
+    assert.equal(builtRec.data.alg, "hmac-sha256");
+
+    const verifyOk = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [VERIFY_BIN, "receipt", "verify", receiptFile, "--hmac-env", "VERIFY_TEST_HMAC", "--json"],
+        { encoding: "utf8", env: hmacEnv },
+      ),
+    );
+    assert.equal(verifyOk.ok, true);
+
+    // Tamper receipt payload -> must fail verification with exit 1
+    const rawRec = JSON.parse(fs.readFileSync(receiptFile, "utf8"));
+    rawRec.payload.planTitle = "Tampered Plan";
+    fs.writeFileSync(receiptFile, JSON.stringify(rawRec, null, 2));
+    const verifyTampered = spawnSync(
+      process.execPath,
+      [VERIFY_BIN, "receipt", "verify", receiptFile, "--hmac-env", "VERIFY_TEST_HMAC", "--json"],
+      { encoding: "utf8", env: hmacEnv },
+    );
+    assert.equal(verifyTampered.status, 1);
+    assert.equal(JSON.parse(verifyTampered.stdout).ok, false);
+
+    // Contract create + status
+    const acctDir = path.join(tmp, "acct");
+    const created = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [VERIFY_BIN, "contract", "create", "--cwd", tmp, "--goal", "Ship standalone verify CLI", "--risk", "normal", "--accountability-dir", acctDir, "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(created.ok, true);
+    const status = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [VERIFY_BIN, "contract", "status", "--cwd", tmp, "--accountability-dir", acctDir, "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(status.ok, true);
+    assert.equal(status.data.id, created.data.id);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  const epipeRes = spawnSync(
+    "sh",
+    ["-c", \`"\${process.execPath}" --no-warnings "\${VERIFY_BIN}" --help | head -n 1\`],
+    { encoding: "utf8" },
+  );
+  assert.equal(epipeRes.status, 0);
+  assert.doesNotMatch(epipeRes.stderr, /EPIPE|Error:|Unhandled/i);
+
+  for (const badArgs of [
+    ["bogus-cmd"],
+    ["goal-check"],
+    ["goal-check", "--expected-count", "abc"],
+    ["check-command"],
+    ["qa-plan", "bogus"],
+    ["receipt", "build"],
+    ["receipt", "build", "--title", "x", "--scenario", "bad-format"],
+    ["contract", "create", "--goal", "x", "--risk", "extreme"],
+    ["--json=true"],
+  ]) {
+    const res = spawnSync(process.execPath, [VERIFY_BIN, ...badArgs, "--json"], { encoding: "utf8" });
+    assert.equal(res.status, 2, \`Expected exit 2 for \${badArgs.join(" ")}\`);
+    assert.equal(JSON.parse(res.stdout).ok, false);
+  }
 });
 `,
       };
@@ -1725,11 +2546,20 @@ export function stageSingleSuiteRepo(
     }
 
     // 2. Copy CLI entry modules and their transitive relative-import closure
+    const extraClosureDirsSet = new Set();
     if (spec.cliEntryFiles.length > 0) {
       for (const file of resolveCliImportClosure(sourceRoot, spec.cliEntryFiles)) {
         writeStaged(file.rel, readFileSync(file.abs), file.mode);
+        if (!file.rel.startsWith("services/hivra-cli/src/")) {
+          const coveredByServiceDir = (spec.serviceDirs || []).some((d) => file.rel.startsWith(`${d}/`));
+          if (!coveredByServiceDir) {
+            const match = file.rel.match(/^(services\/[^/]+\/src\/)/);
+            if (match) extraClosureDirsSet.add(match[1]);
+          }
+        }
       }
     }
+    const extraClosureDirs = [...extraClosureDirsSet].sort();
 
     // 2b. Copy explicit standalone extra files (e.g., standalone CLI entrypoints and demo assets)
     const realSourceRoot = realpathSync(sourceRoot);
@@ -1775,7 +2605,7 @@ export function stageSingleSuiteRepo(
     // 3. Emit standalone repository scaffolding & runnable standalone test
     const testFile = buildStandaloneTestFile(spec.repoName);
     writeStaged(testFile.rel, Buffer.from(testFile.content, "utf8"), 0o644);
-    writeStaged("package.json", Buffer.from(buildStandalonePackageJson(spec), "utf8"), 0o644);
+    writeStaged("package.json", Buffer.from(buildStandalonePackageJson(spec, extraClosureDirs), "utf8"), 0o644);
     writeStaged("README.md", Buffer.from(buildStandaloneReadme(spec), "utf8"), 0o644);
     writeStaged("LICENSE", licenseBytes, 0o644);
     writeStaged("SECURITY.md", Buffer.from(buildStandaloneSecurityMd(spec), "utf8"), 0o644);
