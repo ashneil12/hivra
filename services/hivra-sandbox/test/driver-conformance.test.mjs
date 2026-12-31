@@ -14,9 +14,11 @@ import {
   createDefaultProviderRegistry,
   createSignedAuditEntry,
   createSignedLockdownReceipt,
+  redactSecrets,
   runCli,
   signReferenceManifest,
   verifyAuditChain,
+  verifyConfidentialReceipt,
   verifyReferenceManifest,
   verifySignedLockdownReceipt,
 } from "../src/index.mjs";
@@ -599,6 +601,94 @@ test("CLI ergonomics: --version, --help, tiers, offline audit verify, strict exi
       let helpOut = "";
       assert.equal(await runCli(["--help"], { io: { stdout: (s) => { helpOut += s; }, stderr: () => {} } }), 0);
       assert.match(helpOut, /https:\/\/hivra\.cloud/);
+
+      // Subcommand --help works cleanly (exit 0)
+      let subHelpOut = "";
+      assert.equal(
+        await runCli(["providers", "--help"], { io: { stdout: (s) => { subHelpOut += s; }, stderr: () => {} } }),
+        0,
+      );
+      assert.match(subHelpOut, /Usage:/);
+    }
+
+    // 11. access grant --ttl enforces 300s..14400s finite integer bounds (exit 2)
+    for (const badTtl of ["0s", "299s", "5h", `${"9".repeat(400)}s`]) {
+      let errTtl = "";
+      const cTtl = await runCli(
+        ["access", "grant", instanceId, "--scope", "logs:read", "--ttl", badTtl, "--reason", "check"],
+        { io: { stdout: () => {}, stderr: (s) => { errTtl += s; } } },
+      );
+      assert.equal(cTtl, 2, `expected exit 2 for --ttl ${badTtl}, got ${cTtl}`);
+      assert.ok(errTtl.trim().length > 0);
+    }
+
+    // 12. Duplicate value flags and malformed JSON files return exit 2; untrusted JSON type coercion fails closed without throwing
+    {
+      let dupErr = "";
+      const cDup = await runCli(
+        [
+          "attestation",
+          "verify",
+          instanceId,
+          "--receipt",
+          lockdownPath,
+          "--guest-pubkey-sha256",
+          "a".repeat(64),
+          "--guest-pubkey-sha256",
+          "b".repeat(64),
+        ],
+        { io: { stdout: () => {}, stderr: (s) => { dupErr += s; } } },
+      );
+      assert.equal(cDup, 2);
+      assert.match(dupErr, /Duplicate flag/);
+
+      const brokenJsonPath = path.join(tmp, "broken.json");
+      fs.writeFileSync(brokenJsonPath, "{not valid json");
+      let badJsonErr = "";
+      const cBadReceipt = await runCli(["attestation", "verify", instanceId, "--receipt", brokenJsonPath], {
+        io: { stdout: () => {}, stderr: (s) => { badJsonErr += s; } },
+      });
+      assert.equal(cBadReceipt, 2);
+      assert.match(badJsonErr, /Invalid JSON/);
+
+      const cBadLog = await runCli(
+        ["audit", "verify", instanceId, "--log", brokenJsonPath, "--guest-pubkey-file", pubPath],
+        { io: { stdout: () => {}, stderr: () => {} } },
+      );
+      assert.equal(cBadLog, 2);
+
+      // Untrusted JSON type coercion checks (arrays / hostile toString objects)
+      assert.equal(verifyAuditChain([{ ...e1, guestSig: [e1.guestSig] }], guestPub, instanceId).valid, false);
+      assert.equal(verifyAuditChain([{ ...e1, guestSig: { toString: 1 } }], guestPub, instanceId).valid, false);
+      assert.equal(
+        verifySignedLockdownReceipt(
+          { ...lockdownSigned.receipt, payload: { ...lockdownSigned.receipt.payload, accessdSha256: ["a".repeat(64)] } },
+          guestPub,
+          { instanceId },
+        ).reason,
+        "invalid_accessd_digest",
+      );
+      assert.equal(
+        verifyConfidentialReceipt({
+          receipt: { hardware: "amd-sev-snp", instanceId: 123, debugDisabled: true, rawQuoteBase64: { toString: 1 } },
+          expectedInstanceId: instanceId,
+        }).valid,
+        false,
+      );
+
+      // Non-string guestPublicKeyPem in receipt JSON fails closed with invalid_guest_key
+      const objKeyReceiptPath = path.join(tmp, "obj-key-receipt.json");
+      fs.writeFileSync(objKeyReceiptPath, JSON.stringify({ ...lockdownSigned, guestPublicKeyPem: { key: "bad" } }));
+      let objOut = "";
+      const cObj = await runCli(["attestation", "verify", instanceId, "--receipt", objKeyReceiptPath, "--json"], {
+        io: { stdout: (s) => { objOut += s; }, stderr: () => {} },
+      });
+      assert.equal(cObj, 1);
+      assert.equal(JSON.parse(objOut).reason, "invalid_guest_key");
+
+      // hwo_ tokens are redacted
+      const fakeWorkloadToken = `${"hwo"}_${"a".repeat(16)}`;
+      assert.equal(redactSecrets(`token=${fakeWorkloadToken}`), "token=[redacted]");
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

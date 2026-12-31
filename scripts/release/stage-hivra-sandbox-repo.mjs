@@ -362,13 +362,13 @@ export function stageHivraSandboxRepo({
     mkdirSync(stageDir);
     createdStageDir = true;
 
-    const stagedEntries = [];
+    const stagedByPath = new Map();
     const writeStaged = (rel, bytes, mode = 0o644) => {
       const target = path.join(stageDir, rel);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, bytes);
       chmodSync(target, mode);
-      stagedEntries.push({ path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
+      stagedByPath.set(rel, { path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
     };
 
     for (const file of sourceFiles) {
@@ -379,7 +379,7 @@ export function stageHivraSandboxRepo({
     writeStaged(".gitignore", Buffer.from(buildStandaloneGitignore(), "utf8"), 0o644);
     writeStaged(".github/workflows/ci.yml", Buffer.from(buildStandaloneCiWorkflow(), "utf8"), 0o644);
 
-    stagedEntries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const stagedEntries = [...stagedByPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     const manifestHash = sha256(Buffer.from(JSON.stringify(stagedEntries), "utf8"));
 
     if (requireDemoGif) {
@@ -405,7 +405,18 @@ export function stageHivraSandboxRepo({
       throw new Error(`bin/hivra-sandbox.mjs must be staged with mode 755 (got ${binEntry?.mode || "missing"}).`);
     }
 
-    // Initialize local-only git index (zero remotes, zero push) so inspectPublicTree verifies exact tracked files
+    // Initialize local-only git index (zero remotes, zero push) so inspectPublicTree verifies exact tracked files.
+    // Scrub caller GIT_* vars so running inside a git hook or worktree never corrupts the caller's repo/index.
+    const GIT_VARS_TO_SCRUB = [
+      "GIT_DIR",
+      "GIT_WORK_TREE",
+      "GIT_INDEX_FILE",
+      "GIT_COMMON_DIR",
+      "GIT_OBJECT_DIRECTORY",
+      "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+      "GIT_CONFIG_PARAMETERS",
+      "GIT_CONFIG_COUNT",
+    ];
     const gitEnv = {
       ...process.env,
       GIT_AUTHOR_NAME: "Hivra Release Staging",
@@ -413,10 +424,27 @@ export function stageHivraSandboxRepo({
       GIT_COMMITTER_NAME: "Hivra Release Staging",
       GIT_COMMITTER_EMAIL: "noreply@hivra.cloud",
     };
+    for (const key of GIT_VARS_TO_SCRUB) {
+      delete gitEnv[key];
+    }
     execFileSync("git", ["-C", stageDir, "init", "-b", "main"], { stdio: "pipe", env: gitEnv });
     execFileSync("git", ["-C", stageDir, "add", "-f", "-A"], { stdio: "pipe", env: gitEnv });
 
-    const hygieneFindings = inspectPublicTree(stageDir, { allowPrivateManagedPaths: false });
+    const savedGitEnv = new Map();
+    for (const key of GIT_VARS_TO_SCRUB) {
+      if (Object.prototype.hasOwnProperty.call(process.env, key)) {
+        savedGitEnv.set(key, process.env[key]);
+        delete process.env[key];
+      }
+    }
+    let hygieneFindings;
+    try {
+      hygieneFindings = inspectPublicTree(stageDir, { allowPrivateManagedPaths: false });
+    } finally {
+      for (const [key, val] of savedGitEnv.entries()) {
+        process.env[key] = val;
+      }
+    }
     if (hygieneFindings.length > 0) {
       throw new Error(`public-tree-hygiene blocked standalone staging: ${JSON.stringify(hygieneFindings)}`);
     }

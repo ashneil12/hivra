@@ -91,16 +91,32 @@ export function createHivraCloudDriver(config = {}) {
         fetchImpl,
         allowInsecureLoopback,
       });
-      if (!resp?.lockdownReceipt || !resp?.guestPublicKeyPem) {
+      if (!resp?.lockdownReceipt || typeof resp?.guestPublicKeyPem !== "string" || !resp.guestPublicKeyPem.trim()) {
         throw new SandboxError(
           "lockdown_unverified",
           "Hivra Cloud attestation response missing signed lockdown receipt or guest public key.",
         );
       }
-      if (handle.guestPubkeySha256) {
-        const actualSha = computePublicKeySha256(resp.guestPublicKeyPem);
-        if (actualSha !== String(handle.guestPubkeySha256).toLowerCase()) {
+      if (handle.guestPubkeySha256 || handle.guestPublicKeyPem) {
+        let actualSha;
+        try {
+          actualSha = computePublicKeySha256(resp.guestPublicKeyPem);
+        } catch {
+          throw new SandboxError("lockdown_unverified", "Hivra Cloud attestation response contains invalid public key.");
+        }
+        if (handle.guestPubkeySha256 && actualSha !== String(handle.guestPubkeySha256).trim().toLowerCase()) {
           throw new SandboxError("lockdown_unverified", "Guest public key does not match pinned guestPubkeySha256.");
+        }
+        if (handle.guestPublicKeyPem) {
+          let expectedSha;
+          try {
+            expectedSha = computePublicKeySha256(handle.guestPublicKeyPem);
+          } catch {
+            throw new SandboxError("lockdown_unverified", "Pinned handle.guestPublicKeyPem is invalid.");
+          }
+          if (actualSha !== expectedSha) {
+            throw new SandboxError("lockdown_unverified", "Guest public key does not match pinned guestPublicKeyPem.");
+          }
         }
       }
       const check = verifySignedLockdownReceipt(resp.lockdownReceipt, resp.guestPublicKeyPem, {

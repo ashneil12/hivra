@@ -5,6 +5,7 @@ import {
   AUDIT_CHAIN_GENESIS_PREV_HASH,
   canonicalJson,
   createSignedAuditEntry,
+  createSignedLockdownReceipt,
   signBreakGlassRevocationNotice,
 } from "../src/index.mjs";
 import {
@@ -315,5 +316,97 @@ test("hivra-accessd revocation/audit-log wire protocol and Hivra Cloud events[] 
     assert.equal(logRes.entries.length, 2);
     assert.equal(logRes.entries[0].seq, 1);
     assert.equal(logRes.entries[1].seq, 2);
+  }
+
+  // 4. Empty or stripped audit chains fail closed across both BYO accessd and Hivra Cloud
+  {
+    const { fetchImpl: byoMissing } = makeMockFetch(async () => ({ body: {} }));
+    const dMissing = createHetznerDriver({ apiToken: "hetz-test-token", fetchImpl: byoMissing });
+    await assert.rejects(
+      () =>
+        dMissing.readAuditLog(
+          { instanceId, providerResourceId: "42", accessdUrl: "https://sandbox.example.com:8443", guestPublicKeyPem: guestPubPem },
+          { signedToken: "mock-token", verify: true },
+        ),
+      { code: "audit_chain_invalid" },
+    );
+
+    const { fetchImpl: byoEmpty } = makeMockFetch(async () => ({ body: { entries: [] } }));
+    const dEmpty = createHetznerDriver({ apiToken: "hetz-test-token", fetchImpl: byoEmpty });
+    await assert.rejects(
+      () =>
+        dEmpty.readAuditLog(
+          { instanceId, providerResourceId: "42", accessdUrl: "https://sandbox.example.com:8443", guestPublicKeyPem: guestPubPem },
+          { signedToken: "mock-token", verify: true },
+        ),
+      { code: "audit_chain_invalid" },
+    );
+
+    const { fetchImpl: cloudStripped } = makeMockFetch(async () => ({
+      body: { instanceId, events: [{ source: "host_audit", eventAt: "2026-12-29T08:00:00.000Z" }] },
+    }));
+    const dCloudStripped = createHivraCloudDriver({ apiKey: "mock-cloud-key", fetchImpl: cloudStripped });
+    await assert.rejects(
+      () => dCloudStripped.readAuditLog({ instanceId, providerResourceId: instanceId, guestPublicKeyPem: guestPubPem }, { verify: true }),
+      { code: "audit_chain_invalid" },
+    );
+  }
+
+  // 5. BYO verifyLockdown and Hivra Cloud verifyLockdown enforce guestPubkeySha256 / guestPublicKeyPem pinning fail-closed
+  {
+    const rogueKeys = generateKeyPairSync("ed25519");
+    const rogueSigned = createSignedLockdownReceipt(
+      {
+        instanceId,
+        luksActive: true,
+        luksUuid: "22222222-2222-4222-8222-222222222222",
+        sshKeysPurged: true,
+        cloudInitDisabled: true,
+        qgaExecDisabled: true,
+        serialConsoleDisabled: true,
+        accessdSha256: "a".repeat(64),
+      },
+      rogueKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    );
+    const { fetchImpl: rogueFetch } = makeMockFetch(async () => ({
+      body: { receipt: rogueSigned.receipt, guestPublicKeyPem: rogueSigned.guestPublicKeyPem },
+    }));
+    const dByo = createHetznerDriver({ apiToken: "hetz-test-token", fetchImpl: rogueFetch });
+    await assert.rejects(
+      () =>
+        dByo.verifyLockdown({
+          instanceId,
+          providerResourceId: "42",
+          accessdUrl: "https://sandbox.example.com:8443",
+          guestPubkeySha256: "f".repeat(64),
+        }),
+      { code: "lockdown_unverified" },
+    );
+    await assert.rejects(
+      () =>
+        dByo.verifyLockdown({
+          instanceId,
+          providerResourceId: "42",
+          accessdUrl: "https://sandbox.example.com:8443",
+          guestPublicKeyPem: guestPubPem,
+        }),
+      { code: "lockdown_unverified" },
+    );
+    const okByo = await dByo.verifyLockdown({
+      instanceId,
+      providerResourceId: "42",
+      accessdUrl: "https://sandbox.example.com:8443",
+      guestPubkeySha256: rogueSigned.guestPubkeySha256,
+    });
+    assert.equal(okByo.verified, true);
+
+    const { fetchImpl: badKeyCloud } = makeMockFetch(async () => ({
+      body: { lockdownReceipt: rogueSigned.receipt, guestPublicKeyPem: "not-a-valid-pem" },
+    }));
+    const dCloudBad = createHivraCloudDriver({ apiKey: "mock-cloud-key", fetchImpl: badKeyCloud });
+    await assert.rejects(
+      () => dCloudBad.verifyLockdown({ instanceId, providerResourceId: instanceId, guestPubkeySha256: rogueSigned.guestPubkeySha256 }),
+      { code: "lockdown_unverified" },
+    );
   }
 });

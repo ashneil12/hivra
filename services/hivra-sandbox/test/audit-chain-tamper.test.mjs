@@ -82,4 +82,22 @@ test("tamper-evident SHA-256 hash chain detects deletion, reordering, summary mu
   const badSig = verifyAuditChain([e1, forged], guestPub, instanceId);
   assert.equal(badSig.valid, false);
   assert.equal(badSig.reason, "invalid_guest_signature");
+
+  // 5. Empty chain fails closed by default
+  const emptyRes = verifyAuditChain([], guestPub, instanceId);
+  assert.equal(emptyRes.valid, false);
+  assert.equal(emptyRes.reason, "empty_audit_chain");
+
+  // 6. Untrusted JSON type coercion / TypeError attacks fail closed without throwing
+  const arraySig = verifyAuditChain([{ ...e1, guestSig: [e1.guestSig] }], guestPub, instanceId);
+  assert.equal(arraySig.valid, false);
+  assert.equal(arraySig.reason, "invalid_guest_signature");
+
+  const hostileObjSig = verifyAuditChain([{ ...e1, guestSig: { toString: 1 } }], guestPub, instanceId);
+  assert.equal(hostileObjSig.valid, false);
+  assert.equal(hostileObjSig.reason, "invalid_guest_signature");
+
+  const nonStringKey = verifyAuditChain([e1], { key: guestPub }, instanceId);
+  assert.equal(nonStringKey.valid, false);
+  assert.equal(nonStringKey.reason, "invalid_guest_key");
 });

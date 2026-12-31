@@ -242,6 +242,50 @@ test("stageHivraSandboxRepo fails closed and cleans up --out if docs/assets/demo
       /forbidden docs\/assets/,
     );
     assert.equal(fs.existsSync(outLeakyPack), false, "Failed npm pack verification must remove --out");
+
+    // Overlapping root file (SECURITY.md) inside package dir is deduplicated in manifest.files
+    fs.writeFileSync(path.join(fakePkg, "SECURITY.md"), "Custom draft\n");
+    fs.writeFileSync(
+      path.join(fakePkg, "package.json"),
+      JSON.stringify({
+        name: "@hivra/sandbox",
+        version: "0.1.0",
+        files: ["bin/", "src/", "README.md", "LICENSE", "SECURITY.md"],
+        scripts: { test: "node -e 'process.exit(0)'" },
+      }),
+    );
+    const outDedup = path.join(parent, "out-dedup");
+    const dedupRes = stageHivraSandboxRepo({
+      sourceRoot: fakeRoot,
+      outDir: outDedup,
+      verify: false,
+      runGitleaks: false,
+    });
+    const secEntries = dedupRes.manifest.files.filter((f) => f.path === "SECURITY.md");
+    assert.equal(secEntries.length, 1, "Overlapping root files must be deduplicated in staged manifest");
+
+    // Caller GIT_DIR / GIT_INDEX_FILE env vars never pollute caller repo when staging runs in a git hook
+    const callerRepo = path.join(parent, "caller-repo");
+    fs.mkdirSync(callerRepo, { recursive: true });
+    execFileSync("git", ["-C", callerRepo, "init", "-b", "main"], { stdio: "pipe" });
+    const outHook = path.join(parent, "out-hook");
+    const hookRes = spawnSync(
+      process.execPath,
+      [STAGE_SCRIPT, "--out", outHook, "--no-verify", "--allow-missing-gitleaks"],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          NODE_NO_WARNINGS: "1",
+          GIT_DIR: path.join(callerRepo, ".git"),
+          GIT_WORK_TREE: callerRepo,
+          GIT_INDEX_FILE: path.join(callerRepo, ".git/index"),
+        },
+      },
+    );
+    assert.equal(hookRes.status, 0, hookRes.stderr);
+    const callerStatus = execFileSync("git", ["-C", callerRepo, "status", "--porcelain"], { encoding: "utf8" }).trim();
+    assert.equal(callerStatus, "", "Staging script must not pollute caller git index when GIT_DIR is set");
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }

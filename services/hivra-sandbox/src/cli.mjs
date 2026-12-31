@@ -5,15 +5,13 @@ import { createDefaultProviderRegistry } from "./providers/index.mjs";
 import { assertConfidentialSupported, SandboxError } from "./driver.mjs";
 import {
   BREAK_GLASS_DEFAULT_TTL_SECONDS,
+  BREAK_GLASS_MAX_TTL_SECONDS,
+  BREAK_GLASS_MIN_TTL_SECONDS,
   parseDurationSeconds,
   redactSecrets,
   validateScopes,
 } from "./crypto/break-glass.mjs";
-import {
-  AUDIT_CHAIN_GENESIS_PREV_HASH,
-  computePublicKeySha256,
-  verifyAuditChain,
-} from "./crypto/audit-chain.mjs";
+import { computePublicKeySha256, verifyAuditChain } from "./crypto/audit-chain.mjs";
 import { describeTierGuarantees, verifyConfidentialReceipt } from "./crypto/attestation.mjs";
 import { verifySignedLockdownReceipt } from "./guest/accessd-bundle.mjs";
 
@@ -212,6 +210,9 @@ export function parseArgv(argv) {
         continue;
       }
       if (VALUE_FLAGS.has(key)) {
+        if (Object.prototype.hasOwnProperty.call(flags, key)) {
+          throw new SandboxError("invalid_request", `Duplicate flag "--${key}" is not allowed.`);
+        }
         const value = eq > 2 ? token.slice(eq + 1) : argv[i + 1];
         if (value === undefined || value.trim() === "" || (eq < 0 && value.startsWith("-"))) {
           throw new SandboxError("invalid_request", `Missing or empty value for "--${key}".`);
@@ -423,8 +424,9 @@ export async function runCli(argv, deps = {}) {
 
     if (!cmd || cmd === "help" || flags.help || flags.h) {
       assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
-      const maxPos = cmd === "help" ? 1 : 0;
-      assertNoExtraPositionals(positionals, maxPos, "hivra-sandbox --help [--json]");
+      if (cmd === "help") {
+        assertNoExtraPositionals(positionals, 1, "hivra-sandbox --help [--json]");
+      }
       writeOut(io, asJson ? { ok: true, help: CLI_HELP_TEXT } : CLI_HELP_TEXT, asJson);
       return 0;
     }
@@ -527,6 +529,16 @@ export async function runCli(argv, deps = {}) {
         } catch (err) {
           throw new SandboxError("invalid_request", err instanceof Error ? err.message : String(err));
         }
+        if (
+          !Number.isSafeInteger(ttlSeconds) ||
+          ttlSeconds < BREAK_GLASS_MIN_TTL_SECONDS ||
+          ttlSeconds > BREAK_GLASS_MAX_TTL_SECONDS
+        ) {
+          throw new SandboxError(
+            "invalid_request",
+            `Break-glass --ttl must be between ${BREAK_GLASS_MIN_TTL_SECONDS}s (5m) and ${BREAK_GLASS_MAX_TTL_SECONDS}s (4h).`,
+          );
+        }
         const reason = String(flags.reason || "").trim();
         if (!reason) throw new SandboxError("invalid_request", "--reason <reason> is required.");
         const result = await driver.issueBreakGlass(handle, {
@@ -595,23 +607,18 @@ export async function runCli(argv, deps = {}) {
         label: "--log",
         maxBytes: MAX_AUDIT_LOG_FILE_BYTES,
       });
-      const rawLog = JSON.parse(rawLogText);
+      let rawLog;
+      try {
+        rawLog = JSON.parse(rawLogText);
+      } catch {
+        throw new SandboxError("invalid_request", `Invalid JSON in --log file "${flags.log}".`);
+      }
       const entries = Array.isArray(rawLog) ? rawLog : rawLog?.entries;
       const guestPubkeyPem = readBoundedRegularFile(flags["guest-pubkey-file"], {
         label: "--guest-pubkey-file",
         maxBytes: MAX_KEY_FILE_BYTES,
       });
-      let res = verifyAuditChain(entries, guestPubkeyPem, targetId);
-      if (res.valid && res.entryCount === 0) {
-        res = {
-          valid: false,
-          entryCount: 0,
-          latestSeq: 0,
-          latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH,
-          brokenAtSeq: 1,
-          reason: "empty_audit_chain",
-        };
-      }
+      const res = verifyAuditChain(entries, guestPubkeyPem, targetId);
       const payload = { ok: res.valid, instanceId: targetId, ...res };
       writeOut(io, payload, asJson, formatAuditResult(targetId, res));
       return res.valid ? 0 : 1;
@@ -652,10 +659,15 @@ export async function runCli(argv, deps = {}) {
         label: "--receipt",
         maxBytes: MAX_RECEIPT_FILE_BYTES,
       });
-      const doc = JSON.parse(receiptText);
+      let doc;
+      try {
+        doc = JSON.parse(receiptText);
+      } catch {
+        throw new SandboxError("invalid_request", `Invalid JSON in --receipt file "${flags.receipt}".`);
+      }
 
       const lockdownReceipt = doc?.receipt ?? doc?.lockdownReceipt;
-      if (!hasConfidentialRoots && lockdownReceipt?.payload?.lockdownVersion === 1 && doc?.guestPublicKeyPem) {
+      if (!hasConfidentialRoots && lockdownReceipt?.payload?.lockdownVersion === 1 && doc?.guestPublicKeyPem !== undefined) {
         const expectedGuestSha =
           typeof flags["guest-pubkey-sha256"] === "string" ? flags["guest-pubkey-sha256"].trim().toLowerCase() : null;
         let pinnedFileSha = null;
@@ -679,6 +691,17 @@ export async function runCli(argv, deps = {}) {
           }
         }
         const guestPubkeyPinned = Boolean(expectedGuestSha || pinnedFileSha);
+        if (typeof doc.guestPublicKeyPem !== "string" || !doc.guestPublicKeyPem.trim()) {
+          const badKey = {
+            ok: false,
+            tier: "standard-encrypted",
+            valid: false,
+            guestPubkeyPinned,
+            reason: "invalid_guest_key",
+          };
+          writeOut(io, badKey, asJson, formatAttestationResult(targetId, badKey));
+          return 1;
+        }
         if (guestPubkeyPinned) {
           let actualSha;
           try {

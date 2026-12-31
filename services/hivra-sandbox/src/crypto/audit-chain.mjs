@@ -73,11 +73,14 @@ export function createSignedAuditEntry(params) {
   return { ...record, entryHash, guestSig };
 }
 
-export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId) {
+export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId, { allowEmpty = false } = {}) {
   if (!Array.isArray(entries)) {
     return { valid: false, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "entries_not_array" };
   }
   let pubKey;
+  if (typeof guestPublicKeyPem !== "string" || !guestPublicKeyPem.trim()) {
+    return { valid: false, entryCount: entries.length, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "invalid_guest_key" };
+  }
   try {
     pubKey = createPublicKey(guestPublicKeyPem);
     if (pubKey.asymmetricKeyType !== "ed25519") {
@@ -87,6 +90,9 @@ export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId)
     return { valid: false, entryCount: entries.length, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "invalid_guest_key" };
   }
   if (entries.length === 0) {
+    if (!allowEmpty) {
+      return { valid: false, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "empty_audit_chain" };
+    }
     return { valid: true, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: null, reason: null };
   }
 
@@ -95,7 +101,17 @@ export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId)
   let latestHash = AUDIT_CHAIN_GENESIS_PREV_HASH;
 
   for (const entry of entries) {
-    if (!entry || typeof entry !== "object") {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return { valid: false, entryCount: entries.length, latestSeq: expectedSeq - 1, latestHash, brokenAtSeq: expectedSeq, reason: "malformed_entry" };
+    }
+    if (
+      typeof entry.instanceId !== "string" ||
+      typeof entry.eventAt !== "string" ||
+      typeof entry.actorClass !== "string" ||
+      typeof entry.channel !== "string" ||
+      typeof entry.prevHash !== "string" ||
+      typeof entry.entryHash !== "string"
+    ) {
       return { valid: false, entryCount: entries.length, latestSeq: expectedSeq - 1, latestHash, brokenAtSeq: expectedSeq, reason: "malformed_entry" };
     }
     if (expectedInstanceId && entry.instanceId !== expectedInstanceId) {
@@ -111,7 +127,10 @@ export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId)
     if (recomputed !== entry.entryHash) {
       return { valid: false, entryCount: entries.length, latestSeq: expectedSeq - 1, latestHash, brokenAtSeq: expectedSeq, reason: "entry_hash_mismatch" };
     }
-    const sigStr = String(entry.guestSig || "");
+    if (typeof entry.guestSig !== "string" || entry.guestSig.length === 0) {
+      return { valid: false, entryCount: entries.length, latestSeq: expectedSeq - 1, latestHash, brokenAtSeq: expectedSeq, reason: "invalid_guest_signature" };
+    }
+    const sigStr = entry.guestSig;
     const sigBytes = Buffer.from(sigStr, "base64url");
     if (
       sigBytes.length !== 64 ||

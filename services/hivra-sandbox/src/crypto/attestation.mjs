@@ -39,13 +39,15 @@ function lp(bytes) {
 }
 
 export function computeConfidentialReportData({ instanceId, nonce, teeEphemPubDerBase64, ownerAuthPubkeyHash = null }) {
-  const cleanId = String(instanceId || "").trim().toLowerCase();
+  if (typeof instanceId !== "string") throw new Error("Invalid instanceId (UUID required).");
+  const cleanId = instanceId.trim().toLowerCase();
   if (!UUID_RE.test(cleanId)) throw new Error("Invalid instanceId (UUID required).");
-  const cleanNonce = String(nonce || "").trim();
+  if (typeof nonce !== "string") throw new Error("Invalid attestation nonce.");
+  const cleanNonce = nonce.trim();
   if (!cleanNonce || cleanNonce.length < 16 || cleanNonce.length > 128 || cleanNonce.includes("\0")) {
     throw new Error("Invalid attestation nonce.");
   }
-  if (!STRICT_BASE64_RE.test(String(teeEphemPubDerBase64 || ""))) {
+  if (typeof teeEphemPubDerBase64 !== "string" || !STRICT_BASE64_RE.test(teeEphemPubDerBase64)) {
     throw new Error("Invalid teeEphemPubDerBase64.");
   }
   const pubKey = createPublicKey({
@@ -57,7 +59,10 @@ export function computeConfidentialReportData({ instanceId, nonce, teeEphemPubDe
     throw new Error("teeEphemPubDerBase64 must be an X25519 SPKI key.");
   }
   const canonicalPubDer = pubKey.export({ type: "spki", format: "der" });
-  const ownerHash = ownerAuthPubkeyHash ? String(ownerAuthPubkeyHash).trim().toLowerCase() : "";
+  if (ownerAuthPubkeyHash !== null && ownerAuthPubkeyHash !== undefined && typeof ownerAuthPubkeyHash !== "string") {
+    throw new Error("Invalid ownerAuthPubkeyHash.");
+  }
+  const ownerHash = typeof ownerAuthPubkeyHash === "string" ? ownerAuthPubkeyHash.trim().toLowerCase() : "";
   if (ownerHash && !SHA256_HEX_RE.test(ownerHash)) {
     throw new Error("Invalid ownerAuthPubkeyHash.");
   }
@@ -312,16 +317,19 @@ export function verifyConfidentialReceipt({
   expectedNonce,
   now = new Date(),
 }) {
-  if (!receipt || (receipt.hardware !== "amd-sev-snp" && receipt.hardware !== "intel-tdx")) {
+  if (!receipt || typeof receipt !== "object" || (receipt.hardware !== "amd-sev-snp" && receipt.hardware !== "intel-tdx")) {
     return { valid: false, reason: "unsupported_hardware" };
   }
   if (expectedHardware && receipt.hardware !== expectedHardware) {
     return { valid: false, reason: "hardware_mismatch" };
   }
-  if (expectedInstanceId && receipt.instanceId?.toLowerCase() !== expectedInstanceId.toLowerCase()) {
+  if (
+    expectedInstanceId &&
+    (typeof receipt.instanceId !== "string" || receipt.instanceId.toLowerCase() !== expectedInstanceId.toLowerCase())
+  ) {
     return { valid: false, reason: "instance_mismatch" };
   }
-  if (expectedNonce && receipt.nonce !== expectedNonce) {
+  if (expectedNonce && (typeof receipt.nonce !== "string" || receipt.nonce !== expectedNonce)) {
     return { valid: false, reason: "nonce_mismatch" };
   }
   if (receipt.debugDisabled !== true) {
@@ -351,7 +359,7 @@ export function verifyConfidentialReceipt({
     return { valid: false, reason: "invalid_report_data_inputs" };
   }
 
-  if (!STRICT_BASE64_RE.test(String(receipt.rawQuoteBase64 || ""))) {
+  if (typeof receipt.rawQuoteBase64 !== "string" || !STRICT_BASE64_RE.test(receipt.rawQuoteBase64)) {
     return { valid: false, reason: "invalid_quote_format" };
   }
   const raw = Buffer.from(receipt.rawQuoteBase64, "base64");
@@ -382,8 +390,8 @@ export function verifyConfidentialReceipt({
       return { valid: false, reason: "report_data_mismatch" };
     }
     const measurement = raw.subarray(144, 192).toString("hex");
-    const matched = (receipt.referenceManifest.manifest.sevSnp || []).some(
-      (e) => SHA384_HEX_RE.test(String(e?.launchDigest || "")) && e.launchDigest === measurement,
+    const matched = (Array.isArray(receipt.referenceManifest.manifest.sevSnp) ? receipt.referenceManifest.manifest.sevSnp : []).some(
+      (e) => typeof e?.launchDigest === "string" && SHA384_HEX_RE.test(e.launchDigest) && e.launchDigest === measurement,
     );
     if (!matched) return { valid: false, reason: "measurement_mismatch" };
     return { valid: true, hardware: "amd-sev-snp", debugDisabled: true, measurementDigest: measurement, reason: null };
@@ -486,15 +494,18 @@ export function verifyConfidentialReceipt({
   const rtmr0 = body.subarray(328, 376).toString("hex");
   const rtmr1 = body.subarray(376, 424).toString("hex");
   const rtmr2 = body.subarray(424, 472).toString("hex");
-  const matched = (receipt.referenceManifest.manifest.tdx || []).some(
+  const matched = (Array.isArray(receipt.referenceManifest.manifest.tdx) ? receipt.referenceManifest.manifest.tdx : []).some(
     (e) =>
-      SHA384_HEX_RE.test(String(e?.mrtd || "")) &&
-      SHA384_HEX_RE.test(String(e?.rtmr1 || "")) &&
-      SHA384_HEX_RE.test(String(e?.rtmr2 || "")) &&
+      typeof e?.mrtd === "string" &&
+      typeof e?.rtmr1 === "string" &&
+      typeof e?.rtmr2 === "string" &&
+      SHA384_HEX_RE.test(e.mrtd) &&
+      SHA384_HEX_RE.test(e.rtmr1) &&
+      SHA384_HEX_RE.test(e.rtmr2) &&
       e.mrtd === mrtd &&
       e.rtmr1 === rtmr1 &&
       e.rtmr2 === rtmr2 &&
-      (!e.rtmr0 || (SHA384_HEX_RE.test(String(e.rtmr0)) && e.rtmr0 === rtmr0)),
+      (!e.rtmr0 || (typeof e.rtmr0 === "string" && SHA384_HEX_RE.test(e.rtmr0) && e.rtmr0 === rtmr0)),
   );
   if (!matched) return { valid: false, reason: "measurement_mismatch" };
   return { valid: true, hardware: "intel-tdx", debugDisabled: true, measurementDigest: mrtd, reason: null };

@@ -1,6 +1,6 @@
 import { SandboxError } from "../driver.mjs";
 import { redactSecrets } from "../crypto/break-glass.mjs";
-import { verifyAuditChain } from "../crypto/audit-chain.mjs";
+import { computePublicKeySha256, verifyAuditChain } from "../crypto/audit-chain.mjs";
 import { verifySignedLockdownReceipt } from "../guest/accessd-bundle.mjs";
 
 const LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
@@ -165,8 +165,30 @@ export function createGuestAccessdOperations({ provider, fetchImpl = globalThis.
         allowInsecureLoopback,
         blockSsrfTargets: true,
       });
-      if (!resp?.receipt || !resp?.guestPublicKeyPem) {
+      if (!resp?.receipt || typeof resp?.guestPublicKeyPem !== "string" || !resp.guestPublicKeyPem.trim()) {
         throw new SandboxError("lockdown_unverified", "Guest accessd response missing signed lockdown receipt or public key.");
+      }
+      if (handle.guestPubkeySha256 || handle.guestPublicKeyPem) {
+        let actualSha;
+        try {
+          actualSha = computePublicKeySha256(resp.guestPublicKeyPem);
+        } catch {
+          throw new SandboxError("lockdown_unverified", "Guest lockdown response contains invalid public key.");
+        }
+        if (handle.guestPubkeySha256 && actualSha !== String(handle.guestPubkeySha256).trim().toLowerCase()) {
+          throw new SandboxError("lockdown_unverified", "Guest public key does not match pinned guestPubkeySha256.");
+        }
+        if (handle.guestPublicKeyPem) {
+          let expectedSha;
+          try {
+            expectedSha = computePublicKeySha256(handle.guestPublicKeyPem);
+          } catch {
+            throw new SandboxError("lockdown_unverified", "Pinned handle.guestPublicKeyPem is invalid.");
+          }
+          if (actualSha !== expectedSha) {
+            throw new SandboxError("lockdown_unverified", "Guest public key does not match pinned guestPublicKeyPem.");
+          }
+        }
       }
       const verified = verifySignedLockdownReceipt(resp.receipt, resp.guestPublicKeyPem, {
         instanceId: handle.instanceId,
@@ -293,8 +315,13 @@ export function createGuestAccessdOperations({ provider, fetchImpl = globalThis.
         allowInsecureLoopback,
         blockSsrfTargets: true,
       });
-      const entries = Array.isArray(resp?.entries) ? resp.entries : [];
       if (opts.verify) {
+        if (!Array.isArray(resp?.entries)) {
+          throw new SandboxError(
+            "audit_chain_invalid",
+            "Guest accessd audit-log response missing entries array for verification.",
+          );
+        }
         const pinnedKey = handle.guestPublicKeyPem || opts.guestPublicKeyPem;
         if (!pinnedKey) {
           throw new SandboxError(
@@ -302,12 +329,13 @@ export function createGuestAccessdOperations({ provider, fetchImpl = globalThis.
             "Pinned guestPublicKeyPem is required to verify the audit chain (refusing unpinned inline key).",
           );
         }
-        const check = verifyAuditChain(entries, pinnedKey, handle.instanceId);
+        const check = verifyAuditChain(resp.entries, pinnedKey, handle.instanceId);
         if (!check.valid) {
           throw new SandboxError("audit_chain_invalid", `Audit chain verification failed: ${check.reason}`, check);
         }
-        return { verified: true, verification: check, entries };
+        return { verified: true, verification: check, entries: resp.entries };
       }
+      const entries = Array.isArray(resp?.entries) ? resp.entries : [];
       return { verified: false, verification: null, entries };
     },
   };

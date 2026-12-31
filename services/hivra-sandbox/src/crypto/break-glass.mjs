@@ -30,10 +30,16 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function parseDurationSeconds(raw) {
-  if (typeof raw === "number" && Number.isInteger(raw)) {
+  if (typeof raw === "number") {
+    if (!Number.isSafeInteger(raw) || raw < 0) {
+      throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
+    }
     return raw;
   }
-  const text = String(raw || "").trim().toLowerCase();
+  if (typeof raw !== "string") {
+    throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
+  }
+  const text = raw.trim().toLowerCase();
   const match = text.match(/^(\d+)(s|m|h)?$/);
   if (!match) {
     throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
@@ -41,7 +47,11 @@ export function parseDurationSeconds(raw) {
   const value = Number.parseInt(match[1], 10);
   const unit = match[2] || "s";
   const mult = unit === "h" ? 3600 : unit === "m" ? 60 : 1;
-  return value * mult;
+  const total = value * mult;
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(total)) {
+    throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
+  }
+  return total;
 }
 
 export function validateScopes(scopes) {
@@ -76,7 +86,7 @@ export function redactSecrets(text) {
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [redacted]")
     .replace(/\bPVEAPIToken=[^\s"';]+/gi, "PVEAPIToken=[redacted]")
     .replace(/\bSignature=[0-9a-f]{16,}/gi, "Signature=[redacted]")
-    .replace(/(?<![A-Za-z0-9_-])(?:hvk_(?:live|test)|hvu|dop_v1|ya29)_[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]");
+    .replace(/(?<![A-Za-z0-9_-])(?:hvk_(?:live|test)|hvu|hwo|dop_v1|ya29)_[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]");
 }
 
 function buildSigningMessage(domain, env, header, payloadBytes) {
