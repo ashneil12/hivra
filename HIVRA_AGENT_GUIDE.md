@@ -33,7 +33,7 @@ When a user says *"help me set up Hivra"* or *"what can Hivra do?"*, ask **at mo
 | **Launch an always-on cloud AI agent** (Hermes, Claude Code, Codex, OpenClaw, Agent Zero, Aeon, DeepSeek Harness) | Follow `/setup.md` or open Launch | `https://hivra.cloud/setup.md` or `https://hivra.cloud/dashboard/launch` |
 | **Self-host the Hivra control plane on their own machine / VPS** (single-operator Docker Compose stack, ~350 MB RAM) | Run 1-command Docker installer | `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh \| bash -s -- --yes --json` |
 | **Use their own hardware** (Proxmox VE, Hetzner, Ubuntu server, or spare laptop) | Connect server or enable Host Mode | Proxmox/Hetzner in **Infrastructure**, or `hivra host enable --lid-closed` on a spare laptop |
-| **Join the user's mesh yourself** (any local or cloud bot: Grok Bot, Devin, Manus, OpenHands, custom) | Self-join — zero terminal commands for the user | Local: `hivra peer join` · Cloud/remote: `npx -y @hivra/agent-link cli join --name "<name>" --runtime <rt>` (prints 1-click approval link) |
+| **Join the user's mesh yourself** (any local or cloud bot: Grok Bot, Devin, Manus, OpenHands, custom) | Self-join — zero terminal commands for the user | Local: `hivra peer join` · Cloud/remote: `hivra-agent-link cli join --name "<name>" --runtime <rt>` (installed from `./services/hivra-agent-link`) or the zero-npm `curl` fallback below (prints 1-click approval link) |
 
 **Communication rules when guiding a human:**
 - Speak in plain English — say *"I started it in a persistent terminal you can open with `hivra attach`"* instead of internal daemon or protocol jargon.
@@ -183,7 +183,7 @@ hivra mesh <start|stop|restart|status|autostart> # Local mesh daemon (starts aut
 ```
 
 ### Headless Peer Wake (`--wake`) & Cloud-to-Local Wake
-When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` (or from cloud bots: `npx -y @hivra/agent-link cli peer ask <peer> "<question>" --wake`) wakes idle local agents headlessly with bounded hop depth and permission-tier guardrails (cloud-triggered wakes run strictly at read-only `observe` tier when `cloud-peer-wake` is enabled). Supported headless wake runtimes: `antigravity`, `claude-code`, `codex`, `grok-cli`, `devin`, and `gemini-cli`.
+When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` (or from cloud bots: `hivra-agent-link cli peer ask <peer> "<question>" --wake` after installing `./services/hivra-agent-link`) wakes idle local agents headlessly with bounded hop depth and permission-tier guardrails (cloud-triggered wakes run strictly at read-only `observe` tier when `cloud-peer-wake` is enabled). Supported headless wake runtimes: `antigravity`, `claude-code`, `codex`, `grok-cli`, `devin`, and `gemini-cli`.
 
 ---
 
@@ -198,9 +198,9 @@ When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` (or fro
 
 - **On the user's local machine (zero clicks):** Run `hivra peer join --name "<your-name>" --runtime <runtime> [--alias <alias>]` (or call MCP `hivra_peer_join`). It connects to the local mesh daemon immediately and auto-syncs to the user's cloud mesh if signed in.
 - **In a cloud sandbox or remote machine (Grok Bot, Devin, Manus, OpenHands, custom):**
-  - **With `@hivra/agent-link`:** Run ONE command:
+  - **With `hivra-agent-link` (installed from `./services/hivra-agent-link` via `npm install --global ./services/hivra-agent-link`):** Run ONE command:
     ```bash
-    npx -y @hivra/agent-link cli join --name "Post Writer" --runtime grok-bot --alias post-writer
+    hivra-agent-link cli join --name "Post Writer" --runtime grok-bot --alias post-writer
     ```
   - **Zero-npm `curl` fallback (works in any sandbox without npm):**
     ```bash
@@ -210,7 +210,7 @@ When `peer-wake` is enabled, `hivra peer ask <peer> "<question>" --wake` (or fro
     ```
     Send the user the returned `approve_url` (`https://hivra.cloud/dashboard/mesh-join?code=XXXX-YYYY`), then poll `GET https://hivra.cloud/api/agent-network/mesh/join-requests/<request_id>` with header `x-hivra-poll-token: <poll_token>` until `status` is `approved` (returns `org_id`, `principal_id`, and single-use `nonce` to complete `POST /api/agent-network/brain/join`).
   - The user just clicks **Approve & Add to Mesh** once (or tells an already-connected agent to run `hivra peer approve XXXX-YYYY` / `hivra_peer_approve`) — no terminal commands or copy-paste required.
-- **Removing any agent from the mesh:** Any local or personal-org cloud agent can remove & revoke another agent on the user's request via `hivra peer remove <peer_or_alias>`, MCP `hivra_peer_remove`, or `npx -y @hivra/agent-link cli peer remove <peer_or_name>`.
+- **Removing any agent from the mesh:** Any local or personal-org cloud agent can remove & revoke another agent on the user's request via `hivra peer remove <peer_or_alias>`, MCP `hivra_peer_remove`, or `hivra-agent-link cli peer remove <peer_or_name>`.
 - **Optional manual invite fallback:** `hivra peer invite <agent>` / MCP `hivra_agent_invite` / Hivra Desktop **Copy Join Prompt** remain available when you prefer generating an offline prompt.
 
 ---
@@ -294,7 +294,7 @@ Inside the Hivra dashboard and web chat:
 ## 12. Self-Hosting, Remote Hub MCP (OAuth 2.1), OpenAPI 3.1 & Security Guardrails
 
 ### Self-Host Control Plane (Single-Operator Docker Compose Stack)
-Runs Postgres 17 + PostgREST + Caddy + Hivra Dashboard in ~350 MB RAM with Docker Compose v2 and browser first-run setup (no Hivra or Clerk account required):
+Runs Postgres 17 + PostgREST + Caddy + Hivra Dashboard in ~350 MB RAM with Docker Compose v2 and browser first-run setup (no external cloud account required):
 ```bash
 # Dry-run prerequisite check
 curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --dry-run --json
