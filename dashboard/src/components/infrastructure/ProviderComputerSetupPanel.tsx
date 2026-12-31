@@ -6,14 +6,13 @@ import { AlertTriangle, CheckCircle2, Clock3, Loader2, ShieldCheck } from "lucid
 
 import { advanceProviderComputerSetup, listProviderComputerSetups } from "@/lib/infrastructure/client";
 import type { HetznerCloudConnectionDto } from "@/lib/infrastructure/contracts";
-import { PORTABLE_HIVRA_SUPPORTED_PROVIDER_VM_CATALOG_RUNTIME_IDS } from "@/lib/infrastructure/portable-provisioner-contract";
 import {
   PROVIDER_SETUP_STAGE_LABELS,
   isProviderComputerSetupTerminal,
   type ProviderComputerSetupView,
 } from "@/lib/infrastructure/provider-computer-setup-contracts";
 import { buildLaunchSetupHref, type PortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
-import { launchOnProviderServer } from "@/lib/infrastructure/launch-on-server";
+import { launchOnProviderServer, providerVmRunsRuntime } from "@/lib/infrastructure/launch-on-server";
 
 import styles from "./Infrastructure.module.css";
 import { LaunchOnServerLink, useLaunchOnServer } from "./LaunchOnServer";
@@ -175,8 +174,7 @@ export function ProviderComputerSetupPanel({
   // This only permits returning to launch, not runtime admission. The launch
   // flow reloads the target's version and capabilities before enabling launch.
   const requestedRuntimeSupported = !launchResourceId
-    || launchResourceId === "linux-desktop"
-    || (PORTABLE_HIVRA_SUPPORTED_PROVIDER_VM_CATALOG_RUNTIME_IDS as readonly string[]).includes(launchResourceId);
+    || providerVmRunsRuntime(launchResourceId);
   const launchTargetId = current?.stage === "environment_prepared" && current.launchReady ? current.targetId : null;
   const expiresAt = current?.enrollmentExpiresAt && PRE_ENROLLMENT_STAGES.has(current.stage)
     ? Date.parse(current.enrollmentExpiresAt)

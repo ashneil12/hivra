@@ -31,7 +31,7 @@ export const doc: DocPage = {
       heading: "Before you start",
       paragraphs: [
         "You need a Hivra account to see any of this. Open **Billing** in the dashboard sidebar (or **Plan and billing** in Settings). The page it opens is titled \"Plan & billing\" and the line under it reads \"Your plan, how you pay, and what you've used.\" A self-hosted installation of Hivra hides Billing.",
-        "- A card, if you want to pay for a Hivra Cloud plan or top up model credits by card. Plan and credit payments go through a hosted checkout, so you never type card details into Hivra itself.\n- A compatible server and an account eligible to connect it, if you want to [run agents on your own server](/docs/connect-your-own-server).\n- A decision about the model: Hivra credits, your own key, or an account you already have. [Choose how your agent gets its model](/docs/models-and-credits) lists what each agent supports.",
+        "- A card, if you want to pay for a Hivra Cloud plan or top up model credits by card. Plan and credit payments go through a hosted checkout, so you never type card details into Hivra itself.\n- A compatible server, if you want to [run agents on your own server](/docs/connect-your-own-server).\n- A decision about the model: Hivra credits, your own key, or an account you already have. [Choose how your agent gets its model](/docs/models-and-credits) lists what each agent supports.",
         "By default the page opens on **Overview** if you have a plan (or a plan on hold) and on **Plans** if you do not. Links from Launch or from a paywall open **Plans**.",
       ],
     },
@@ -50,7 +50,7 @@ export const doc: DocPage = {
         `Paid plans include compute. There are two sizes on sale: ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE}, and ${LARGER_PLAN_PRICE} a month for ${LARGER_PLAN_SIZE}. Where sleep is enabled, an eligible paid KVM agent can [sleep when idle](/docs/open-an-agent). Paid access does not require turning it on.`,
         "1. Open **Billing** and go to the **Plans** view. With no plan yet, the heading reads \"Choose a plan\".\n2. Read the cards. Each one shows vCPU, memory, how many agents and computers it covers, and its idle behaviour. The card for your current plan is marked \"Current plan\".\n3. If a **Billing** control with **Monthly** and **Yearly** is shown, pick one. A saving chip such as \"Save up to N% yearly\" appears beside it when yearly is cheaper than twelve monthly payments. The control only appears when your choice will go through checkout.\n4. Press **Subscribe** on the card with 2 vCPU and 4 GB (the $9.99 a month one) or the card with 4 vCPU and 8 GB ($19.99 a month). The button reads \"Subscribe\" followed by the price.\n5. Complete the hosted checkout. When you return, the page shows \"Activating your subscription...\" while Hivra confirms the payment. You then land back where you started, or on Launch if you came to Plan & billing directly. Open Billing again to see Overview.",
         "If you arrived from Launch, a **Back to your launch** link at the top returns you to where you were, with your choices kept. After checkout the redirect back happens automatically.",
-        "A server you connect uses your own capacity, not Hivra Cloud compute. Your account must be eligible to connect the server.",
+        "A server you connect uses your own capacity, not Hivra Cloud compute.",
         "![An example of the Plans view with plan sizes and idle behaviour](/images/docs/dash-billing-plans.webp \"This example includes the Free card. It may not be available to a new account. Check Billing for your current options.\")",
         "Under the cards, a strip titled \"Bigger machines are planned\" is tagged \"Planned, not available to buy yet\". Treat those as a roadmap, not an option.",
       ],
@@ -116,7 +116,7 @@ export const doc: DocPage = {
     {
       heading: "What Hivra does and does not do",
       paragraphs: [
-        "- A paid plan covers the computer. It does not cover model usage.\n- Signing up alone does not include Hivra Cloud compute. You can use your own server if your account is eligible to connect it.\n- Hivra does not guarantee backups of what is on a computer. Keep your own copies of anything you cannot lose.\n- Bigger machines are shown as planned, and you cannot buy them yet.\n- Your own server is your hardware and your bill. The paid plan is for computers Hivra Cloud runs.",
+        "- A paid plan covers the computer. It does not cover model usage.\n- Signing up alone does not include Hivra Cloud compute. You can connect and launch on your own server on any account.\n- Hivra does not guarantee backups of what is on a computer. Keep your own copies of anything you cannot lose.\n- Bigger machines are shown as planned, and you cannot buy them yet.\n- Your own server is your hardware and your bill. The paid plan is for computers Hivra Cloud runs.",
         "For the raw price comparison against self-hosting, see the [pricing page](/pricing).",
       ],
     },
@@ -132,7 +132,7 @@ export const doc: DocPage = {
     },
     {
       q: "What does a Hivra plan cover?",
-      a: "A hosting plan covers the computers Hivra Cloud runs for you. A server you connect uses your capacity, and your account must be eligible to connect it.",
+      a: "A hosting plan covers the computers Hivra Cloud runs for you. A server you connect uses your own capacity and needs no Hivra Cloud plan.",
     },
     {
       q: "Does the plan include the AI model?",

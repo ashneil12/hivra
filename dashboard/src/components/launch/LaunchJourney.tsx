@@ -108,6 +108,7 @@ import {
   modelAccessOptions,
   modelAccessProblem,
   modelCostNote,
+  normalizeHermesSelfManagedModelAccess,
   recommendedModelAccessMode,
   savedKeyHint,
   withModelAccessDefault,
@@ -1901,9 +1902,12 @@ export function LaunchJourney(
   const choosePreset = (preset: SizePreset) => {
     updateDraft({ resources: { ...preset.resources, source: "custom" } });
   };
-  const hermesSelfManagedAccess = (mode: "hivra-managed" | "self-managed") =>
-    mode === "self-managed" && draft.profileId === "hermes" && draft.modelAccess.provider !== "venice"
-      ? { modelAccess: { ...draft.modelAccess, provider: "venice" as const, model: "", vaultKeyId: null, sendSavedKey: false, baseUrl: "" } } : {};
+  const hermesSelfManagedAccess = (mode: "hivra-managed" | "self-managed") => {
+    const modelAccess = mode === "self-managed" ? normalizeHermesSelfManagedModelAccess(draft.profileId, draft.modelAccess, savedKeys) : null;
+    if (!modelAccess) return {};
+    setCurrentPastedKey("");
+    return { modelAccess };
+  };
   const chooseDestinationMode = (mode: "hivra-managed" | "self-managed") => {
     destination.setMode(mode);
     setWindowsDownloadTask(null);

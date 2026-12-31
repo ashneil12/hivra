@@ -272,3 +272,23 @@ it("pins the panel to one server when opened for it", async () => {
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   expect(screen.queryByText("hivra-other")).not.toBeInTheDocument();
 });
+it.each(["deepseek-harness", "catalog-app", "rustpad"] as const)(
+  "treats Proxmox-only runtime %s as unsupported on Hetzner provider computers",
+  async (runtimeId) => {
+    (listProviderComputerSetups as jest.Mock).mockResolvedValue([{
+      ...view,
+      stage: "environment_prepared",
+      launchReady: true,
+      targetId: "33333333-3333-4333-8333-333333333333",
+    }]);
+    render(<ProviderComputerSetupDialog
+      connection={connection}
+      launchResourceId={runtimeId as never}
+      onClose={jest.fn()}
+      onChanged={jest.fn()}
+    />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/can't run on a Hetzner server yet/);
+    expect(screen.queryByRole("link", { name: "Continue launch" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Choose another place" })).toBeInTheDocument();
+  },
+);

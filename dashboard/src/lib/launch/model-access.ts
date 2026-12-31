@@ -306,6 +306,30 @@ export function freshModelAccess(): LaunchModelAccess {
   return { ...DEFAULT_MODEL_ACCESS };
 }
 
+/**
+ * Normalizes legacy Hermes API-key state when switching to self-managed
+ * infrastructure (which supports Venice API keys only), preventing cross-provider
+ * key leaks and stale `keySource: "saved"` state with a null Vault key ID.
+ */
+export function normalizeHermesSelfManagedModelAccess(
+  profileId: LaunchProfileId | null,
+  access: LaunchModelAccess,
+  savedKeys: readonly SavedModelKey[],
+): LaunchModelAccess | null {
+  const currentProvider = access.provider || VENICE;
+  if (profileId !== "hermes" || currentProvider === VENICE) return null;
+  const savedForVenice = savedKeys.find(key => key.provider === VENICE) ?? null;
+  return {
+    ...access,
+    provider: VENICE,
+    model: "",
+    keySource: savedForVenice ? "saved" : "paste",
+    vaultKeyId: savedForVenice?.id ?? null,
+    sendSavedKey: false,
+    baseUrl: "",
+  };
+}
+
 // ── Providers and models ────────────────────────────────────────────────────
 
 function providerById(id: string): Provider | null {
