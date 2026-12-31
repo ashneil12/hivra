@@ -65,6 +65,9 @@ import {
 } from "./config.mjs";
 import {
   formatGroupedPeerRoster,
+  formatHiddenFooter,
+  formatMeshThreadTable,
+  formatRuntimeDisplayName,
   partitionPeersByLocation,
   resolvePeerMatch,
 } from "../../hivra-agent-link/src/peer-roster.mjs";
@@ -96,7 +99,14 @@ import {
   enableMeshAutostart,
   getMeshAutostartStatus,
 } from "./mesh-autostart.mjs";
-import { discoverLocalSessions } from "./mesh-sessions.mjs";
+import { runMeshMcpServer } from "./mesh-mcp.mjs";
+import { discoverLocalSessions, discoverLocalSessionsWithMeta } from "./mesh-sessions.mjs";
+import {
+  isVirtualTargetNeedle,
+  resolveMeshTarget,
+  runMeshDoctor,
+  saveMeshLsSnapshot,
+} from "./mesh-targeting.mjs";
 import {
   approveMeshJoinCode,
   askPeer,
@@ -265,6 +275,11 @@ const BOOLEAN_FLAGS = new Set([
   "no-browser",
   "verify",
   "sandbox",
+  "include-ephemeral",
+  "verbose",
+  "no-wake",
+  "wake",
+  "no-systemctl",
 ]);
 const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect", "req", "allow", "protect", "finding", "path", "expose", "ports", "scope", "scopes"]);
 const STRING_VALUE_FLAGS = new Set([
@@ -312,6 +327,7 @@ const DAEMON_BACKED_PEER_SUBCOMMANDS = new Set([
   "",
   "ls",
   "list",
+  "peers",
   "checkin",
   "status",
   "send",
@@ -467,10 +483,10 @@ function helpText() {
     "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--tier ...] [--profile full|core] [--accept-memory-consent] [--dry-run] [--json]",
     "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
-    "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
+    "  hivra mesh [ls|sessions|ask|send|reply|inbox|status|start|stop|restart|doctor|mcp|link|autostart] [--json]  Unified Local + Cloud Agent Mesh",
     "  hivra mem <brief|recall|remember|read|forget|list|checkpoint|mode|gbrain|sync-cloud|handoff|claim|backfill|scan|status>",
     "  hivra checkpoint \"<goal>\" (--verified \"<check>\" | --run \"<cmd>\") [--expect \"<cmd/condition>\"] [--expected-count <n>] [--expect-state <s>] [--constraint \"...\"] [--next \"...\"] [--json]",
-    "  hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|wakes|channel|sessions|alias|watch|invite>",
+    "  hivra peer <...>                      Backward-compatible alias for `hivra mesh`",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
     "  hivra qa <init|run|verify|cookies> [plan.json] [--checkpoint] [--json]    Tamper-Evident Multi-Surface QA Harness",
@@ -580,27 +596,45 @@ const SCOPED_HELP = {
     "  hivra mem backfill|scan [--sources <list>] [--dry-run] [--json]",
     "  hivra mem sync-cloud [--dry-run] [--json] | status [--json]",
   ].join("\n"),
-  peer: [
-    "hivra peer — Unified Local + Cloud Agent Mesh",
+  mesh: [
+    "hivra mesh — Unified Local + Cloud Agent Mesh (zero-ID targeting, auto-wake, noise filtering)",
     "",
     "Usage:",
-    "  hivra peer ls [--local|--cloud] [--json]",
-    "  hivra peer checkin [--peer <id>] [--runtime <rt>] [--cwd <dir>] [--state <state>] [--alias <name>] [--json]",
-    "  hivra peer status <state> [--summary <text>] [--json]",
-    "  hivra peer send <peer> <message> [--wake] [--with-git] [--no-ping] [--json]",
-    "  hivra peer ask <peer> <question> [--wake] [--timeout <ms>] [--json]",
-    "  hivra peer reply <message-id> <reply> [--json]",
+    "  hivra mesh [ls] [--local|--cloud] [--all] [--verbose] [--json]           List active coding threads (hides temp/subagent noise by default)",
+    "  hivra mesh ask <latest|antigravity|claude|codex|repo|1|peer> \"<q>\" [--no-wake] [--timeout <ms>] [--json]",
+    "  hivra mesh send <target> \"<message>\" [--local|--cloud] [--files a,b] [--no-ping] [--json]",
+    "  hivra mesh reply <message-id> \"<reply>\" [--json]",
+    "  hivra mesh inbox [--ack] [--peek] [--json]",
+    "  hivra mesh sessions [--runtime all|claude-code|codex|antigravity] [--all] [--verbose] [--json]",
+    "  hivra mesh thread <thread-id> [--json] | history [--peer <id>] [--q <text>] [--json]",
+    "  hivra mesh share <file|--diff|text> [--to <target>] [--json] | fetch <artifact-id> [--out <path>]",
+    "  hivra mesh broadcast \"<message>\" [--json] | alias <ls|set|rm> [args...] | wakes [ls|status|cancel|pause|resume] | watch",
+    "  hivra mesh start|stop|restart|status|serve|autostart [status|enable|disable] [--json]",
+    "  hivra mesh doctor [--json]            Check daemon, autostart env, macOS TCC skill isolation & runtimes",
+    "  hivra mesh mcp                        Start focused Hivra Mesh stdio MCP server",
+    "  hivra mesh link [--agent <list|all>] [--dry-run] [--json]  Wire coding agents & start local mesh",
+  ].join("\n"),
+  peer: [
+    "hivra peer — Alias for `hivra mesh` (prefer `hivra mesh <command>`)",
+    "",
+    "Usage:",
+    "  hivra peer ls [--local|--cloud] [--all] [--verbose] [--json]",
+    "  hivra peer ask <latest|antigravity|claude|codex|repo|1|peer> \"<question>\" [--wake] [--timeout <ms>] [--json]",
+    "  hivra peer send <target> \"<message>\" [--local|--cloud] [--with-git] [--no-ping] [--json]",
+    "  hivra peer reply <message-id> \"<reply>\" [--json]",
     "  hivra peer receipt <message-id> [--wait <ms>] [--json]",
-    "  hivra peer thread <message-id|thread-id> [--json]",
-    "  hivra peer share <peer> --file <path>|--diff|--text <str> [--json]",
-    "  hivra peer fetch <artifact-id> [--json]",
+    "  hivra peer thread <thread-id> [--json]",
+    "  hivra peer share <file|--diff|text> [--to <target>] [--json]",
+    "  hivra peer fetch <artifact-id> [--out <path>] [--json]",
     "  hivra peer inbox [--ack] [--json]",
-    "  hivra peer broadcast <message> [--json]",
+    "  hivra peer broadcast \"<message>\" [--json]",
     "  hivra peer alias <ls|set|rm> [args...] [--json]",
-    "  hivra peer wakes [status|pause|resume|cancel] [--json]",
-    "  hivra peer channel <ls|create|post|read|members> [args...] [--json]",
-    "  hivra peer sessions [--runtime <all|claude-code|codex|antigravity>] [--json]",
-    "  hivra peer invite [agent] [--name <label>] [--alias <alias>] [--json]",
+    "  hivra peer wakes [ls|status|pause|resume|cancel] [--json]",
+    "  hivra peer channel <ls|create|post|show|join|leave> [args...] [--json]",
+    "  hivra peer sessions [--runtime <all|claude-code|codex|antigravity>] [--all] [--verbose] [--json]",
+    "  hivra peer checkin [--peer <id>] [--runtime <rt>] [--cwd <dir>] [--state <state>] [--alias <name>] [--json]",
+    "  hivra peer status <target> [--local|--cloud] [--json]",
+    "  hivra peer watch [--local|--cloud] [--json] | invite [agent] [--json]",
   ].join("\n"),
   move: [
     "hivra move — Local <-> Cloud Lift-and-Shift",
@@ -1135,28 +1169,10 @@ export async function runCli(
     return result.ok ? 0 : 1;
   }
 
-  if (cmd === "mesh") {
-    const action = (sub || "status").toLowerCase();
+  if (cmd === "mesh" || cmd === "peer") {
+    const isLegacyPeerAlias = cmd === "peer";
+    const action = (sub || "ls").toLowerCase();
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
-
-    if (action === "status") {
-      const healthy = await isMeshDaemonHealthy({ socketPath, timeoutMs: 300 });
-      const enabled = isFeatureEnabled("agent-mesh", stateDir);
-      const peers = healthy ? await listPeers({ socketPath }).catch(() => []) : [];
-      emit(
-        { ok: true, enabled, running: healthy, socketPath, peerCount: peers.length },
-        {
-          json,
-          stdout,
-          lines: [
-            `Mesh feature : ${enabled ? "ON" : "OFF"}`,
-            `Mesh daemon  : ${healthy ? "running" : "stopped"} (${socketPath})`,
-            `Online peers : ${peers.length}`,
-          ],
-        },
-      );
-      return 0;
-    }
 
     if (action === "start") {
       if (!isFeatureEnabled("agent-mesh", stateDir)) {
@@ -1197,7 +1213,7 @@ export async function runCli(
       return res.warning ? 1 : 0;
     }
 
-    if (action === "serve") {
+    if (action === "serve" || action === "daemon") {
       const daemon = await startMeshDaemon({
         socketPath,
         cliDir: stateDir,
@@ -1247,7 +1263,7 @@ export async function runCli(
         return 0;
       }
       if (subAction === "enable") {
-        const res = enableMeshAutostart({ homeDir, dryRun });
+        const res = enableMeshAutostart({ homeDir, dryRun, skipSystemCtl: flagBool(flags["no-systemctl"]) });
         emit(res, {
           json,
           stdout,
@@ -1256,7 +1272,7 @@ export async function runCli(
         return 0;
       }
       if (subAction === "disable") {
-        const res = disableMeshAutostart({ homeDir, dryRun });
+        const res = disableMeshAutostart({ homeDir, dryRun, skipSystemCtl: flagBool(flags["no-systemctl"]) });
         emit(res, {
           json,
           stdout,
@@ -1267,10 +1283,102 @@ export async function runCli(
       throw new Error("Usage: hivra mesh autostart <status|enable|disable> [--dry-run] [--json]");
     }
 
-    throw new Error("Usage: hivra mesh <start|stop|restart|status|serve|autostart>");
-  }
+    if (action === "doctor") {
+      const report = await runMeshDoctor({ socketPath, homeDir, env: process.env });
+      const lines = [
+        `Hivra Mesh Doctor (${report.ok ? "READY" : "NEEDS ATTENTION"})`,
+        ...report.checks.map((c) => {
+          const icon = c.status === "pass" ? "OK  " : c.status === "warn" ? "WARN" : "FAIL";
+          return `  [${icon}] ${c.name}: ${c.detail}${c.fix ? `\n         Fix: ${c.fix}` : ""}`;
+        }),
+      ];
+      emit(report, { json, stdout, lines });
+      return report.ok ? 0 : 1;
+    }
 
-  if (cmd === "peer") {
+    if (action === "link") {
+      const dryRun = flagBool(flags["dry-run"]);
+      const rawAgentFlag =
+        typeof flags.agent === "string" && flags.agent.trim()
+          ? flags.agent
+          : typeof flags.agents === "string" && flags.agents.trim()
+            ? flags.agents
+            : "";
+      const requestedAgents = rawAgentFlag
+        ? rawAgentFlag.split(",").map((a) => a.trim()).filter(Boolean)
+        : null;
+      const agentInstall = installHivraForAgents({
+        agents: requestedAgents,
+        homeDir,
+        stateDir,
+        tier: typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop",
+        includeMcp: !flagBool(flags["no-mcp"]),
+        installHooks: !flagBool(flags["no-hooks"]),
+        dryRun,
+      });
+      const daemonRes = dryRun
+        ? { dryRun: true, socketPath, healthy: await isMeshDaemonHealthy({ socketPath }) }
+        : await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+      emit(
+        { ok: Boolean(agentInstall.ok), dryRun, agents: agentInstall, mesh: daemonRes },
+        {
+          json,
+          stdout,
+          lines: [
+            `${dryRun ? "DRY RUN" : "LINKED"} Hivra Mesh wired for ${agentInstall.installed.map((a) => a.name).join(", ") || "0 detected agents"}`,
+            `Mesh daemon: ${daemonRes.socketPath} (${daemonRes.started ? "started" : daemonRes.healthy === false ? "stopped" : "running"})`,
+          ],
+        },
+      );
+      return agentInstall.ok ? 0 : 1;
+    }
+
+    if (action === "peer-id") {
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
+      const runtime = typeof flags.runtime === "string" && flags.runtime.trim() ? flags.runtime.trim() : "local-cli";
+      const sessionRef = typeof flags.session === "string" && flags.session.trim() ? flags.session.trim() : undefined;
+      const peerId = deriveLocalPeerId({ runtime, cwd: cwdResolved, sessionRef });
+      const gitBranch = detectGitBranchSafe(cwdResolved);
+      emit(
+        { ok: true, peerId, runtime, cwd: cwdResolved, gitBranch },
+        {
+          json,
+          stdout,
+          lines: [`Peer ID: ${peerId}`, `  Workspace: ${cwdResolved}${gitBranch ? ` [${gitBranch}]` : ""}`],
+        },
+      );
+      return 0;
+    }
+
+    // `hivra mesh status` (no target argument) reports daemon health; `hivra mesh status <target>` inspects a peer
+    if (action === "status" && !isLegacyPeerAlias && !positionals[2]) {
+      const healthy = await isMeshDaemonHealthy({ socketPath, timeoutMs: 300 });
+      const enabled = isFeatureEnabled("agent-mesh", stateDir);
+      const meta = healthy
+        ? await listPeersWithMeta({ socketPath, includeEphemeral: false }).catch(() => ({ peers: [], hiddenCount: 0 }))
+        : { peers: [], hiddenCount: 0 };
+      emit(
+        {
+          ok: true,
+          enabled,
+          running: healthy,
+          socketPath,
+          peerCount: meta.peers.length,
+          hiddenCount: meta.hiddenCount || 0,
+        },
+        {
+          json,
+          stdout,
+          lines: [
+            `Mesh feature : ${enabled ? "ON" : "OFF"}`,
+            `Mesh daemon  : ${healthy ? "running" : "stopped"} (${socketPath})`,
+            `Online peers : ${meta.peers.length}${meta.hiddenCount > 0 ? ` (${meta.hiddenCount} background runs hidden)` : ""}`,
+          ],
+        },
+      );
+      return 0;
+    }
+
     if (!isFeatureEnabled("agent-mesh", stateDir)) {
       emit(
         { ok: false, disabled: "agent-mesh", error: 'Feature "agent-mesh" is disabled. Enable it with: hivra features enable agent-mesh' },
@@ -1278,17 +1386,60 @@ export async function runCli(
       );
       return 1;
     }
-    const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
-    if (DAEMON_BACKED_PEER_SUBCOMMANDS.has(sub || "")) {
-      await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+
+    if (action === "mcp") {
+      await runMeshMcpServer({ homeDir, cliDir: stateDir, env: process.env, socketPath });
+      return 0;
+    }
+
+    const peerSub = action;
+    if (DAEMON_BACKED_PEER_SUBCOMMANDS.has(peerSub)) {
+      const ensureRes = await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+      if (ensureRes?.warning) {
+        emit(
+          {
+            ok: false,
+            code: "mesh_daemon_unavailable",
+            error: `Local mesh daemon is not running (${ensureRes.warning}).`,
+            recovery_hint: "Run: hivra mesh doctor",
+          },
+          {
+            json,
+            stdout,
+            lines: [
+              `Mesh daemon is not running (${ensureRes.warning}).`,
+              "Run: hivra mesh doctor",
+            ],
+          },
+        );
+        return 1;
+      }
     }
 
     const location = flags.local ? "local" : flags.cloud ? "cloud" : undefined;
+    const includeEphemeral = flagBool(flags.all) || flagBool(flags["include-ephemeral"]);
+    const verbose = flagBool(flags.verbose);
 
-    if (!sub || sub === "ls" || sub === "list") {
-      const { peers, offlineAliases } = await listPeersWithMeta({ socketPath, location });
+    if (peerSub === "ls" || peerSub === "list" || peerSub === "peers") {
+      const { peers, offlineAliases, hiddenCount } = await listPeersWithMeta({
+        socketPath,
+        location,
+        includeEphemeral,
+      });
       const grouped = partitionPeersByLocation(peers);
-      const rosterLines = formatGroupedPeerRoster(peers);
+      saveMeshLsSnapshot(peers, { cliDir: stateDir, homeDir });
+
+      let rosterLines;
+      if (isLegacyPeerAlias) {
+        rosterLines = formatGroupedPeerRoster(peers);
+        const hiddenFooter = formatHiddenFooter(peers.length, hiddenCount);
+        if (hiddenFooter) {
+          rosterLines.push("");
+          rosterLines.push(hiddenFooter);
+        }
+      } else {
+        rosterLines = formatMeshThreadTable(peers, { hiddenCount, verbose });
+      }
       if (offlineAliases.length > 0) {
         rosterLines.push("Offline aliased peers:");
         for (const a of offlineAliases) {
@@ -1298,6 +1449,8 @@ export async function runCli(
       emit(
         {
           count: peers.length,
+          hiddenCount,
+          hidden_count: hiddenCount,
           localCount: grouped.localCount,
           cloudCount: grouped.cloudCount,
           localPeers: grouped.localPeers,
@@ -1314,7 +1467,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "checkin") {
+    if (peerSub === "checkin") {
       const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
       const runtime = typeof flags.runtime === "string" && flags.runtime.trim() ? flags.runtime.trim() : undefined;
       const sessionRef = typeof flags.session === "string" && flags.session.trim() ? flags.session.trim() : undefined;
@@ -1332,7 +1485,10 @@ export async function runCli(
           state: typeof flags.state === "string" ? flags.state : "idle",
           summary: typeof flags.summary === "string" ? flags.summary : undefined,
           session_ref: sessionRef,
-          ttl_seconds: flags.ttl !== undefined ? Number(flags.ttl) : 300,
+          ttl_ms:
+            flags.ttl !== undefined && Number.isFinite(Number(flags.ttl))
+              ? Math.max(1000, Math.floor(Number(flags.ttl) * 1000))
+              : 300_000,
         },
         { socketPath, timeoutMs: 1500 },
       );
@@ -1351,11 +1507,18 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "status") {
+    if (peerSub === "status") {
       const target = positionals[2];
-      if (!target) throw new Error("Usage: hivra peer status <peer> [--local|--cloud]");
-      const peers = await listPeers({ socketPath, location });
-      const resolved = resolvePeerMatch(peers, target, { location, command: "hivra peer status" });
+      if (!target) throw new Error("Usage: hivra mesh status <target> [--local|--cloud]");
+      const resolved = await resolveMeshTarget(target, {
+        socketPath,
+        homeDir,
+        cliDir: stateDir,
+        cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+        location,
+        autoRegister: false,
+        command: isLegacyPeerAlias ? "hivra peer status" : "hivra mesh status",
+      });
       if (resolved.status === "ambiguous") {
         emit(
           { ok: false, code: "ambiguous_peer", error: resolved.error, candidates: resolved.candidates },
@@ -1364,30 +1527,62 @@ export async function runCli(
         return 1;
       }
       if (resolved.status !== "matched" || !resolved.peer) {
-        emit({ ok: false, error: `Peer "${target}" not found.` }, { json, stdout });
+        emit(
+          { ok: false, error: resolved.error || `Peer "${target}" not found.`, recovery_hint: resolved.recovery_hint || "Run: hivra mesh ls" },
+          { json, stdout, lines: [resolved.error || `Peer "${target}" not found.`, `Run: hivra mesh ls`] },
+        );
         return 1;
       }
       emit({ ok: true, peer: resolved.peer }, { json, stdout });
       return 0;
     }
 
-    if (sub === "send") {
-      const toPeerId = positionals[2];
+    if (peerSub === "send") {
+      const rawTarget = positionals[2];
       const body = positionals.slice(3).join(" ").trim();
-      if (!toPeerId || !body) {
-        throw new Error('Usage: hivra peer send <peer> "<message>" [--local|--cloud] [--files a,b] [--memory slug] [--with-git] [--thread <id>]');
+      if (!rawTarget || !body) {
+        throw new Error('Usage: hivra mesh send <target> "<message>" [--local|--cloud] [--files a,b] [--memory slug] [--with-git] [--thread <id>]');
       }
+      const sendCwd = typeof flags.cwd === "string" ? flags.cwd : process.cwd();
+      const fromPeerId = typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: sendCwd });
+      const resolved = await resolveMeshTarget(rawTarget, {
+        socketPath,
+        homeDir,
+        cliDir: stateDir,
+        cwd: sendCwd,
+        location,
+        fromPeerId,
+        autoRegister: true,
+        command: isLegacyPeerAlias ? "hivra peer send" : "hivra mesh send",
+      });
+      if (resolved.status === "ambiguous") {
+        emit(
+          { ok: false, code: "ambiguous_peer", error: resolved.error, candidates: resolved.candidates || [] },
+          { json, stdout, lines: resolved.error.split("\n") },
+        );
+        return 1;
+      }
+      if (resolved.status === "none" && isVirtualTargetNeedle(rawTarget)) {
+        const msg = resolved.error || `No thread matched "${rawTarget}".`;
+        const hint = resolved.recovery_hint || "Run: hivra mesh ls";
+        emit(
+          { ok: false, code: "peer_not_found", error: msg, recovery_hint: hint },
+          { json, stdout, lines: [msg, hint] },
+        );
+        return 1;
+      }
+      const toPeerId = resolved.peer?.peer_id || rawTarget;
       try {
         const res = await sendPeerMessage(
           {
             toPeerId,
             body,
-            location,
-            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd() }),
+            location: resolved.peer?.location || location,
+            fromPeerId,
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
             inReplyTo: typeof flags["reply-to"] === "string" ? flags["reply-to"] : undefined,
             kind: typeof flags.kind === "string" ? flags.kind : "note",
-            cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+            cwd: sendCwd,
             files: parseAgentList(flags.files) || undefined,
             memorySlugs: parseAgentList(flags.memory) || undefined,
             withGit: flags["no-git"] ? false : true,
@@ -1430,38 +1625,95 @@ export async function runCli(
       }
     }
 
-    if (sub === "ask") {
-      const toPeerId = positionals[2];
+    if (peerSub === "ask") {
+      const rawTarget = positionals[2];
       const question = positionals.slice(3).join(" ").trim();
-      if (!toPeerId || !question) {
-        throw new Error('Usage: hivra peer ask <peer> "<question>" [--local|--cloud] [--files a,b] [--memory slug] [--with-git] [--wake] [--timeout 45000]');
+      if (!rawTarget || !question) {
+        throw new Error('Usage: hivra mesh ask <latest|antigravity|claude|codex|repo|1|peer> "<question>" [--no-wake] [--local|--cloud] [--files a,b] [--timeout 45000]');
       }
+      const askCwd = typeof flags.cwd === "string" ? flags.cwd : process.cwd();
+      const fromPeerId = typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: askCwd });
+      const resolved = await resolveMeshTarget(rawTarget, {
+        socketPath,
+        homeDir,
+        cliDir: stateDir,
+        cwd: askCwd,
+        location,
+        fromPeerId,
+        autoRegister: true,
+        command: isLegacyPeerAlias ? "hivra peer ask" : "hivra mesh ask",
+      });
+      if (resolved.status === "ambiguous") {
+        emit(
+          { ok: false, code: "ambiguous_peer", error: resolved.error, candidates: resolved.candidates || [] },
+          { json, stdout, lines: resolved.error.split("\n") },
+        );
+        return 1;
+      }
+      if (resolved.status !== "matched" || !resolved.peer) {
+        const msg = resolved.error || `No active or resumable thread matched "${rawTarget}".`;
+        const hint = resolved.recovery_hint || "Run: hivra mesh ls";
+        emit(
+          { ok: false, code: "peer_not_found", error: msg, recovery_hint: hint },
+          { json, stdout, lines: [msg, hint] },
+        );
+        return 1;
+      }
+      const wantWake = flags["no-wake"] ? false : flags.wake !== undefined ? flagBool(flags.wake) : !isLegacyPeerAlias;
+      const targetPeer = resolved.peer;
+      const rtDisplay = formatRuntimeDisplayName(targetPeer.runtime);
+      const topicPreview = String(targetPeer.title || targetPeer.summary || targetPeer.repo_label || "").trim().slice(0, 56);
+      if (wantWake && !json && targetPeer.location !== "cloud") {
+        stderr.write(`Waking ${rtDisplay}${topicPreview ? ` ("${topicPreview}")` : ""}…\n`);
+      }
+      const askStartMs = Date.now();
       try {
         const res = await askPeer(
           {
-            toPeerId,
+            toPeerId: targetPeer.peer_id,
             question,
-            location,
-            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd() }),
+            location: targetPeer.location || location,
+            fromPeerId,
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
-            wake: flagBool(flags.wake),
+            wake: wantWake,
             timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 300_000,
             silenceTimeoutMs: flags["silence-timeout"] !== undefined ? Number(flags["silence-timeout"]) : undefined,
             maxDurationMs: flags["max-duration"] !== undefined ? Number(flags["max-duration"]) : undefined,
-            cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+            cwd: askCwd,
             files: parseAgentList(flags.files) || undefined,
             memorySlugs: parseAgentList(flags.memory) || undefined,
             withGit: flags["no-git"] ? false : true,
           },
           { socketPath, fetchImpl },
         );
-        emit(res, {
-          json,
-          stdout,
-          lines: res.answer
-            ? [`ANSWER from ${res.answer.from_peer_id}:\n${res.answer.body}`]
-            : [`QUEUED question -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id}`],
-        });
+        const elapsedSec = ((Date.now() - askStartMs) / 1000).toFixed(1);
+        const wakeFailed = wantWake && !res.answer && res.routed === "local_inbox_fallback";
+        if (wakeFailed) {
+          const errMsg = res.wake?.reason || res.wake?.error || `Could not wake ${rtDisplay}.`;
+          const hint = res.wake?.recovery_hint || "Run: hivra mesh doctor";
+          emit(
+            { ...res, ok: false, target: targetPeer, error: errMsg, recovery_hint: hint },
+            {
+              json,
+              stdout,
+              lines: [
+                `${rtDisplay} wake failed: ${errMsg}`,
+                `Fix: ${hint}`,
+              ],
+            },
+          );
+          return 1;
+        }
+        emit(
+          { ...res, target: targetPeer, auto_registered: Boolean(resolved.autoRegistered) },
+          {
+            json,
+            stdout,
+            lines: res.answer
+              ? [`${rtDisplay} (${elapsedSec}s): ${res.answer.body}`]
+              : [`QUEUED question -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id}`],
+          },
+        );
         return 0;
       } catch (err) {
         if (err?.code === "ambiguous_peer") {
@@ -1475,7 +1727,7 @@ export async function runCli(
       }
     }
 
-    if (sub === "reply") {
+    if (peerSub === "reply") {
       const messageId = positionals[2];
       const body = positionals.slice(3).join(" ").trim();
       if (!messageId || !body) {
@@ -1506,7 +1758,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "receipt") {
+    if (peerSub === "receipt") {
       const messageId = positionals[2];
       if (!messageId) {
         throw new Error("Usage: hivra peer receipt <message-id> [--wait <ms>] [--json]");
@@ -1527,7 +1779,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "history") {
+    if (peerSub === "history") {
       const res = await getPeerHistory({
         peerId: typeof flags.peer === "string" ? flags.peer : undefined,
         threadId: typeof flags.thread === "string" ? flags.thread : undefined,
@@ -1549,7 +1801,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "convos" || sub === "conversations") {
+    if (peerSub === "convos" || peerSub === "conversations") {
       const res = await listPeerConversations(
         {
           query: typeof flags.query === "string" ? flags.query : typeof flags.q === "string" ? flags.q : undefined,
@@ -1584,7 +1836,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "convo" || sub === "conversation") {
+    if (peerSub === "convo" || peerSub === "conversation") {
       const convId = positionals[2];
       if (!convId) throw new Error("Usage: hivra peer convo <conversation-id> [--offset N] [--limit N] [--json]");
       const res = await readPeerConversation(
@@ -1606,7 +1858,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "sync-convos") {
+    if (peerSub === "sync-convos") {
       const runtimes = typeof flags.runtime === "string" ? flags.runtime.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
       const res = await syncPeerConversations(
         {
@@ -1626,7 +1878,7 @@ export async function runCli(
       return res.ok ? 0 : 1;
     }
 
-    if (sub === "thread") {
+    if (peerSub === "thread") {
       const threadId = positionals[2];
       if (!threadId) throw new Error("Usage: hivra peer thread <thread-id> [--json]");
       const res = await getPeerThread(threadId, { socketPath });
@@ -1644,7 +1896,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "share") {
+    if (peerSub === "share") {
       const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
       const targetArg = positionals[2];
       const includeGitDiff = Boolean(flags.diff);
@@ -1707,7 +1959,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "fetch") {
+    if (peerSub === "fetch") {
       const artifactId = positionals[2];
       if (!artifactId) throw new Error("Usage: hivra peer fetch <artifact-id> [--out <path>] [--json]");
       const res = await fetchPeerArtifact(artifactId, {
@@ -1725,7 +1977,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "inbox") {
+    if (peerSub === "inbox") {
       const shouldAck = flags.peek ? false : Boolean(flags.ack || flags["mark-read"]);
       const explicitPeer = typeof flags.peer === "string" ? flags.peer : positionals[2] || "";
       if (explicitPeer) {
@@ -1774,7 +2026,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "broadcast") {
+    if (peerSub === "broadcast") {
       const body = positionals.slice(2).join(" ").trim();
       if (!body) throw new Error('Usage: hivra peer broadcast "<message>" [--files a,b] [--memory slug] [--with-git] [--thread <id>]');
       const res = await broadcastPeerMessage(
@@ -1798,7 +2050,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "alias") {
+    if (peerSub === "alias") {
       const aliasAction = (positionals[2] || "ls").toLowerCase();
       if (aliasAction === "ls" || aliasAction === "list") {
         const aliases = await listPeerAliases({ socketPath });
@@ -1855,7 +2107,7 @@ export async function runCli(
       throw new Error("Usage: hivra peer alias <ls|set|rm> [alias] [peer]");
     }
 
-    if (sub === "watch") {
+    if (peerSub === "watch") {
       if (!json) {
         const initialPeers = await listPeers({ socketPath, location }).catch(() => []);
         for (const line of formatGroupedPeerRoster(initialPeers)) {
@@ -1903,7 +2155,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "join") {
+    if (peerSub === "join") {
       const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
       const res = await joinMeshLocally({
         name: typeof flags.name === "string" ? flags.name : undefined,
@@ -1926,7 +2178,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "approve") {
+    if (peerSub === "approve") {
       const codeArg = positionals[2];
       if (!codeArg) throw new Error("Usage: hivra peer approve <code|approve_url> [--deny] [--json]");
       const res = await approveMeshJoinCode(codeArg, {
@@ -1946,7 +2198,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "remove" || sub === "rm" || sub === "kick") {
+    if (peerSub === "remove" || peerSub === "rm" || peerSub === "kick") {
       const targetArg = positionals[2];
       if (!targetArg) throw new Error("Usage: hivra peer remove <peer_id_or_alias> [--local-only] [--no-revoke] [--reason <text>] [--json]");
       const res = await removePeer(targetArg, {
@@ -1966,7 +2218,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "invite") {
+    if (peerSub === "invite") {
       const agentArg = positionals[2] || (typeof flags.agent === "string" ? flags.agent : "custom");
       const label = typeof flags.name === "string" ? flags.name : typeof flags.label === "string" ? flags.label : undefined;
       const alias = typeof flags.alias === "string" ? flags.alias : undefined;
@@ -2006,7 +2258,7 @@ export async function runCli(
       return 0;
     }
 
-    if (sub === "wakes" || sub === "wake") {
+    if (peerSub === "wakes" || peerSub === "wake") {
       const action = positionals[2] || "ls";
       if (action === "ls" || action === "list") {
         const res = await listPeerWakes({
@@ -2066,7 +2318,7 @@ export async function runCli(
       throw new Error("Usage: hivra peer wakes <ls|status <id>|cancel <id>|pause <peer>|resume <peer>>");
     }
 
-    if (sub === "channel" || sub === "channels") {
+    if (peerSub === "channel" || peerSub === "channels") {
       const action = positionals[2] || "ls";
       if (action === "ls" || action === "list") {
         const res = await listMeshChannels({ socketPath });
@@ -2173,31 +2425,31 @@ export async function runCli(
       throw new Error("Usage: hivra peer channel <ls|create|show|join|leave|post> ...");
     }
 
-    if (sub === "sessions") {
-      const sessions = discoverLocalSessions({
+    if (peerSub === "sessions") {
+      const { sessions, hiddenCount } = discoverLocalSessionsWithMeta({
         runtime: typeof flags.runtime === "string" ? flags.runtime : "all",
         cwd: typeof flags.cwd === "string" ? flags.cwd : null,
         limit: flags.limit !== undefined ? Number(flags.limit) : 20,
+        includeEphemeral,
         homeDir,
       });
+      saveMeshLsSnapshot(sessions, { cliDir: stateDir, homeDir });
       emit(
-        { ok: true, count: sessions.length, sessions },
+        { ok: true, count: sessions.length, hiddenCount, hidden_count: hiddenCount, sessions },
         {
           json,
           stdout,
-          lines:
-            sessions.length === 0
-              ? ["No resumable local Claude Code, Codex, or Antigravity sessions found."]
-              : sessions.map(
-                  (s) =>
-                    `[${s.runtime.padEnd(11)}] ${s.session_id}  ${(s.updated_at || "").slice(0, 16)}  ${s.repo_label ? `(${s.repo_label}) ` : ""}${s.title}`,
-                ),
+          lines: formatMeshThreadTable(sessions, {
+            hiddenCount,
+            verbose,
+            emptyText: "No resumable local Claude Code, Codex, or Antigravity sessions found.",
+          }),
         },
       );
       return 0;
     }
 
-    throw new Error("Usage: hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|wakes|channel|sessions|alias|watch|invite>");
+    throw new Error("Usage: hivra mesh <ls|sessions|ask|send|reply|inbox|thread|share|fetch|broadcast|alias|wakes|watch|start|stop|restart|status|serve|autostart|doctor|mcp|link>");
   }
 
   if (cmd === "move") {

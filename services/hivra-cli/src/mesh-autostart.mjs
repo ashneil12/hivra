@@ -76,7 +76,22 @@ function escapeXml(value) {
 
 function escapeSystemdArg(value) {
   const str = assertSafeServicePath(value, "systemd path");
-  return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`;
+  return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`;
+}
+
+function escapeSystemdPath(value) {
+  const str = assertSafeServicePath(value, "systemd path");
+  return str.replace(/%/g, "%%");
+}
+
+function escapeSystemdEnvAssignment(key, value) {
+  const safeVal = assertSafeServicePath(value, `systemd env ${key}`);
+  // Per systemd.exec(5), Environment= does not expand $ or unescape $$, so keep $ literal.
+  const escaped = `${key}=${safeVal}`
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/%/g, "%%");
+  return `"${escaped}"`;
 }
 
 function assertSafeBatchPath(value, label) {
@@ -121,8 +136,14 @@ export function resolveMeshAutostartConfig({
       "  <true/>",
       "  <key>KeepAlive</key>",
       "  <true/>",
+      "  <key>ProcessType</key>",
+      "  <string>Interactive</string>",
+      "  <key>WorkingDirectory</key>",
+      `  <string>${escapeXml(safeHome)}</string>`,
       "  <key>EnvironmentVariables</key>",
       "  <dict>",
+      "    <key>HOME</key>",
+      `    <string>${escapeXml(safeHome)}</string>`,
       "    <key>PATH</key>",
       `    <string>${escapeXml(envPath)}</string>`,
       "  </dict>",
@@ -163,6 +184,8 @@ export function resolveMeshAutostartConfig({
     "",
     "[Service]",
     "Type=simple",
+    `WorkingDirectory=${escapeSystemdPath(safeHome)}`,
+    `Environment=${escapeSystemdEnvAssignment("HOME", safeHome)}`,
     `ExecStart=${escapeSystemdArg(safeNode)} ${escapeSystemdArg(entry)} mesh serve`,
     "Restart=on-failure",
     "RestartSec=2",
@@ -208,8 +231,8 @@ export function enableMeshAutostart({
       throw new Error(`Refusing to write mesh autostart unit to non-regular or symlinked path: ${cfg.filePath}`);
     }
     const existed = Boolean(existingStat);
-    fs.mkdirSync(path.dirname(cfg.filePath), { recursive: true });
-    fs.mkdirSync(cfg.logDir, { recursive: true });
+    fs.mkdirSync(path.dirname(cfg.filePath), { recursive: true, mode: 0o755 });
+    fs.mkdirSync(cfg.logDir, { recursive: true, mode: 0o700 });
     const tmp = `${cfg.filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
     try {
       fs.writeFileSync(tmp, cfg.content, { encoding: "utf8", mode: 0o644, flag: "wx" });
@@ -270,7 +293,16 @@ export function disableMeshAutostart({
   execImpl = execFileSync,
 } = {}) {
   const cfg = resolveMeshAutostartConfig({ homeDir, platform });
-  const existed = fs.existsSync(cfg.filePath);
+  let existingStat = null;
+  try {
+    existingStat = fs.lstatSync(cfg.filePath);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+    throw new Error(`Refusing to disable mesh autostart on non-regular or symlinked path: ${cfg.filePath}`);
+  }
+  const existed = Boolean(existingStat);
 
   if (!dryRun && existed) {
     if (!skipSystemCtl) {

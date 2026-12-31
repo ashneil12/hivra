@@ -1,4 +1,324 @@
+import os from "node:os";
 import path from "node:path";
+
+const RUNTIME_DISPLAY_NAMES = {
+  antigravity: "Antigravity",
+  agy: "Antigravity",
+  "claude-code": "Claude Code",
+  claude: "Claude Code",
+  codex: "Codex",
+  dot: "Codex",
+  opencode: "OpenCode",
+  cursor: "Cursor",
+  "gemini-cli": "Gemini CLI",
+  gemini: "Gemini CLI",
+  hermes: "Hermes",
+  "local-cli": "Local CLI",
+  custom: "Agent",
+};
+
+const RUNTIME_ALIASES = {
+  agy: "antigravity",
+  antigravity: "antigravity",
+  claude: "claude-code",
+  "claude-code": "claude-code",
+  codex: "codex",
+  dot: "codex",
+  opencode: "opencode",
+  cursor: "cursor",
+  gemini: "gemini-cli",
+  "gemini-cli": "gemini-cli",
+  hermes: "hermes",
+};
+
+export function normalizeRuntimeKey(raw) {
+  const key = String(raw || "").trim().toLowerCase();
+  return RUNTIME_ALIASES[key] || key;
+}
+
+export function formatRuntimeDisplayName(raw) {
+  const key = String(raw || "").trim().toLowerCase();
+  return RUNTIME_DISPLAY_NAMES[key] || (key ? key.charAt(0).toUpperCase() + key.slice(1) : "Agent");
+}
+
+export function formatRuntimeShortTarget(raw) {
+  const norm = normalizeRuntimeKey(raw);
+  if (norm === "claude-code") return "claude";
+  if (norm === "gemini-cli") return "gemini";
+  return norm || "agent";
+}
+
+export function formatRelativeAge(isoString, { nowMs = Date.now() } = {}) {
+  if (!isoString) return "";
+  const parsed = Date.parse(String(isoString));
+  if (!Number.isFinite(parsed)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (diffSec < 60) return "now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
+const EPHEMERAL_PROMPT_PATTERNS = [
+  /^LATEST\s+BROWSER\s+REPL\s+RESULT\b/i,
+  /^You\s+are\s+an?\s+isolated\s+(?:[A-Za-z0-9_-]+\s+)?(?:browser|vision)\b/i,
+  /^(?:\/plan\s+)?You\s+are\s+(?:[A-Za-z0-9_-]+\s+)?Browser's\s+(?:fast\s+JS-REPL|autonomous\s+coding-agent)\b/i,
+  /^You\s+are\s+a\s+strict,\s*fair\s+benchmark\s+evaluator\b/i,
+  /^Inspect\s+ONLY\s+the\s+screenshot\b/i,
+  /^Audit\s+ONLY\b/i,
+  /^Return\s+ONLY\s+JSON\b/i,
+  /^smoke\s+test(?:\s*[:—-]|$)/i,
+  /^\[HIVRA\s+PEER\s+(?:QUESTION|MESSAGE)\b/i,
+];
+
+function normalizePosixPath(rawPath) {
+  return String(rawPath || "").trim().replaceAll("\\", "/");
+}
+
+function stripMacPrivatePrefix(absPath) {
+  return absPath.startsWith("/private/") ? absPath.slice("/private".length) : absPath;
+}
+
+function isPathWithinDir(targetPath, baseDir) {
+  if (!targetPath || !baseDir) return false;
+  const resolvedTarget = path.resolve(targetPath);
+  const resolvedBase = path.resolve(baseDir);
+  if (resolvedTarget === resolvedBase || resolvedTarget.startsWith(resolvedBase + path.sep)) {
+    return true;
+  }
+  const normTarget = stripMacPrivatePrefix(resolvedTarget);
+  const normBase = stripMacPrivatePrefix(resolvedBase);
+  return normTarget === normBase || normTarget.startsWith(normBase + path.sep);
+}
+
+function isSystemTempPath(lowerPosix) {
+  return (
+    /^\/(?:private\/)?(?:var\/)?tmp(?:\/|$)/.test(lowerPosix) ||
+    /^\/(?:private\/)?var\/folders\/[^/]+\/[^/]+\/t(?:\/|$)/.test(lowerPosix) ||
+    /\/appdata\/local\/temp(?:\/|$)/.test(lowerPosix)
+  );
+}
+
+/**
+ * Classifies whether a cwd / repo_root is an ephemeral temp or root workspace.
+ * On real user homes (e.g. /Users/example or /home/example), all paths under system
+ * temp directories (/tmp, macOS per-user /var/folders/.../T, AppData/Local/Temp)
+ * are filtered as ephemeral.
+ * When a test harness explicitly sets homeDir inside a system temp directory, exact temp
+ * roots (/, /tmp, /var/folders/.../T), macOS /var/folders/.../T subdirs, and explicit
+ * ephemeral patterns (*.tmp, eval-*, scratch/shot*) are still filtered.
+ */
+export function isEphemeralWorkspacePath(rawPath, { homeDir = os.homedir(), allowBaseDir = null } = {}) {
+  if (!rawPath || typeof rawPath !== "string") return { ephemeral: false, reason: null };
+  const trimmed = rawPath.trim();
+  if (!trimmed) return { ephemeral: false, reason: null };
+  const posix = normalizePosixPath(trimmed);
+  const lower = posix.toLowerCase();
+
+  // Filesystem root ("/" or "C:/")
+  const resolved = path.resolve(trimmed);
+  if (resolved === path.parse(resolved).root || posix === "/") {
+    return { ephemeral: true, reason: "root_cwd" };
+  }
+
+  // Explicit ephemeral naming patterns anywhere (keep narrow so real repos like eval-harness are not hidden)
+  const segments = lower.split("/").filter(Boolean);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    if (
+      seg.endsWith(".tmp") ||
+      seg.startsWith("eval-vision-") ||
+      seg.startsWith("eval-shot-") ||
+      seg.startsWith("hivra-mesh-diag-") ||
+      seg.startsWith("hivra-la-") ||
+      seg.startsWith("hivra-wake-home-") ||
+      seg.startsWith("cold-mesh-")
+    ) {
+      return { ephemeral: true, reason: "temp_cwd" };
+    }
+    if (seg === "scratch" && i + 1 < segments.length && segments[i + 1].startsWith("shot")) {
+      return { ephemeral: true, reason: "temp_cwd" };
+    }
+  }
+
+  // Exact temp roots are always ephemeral
+  if (
+    /^\/(?:private\/)?(?:var\/)?tmp\/?$/.test(lower) ||
+    /^\/(?:private\/)?var\/folders\/[^/]+\/[^/]+\/t\/?$/.test(lower) ||
+    /\/appdata\/local\/temp\/?$/.test(lower)
+  ) {
+    return { ephemeral: true, reason: "temp_cwd" };
+  }
+
+  // Explicit allowed base dir (e.g. an isolated test daemon workspace) is treated as normal.
+  const insideAllowBase = allowBaseDir ? isPathWithinDir(trimmed, allowBaseDir) : false;
+  if (insideAllowBase) {
+    return { ephemeral: false, reason: null };
+  }
+
+  // If homeDir is a real user home (not itself a temp test directory), any path under temp dirs is ephemeral.
+  const homeLower = homeDir ? normalizePosixPath(path.resolve(homeDir)).toLowerCase() : "";
+  const homeIsTemp = Boolean(homeLower && isSystemTempPath(homeLower));
+  const insideHome = homeDir ? isPathWithinDir(trimmed, homeDir) : false;
+  if (!homeIsTemp && !insideHome && isSystemTempPath(lower)) {
+    return { ephemeral: true, reason: "temp_cwd" };
+  }
+  // Even under synthetic /tmp test homes, macOS /var/folders/.../T subpaths outside homeDir are always ephemeral.
+  if (!insideHome && /^\/(?:private\/)?var\/folders\/[^/]+\/[^/]+\/t\//.test(lower)) {
+    return { ephemeral: true, reason: "temp_cwd" };
+  }
+
+  return { ephemeral: false, reason: null };
+}
+
+export function isEphemeralPromptText(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return false;
+  return EPHEMERAL_PROMPT_PATTERNS.some((re) => re.test(text));
+}
+
+/**
+ * Single source of truth for signal-vs-noise filtering across peers, sessions, MCP, and hooks.
+ * Aliased or pinned entries are never hidden by default.
+ */
+export function classifyEphemeralEntry(entry, { homeDir = os.homedir(), allowCwd = null, allowBaseDir = null } = {}) {
+  if (!entry || typeof entry !== "object") return { ephemeral: false, reason: null };
+  if (entry.alias || entry.pinned === true) {
+    return { ephemeral: false, reason: null };
+  }
+
+  const state = String(entry.state || entry.status || "").trim().toLowerCase();
+  if (state === "offline") {
+    return { ephemeral: true, reason: "offline" };
+  }
+
+  const text = String(entry.summary || entry.title || "").trim();
+  if (isEphemeralPromptText(text)) {
+    return { ephemeral: true, reason: "ephemeral_prompt" };
+  }
+
+  const peerId = String(entry.peer_id || entry.peerId || "").trim().toLowerCase();
+  if (/^local:[^:]+:t(?::|$)/.test(peerId)) {
+    return { ephemeral: true, reason: "temp_peer_id" };
+  }
+
+  const rawPath = entry.repo_root ?? entry.repoRoot ?? entry.cwd ?? null;
+  if (rawPath) {
+    const matchesExplicitCwd =
+      allowCwd && typeof allowCwd === "string" && path.resolve(String(rawPath)) === path.resolve(allowCwd);
+    if (!matchesExplicitCwd) {
+      const pathCheck = isEphemeralWorkspacePath(String(rawPath), { homeDir, allowBaseDir });
+      if (pathCheck.ephemeral) return pathCheck;
+    }
+  }
+
+  // Root-fallback synthetic workspace peer with no real repo context
+  if (peerId.endsWith(":workspace") && (!rawPath || normalizePosixPath(rawPath) === "/")) {
+    return { ephemeral: true, reason: "root_cwd" };
+  }
+
+  return { ephemeral: false, reason: null };
+}
+
+export function filterSignalEntries(entries = [], { includeEphemeral = false, homeDir = os.homedir(), allowCwd = null, allowBaseDir = null } = {}) {
+  const visible = [];
+  const hidden = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const cls = classifyEphemeralEntry(entry, { homeDir, allowCwd, allowBaseDir });
+    const annotated = {
+      ...entry,
+      ephemeral: cls.ephemeral,
+      ...(cls.reason ? { ephemeral_reason: cls.reason } : {}),
+    };
+    if (includeEphemeral || !cls.ephemeral) {
+      visible.push(annotated);
+    } else {
+      hidden.push(annotated);
+    }
+  }
+  return {
+    visible,
+    hidden,
+    hiddenCount: hidden.length,
+  };
+}
+
+function truncateCell(text, maxLen) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, Math.max(1, maxLen - 1))}…`;
+}
+
+export function formatHiddenFooter(visibleCount, hiddenCount, { noun = "coding threads" } = {}) {
+  if (!hiddenCount || hiddenCount <= 0) return null;
+  const threadWord = visibleCount === 1 ? noun.replace(/s$/, "") : noun;
+  const bgWord = hiddenCount === 1 ? "background run" : "background runs";
+  return `Showing ${visibleCount} ${threadWord} · ${hiddenCount} ${bgWord} hidden (--all to show)`;
+}
+
+export function formatMeshThreadTable(
+  entries = [],
+  {
+    hiddenCount = 0,
+    verbose = false,
+    nowMs = Date.now(),
+    emptyText = "No active coding threads right now. Open Antigravity, Claude Code, or Codex to see them here.",
+  } = {},
+) {
+  const items = Array.isArray(entries) ? entries : [];
+  const lines = [];
+  if (items.length === 0) {
+    lines.push(emptyText);
+    const footer = formatHiddenFooter(0, hiddenCount);
+    if (footer) lines.push(footer);
+    return lines;
+  }
+
+  const rows = items.map((item, idx) => {
+    const target = item.alias || formatRuntimeShortTarget(item.runtime);
+    const runtimeLabel = formatRuntimeDisplayName(item.runtime);
+    const locationTag = item.location === "cloud" ? ` [cloud${item.computer_id ? `:${item.computer_id}` : ""}]` : "";
+    const repo = truncateCell(item.repo_label || (item.cwd ? path.basename(item.cwd) : "") || "workspace", 20) + locationTag;
+    const topic = truncateCell(item.title || item.summary || "(active thread)", 42);
+    const rawState = String(item.state || item.status || "idle").toLowerCase();
+    const stateLabel = rawState === "working" ? "active" : rawState;
+    const age = formatRelativeAge(item.updated_at, { nowMs });
+    const status = age ? `${stateLabel} · ${age}` : stateLabel;
+    const idCol = item.peer_id || item.session_id || "";
+    return {
+      idx: String(idx + 1),
+      target: truncateCell(target, 16),
+      runtime: truncateCell(runtimeLabel, 13),
+      repo: truncateCell(repo, 24),
+      topic,
+      status,
+      idCol,
+    };
+  });
+
+  const wIdx = Math.max(1, ...rows.map((r) => r.idx.length));
+  const wTarget = Math.max(6, ...rows.map((r) => r.target.length));
+  const wRuntime = Math.max(7, ...rows.map((r) => r.runtime.length));
+  const wRepo = Math.max(4, ...rows.map((r) => r.repo.length));
+  const wTopic = Math.max(10, ...rows.map((r) => r.topic.length));
+
+  const header = `  ${"#".padStart(wIdx)}  ${"TARGET".padEnd(wTarget)}  ${"RUNTIME".padEnd(wRuntime)}  ${"REPO".padEnd(wRepo)}  ${"LAST TOPIC".padEnd(wTopic)}  STATUS${verbose ? "  ID" : ""}`;
+  lines.push(header);
+  for (const r of rows) {
+    lines.push(
+      `  ${r.idx.padStart(wIdx)}  ${r.target.padEnd(wTarget)}  ${r.runtime.padEnd(wRuntime)}  ${r.repo.padEnd(wRepo)}  ${r.topic.padEnd(wTopic)}  ${r.status}${verbose && r.idCol ? `  ${r.idCol}` : ""}`,
+    );
+  }
+  const footer = formatHiddenFooter(items.length, hiddenCount);
+  if (footer) {
+    lines.push("");
+    lines.push(footer);
+  }
+  return lines;
+}
 
 export function normalizeLocation(raw, peerId = "") {
   const cleaned = String(raw || "").trim().toLowerCase();
@@ -174,14 +494,21 @@ export function formatOnlineAgentsContext({ selfPeer, siblings = [], mode = "loc
 export function formatAmbiguousPeerError(
   needle,
   candidates = [],
-  { location, command = "hivra peer send" } = {},
+  { location, command = "hivra mesh ask" } = {},
 ) {
   const { localPeers, cloudPeers, all } = partitionPeersByLocation(candidates);
   const scopeNote = location ? ` (${location} only)` : ` (${localPeers.length} local, ${cloudPeers.length} cloud)`;
+  const numbered = all.map((p, idx) => {
+    const repo = p.repo_label || "workspace";
+    const rt = formatRuntimeDisplayName(p.runtime);
+    const topic = p.summary ? ` · "${truncateCell(p.summary, 44)}"` : "";
+    return `  ${idx + 1}. ${rt} · ${repo}${topic} (${formatPeerLine(p)})`;
+  });
+  const firstRepo = all[0]?.repo_label && all[0].repo_label !== "workspace" ? all[0].repo_label : all[0]?.peer_id || "<peer_id>";
   const lines = [
     `Ambiguous peer "${needle}" matches ${all.length} online agents${scopeNote}:`,
-    ...all.map((p) => formatPeerLine(p)),
-    `Re-run with the exact peer_id or pass --local / --cloud (e.g. ${command} ${all[0]?.peer_id || "<peer_id>"} "<message>").`,
+    ...numbered,
+    `Re-run with a number (${command} 1 "<message>"), repo name (${command} ${firstRepo} "<message>"), exact peer_id, or --local / --cloud.`,
   ];
   return lines.join("\n");
 }
