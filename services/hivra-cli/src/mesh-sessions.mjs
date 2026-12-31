@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { filterSignalEntries } from "../../hivra-agent-link/src/peer-roster.mjs";
 
 function cleanPreview(text, maxLen = 140) {
   return scrubSecretsFromText(String(text || ""))
@@ -128,7 +129,7 @@ function scanClaudeSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
       title: title || "(untitled Claude session)",
       updated_at: new Date(cand.mtimeMs).toISOString(),
       size_bytes: cand.sizeBytes,
-      resume_hint: `hivra peer checkin --runtime claude-code --session ${sessionId}`,
+      resume_hint: `hivra mesh ask claude "<question>"`,
     });
   }
   return out;
@@ -218,7 +219,7 @@ function scanCodexSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
       title: title || "(untitled Codex session)",
       updated_at: new Date(cand.mtimeMs).toISOString(),
       size_bytes: cand.sizeBytes,
-      resume_hint: `hivra peer checkin --runtime codex --session ${sessionId}`,
+      resume_hint: `hivra mesh ask codex "<question>"`,
     });
   }
   return out;
@@ -243,7 +244,7 @@ export function parseAgyConversationsOutput(rawText) {
       size_label: sizeLabel,
       title: cleanPreview(rawTitle) || "(untitled)",
       updated_at: isoDate,
-      resume_hint: `hivra peer checkin --runtime antigravity --session ${id}`,
+      resume_hint: `hivra mesh ask antigravity "<question>"`,
     });
   }
   return out;
@@ -258,24 +259,42 @@ function scanAntigravitySessions({ homeDir = os.homedir(), limit = 15, env = pro
     // agy --sort age lists oldest first, so fetch full list and sort descending by updated_at
     const raw = execSyncImpl("agy", ["conversations", "list", "--sort", "age", "--limit", "0"], {
       encoding: "utf8",
-      timeout: 4000,
-      maxBuffer: 4 * 1024 * 1024,
+      timeout: 5000,
+      maxBuffer: 8 * 1024 * 1024,
       env: { ...env, PATH: parts.join(pathSep) },
       stdio: ["ignore", "pipe", "pipe"],
       ...(process.platform === "win32" ? { shell: true } : {}),
     });
     const parsed = parseAgyConversationsOutput(raw);
     parsed.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
-    return parsed.slice(0, limit);
+    return limit > 0 ? parsed.slice(0, limit) : parsed;
   } catch {
     return [];
   }
 }
 
-export function discoverLocalSessions({
+export function findLocalSessionById(
+  sessionId,
+  { homeDir = os.homedir(), env = process.env, execSyncImpl = execFileSync } = {},
+) {
+  const needle = String(sessionId || "").trim().toLowerCase();
+  if (!needle) return null;
+  const claude = scanClaudeSessions({ homeDir, limit: 250 });
+  const claudeHit = claude.find((s) => String(s.session_id || "").toLowerCase() === needle);
+  if (claudeHit) return claudeHit;
+  const codex = scanCodexSessions({ homeDir, limit: 250 });
+  const codexHit = codex.find((s) => String(s.session_id || "").toLowerCase() === needle);
+  if (codexHit) return codexHit;
+  const agyAll = scanAntigravitySessions({ homeDir, limit: 0, env, execSyncImpl });
+  const agyHit = agyAll.find((s) => String(s.session_id || "").toLowerCase() === needle);
+  return agyHit || null;
+}
+
+export function discoverLocalSessionsWithMeta({
   runtime = "all",
   cwd = null,
   limit = 20,
+  includeEphemeral = false,
   homeDir = os.homedir(),
   env = process.env,
   execSyncImpl = execFileSync,
@@ -284,10 +303,8 @@ export function discoverLocalSessions({
   const filterRt = String(runtime || "all").toLowerCase();
   const hasCwdFilter = Boolean(cwd && typeof cwd === "string" && cwd.trim());
   const perRuntimeLimit = hasCwdFilter
-    ? Math.max(100, safeLimit * 5)
-    : filterRt === "all"
-      ? Math.max(12, Math.ceil(safeLimit / 2))
-      : safeLimit;
+    ? Math.max(200, safeLimit * 8)
+    : Math.max(250, safeLimit * 8);
 
   const sessions = [];
   if (filterRt === "all" || filterRt === "claude" || filterRt === "claude-code") {
@@ -320,5 +337,18 @@ export function discoverLocalSessions({
   }
 
   filtered.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
-  return filtered.slice(0, safeLimit);
+  const signal = filterSignalEntries(filtered, {
+    includeEphemeral,
+    homeDir,
+    allowCwd: hasCwdFilter ? cwd.trim() : null,
+  });
+  return {
+    sessions: signal.visible.slice(0, safeLimit),
+    hiddenCount: signal.hiddenCount,
+    totalDiscovered: filtered.length,
+  };
+}
+
+export function discoverLocalSessions(opts = {}) {
+  return discoverLocalSessionsWithMeta(opts).sessions;
 }

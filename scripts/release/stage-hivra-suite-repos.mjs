@@ -220,6 +220,9 @@ export const SUITE_SPECS = Object.freeze({
       "mesh-sessions.mjs",
       "mesh-wake.mjs",
       "mesh-autostart.mjs",
+      "mesh-targeting.mjs",
+      "mesh-mcp.mjs",
+      "agent-installer.mjs",
     ],
     exports: {
       "./mesh-daemon": "./services/hivra-cli/src/mesh-daemon.mjs",
@@ -227,6 +230,8 @@ export const SUITE_SPECS = Object.freeze({
       "./mesh-sessions": "./services/hivra-cli/src/mesh-sessions.mjs",
       "./mesh-wake": "./services/hivra-cli/src/mesh-wake.mjs",
       "./mesh-autostart": "./services/hivra-cli/src/mesh-autostart.mjs",
+      "./mesh-targeting": "./services/hivra-cli/src/mesh-targeting.mjs",
+      "./mesh-mcp": "./services/hivra-cli/src/mesh-mcp.mjs",
     },
     bin: {
       "hivra-mesh": "./bin/hivra-mesh.mjs",
@@ -908,10 +913,17 @@ function buildStandaloneReadme(spec) {
       "### CLI Commands (`hivra-mesh`)",
       "",
       "```bash",
+      "hivra-mesh ls [--all] [--verbose] [--json]                            # List active coding threads (hides temp/subagent noise by default)",
+      'hivra-mesh ask latest "Summarize the last commit" [--no-wake]         # Ask any thread with zero-ID targeting and auto-wake',
+      'hivra-mesh send claude "Ready for cold review" [--no-ping]            # Send a message with natural target resolution',
+      'hivra-mesh reply <message-id> "Looks good" [--json]                   # Reply on a mesh thread by message_id',
+      "hivra-mesh inbox [--ack] [--json]                                     # Read unread mesh messages",
+      "hivra-mesh sessions [--runtime all|claude-code|codex|antigravity]     # Discover recent local coding-agent sessions",
+      "hivra-mesh mcp                                                        # Run focused JSON-RPC 2.0 stdio MCP server",
+      "hivra-mesh link [--dry-run] [--json]                                  # Auto-wire detected coding agents and start daemon",
+      "hivra-mesh doctor [--json]                                            # Verify daemon, autostart env, TCC safety, and runtimes",
       "hivra-mesh status [--socket <path>] [--json]                          # Daemon health, socket path, and protocol invariants",
       "hivra-mesh peer-id [--runtime <name>] [--cwd <dir>] [--json]          # Deterministic local peer ID and git branch",
-      "hivra-mesh sessions [--runtime all|claude-code|codex|antigravity]     # Discover recent local coding-agent sessions",
-      "hivra-mesh peers [--socket <path>] [--location local|cloud] [--json]  # List active peers on a running mesh daemon",
       "hivra-mesh autostart [status|preview|enable|disable] [--dry-run]      # Manage systemd / launchd / Windows startup unit",
       "hivra-mesh serve [--socket <path>] [--no-cloud] [--json]              # Start local mesh HTTP daemon (Ctrl+C to stop; alias: daemon)",
       "hivra-mesh stop [--socket <path>] [--json]                            # Gracefully stop a running mesh daemon",
@@ -1855,6 +1867,93 @@ test("hivra-mesh serve starts live Unix-socket daemon, answers status/peers, and
     );
     assert.equal(livePeers.ok, true);
     assert.equal(Array.isArray(livePeers.data.peers), true);
+
+    // Full send / inbox / reply / ask (--no-wake) / ls / doctor / link --dry-run / MCP parity
+    const checkInA = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [MESH_BIN, "checkin", "--socket", sockPath, "--home", tmpDir, "--runtime", "claude-code", "--cwd", tmpDir, "--summary", "Work on auth", "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(checkInA.ok, true);
+
+    const lsOut = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "ls", "--socket", sockPath, "--home", tmpDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(lsOut.ok, true);
+    assert.equal(lsOut.data.peers.length, 1);
+
+    const sent = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [MESH_BIN, "send", "claude", "Check PR #1741", "--socket", sockPath, "--home", tmpDir, "--no-ping", "--no-git", "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(sent.ok, true);
+    assert.ok(sent.data.envelope.message_id);
+
+    const inbox = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [MESH_BIN, "inbox", checkInA.data.peer.peer_id, "--socket", sockPath, "--home", tmpDir, "--ack", "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(inbox.ok, true);
+    assert.equal(inbox.data.messages.length, 1);
+
+    const replied = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [MESH_BIN, "reply", sent.data.envelope.message_id, "Checked and green", "--socket", sockPath, "--home", tmpDir, "--no-ping", "--no-git", "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(replied.ok, true);
+
+    const askedQueued = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [MESH_BIN, "ask", "latest", "Status?", "--socket", sockPath, "--home", tmpDir, "--no-wake", "--no-git", "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(askedQueued.ok, true);
+
+    const docOut = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "doctor", "--socket", sockPath, "--home", tmpDir, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(docOut.ok, true);
+    assert.equal(Array.isArray(docOut.data.checks), true);
+
+    const linkDry = JSON.parse(
+      execFileSync(process.execPath, [MESH_BIN, "link", "--socket", sockPath, "--home", tmpDir, "--dry-run", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(linkDry.ok, true);
+
+    // Verify standalone stdio MCP server answers initialize + tools/list + mesh_list
+    const mcpRes = spawnSync(
+      process.execPath,
+      [MESH_BIN, "mcp", "--socket", sockPath, "--home", tmpDir],
+      {
+        encoding: "utf8",
+        input: [
+          JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+          JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+          JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "mesh_list", arguments: {} } }),
+        ].join("\\n") + "\\n",
+      },
+    );
+    assert.equal(mcpRes.status, 0, mcpRes.stderr);
+    const mcpLines = mcpRes.stdout.trim().split("\\n").map((l) => JSON.parse(l));
+    assert.equal(mcpLines.length, 3);
+    assert.ok(mcpLines[1].result.tools.some((t) => t.name === "mesh_list"));
+    assert.ok(mcpLines[1].result.tools.some((t) => t.name === "mesh_ask"));
+    const meshListPayload = JSON.parse(mcpLines[2].result.content[0].text);
+    assert.equal(meshListPayload.ok, true);
+    assert.equal(meshListPayload.peers.length, 1);
 
     const exitRes = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

@@ -41,7 +41,15 @@ function hasExamplesSection(text) {
 function buildIsolatedEnv(homeDir) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.startsWith("HIVRA_") || key.endsWith("_API_KEY") || key.endsWith("_TOKEN")) {
+    if (
+      key.startsWith("HIVRA_") ||
+      key.endsWith("_API_KEY") ||
+      key.endsWith("_TOKEN") ||
+      key.endsWith("_SECRET") ||
+      key.endsWith("_PASSWORD") ||
+      key.endsWith("_ACCESS_KEY") ||
+      key === "AWS_AUTH_HEADER"
+    ) {
       delete env[key];
     }
   }
@@ -187,7 +195,11 @@ function buildCliSpecs(stagedDir) {
       binName: "hivra",
       binPath: path.join(REPO_ROOT, "services/hivra-cli/bin/hivra.mjs"),
       cwd: path.join(REPO_ROOT, "services/hivra-cli"),
-      helpSubcommands: ["login", "cli", "uninstall", "doctor", "mcp", "agents", "fleet", "sync", "models", "secrets", "memory", "sandbox", "verify"],
+      helpSubcommands: ["login", "cli", "uninstall", "doctor", "mcp", "agents", "fleet", "sync", "models", "secrets", "memory", "sandbox", "verify", "hook", "server"],
+      extraHelpSideEffectProbes: [
+        ["hook", "claude", "session-start", "--help"],
+        ["server", "status", "--help"],
+      ],
       ttyNoHangProbes: [
         { label: "bare", argv: [] },
         { label: "mcp_help", argv: ["mcp", "--help"] },
@@ -470,37 +482,59 @@ export async function runCliPtyHarness({
         };
 
         // Gate 3: No-side-effect --help + layered subcommand help + Examples: presence
-        const preHomeSnap = snapshotTree(homeDir);
-        const preCwdSnap = snapshotTree(isoCwd);
+        // Use a dedicated fresh HOME + CWD tree so prior Gate 1/2 runs can NEVER mask
+        // first-run filesystem mutations (e.g. ~/.hivra or ~/.claude creation).
+        const gate3Root = fs.mkdtempSync(path.join(os.tmpdir(), `hivra-pty-g3-${spec.id}-`));
+        const gate3Home = path.join(gate3Root, "home");
+        const gate3Cwd = path.join(gate3Root, "cwd");
+        fs.mkdirSync(gate3Home, { recursive: true });
+        fs.mkdirSync(gate3Cwd, { recursive: true });
+        const gate3Env = buildIsolatedEnv(gate3Home);
+        let preHomeSnap;
+        let preCwdSnap;
+        let homeDiff = [];
+        let cwdDiff = [];
         const rootHasExamples = hasExamplesSection(rootHelpText);
         const subHelpResults = [];
-        for (const sub of spec.helpSubcommands) {
-          const sr = runPipe([...nodeCmd, sub, "--help"], { env, cwd: isoCwd });
-          const subText = sr.stdout || stripNodeWarnings(sr.stderr);
-          const identicalToRoot = subText.trim() === rootHelpText.trim() && subText.trim().length > 0;
-          const hasEx = hasExamplesSection(subText);
-          subHelpResults.push({
-            sub,
-            returncode: sr.returncode,
-            identicalToRoot,
-            hasExamples: hasEx,
-          });
-          if (!spec.skipLayeredHelpReason) {
-            if (sr.returncode !== 0) {
-              recordFail("gate3_help_hygiene", `${sub} --help exited ${sr.returncode}`);
-            }
-            if (identicalToRoot) {
-              recordFail("gate3_help_hygiene", `${sub} --help dumped full root help verbatim`);
-            }
-            if (!hasEx) {
-              recordFail("gate3_help_hygiene", `${sub} --help is missing an Examples: section`);
+        try {
+          preHomeSnap = snapshotTree(gate3Home);
+          preCwdSnap = snapshotTree(gate3Cwd);
+          // Run root --help first in the pristine tree
+          runPipe([...nodeCmd, "--help"], { env: gate3Env, cwd: gate3Cwd });
+          for (const sub of spec.helpSubcommands) {
+            const sr = runPipe([...nodeCmd, sub, "--help"], { env: gate3Env, cwd: gate3Cwd });
+            const subText = sr.stdout || stripNodeWarnings(sr.stderr);
+            const identicalToRoot = subText.trim() === rootHelpText.trim() && subText.trim().length > 0;
+            const hasEx = hasExamplesSection(subText);
+            subHelpResults.push({
+              sub,
+              returncode: sr.returncode,
+              identicalToRoot,
+              hasExamples: hasEx,
+            });
+            if (!spec.skipLayeredHelpReason) {
+              if (sr.returncode !== 0) {
+                recordFail("gate3_help_hygiene", `${sub} --help exited ${sr.returncode}`);
+              }
+              if (identicalToRoot) {
+                recordFail("gate3_help_hygiene", `${sub} --help dumped full root help verbatim`);
+              }
+              if (!hasEx) {
+                recordFail("gate3_help_hygiene", `${sub} --help is missing an Examples: section`);
+              }
             }
           }
+          for (const extraArgv of spec.extraHelpSideEffectProbes || []) {
+            const er = runPipe([...nodeCmd, ...extraArgv], { env: gate3Env, cwd: gate3Cwd });
+            if (er.returncode !== 0) {
+              recordFail("gate3_help_hygiene", `${extraArgv.join(" ")} exited ${er.returncode}`);
+            }
+          }
+          homeDiff = diffSnapshots(preHomeSnap, snapshotTree(gate3Home));
+          cwdDiff = diffSnapshots(preCwdSnap, snapshotTree(gate3Cwd));
+        } finally {
+          fs.rmSync(gate3Root, { recursive: true, force: true });
         }
-        // Also re-run root --help and check zero side-effects across HOME + CWD
-        runPipe([...nodeCmd, "--help"], { env, cwd: isoCwd });
-        const homeDiff = diffSnapshots(preHomeSnap, snapshotTree(homeDir));
-        const cwdDiff = diffSnapshots(preCwdSnap, snapshotTree(isoCwd));
         if (homeDiff.length > 0 || cwdDiff.length > 0) {
           recordFail(
             "gate3_help_hygiene",

@@ -61,6 +61,15 @@ function writeLinkError(cmd, message, asJson) {
   }
 }
 
+function writeLinkHelp(text, asJson) {
+  const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+  } else {
+    process.stdout.write(`${clean}\n`);
+  }
+}
+
 async function main() {
   const asJson = wantsJsonOutput(argv);
   const isVersionCmd =
@@ -81,44 +90,54 @@ async function main() {
   // Short-circuit --help / -h BEFORE dispatching mcp, install-hooks, or hook so
   // help never hangs on a TTY or mutates ~/.claude/settings.json.
   if (!sub || sub === "--help" || sub === "-h") {
-    process.stdout.write(AGENT_LINK_ROOT_HELP);
+    writeLinkHelp(AGENT_LINK_ROOT_HELP, asJson);
     return 0;
   }
   if (sub === "help") {
-    const target = argv[1];
-    if (target && !Object.prototype.hasOwnProperty.call(AGENT_LINK_SUBCOMMAND_HELP, target)) {
-      writeLinkError(
-        "help",
-        `Unknown subcommand "${target}". Run "hivra-agent-link --help".`,
-        asJson,
-      );
-      return 2;
+    const sepIdx = argv.indexOf("--");
+    const helpArgs = (sepIdx === -1 ? argv.slice(1) : argv.slice(1, sepIdx)).filter(
+      (t) => t !== "--json" && t !== "--help" && t !== "-h",
+    );
+    const target = helpArgs[0];
+    if (target) {
+      const normTarget = String(target).trim().toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(AGENT_LINK_SUBCOMMAND_HELP, normTarget)) {
+        writeLinkError(
+          "help",
+          `Unknown subcommand "${target}". Run "hivra-agent-link --help".`,
+          asJson,
+        );
+        return 2;
+      }
+      writeLinkHelp(resolveAgentLinkHelp(normTarget), asJson);
+      return 0;
     }
-    process.stdout.write(resolveAgentLinkHelp(target));
+    writeLinkHelp(AGENT_LINK_ROOT_HELP, asJson);
     return 0;
   }
   if (sub === "cli") {
     const cliTarget = argv[1];
     if (!cliTarget || cliTarget === "--help" || cliTarget === "-h" || (cliTarget === "help" && !argv[2])) {
-      process.stdout.write(resolveAgentLinkHelp("cli"));
+      writeLinkHelp(resolveAgentLinkHelp("cli"), asJson);
       return 0;
     }
     return runCli(argv.slice(1));
   }
   if (sub === "init" || sub === "status") {
     if (hasHelpFlagBeforeDashDash(argv)) {
-      process.stdout.write(resolveAgentLinkHelp(sub));
+      writeLinkHelp(resolveAgentLinkHelp(sub), asJson);
       return 0;
     }
     return runCli(argv);
   }
   if (hasHelpFlagBeforeDashDash(argv)) {
-    if (Object.prototype.hasOwnProperty.call(AGENT_LINK_SUBCOMMAND_HELP, sub)) {
-      process.stdout.write(resolveAgentLinkHelp(sub));
+    const normSub = String(sub || "").trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(AGENT_LINK_SUBCOMMAND_HELP, normSub)) {
+      writeLinkHelp(resolveAgentLinkHelp(normSub), asJson);
       return 0;
     }
     if (sub.startsWith("-")) {
-      process.stdout.write(AGENT_LINK_ROOT_HELP);
+      writeLinkHelp(AGENT_LINK_ROOT_HELP, asJson);
       return 0;
     }
     writeLinkError(sub, `Unknown subcommand "${sub}". Run "hivra-agent-link --help".`, asJson);
@@ -200,7 +219,7 @@ async function main() {
     let runtime = "auto";
     let op = "install";
     let linkBinPath = "hivra-agent-link";
-    const allowedRuntimes = new Set(["auto", "claude-code", "codex"]);
+    const allowedRuntimes = new Set(["auto", "claude", "claude-code", "codex"]);
     for (let i = 1; i < argv.length; i += 1) {
       const tok = argv[i];
       if (tok === "--runtime") {
@@ -260,15 +279,16 @@ async function main() {
         return 2;
       }
     }
-    if (!allowedRuntimes.has(runtime)) {
+    const normalizedRuntime = String(runtime || "").trim().toLowerCase();
+    if (!allowedRuntimes.has(normalizedRuntime)) {
       writeLinkError(
         "install-hooks",
-        `Invalid --runtime "${runtime}". Expected auto, claude-code, or codex.\n  Example: hivra-agent-link install-hooks --runtime claude-code`,
+        `Invalid --runtime "${runtime}". Expected auto, claude, claude-code, or codex.\n  Example: hivra-agent-link install-hooks --runtime claude-code`,
         asJson,
       );
       return 2;
     }
-    const res = installRuntimeHooks({ runtime, linkBinPath, op });
+    const res = installRuntimeHooks({ runtime: normalizedRuntime, linkBinPath, op });
     process.stdout.write(JSON.stringify(res, null, 2) + "\n");
     return 0;
   }

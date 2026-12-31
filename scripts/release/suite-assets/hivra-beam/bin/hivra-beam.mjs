@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,30 +10,13 @@ import {
   createHelpResolver,
   formatActionableError,
   formatRootHelp,
+  hasJsonFlagBeforeDashDash,
   OSS_CLOUD_FOOTER,
+  readBoundedRegularFile,
   readBoundedStdin,
 } from "../services/hivra-cli/src/cli-ergonomics.mjs";
-import {
-  buildMoveBundle,
-  detectRuntimeForMove,
-  packageWorkspace,
-  unpackMoveBundle,
-} from "../services/hivra-cli/src/move-engine.mjs";
-import {
-  exportAgentBundle,
-  importAgentBundle,
-} from "../services/hivra-cli/src/portable-bundle.mjs";
-import {
-  buildMutagenSyncCreateArgs,
-  detectMutagen,
-} from "../services/hivra-cli/src/project-sync.mjs";
-import {
-  checkSessionDaemonHealth,
-  PERMISSION_TIERS,
-  readAgentPolicy,
-  resolveSessionSocketPath,
-  writeAgentPolicy,
-} from "../services/hivra-cli/src/session-bridge.mjs";
+
+const POLICY_TIERS_HELP = "observe|workspace-coop|fleet-operator";
 
 const BEAM_HELP_RESOLVER = createHelpResolver({
   bin: "hivra-beam",
@@ -158,7 +141,7 @@ const BEAM_HELP_RESOLVER = createHelpResolver({
       summary: "Read or update the local agent permission tier",
       usage: [
         "hivra-beam policy show [--home <dir>] [--json]",
-        `hivra-beam policy set <${PERMISSION_TIERS.join("|")}> [--home <dir>] [--json]`,
+        `hivra-beam policy set <${POLICY_TIERS_HELP}> [--home <dir>] [--json]`,
       ],
       options: [
         ["--home <dir>", "Override home directory"],
@@ -212,7 +195,7 @@ function readBeamVersion() {
 
 export function parseBeamArgs(argv) {
   const positionals = [];
-  const flags = {};
+  const flags = Object.create(null);
   let afterDoubleDash = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -298,7 +281,7 @@ export async function runBeamCli(
   argv,
   { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
 ) {
-  const wantsJson = Array.isArray(argv) && argv.includes("--json");
+  const wantsJson = hasJsonFlagBeforeDashDash(argv);
   let parsed;
   try {
     parsed = parseBeamArgs(argv);
@@ -322,6 +305,15 @@ export async function runBeamCli(
     return 0;
   }
 
+  const writeHelpText = (text) => {
+    const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+    } else {
+      stdout.write(`${clean}\n`);
+    }
+  };
+
   if (flags.help || cmd === "help") {
     if (cmd === "help" && positionals[1]) {
       const subHelp = BEAM_HELP_RESOLVER.getSubcommandHelp(positionals[1], positionals[2]);
@@ -329,7 +321,7 @@ export async function runBeamCli(
         writeErr(stdout, stderr, json, "help", `Unknown command "${positionals[1]}". Run "hivra-beam --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
     if (flags.help && positionals[0] && cmd !== "help") {
@@ -338,10 +330,10 @@ export async function runBeamCli(
         writeErr(stdout, stderr, json, cmd, `Unknown command "${positionals[0]}". Run "hivra-beam --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
-    stdout.write(BEAM_HELP_TEXT);
+    writeHelpText(BEAM_HELP_TEXT);
     return 0;
   }
 
@@ -349,6 +341,13 @@ export async function runBeamCli(
     const homeDir = flags.home !== undefined ? path.resolve(String(flags.home)) : os.homedir();
 
     if (cmd === "inspect") {
+      const { detectRuntimeForMove, packageWorkspace } = await import("../services/hivra-cli/src/move-engine.mjs");
+      const { detectMutagen } = await import("../services/hivra-cli/src/project-sync.mjs");
+      const {
+        checkSessionDaemonHealth,
+        readAgentPolicy,
+        resolveSessionSocketPath,
+      } = await import("../services/hivra-cli/src/session-bridge.mjs");
       if (positionals.length > 1) {
         throw new Error(
           formatActionableError(
@@ -405,6 +404,11 @@ export async function runBeamCli(
     }
 
     if (cmd === "pack") {
+      const {
+        buildMoveBundle,
+        detectRuntimeForMove,
+        packageWorkspace,
+      } = await import("../services/hivra-cli/src/move-engine.mjs");
       if (positionals.length > 1) {
         throw new Error(
           formatActionableError(
@@ -547,35 +551,21 @@ export async function runBeamCli(
       } else {
         bundlePath = path.resolve(positionals[1]);
         try {
-          const st = lstatSync(bundlePath);
-          if (st.isSymbolicLink() || !st.isFile()) {
-            throw new Error(
-              formatActionableError(
-                `Refusing symlink or non-regular file for unpack: ${positionals[1]}`,
-                "hivra-beam unpack ./move.b64 --json",
-              ),
-            );
-          }
-          if (st.size > MAX_BUNDLE_BYTES) {
-            throw new Error(
-              formatActionableError(
-                `Move bundle exceeds maximum allowed size (${MAX_BUNDLE_BYTES} bytes): ${positionals[1]}`,
-                "hivra-beam unpack ./move.b64 --json",
-              ),
-            );
-          }
-          rawBase64 = readFileSync(bundlePath, "utf8").trim();
+          rawBase64 = readBoundedRegularFile(bundlePath, {
+            label: "Move bundle",
+            maxBytes: MAX_BUNDLE_BYTES,
+          }).trim();
         } catch (err) {
-          if (err instanceof Error && (err.message.includes("Refusing symlink") || err.message.includes("exceeds maximum"))) {
-            throw err;
-          }
           const reason =
             err?.code === "ENOENT"
               ? `Move bundle file not found: ${positionals[1]}`
-              : `Cannot read move bundle "${positionals[1]}": ${err instanceof Error ? err.message : String(err)}`;
+              : err instanceof Error
+                ? err.message
+                : `Cannot read move bundle "${positionals[1]}": ${String(err)}`;
           throw new Error(formatActionableError(reason, "hivra-beam unpack ./move.b64 --json"));
         }
       }
+      const { unpackMoveBundle } = await import("../services/hivra-cli/src/move-engine.mjs");
       const unpacked = unpackMoveBundle(rawBase64);
       const ws = unpacked.workspace || {};
       const data = {
@@ -616,6 +606,7 @@ export async function runBeamCli(
         );
       }
       if (sub === "export") {
+        const { exportAgentBundle } = await import("../services/hivra-cli/src/portable-bundle.mjs");
         if (!flags.workspace) {
           throw new Error(
             formatActionableError(
@@ -658,20 +649,24 @@ export async function runBeamCli(
       }
       const resolvedBundle = path.resolve(String(flags.bundle));
       const resolvedTarget = path.resolve(String(flags.target));
-      if (!existsSync(resolvedBundle)) {
-        throw new Error(
-          formatActionableError(
-            `Bundle archive not found: ${flags.bundle}`,
-            "hivra-beam bundle import --bundle ./workspace.zip --target ./restored --json",
-          ),
-        );
-      }
       if (flags["dry-run"]) {
-        const stat = lstatSync(resolvedBundle);
-        if (stat.isSymbolicLink() || !stat.isFile()) {
+        let archiveBytes;
+        try {
+          archiveBytes = readBoundedRegularFile(resolvedBundle, {
+            label: "Bundle archive",
+            maxBytes: 40 * 1024 * 1024,
+            encoding: null,
+          });
+        } catch (err) {
+          const reason =
+            err?.code === "ENOENT"
+              ? `Bundle archive not found: ${flags.bundle}`
+              : err instanceof Error
+                ? err.message
+                : `Cannot read bundle archive "${flags.bundle}": ${String(err)}`;
           throw new Error(
             formatActionableError(
-              `Bundle archive must be a regular file (refusing symlink or directory): ${flags.bundle}`,
+              reason,
               "hivra-beam bundle import --bundle ./workspace.zip --target ./restored --dry-run --json",
             ),
           );
@@ -680,7 +675,7 @@ export async function runBeamCli(
           dryRun: true,
           imported: false,
           bundlePath: resolvedBundle,
-          bundleBytes: stat.size,
+          bundleBytes: archiveBytes.length,
           targetDir: resolvedTarget,
           targetExists: existsSync(resolvedTarget),
         };
@@ -689,12 +684,25 @@ export async function runBeamCli(
           json,
           { ok: true, command: "bundle import", data: dryData },
           [
-            `DRY RUN: Would import portable bundle ${resolvedBundle} (${stat.size} bytes) into ${resolvedTarget}`,
+            `DRY RUN: Would import portable bundle ${resolvedBundle} (${archiveBytes.length} bytes) into ${resolvedTarget}`,
           ],
         );
         return 0;
       }
       const confirmed = Boolean(flags.yes || flags.force);
+      if (existsSync(resolvedTarget)) {
+        const targetStat = lstatSync(resolvedTarget);
+        const hasExistingEntries = targetStat.isDirectory() ? readdirSync(resolvedTarget).length > 0 : true;
+        if (hasExistingEntries && !confirmed) {
+          throw new Error(
+            formatActionableError(
+              `Target directory "${flags.target}" already exists and is non-empty. Pass --yes (or --force) to confirm overwriting existing files.`,
+              `hivra-beam bundle import --bundle ${flags.bundle} --target ${flags.target} --yes --json`,
+            ),
+          );
+        }
+      }
+      const { importAgentBundle } = await import("../services/hivra-cli/src/portable-bundle.mjs");
       const imported = importAgentBundle({
         bundlePath: resolvedBundle,
         targetDir: resolvedTarget,
@@ -714,6 +722,7 @@ export async function runBeamCli(
     }
 
     if (cmd === "sync") {
+      const { buildMutagenSyncCreateArgs, detectMutagen } = await import("../services/hivra-cli/src/project-sync.mjs");
       const sub = positionals[1];
       if (positionals.length !== 2 || sub !== "plan") {
         throw new Error(
@@ -771,6 +780,11 @@ export async function runBeamCli(
     }
 
     if (cmd === "policy") {
+      const {
+        PERMISSION_TIERS,
+        readAgentPolicy,
+        writeAgentPolicy,
+      } = await import("../services/hivra-cli/src/session-bridge.mjs");
       const sub = positionals[1] || "show";
       if (sub === "show") {
         if (positionals.length > 2) {

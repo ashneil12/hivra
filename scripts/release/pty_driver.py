@@ -30,7 +30,15 @@ READY_TAIL_BYTES = 8192
 def _build_isolated_env(req):
     env = dict(os.environ)
     for key in list(env.keys()):
-        if key.startswith("HIVRA_") or key.endswith("_API_KEY") or key.endswith("_TOKEN"):
+        if (
+            key.startswith("HIVRA_")
+            or key.endswith("_API_KEY")
+            or key.endswith("_TOKEN")
+            or key.endswith("_SECRET")
+            or key.endswith("_PASSWORD")
+            or key.endswith("_ACCESS_KEY")
+            or key == "AWS_AUTH_HEADER"
+        ):
             env.pop(key, None)
     home = req["home"]
     env["HOME"] = home
@@ -174,6 +182,13 @@ def run_pty_probe(req):
                 try:
                     chunk = os.read(master_fd, 4096)
                     if not chunk:
+                        # On macOS/BSD, slave close yields EOF (b"") slightly before proc.poll() updates.
+                        wait_rem = max(0.0, deadline - time.monotonic())
+                        if wait_rem > 0 and proc.poll() is None:
+                            try:
+                                proc.wait(timeout=wait_rem)
+                            except subprocess.TimeoutExpired:
+                                pass
                         break
                     _append_bounded(buf, chunk)
                     if ready_re and not ready_seen:

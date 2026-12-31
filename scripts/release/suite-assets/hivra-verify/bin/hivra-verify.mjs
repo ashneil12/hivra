@@ -7,29 +7,11 @@ import { fileURLToPath } from "node:url";
 import {
   attachEpipeHandlers,
   formatActionableError,
+  hasJsonFlagBeforeDashDash,
+  readBoundedRegularFile,
   readBoundedStdin,
 } from "../services/hivra-cli/src/cli-ergonomics.mjs";
 import { VERIFY_HELP_RESOLVER, VERIFY_HELP_TEXT } from "../services/hivra-cli/src/verify-help.mjs";
-import {
-  auditWorkspaceDiff,
-  createTaskContract,
-  inspectCommandForCheats,
-  loadActiveContract,
-  VALID_RISK_TIERS,
-} from "../services/hivra-cli/src/accountability/index.mjs";
-import {
-  detectPartialClaimsInTexts,
-  evaluateGoalContract,
-} from "../services/hivra-cli/src/goal-contract.mjs";
-import {
-  buildQaReceipt,
-  buildStarterQaPlan,
-  captureBuildStamp,
-  QA_TARGET_ENVS,
-  validateQaPlan,
-  verifyQaReceipt,
-  writeQaReceiptFile,
-} from "../services/hivra-cli/src/qa/index.mjs";
 
 export { VERIFY_HELP_TEXT };
 
@@ -80,7 +62,7 @@ function readVerifyVersion() {
 
 export function parseVerifyArgs(argv) {
   const positionals = [];
-  const flags = {};
+  const flags = Object.create(null);
   let afterDoubleDash = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -231,7 +213,7 @@ export async function runVerifyCli(
   argv,
   { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
 ) {
-  const wantsJson = Array.isArray(argv) && argv.includes("--json");
+  const wantsJson = hasJsonFlagBeforeDashDash(argv);
   let parsed;
   try {
     parsed = parseVerifyArgs(argv);
@@ -253,6 +235,15 @@ export async function runVerifyCli(
     return 0;
   }
 
+  const writeHelpText = (text) => {
+    const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+    } else {
+      stdout.write(`${clean}\n`);
+    }
+  };
+
   if (flags.help || cmd === "help") {
     if (cmd === "help" && positionals[1]) {
       const subHelp = VERIFY_HELP_RESOLVER.getSubcommandHelp(positionals[1], positionals[2]);
@@ -260,7 +251,7 @@ export async function runVerifyCli(
         writeErr(stdout, stderr, json, "help", `Unknown command "${positionals[1]}". Run "hivra-verify --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
     if (flags.help && positionals[0] && cmd !== "help") {
@@ -269,15 +260,16 @@ export async function runVerifyCli(
         writeErr(stdout, stderr, json, cmd, `Unknown command "${positionals[0]}". Run "hivra-verify --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
-    stdout.write(VERIFY_HELP_TEXT);
+    writeHelpText(VERIFY_HELP_TEXT);
     return 0;
   }
 
   try {
     if (cmd === "status") {
+      const { loadActiveContract } = await import("../services/hivra-cli/src/accountability/index.mjs");
       if (positionals.length > 1) {
         throw new Error(
           formatActionableError(
@@ -315,6 +307,10 @@ export async function runVerifyCli(
     }
 
     if (cmd === "goal-check") {
+      const {
+        detectPartialClaimsInTexts,
+        evaluateGoalContract,
+      } = await import("../services/hivra-cli/src/goal-contract.mjs");
       if (positionals.length > 1) {
         throw new Error(
           formatActionableError(
@@ -372,6 +368,7 @@ export async function runVerifyCli(
     }
 
     if (cmd === "check-command") {
+      const { inspectCommandForCheats } = await import("../services/hivra-cli/src/accountability/index.mjs");
       let command = "";
       if (flags.stdin) {
         if (positionals.length > 1) {
@@ -437,6 +434,11 @@ export async function runVerifyCli(
     }
 
     if (cmd === "qa-plan") {
+      const {
+        buildStarterQaPlan,
+        QA_TARGET_ENVS,
+        validateQaPlan,
+      } = await import("../services/hivra-cli/src/qa/index.mjs");
       const sub = positionals[1];
       if (sub === "init") {
         if (positionals.length > 2) {
@@ -549,12 +551,14 @@ export async function runVerifyCli(
         const planPath = path.resolve(positionals[2]);
         let raw;
         try {
-          raw = readFileSync(planPath, "utf8");
+          raw = readBoundedRegularFile(planPath, { label: "QA plan file", maxBytes: 2 * 1024 * 1024 });
         } catch (err) {
           const reason =
             err?.code === "ENOENT"
               ? `QA plan file not found: ${positionals[2]}`
-              : `Cannot read QA plan "${positionals[2]}": ${err instanceof Error ? err.message : String(err)}`;
+              : err instanceof Error
+                ? err.message
+                : `Cannot read QA plan "${positionals[2]}": ${String(err)}`;
           throw new Error(formatActionableError(reason, "hivra-verify qa-plan validate ./qa-plan.json --json"));
         }
         let validated;
@@ -590,6 +594,12 @@ export async function runVerifyCli(
     }
 
     if (cmd === "receipt") {
+      const {
+        buildQaReceipt,
+        captureBuildStamp,
+        verifyQaReceipt,
+        writeQaReceiptFile,
+      } = await import("../services/hivra-cli/src/qa/index.mjs");
       const sub = positionals[1];
       if (sub === "build") {
         if (positionals.length > 2) {
@@ -664,12 +674,14 @@ export async function runVerifyCli(
         const receiptPath = path.resolve(positionals[2]);
         let receiptRaw;
         try {
-          receiptRaw = readFileSync(receiptPath, "utf8");
+          receiptRaw = readBoundedRegularFile(receiptPath, { label: "Receipt file", maxBytes: 4 * 1024 * 1024 });
         } catch (err) {
           const reason =
             err?.code === "ENOENT"
               ? `Receipt file not found: ${positionals[2]}`
-              : `Cannot read receipt "${positionals[2]}": ${err instanceof Error ? err.message : String(err)}`;
+              : err instanceof Error
+                ? err.message
+                : `Cannot read receipt "${positionals[2]}": ${String(err)}`;
           throw new Error(formatActionableError(reason, "hivra-verify receipt verify ./receipt.json --json"));
         }
         let receipt;
@@ -707,6 +719,7 @@ export async function runVerifyCli(
     }
 
     if (cmd === "diff-audit") {
+      const { auditWorkspaceDiff } = await import("../services/hivra-cli/src/accountability/index.mjs");
       if (positionals.length > 1) {
         throw new Error(
           formatActionableError(
@@ -752,6 +765,11 @@ export async function runVerifyCli(
     }
 
     if (cmd === "contract") {
+      const {
+        createTaskContract,
+        loadActiveContract,
+        VALID_RISK_TIERS,
+      } = await import("../services/hivra-cli/src/accountability/index.mjs");
       const sub = positionals[1] || "status";
       if (positionals.length > 2) {
         throw new Error(

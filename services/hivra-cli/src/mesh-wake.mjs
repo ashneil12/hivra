@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
@@ -9,6 +10,7 @@ import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mj
 // Learned from Agentes (brain-silence.ts) and CopilotKit OpenBot (v1.2.3):
 // Measure silence since the last real sign of life — never cut off active long-running work by default.
 export const DEFAULT_WAKE_SILENCE_MS = 300_000; // 5 minutes of inactivity (0 = unlimited)
+export const DEFAULT_WAKE_STARTUP_SILENCE_MS = 15_000; // Fail fast if 0 bytes arrive during CLI startup (0 = disabled)
 export const MIN_WAKE_SILENCE_MS = 500;
 export const MAX_WAKE_SILENCE_MS = 3_600_000; // 60 minutes (or 0 = unlimited)
 export const DEFAULT_WAKE_MAX_DURATION_MS = 0; // 0 = unlimited wall-clock while actively making progress
@@ -178,7 +180,7 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
       (typeof parsed.step_update?.conversation_id === "string" && parsed.step_update.conversation_id.trim()) ||
       undefined;
     if (parsed.event === "init") {
-      return { activity: true, structured: true, phase: "starting", sessionRef: convId };
+      return { activity: true, structured: true, phase: "connected", sessionRef: convId };
     }
     if (parsed.event === "step_update" && parsed.step_update && typeof parsed.step_update === "object") {
       const step = parsed.step_update;
@@ -187,20 +189,20 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
       return {
         activity: true,
         structured: true,
-        phase: isTool ? "tool" : "model",
+        phase: isTool ? "tool" : deltaText ? "streaming" : "model",
         sessionRef: convId,
         ...(deltaText ? { deltaText } : {}),
       };
     }
     if (parsed.event === "error") {
       const errMsg = parsed.error?.message || parsed.message || "agy_stream_error";
-      return { activity: true, structured: true, phase: "done", sessionRef: convId, errorText: String(errMsg) };
+      return { activity: true, structured: true, phase: "error", sessionRef: convId, errorText: String(errMsg) };
     }
     if (parsed.event === "result" && parsed.result && typeof parsed.result === "object") {
       const status = String(parsed.result.status || "").toUpperCase();
       const response = typeof parsed.result.response === "string" ? parsed.result.response : undefined;
       const errorText = status && status !== "SUCCESS" ? (parsed.result.error || status) : undefined;
-      return { activity: true, structured: true, phase: "done", sessionRef: convId, finalText: errorText ? undefined : response, errorText };
+      return { activity: true, structured: true, phase: errorText ? "error" : "done", sessionRef: convId, finalText: errorText ? undefined : response, errorText };
     }
     return { activity: true, structured: true, phase: "model", sessionRef: convId };
   }
@@ -319,8 +321,339 @@ export function mergeCoalescedEnvelopes(items) {
   };
 }
 
-function buildChildEnv({ env = process.env, homeDir, hopDepth = 0, traceId = null }) {
+function isFilesystemRootPath(candidate) {
+  if (!candidate || typeof candidate !== "string") return true;
+  const resolved = path.resolve(candidate);
+  return resolved === path.parse(resolved).root;
+}
+
+export function resolveSafeWakeCwd(
+  builtCwd,
+  { homeDir = os.homedir(), fallbackCwd = process.cwd(), existsSync = fs.existsSync } = {},
+) {
+  const candidates = [builtCwd, homeDir, fallbackCwd, os.tmpdir()];
+  for (const cand of candidates) {
+    if (!cand || typeof cand !== "string") continue;
+    const resolved = path.resolve(cand);
+    if (isFilesystemRootPath(resolved)) continue;
+    try {
+      if (existsSync(resolved)) return resolved;
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return os.tmpdir();
+}
+
+const MACOS_TCC_HOME_SUBDIRS = [
+  ["Library", "Mobile Documents"],
+  ["Desktop"],
+  ["Documents"],
+  ["Downloads"],
+];
+
+const TCC_FILTERED_SKILL_TREES = {
+  ".claude": { skills: "FILTER_SKILLS", commands: "FILTER_SKILLS" },
+  ".agents": { skills: "FILTER_SKILLS" },
+  ".codex": { skills: "FILTER_SKILLS" },
+  ".gemini": {
+    skills: "FILTER_SKILLS",
+    config: { skills: "FILTER_SKILLS" },
+    antigravity: { skills: "FILTER_SKILLS" },
+  },
+  ".cursor": { skills: "FILTER_SKILLS" },
+};
+
+function getMacOsTccRoots(homeDir) {
+  const resolvedHome = path.resolve(homeDir);
+  const homeBases = new Set([resolvedHome]);
+  if (resolvedHome.startsWith("/Users/")) {
+    homeBases.add(`/private${resolvedHome}`);
+  }
+  try {
+    const realHome = fs.realpathSync(resolvedHome);
+    if (realHome) homeBases.add(realHome);
+  } catch {
+    // Best-effort realpath expansion for symlinked home roots (e.g. /var -> /private/var).
+  }
+  const roots = [];
+  for (const base of homeBases) {
+    for (const parts of MACOS_TCC_HOME_SUBDIRS) {
+      roots.push(path.join(base, ...parts));
+    }
+  }
+  return roots;
+}
+
+function isPathInsideAnyRoot(targetPath, roots) {
+  const abs = path.resolve(targetPath).toLowerCase();
+  return roots.some((root) => {
+    const r = root.toLowerCase();
+    return abs === r || abs.startsWith(r + path.sep);
+  });
+}
+
+/**
+ * Pure lstat + readlink component-by-component symlink chain resolver.
+ * Never opens target directories, so it NEVER blocks on macOS TCC kernel open() prompts.
+ * Fails closed (returns true) if symlink hop depth exceeds maxHops.
+ */
+export function resolvesToMacOsTccPath(entryPath, homeDir = os.homedir(), { maxHops = 32 } = {}) {
+  if (!entryPath || !homeDir) return false;
+  const tccRoots = getMacOsTccRoots(homeDir);
+  const visited = new Set();
+
+  function walk(candidate, depth) {
+    if (depth > maxHops) return true;
+    const abs = path.resolve(candidate);
+    const visitKey = abs.toLowerCase();
+    if (visited.has(visitKey)) return false;
+    visited.add(visitKey);
+    if (isPathInsideAnyRoot(abs, tccRoots)) return true;
+
+    const parsed = path.parse(abs);
+    const parts = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
+    let cur = parsed.root;
+    for (let i = 0; i < parts.length; i += 1) {
+      cur = path.join(cur, parts[i]);
+      if (isPathInsideAnyRoot(cur, tccRoots)) return true;
+      let lst;
+      try {
+        lst = fs.lstatSync(cur);
+      } catch {
+        return false;
+      }
+      if (lst.isSymbolicLink()) {
+        let linkTarget;
+        try {
+          linkTarget = fs.readlinkSync(cur);
+        } catch {
+          return false;
+        }
+        const nextBase = path.resolve(path.dirname(cur), linkTarget);
+        // Check intermediate symlink target BEFORE joining rest (prevents `~/tcc-link/../../safe` bypass).
+        if (isPathInsideAnyRoot(nextBase, tccRoots)) return true;
+        const rest = parts.slice(i + 1);
+        const nextFull = rest.length > 0 ? path.join(nextBase, ...rest) : nextBase;
+        return walk(nextFull, depth + 1);
+      }
+    }
+    return isPathInsideAnyRoot(cur, tccRoots);
+  }
+
+  return walk(entryPath, 0);
+}
+
+function scanDirForTccHits(dir, homeDir, hits, depth = 0, maxDepth = 4) {
+  if (depth > maxDepth) return;
+  if (resolvesToMacOsTccPath(dir, homeDir)) {
+    hits.push(dir);
+    return;
+  }
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    const full = path.join(dir, ent.name);
+    if (resolvesToMacOsTccPath(full, homeDir)) {
+      hits.push(full);
+      continue;
+    }
+    let isDir = ent.isDirectory();
+    if (!isDir && ent.isSymbolicLink()) {
+      try {
+        isDir = fs.statSync(full).isDirectory();
+      } catch {
+        isDir = false;
+      }
+    }
+    if (isDir && depth < maxDepth) {
+      scanDirForTccHits(full, homeDir, hits, depth + 1, maxDepth);
+    }
+  }
+}
+
+/**
+ * Finds skill/command entries whose symlink chains resolve into macOS TCC-protected folders
+ * (iCloud Drive, Desktop, Documents, Downloads), which block launchd child processes in kernel open().
+ * Always checks resolvesToMacOsTccPath(dir) BEFORE opening dir with readdirSync.
+ */
+export function findTccLinkedSkillEntries(homeDir = os.homedir()) {
+  if (!homeDir || !fs.existsSync(homeDir)) return [];
+  const hits = [];
+  const scanDirs = [
+    path.join(homeDir, ".claude", "skills"),
+    path.join(homeDir, ".claude", "commands"),
+    path.join(homeDir, ".agents", "skills"),
+    path.join(homeDir, ".codex", "skills"),
+    path.join(homeDir, ".gemini", "skills"),
+    path.join(homeDir, ".gemini", "config", "skills"),
+    path.join(homeDir, ".gemini", "antigravity", "skills"),
+    path.join(homeDir, ".cursor", "skills"),
+  ];
+  for (const dir of scanDirs) {
+    scanDirForTccHits(dir, homeDir, hits, 0, 4);
+  }
+  return hits;
+}
+
+function isAccessibleDirectory(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * On macOS, a launchd LaunchAgent running a non-TCC binary (e.g. Homebrew node) causes
+ * child runtimes (agy, claude, codex) to hang indefinitely in kernel open() when scanning
+ * skill symlinks targeting iCloud Drive / Desktop / Documents / Downloads.
+ * Builds an ephemeral owner-only (0700) shadow HOME symlinking real home entries while
+ * shadowing ONLY the specific skill/command subtrees that contain TCC-linked entries,
+ * keeping unaffected dotfiles/auth/conversations directly symlinked to real homeDir.
+ */
+export function prepareTccSafeWakeHome({
+  homeDir = os.homedir(),
+  platform = process.platform,
+  env = process.env,
+} = {}) {
+  if (platform !== "darwin" || !homeDir || env?.HIVRA_DISABLE_TCC_SHADOW_HOME === "1") {
+    return { effectiveHome: homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} };
+  }
+  const tccHits = findTccLinkedSkillEntries(homeDir);
+  if (tccHits.length === 0) {
+    return { effectiveHome: homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} };
+  }
+
+  const normalizedHits = tccHits.map((h) => path.resolve(h).toLowerCase());
+  const subtreeHasHit = (dirPath) => {
+    const abs = path.resolve(dirPath).toLowerCase();
+    return normalizedHits.some((h) => h === abs || h.startsWith(abs + path.sep));
+  };
+
+  let shadowHome = null;
+  const skippedPaths = [];
+  try {
+    shadowHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-wake-home-"));
+    try {
+      fs.chmodSync(shadowHome, 0o700);
+    } catch {
+      // Ignore chmod errors.
+    }
+
+    const mirrorSkillsDir = (srcDir, destDir, depth = 0) => {
+      fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+      if (resolvesToMacOsTccPath(srcDir, homeDir)) {
+        skippedPaths.push(srcDir);
+        return;
+      }
+      let entries = [];
+      try {
+        entries = fs.readdirSync(srcDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        const src = path.join(srcDir, ent.name);
+        const dst = path.join(destDir, ent.name);
+        if (resolvesToMacOsTccPath(src, homeDir)) {
+          skippedPaths.push(src);
+          continue;
+        }
+        if (depth < 4 && subtreeHasHit(src) && isAccessibleDirectory(src)) {
+          mirrorSkillsDir(src, dst, depth + 1);
+          continue;
+        }
+        try {
+          fs.symlinkSync(src, dst);
+        } catch {
+          // Ignore symlink conflicts.
+        }
+      }
+    };
+
+    const shadowTree = (srcDir, destDir, spec) => {
+      fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+      let entries = [];
+      try {
+        entries = fs.readdirSync(srcDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        const src = path.join(srcDir, ent.name);
+        const dst = path.join(destDir, ent.name);
+        if (resolvesToMacOsTccPath(src, homeDir)) {
+          skippedPaths.push(src);
+          continue;
+        }
+        const rule = spec[ent.name] || spec[ent.name.toLowerCase()];
+        if (rule === "FILTER_SKILLS" && subtreeHasHit(src) && isAccessibleDirectory(src)) {
+          mirrorSkillsDir(src, dst, 0);
+        } else if (rule && typeof rule === "object" && subtreeHasHit(src) && isAccessibleDirectory(src)) {
+          shadowTree(src, dst, rule);
+        } else {
+          try {
+            fs.symlinkSync(src, dst);
+          } catch {
+            // Ignore symlink conflicts.
+          }
+        }
+      }
+    };
+
+    shadowTree(homeDir, shadowHome, TCC_FILTERED_SKILL_TREES);
+    return {
+      effectiveHome: shadowHome,
+      shadowed: true,
+      skippedPaths,
+      cleanup: () => {
+        try {
+          if (shadowHome) fs.rmSync(shadowHome, { recursive: true, force: true });
+        } catch {
+          // Best-effort cleanup.
+        }
+      },
+    };
+  } catch {
+    if (shadowHome) {
+      try {
+        fs.rmSync(shadowHome, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup failure.
+      }
+    }
+    return { effectiveHome: homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} };
+  }
+}
+
+export function buildWakeRecoveryHint({ runtime, reason = "", stderr = "", bytesReceived = 0 } = {}) {
+  const rt = String(runtime || "agent").toLowerCase();
+  const combined = `${reason} ${stderr}`.toLowerCase();
+  if (combined.includes("enoent") || combined.includes("not found") || combined.includes("spawn ")) {
+    const binHint = rt === "antigravity" || rt === "agy" ? "agy" : rt === "claude-code" || rt === "claude" ? "claude" : rt;
+    return `Install "${binHint}" on PATH and verify with: hivra mesh doctor`;
+  }
+  if (combined.includes("not logged in") || combined.includes("unauthorized") || combined.includes("login") || combined.includes("auth")) {
+    if (rt === "antigravity" || rt === "agy") return "Sign in to Antigravity: agy login (then re-run hivra mesh doctor)";
+    if (rt === "claude-code" || rt === "claude") return "Sign in to Claude Code: claude login (then re-run hivra mesh doctor)";
+    if (rt === "codex") return "Sign in to Codex: codex login (then re-run hivra mesh doctor)";
+    return "Re-authenticate the target runtime and run: hivra mesh doctor";
+  }
+  if (bytesReceived === 0) {
+    return "No output arrived from the runtime before timeout. Run: hivra mesh doctor (checks daemon env, runtime auth, and macOS TCC permissions).";
+  }
+  return "Run: hivra mesh doctor to inspect daemon health and runtime status.";
+}
+
+function buildChildEnv({ env = process.env, homeDir, realHomeDir = null, hopDepth = 0, traceId = null }) {
   const pathSep = process.platform === "win32" ? ";" : ":";
+  const effectiveHome = homeDir || env?.HOME || os.homedir();
+  const binHome = realHomeDir || effectiveHome;
   const existingParts = String(env?.PATH || "")
     .split(pathSep)
     .filter(Boolean);
@@ -328,7 +661,7 @@ function buildChildEnv({ env = process.env, homeDir, hopDepth = 0, traceId = nul
     process.platform === "win32"
       ? [path.dirname(process.execPath)]
       : [
-          path.join(homeDir, ".local", "bin"),
+          path.join(binHome, ".local", "bin"),
           "/opt/homebrew/bin",
           "/usr/local/bin",
           path.dirname(process.execPath),
@@ -338,6 +671,7 @@ function buildChildEnv({ env = process.env, homeDir, hopDepth = 0, traceId = nul
   }
   return {
     ...env,
+    ...(process.platform !== "win32" && effectiveHome ? { HOME: effectiveHome } : {}),
     PATH: existingParts.join(pathSep),
     HIVRA_MESH_DEPTH: String(Number(hopDepth || 0) + 1),
     ...(traceId ? { HIVRA_MESH_TRACE_ID: String(traceId) } : {}),
@@ -356,6 +690,7 @@ export class WakeManager {
     onStateChange,
     onQueueDirty,
     homeDir,
+    platform = process.platform,
     env = process.env,
     spawnImpl = spawn,
     execImpl = null,
@@ -374,6 +709,7 @@ export class WakeManager {
     this.onStateChange = onStateChange;
     this.onQueueDirty = onQueueDirty;
     this.homeDir = homeDir;
+    this.platform = platform;
     this.env = env;
     this.spawnImpl = spawnImpl;
     this.execImpl = execImpl;
@@ -588,6 +924,7 @@ export class WakeManager {
   enqueueWake({
     peer,
     envelope,
+    explicitSilence,
     channelName = null,
     channelHistory = null,
     channelInstructions = null,
@@ -622,6 +959,10 @@ export class WakeManager {
         return ["observe", "workspace-coop", "fleet-operator"].includes(t) ? t : null;
       })(),
       silence_ms: silenceMs,
+      _explicitSilence:
+        explicitSilence !== undefined
+          ? Boolean(explicitSilence)
+          : Boolean(silenceTimeoutMs !== undefined || legacyTimeoutMs !== undefined),
       max_ms: maxMs,
       sync: Boolean(sync),
       state: "queued",
@@ -826,13 +1167,32 @@ export class WakeManager {
       });
     }
 
-    const cwd = built.cwd && fs.existsSync(built.cwd) ? built.cwd : process.cwd();
-    const childEnv = buildChildEnv({
-      env: this.env,
-      homeDir: this.homeDir,
-      hopDepth: job.envelope?.hop_depth || 0,
-      traceId: job.envelope?.trace_id || null,
-    });
+    const rawCwd = resolveSafeWakeCwd(built.cwd, { homeDir: this.homeDir });
+    const wakeHome = this.useCustomExec
+      ? { effectiveHome: this.homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} }
+      : prepareTccSafeWakeHome({ homeDir: this.homeDir, platform: this.platform, env: this.env });
+    // If wake cwd resolved to real homeDir while TCC shadow HOME is active, run inside shadow HOME
+    // so runtimes scanning `${cwd}/.claude/skills` or `${cwd}/.agents/skills` cannot hit TCC symlinks.
+    const cwd =
+      wakeHome.shadowed && path.resolve(rawCwd).toLowerCase() === path.resolve(this.homeDir).toLowerCase()
+        ? wakeHome.effectiveHome
+        : rawCwd;
+    let childEnv;
+    try {
+      childEnv = buildChildEnv({
+        env: this.env,
+        homeDir: wakeHome.effectiveHome,
+        realHomeDir: this.homeDir,
+        hopDepth: job.envelope?.hop_depth || 0,
+        traceId: job.envelope?.trace_id || null,
+      });
+    } catch (envErr) {
+      wakeHome.cleanup();
+      return Promise.resolve({
+        woken: false,
+        reason: scrubSecretsFromText(envErr instanceof Error ? envErr.message : String(envErr)).slice(0, 600),
+      });
+    }
 
     // Compatibility path when tests inject a custom execImpl mock
     if (this.useCustomExec && typeof this.execImpl === "function") {
@@ -889,6 +1249,7 @@ export class WakeManager {
     return new Promise((resolve) => {
       let settled = false;
       let child = null;
+      let watchdog = null;
       let killEscalationAtMs = null;
       let timedOut = false;
       let timeoutReason = null;
@@ -911,10 +1272,27 @@ export class WakeManager {
       let streamErrorText = null;
       let sawStructuredJson = false;
 
+      job._cleanup = wakeHome.cleanup;
+
       const finish = (outcome) => {
         if (settled) return;
         settled = true;
-        clearInterval(watchdog);
+        if (watchdog) clearInterval(watchdog);
+        delete job._cleanup;
+        wakeHome.cleanup();
+        if (outcome && !outcome.woken && !outcome.cancelled) {
+          if (typeof outcome.reason === "string" && outcome.reason) {
+            outcome.reason = scrubSecretsFromText(outcome.reason).slice(0, 600);
+          }
+          if (!outcome.recovery_hint) {
+            outcome.recovery_hint = buildWakeRecoveryHint({
+              runtime: peer?.runtime || job.runtime,
+              reason: outcome.reason || "",
+              stderr: outcome.stderr || "",
+              bytesReceived: job.bytes_received || 0,
+            });
+          }
+        }
         resolve(outcome);
       };
 
@@ -990,7 +1368,14 @@ export class WakeManager {
           job.last_activity_at_ms = this.now();
           job.events_received += 1;
         }
-        if (ev.phase) job.phase = ev.phase;
+        if (ev.phase && ev.phase !== job.phase) {
+          job.phase = ev.phase;
+          try {
+            this.onStateChange?.("peer_wake_phase", this.publicJob(job));
+          } catch {
+            // Ignore callback error.
+          }
+        }
         if (ev.sessionRef && !capturedSessionRef) {
           capturedSessionRef = ev.sessionRef;
           job.session_ref = ev.sessionRef;
@@ -1028,7 +1413,7 @@ export class WakeManager {
           }
         }
         if (ev.errorText) {
-          streamErrorText = ev.errorText;
+          streamErrorText = scrubSecretsFromText(String(ev.errorText)).slice(0, 600);
         }
       };
 
@@ -1081,7 +1466,7 @@ export class WakeManager {
       });
 
       // Constant-interval watchdog checking silence & hard wall-clock ceiling (CodeQL-safe!)
-      const watchdog = setInterval(() => {
+      watchdog = setInterval(() => {
         const t = this.now();
         if (killEscalationAtMs !== null) {
           if (t >= killEscalationAtMs) {
@@ -1104,15 +1489,30 @@ export class WakeManager {
         }
         const silentFor = t - (job.last_activity_at_ms || job.started_at_ms || t);
         const totalElapsed = t - (job.started_at_ms || t);
-        const silenceThresholdMs =
-          job.bytes_received === 0 && job.silence_ms > 0
-            ? Math.max(1500, job.silence_ms)
-            : job.silence_ms;
+        const hasExplicitStartupEnv =
+          this.env?.HIVRA_WAKE_STARTUP_MS !== undefined && String(this.env.HIVRA_WAKE_STARTUP_MS).trim() !== "";
+        const configuredStartupMs = clampOrZero(
+          this.env?.HIVRA_WAKE_STARTUP_MS,
+          DEFAULT_WAKE_STARTUP_SILENCE_MS,
+          MIN_WAKE_SILENCE_MS,
+          MAX_WAKE_SILENCE_MS,
+        );
+        const applyStartupCeiling =
+          Boolean(built.streamJson) &&
+          job.bytes_received === 0 &&
+          job.silence_ms > 0 &&
+          configuredStartupMs > 0 &&
+          (!job._explicitSilence || hasExplicitStartupEnv);
+        const silenceThresholdMs = applyStartupCeiling
+          ? Math.min(job.silence_ms, configuredStartupMs)
+          : job.silence_ms;
         if (silenceThresholdMs > 0 && silentFor >= silenceThresholdMs) {
-          terminateChild(
-            `Wake stalled after ${Math.round(silentFor / 1000)}s of silence (phase: ${job.phase || "unknown"})`,
-            true,
-          );
+          const stderrPreview = scrubSecretsFromText(Buffer.concat(stderrChunks).toString("utf8").trim()).slice(0, 240);
+          const stallDetail =
+            job.bytes_received === 0
+              ? `Wake stalled after ${Math.round(silentFor / 1000)}s with 0 bytes received (phase: ${job.phase || "starting"})${stderrPreview ? ` — ${stderrPreview}` : ""}`
+              : `Wake stalled after ${Math.round(silentFor / 1000)}s of silence (phase: ${job.phase || "unknown"})`;
+          terminateChild(stallDetail, true);
         } else if (job.max_ms > 0 && totalElapsed >= job.max_ms) {
           terminateChild(
             `Wake reached max duration limit of ${Math.round(job.max_ms / 1000)}s`,
@@ -1315,6 +1715,12 @@ export class WakeManager {
         job._abort?.(reason, true);
       } catch {
         // Ignore shutdown abort errors.
+      }
+      try {
+        job._cleanup?.();
+        delete job._cleanup;
+      } catch {
+        // Ignore shutdown temp cleanup errors.
       }
     }
     for (const items of this.queuesByPeer.values()) {

@@ -335,6 +335,27 @@ export const MEMORY_SUBCOMMAND_HELP = Object.freeze({
       "hivra-mem status --json",
     ],
   }),
+  peer: formatSubHelp({
+    bin: "hivra-mem",
+    subcommand: "peer",
+    summary: "Legacy peer mesh bridge commands (prefer `hivra mesh` for full local+cloud mesh)",
+    usage: [
+      "hivra-mem peer ls [--local|--cloud] [--json]",
+      "hivra-mem peer convo <conversation_id> [--offset N] [--limit N] [--json]",
+      "hivra-mem peer inbox [--ack] [--json]",
+      "hivra-mem peer send <target> <message> [--json]",
+    ],
+    options: [
+      ["--offset <n>", "Pagination offset for `peer convo`"],
+      ["--limit <n>", "Maximum number of results"],
+      ["--before <cursor>", "Pagination cursor for `peer convos`"],
+      ["--json", "Output structured JSON"],
+    ],
+    examples: [
+      "hivra-mem peer ls --json",
+      "hivra-mem peer convo conv-123 --offset 10 --limit 20 --json",
+    ],
+  }),
 });
 
 export const AGENT_LINK_ROOT_HELP = [

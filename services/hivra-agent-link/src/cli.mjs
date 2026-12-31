@@ -78,6 +78,7 @@ const VALUE_FLAGS = new Set([
   "project",
   "scope",
   "before",
+  "offset",
 ]);
 
 const FREE_TEXT_VALUE_FLAGS = new Set([
@@ -381,8 +382,17 @@ export async function runCli(
     return 0;
   }
 
+  const writeHelpText = (text) => {
+    const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (asJson) {
+      stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+    } else {
+      stdout.write(`${clean}\n`);
+    }
+  };
+
   if (!cmd) {
-    stdout.write(formatUsage() + "\n");
+    writeHelpText(formatUsage());
     return 0;
   }
 
@@ -393,21 +403,21 @@ export async function runCli(
       if (!Object.prototype.hasOwnProperty.call(MEMORY_SUBCOMMAND_HELP, norm)) {
         return emitError("help", `Unknown command "${target}". Run "hivra-memory --help".`, 2, asJson);
       }
-      stdout.write(resolveMemoryHelp([norm]));
+      writeHelpText(resolveMemoryHelp([norm]));
       return 0;
     }
-    stdout.write(formatUsage() + "\n");
+    writeHelpText(formatUsage());
     return 0;
   }
 
   if (flags.help) {
     const norm = String(cmd).trim().toLowerCase();
     if (Object.prototype.hasOwnProperty.call(MEMORY_SUBCOMMAND_HELP, norm)) {
-      stdout.write(resolveMemoryHelp([norm]));
+      writeHelpText(resolveMemoryHelp([norm]));
       return 0;
     }
-    if (norm === "peer" || norm === "presence") {
-      stdout.write(formatUsage() + "\n");
+    if (norm === "presence") {
+      writeHelpText(resolveMemoryHelp(["peer"]));
       return 0;
     }
     return emitError(cmd, `Unknown command "${cmd}". Run "hivra-memory --help".`, 2, asJson);

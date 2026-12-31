@@ -2428,6 +2428,86 @@ it("runSessionStartHook skips duplicate memory_brief and roster on source=resume
   }
 });
 
+it("#1741 peer-roster signal-vs-noise classifier, human thread table, relative age, and numbered ambiguity chooser", async () => {
+  const {
+    classifyEphemeralEntry,
+    filterSignalEntries,
+    formatAmbiguousPeerError,
+    formatMeshThreadTable,
+    formatRelativeAge,
+  } = await import("../src/peer-roster.mjs");
+
+  const homeDir = "/Users/example";
+  assert.equal(
+    classifyEphemeralEntry(
+      { peer_id: "local:antigravity:t:b712cce6", repo_root: "/private/var/folders/b4/abc/T", state: "working", summary: "LATEST BROWSER REPL RESULT: {}" },
+      { homeDir },
+    ).ephemeral,
+    true,
+  );
+  assert.equal(
+    classifyEphemeralEntry(
+      { peer_id: "local:antigravity:workspace", repo_root: "/", state: "idle", summary: "" },
+      { homeDir },
+    ).ephemeral,
+    true,
+  );
+  assert.equal(
+    classifyEphemeralEntry(
+      { peer_id: "local:claude-code:app:1122", repo_root: "/Users/example/Projects/app", state: "offline", summary: "Old run" },
+      { homeDir },
+    ).ephemeral,
+    true,
+  );
+  assert.equal(
+    classifyEphemeralEntry(
+      { peer_id: "local:antigravity:t:aliased1", repo_root: "/private/var/folders/b4/abc/T", alias: "browser-pin", state: "idle", summary: "Pinned" },
+      { homeDir },
+    ).ephemeral,
+    false,
+  );
+
+  const realPeer = {
+    peer_id: "local:antigravity:hivra:aaaa1111",
+    runtime: "antigravity",
+    repo_root: "/Users/example/Projects/hivra",
+    repo_label: "hivra",
+    state: "idle",
+    summary: "Fix Base retry delays",
+    updated_at: "2026-12-31T13:26:00.000Z",
+  };
+  const noisePeer = {
+    peer_id: "local:antigravity:t:bbbb2222",
+    runtime: "antigravity",
+    repo_root: "/private/var/folders/b4/abc/T",
+    repo_label: "T",
+    state: "working",
+    summary: "You are an isolated Custom Browser research subagent",
+    updated_at: "2026-12-31T13:29:00.000Z",
+  };
+
+  const filtered = filterSignalEntries([realPeer, noisePeer], { includeEphemeral: false, homeDir });
+  assert.equal(filtered.visible.length, 1);
+  assert.equal(filtered.hiddenCount, 1);
+
+  const nowMs = Date.parse("2026-12-31T13:30:00.000Z");
+  assert.equal(formatRelativeAge("2026-12-31T13:26:00.000Z", { nowMs }), "4m ago");
+  assert.equal(formatRelativeAge("2026-12-31T13:29:50.000Z", { nowMs }), "now");
+
+  const table = formatMeshThreadTable(filtered.visible, { hiddenCount: filtered.hiddenCount, nowMs }).join("\n");
+  assert.match(table, /Antigravity/);
+  assert.match(table, /hivra/);
+  assert.match(table, /Fix Base retry delays/);
+  assert.match(table, /idle · 4m ago/);
+  assert.match(table, /Showing 1 coding thread · 1 background run hidden \(--all to show\)/);
+  assert.doesNotMatch(table, /local:antigravity:hivra:aaaa1111/);
+
+  const ambig = formatAmbiguousPeerError("claude", [realPeer, { ...realPeer, peer_id: "local:claude-code:other:2222", repo_label: "other" }]);
+  assert.match(ambig, /1\./);
+  assert.match(ambig, /2\./);
+  assert.match(ambig, /hivra mesh ask 1/);
+});
+
 it("#1620 AC 3: agent-link --help short-circuit, layered memory help, --json on 11 core commands, --stdin-json/--stdin, idempotent forget, strict exit 2", async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-1620-link-"));
   const env = {

@@ -1,7 +1,10 @@
+import fs from "node:fs";
+
 /**
  * Zero-dependency shared CLI ergonomics helper for @hivra/cli and standalone
  * Hivra Suite CLIs: layered subcommand --help, copy-pasteable Examples:,
- * actionable error formatting, EPIPE handlers, CIDR validation, and bounded stdin.
+ * actionable error formatting, EPIPE handlers, CIDR validation, bounded stdin,
+ * and atomic bounded regular-file reads (O_NOFOLLOW + O_NONBLOCK + fstatSync).
  */
 
 export const OSS_CLOUD_FOOTER =
@@ -306,4 +309,124 @@ export function readBoundedStdin(stream = process.stdin, { maxBytes = 2 * 1024 *
       stream.resume();
     }
   });
+}
+
+export function hasJsonFlagBeforeDashDash(argv) {
+  if (!Array.isArray(argv)) return false;
+  for (const token of argv) {
+    if (token === "--") break;
+    if (token === "--json") return true;
+  }
+  return false;
+}
+
+export function hasHelpFlagBeforeDashDash(argv) {
+  if (!Array.isArray(argv)) return false;
+  for (const token of argv) {
+    if (token === "--") break;
+    if (token === "--help" || token === "-h") return true;
+  }
+  return false;
+}
+
+export function readBoundedRegularFile(
+  filePath,
+  { label = "file", maxBytes = 16 * 1024 * 1024, encoding = "utf8", fsImpl = fs } = {},
+) {
+  const target = String(filePath ?? "").trim();
+  if (!target) {
+    const err = new Error(`Invalid empty path for ${label}.`);
+    err.code = "HIVRA_INVALID_PATH";
+    throw err;
+  }
+  const constants = fsImpl.constants || {};
+  const hasNoFollow = typeof constants.O_NOFOLLOW === "number" && constants.O_NOFOLLOW !== 0;
+  let preLstat = null;
+  if (!hasNoFollow) {
+    try {
+      preLstat = fsImpl.lstatSync(target, { bigint: true });
+    } catch (err) {
+      const wrapped = new Error(
+        err?.code === "ENOENT"
+          ? `${label} not found: ${target}`
+          : `Cannot open ${label} "${target}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+      wrapped.code = err?.code || "HIVRA_FILE_OPEN_ERROR";
+      throw wrapped;
+    }
+    if (preLstat.isSymbolicLink()) {
+      const err = new Error(`Refusing symlink for ${label}: ${target}`);
+      err.code = "ELOOP";
+      throw err;
+    }
+    if (!preLstat.isFile()) {
+      const err = new Error(`${label} must be a regular file: ${target}`);
+      err.code = "HIVRA_NOT_REGULAR_FILE";
+      throw err;
+    }
+  }
+  const openFlags =
+    (typeof constants.O_RDONLY === "number" ? constants.O_RDONLY : 0) |
+    (typeof constants.O_NONBLOCK === "number" && constants.O_NONBLOCK !== 0 ? constants.O_NONBLOCK : 0) |
+    (hasNoFollow ? constants.O_NOFOLLOW : 0);
+
+  let fd;
+  try {
+    fd = fsImpl.openSync(target, openFlags);
+  } catch (err) {
+    if (err?.code === "ELOOP") {
+      const wrapped = new Error(`Refusing symlink for ${label}: ${target}`);
+      wrapped.code = "ELOOP";
+      throw wrapped;
+    }
+    const wrapped = new Error(
+      err?.code === "ENOENT"
+        ? `${label} not found: ${target}`
+        : `Cannot open ${label} "${target}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+    wrapped.code = err?.code || "HIVRA_FILE_OPEN_ERROR";
+    throw wrapped;
+  }
+
+  try {
+    const stat = fsImpl.fstatSync(fd, { bigint: true });
+    if (!stat.isFile()) {
+      const err = new Error(`${label} must be a regular file: ${target}`);
+      err.code = "HIVRA_NOT_REGULAR_FILE";
+      throw err;
+    }
+    if (preLstat && (preLstat.dev !== stat.dev || preLstat.ino !== stat.ino)) {
+      const err = new Error(`${label} changed during open (possible symlink race): ${target}`);
+      err.code = "HIVRA_SYMLINK_RACE";
+      throw err;
+    }
+    if (BigInt(stat.size) > BigInt(maxBytes)) {
+      const err = new Error(`${label} exceeds maximum allowed size (${maxBytes} bytes): ${target}`);
+      err.code = "HIVRA_FILE_TOO_LARGE";
+      throw err;
+    }
+
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(Math.min(65536, maxBytes + 1));
+    while (true) {
+      const n = fsImpl.readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      total += n;
+      if (total > maxBytes) {
+        const err = new Error(`${label} exceeds maximum allowed size (${maxBytes} bytes): ${target}`);
+        err.code = "HIVRA_FILE_TOO_LARGE";
+        throw err;
+      }
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    const combined = Buffer.concat(chunks, total);
+    return encoding === null ? combined : combined.toString(encoding);
+  } finally {
+    try {
+      fsImpl.closeSync(fd);
+    } catch {
+      // Ignore close error.
+    }
+  }
 }

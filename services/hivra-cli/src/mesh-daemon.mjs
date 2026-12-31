@@ -9,7 +9,12 @@ import path from "node:path";
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
-import { normalizeLocation, resolvePeerMatch } from "../../hivra-agent-link/src/peer-roster.mjs";
+import {
+  classifyEphemeralEntry,
+  filterSignalEntries,
+  normalizeLocation,
+  resolvePeerMatch,
+} from "../../hivra-agent-link/src/peer-roster.mjs";
 import {
   isFeatureEnabled,
   loadPeerAliases,
@@ -240,6 +245,13 @@ function trimTrailingMentionPunct(str) {
   return str.slice(0, end);
 }
 
+function safeWakeRepoRoot(rawCwd) {
+  if (!rawCwd || typeof rawCwd !== "string") return undefined;
+  const resolved = path.resolve(rawCwd);
+  if (resolved === path.parse(resolved).root) return undefined;
+  return resolved;
+}
+
 export function buildPeerWakeCommand(
   peer,
   prompt,
@@ -333,7 +345,7 @@ export function buildPeerWakeCommand(
     if (validSession) {
       args.push("--resume", peer.session_ref);
     }
-    return { bin: "claude", args, cwd: peer?.repo_root || process.cwd(), streamJson: Boolean(streamJson) };
+    return { bin: "claude", args, cwd: safeWakeRepoRoot(peer?.repo_root), streamJson: Boolean(streamJson) };
   }
 
   if (runtime === "codex") {
@@ -349,7 +361,7 @@ export function buildPeerWakeCommand(
       return {
         bin: "codex",
         args,
-        cwd: peer?.repo_root || process.cwd(),
+        cwd: safeWakeRepoRoot(peer?.repo_root),
         streamJson: Boolean(streamJson),
       };
     }
@@ -362,7 +374,7 @@ export function buildPeerWakeCommand(
     return {
       bin: "codex",
       args,
-      cwd: peer?.repo_root || process.cwd(),
+      cwd: safeWakeRepoRoot(peer?.repo_root),
       streamJson: Boolean(streamJson),
     };
   }
@@ -379,7 +391,7 @@ export function buildPeerWakeCommand(
     return {
       bin: "codex",
       args,
-      cwd: peer?.repo_root || process.cwd(),
+      cwd: safeWakeRepoRoot(peer?.repo_root),
       streamJson: Boolean(streamJson),
     };
   }
@@ -390,7 +402,7 @@ export function buildPeerWakeCommand(
     return {
       bin: "grok",
       args: ["-p", safePrompt],
-      cwd: peer?.repo_root || process.cwd(),
+      cwd: safeWakeRepoRoot(peer?.repo_root),
       streamJson: false,
     };
   }
@@ -400,7 +412,7 @@ export function buildPeerWakeCommand(
     return {
       bin: "devin",
       args: ["-p", safePrompt],
-      cwd: peer?.repo_root || process.cwd(),
+      cwd: safeWakeRepoRoot(peer?.repo_root),
       streamJson: false,
     };
   }
@@ -418,7 +430,7 @@ export function buildPeerWakeCommand(
     return {
       bin: "gemini",
       args,
-      cwd: peer?.repo_root || process.cwd(),
+      cwd: safeWakeRepoRoot(peer?.repo_root),
       streamJson: Boolean(streamJson),
     };
   }
@@ -438,7 +450,7 @@ export function buildPeerWakeCommand(
     return {
       bin: "agy",
       args,
-      cwd: peer?.repo_root || process.cwd(),
+      cwd: safeWakeRepoRoot(peer?.repo_root),
       streamJson: Boolean(streamJson),
     };
   }
@@ -487,9 +499,11 @@ export class LocalMeshStore {
   constructor({
     maxEdgePerHour = DEFAULT_MAX_EDGE_PER_HOUR,
     now = () => Date.now(),
+    peerFilterOpts = null,
   } = {}) {
     this.maxEdgePerHour = maxEdgePerHour;
     this.now = now;
+    this._defaultPeerFilterOpts = peerFilterOpts || null;
     /** @type {Map<string, any>} */
     this.localPeers = new Map();
     /** @type {Map<string, any>} */
@@ -590,7 +604,12 @@ export class LocalMeshStore {
     const targetMap = location === "cloud" ? this.cloudPeers : this.localPeers;
     const existingPeer = targetMap.get(peerId);
     const incomingSessionRef = input?.session_ref !== undefined ? input.session_ref : input?.sessionRef;
-    const rawSessionRef = incomingSessionRef !== undefined ? incomingSessionRef : existingPeer?.session_ref;
+    const rawSessionRef =
+      location === "cloud"
+        ? undefined
+        : incomingSessionRef !== undefined
+          ? incomingSessionRef
+          : existingPeer?.session_ref;
     const cleanedSessionRef = rawSessionRef ? stripControlChars(rawSessionRef, 120) : undefined;
     const safeSessionRef = cleanedSessionRef && SAFE_SESSION_REF_RE.test(cleanedSessionRef) ? cleanedSessionRef : undefined;
     const cleanRepoRoot = rawRepoRoot ? stripControlChars(String(rawRepoRoot), 512) : existingPeer?.repo_root;
@@ -677,9 +696,15 @@ export class LocalMeshStore {
     return this.aliases.get(key) || null;
   }
 
-  computeSiblingDelta(peerId) {
+  computeSiblingDelta(peerId, { includeEphemeral = false } = {}) {
     this.pruneExpired();
-    const siblings = this.listPeers().filter((p) => p.peer_id !== peerId);
+    const visible = includeEphemeral
+      ? this.listPeers()
+      : filterSignalEntries(this.listPeers(), {
+          includeEphemeral: false,
+          ...(this._defaultPeerFilterOpts || {}),
+        }).visible;
+    const siblings = visible.filter((p) => p.peer_id !== peerId);
     const currentIds = new Set(siblings.map((p) => p.peer_id));
     const prev = this.seenSiblingsByPeer.get(peerId);
     this.seenSiblingsByPeer.set(peerId, currentIds);
@@ -845,7 +870,16 @@ export class LocalMeshStore {
     return out;
   }
 
-  resolvePeer(needle, { location, command } = {}) {
+  resolvePeer(
+    needle,
+    {
+      location,
+      command,
+      homeDir = this._defaultPeerFilterOpts?.homeDir ?? os.homedir(),
+      allowBaseDir = this._defaultPeerFilterOpts?.allowBaseDir ?? null,
+      includeEphemeral = false,
+    } = {},
+  ) {
     this.pruneExpired();
     const cleanNeedle = String(needle || "").trim();
     const all = [...this.localPeers.values(), ...this.cloudPeers.values()].map((p) => this.publicPeer(p));
@@ -864,7 +898,10 @@ export class LocalMeshStore {
       if (exact) return { status: "matched", peer: exact, candidates: [exact] };
       return { status: "none", peer: null, candidates: [], error: `Peer "${cleanNeedle}" is not online.` };
     }
-    return resolvePeerMatch(all, cleanNeedle, { location, command });
+    const pool = includeEphemeral
+      ? all
+      : filterSignalEntries(all, { includeEphemeral: false, homeDir, allowBaseDir }).visible;
+    return resolvePeerMatch(pool, cleanNeedle, { location, command });
   }
 
   findPeer(needle, { location } = {}) {
@@ -1686,14 +1723,18 @@ export async function startMeshDaemon({
     if (fs.existsSync(path.join(legacyBrainDir, "config.json"))) return legacyBrainDir;
     return primaryBrainDir;
   }
-  const store = new LocalMeshStore();
+  const tmpRoot = path.resolve(os.tmpdir());
+  const resolvedSock = typeof socketPath === "string" ? path.resolve(socketPath) : "";
+  const isTempSocket = Boolean(resolvedSock && resolvedSock.startsWith(tmpRoot + path.sep));
+  const sockDir = resolvedSock ? path.dirname(resolvedSock) : null;
+  // Allow only the specific temp-socket subdirectory (never the entire /tmp root) as a non-ephemeral test workspace.
+  const peerFilterAllowBase = isTempSocket && sockDir && sockDir !== tmpRoot ? sockDir : null;
+  const peerFilterOpts = { homeDir, allowBaseDir: peerFilterAllowBase };
+  const store = new LocalMeshStore({ peerFilterOpts });
   store.setAliases(loadPeerAliases(effectiveCliDir));
   const sseClients = new Set();
   let convoSyncInFlight = false;
   const useCustomExec = execImpl !== execFile && typeof spawnImpl !== "function";
-  const tmpRoot = path.resolve(os.tmpdir());
-  const resolvedSock = typeof socketPath === "string" ? path.resolve(socketPath) : "";
-  const isTempSocket = Boolean(resolvedSock && resolvedSock.startsWith(tmpRoot + path.sep));
   const enableAutoWake =
     autoWakeOnSend !== undefined
       ? Boolean(autoWakeOnSend)
@@ -2033,7 +2074,10 @@ export async function startMeshDaemon({
           "Content-Type": "application/json",
         };
 
-        const activeLocalPeers = store.listPeers({ location: "local" }).sort(
+        const activeLocalPeers = filterSignalEntries(store.listPeers({ location: "local" }), {
+          includeEphemeral: false,
+          ...peerFilterOpts,
+        }).visible.sort(
           (a, b) => (Date.parse(b.updated_at || "") || 0) - (Date.parse(a.updated_at || "") || 0),
         );
         const activeLocalIds = new Set(activeLocalPeers.map((p) => p.peer_id));
@@ -2550,7 +2594,12 @@ export async function startMeshDaemon({
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
         });
-        res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, peers: store.listPeers() })}\n\n`);
+        res.write(
+          `event: ready\ndata: ${JSON.stringify({
+            ok: true,
+            peers: filterSignalEntries(store.listPeers(), { includeEphemeral: false, ...peerFilterOpts }).visible,
+          })}\n\n`,
+        );
         let client = null;
         const cleanupSse = () => {
           if (keepalive) clearInterval(keepalive);
@@ -2584,7 +2633,7 @@ export async function startMeshDaemon({
         if (!rawTarget) {
           return sendJson(res, 400, { error: "peer_id is required" });
         }
-        const resolved = store.resolvePeer(rawTarget, { location, command: "hivra peer alias set" });
+        const resolved = store.resolvePeer(rawTarget, { location, command: "hivra mesh alias set", ...peerFilterOpts });
         if (resolved.status === "ambiguous") {
           return sendJson(res, 409, { error: resolved.error, code: "ambiguous_peer", candidates: resolved.candidates });
         }
@@ -2611,9 +2660,16 @@ export async function startMeshDaemon({
           await syncWithCloudBridge({ force: true }).catch(() => {});
         }
         const loc = parsedUrl.searchParams.get("location") || undefined;
+        const includeEphemeral =
+          parsedUrl.searchParams.get("include_ephemeral") === "1" ||
+          parsedUrl.searchParams.get("include_ephemeral") === "true" ||
+          parsedUrl.searchParams.get("all") === "1";
+        const allDecorated = store.listPeers({ location: loc }).map(decoratePeerWithWake);
+        const filtered = filterSignalEntries(allDecorated, { includeEphemeral, ...peerFilterOpts });
         return sendJson(res, 200, {
           ok: true,
-          peers: store.listPeers({ location: loc }).map(decoratePeerWithWake),
+          peers: filtered.visible,
+          hidden_count: filtered.hiddenCount,
           offline_aliases: loc === "cloud" ? [] : store.listOfflineAliases(),
         });
       }
@@ -2622,7 +2678,9 @@ export async function startMeshDaemon({
         const body = await readJsonBody(req);
         const peer = store.upsertPresence(body, { location: "local" });
         wakeManager.touchPeerActivity(peer.peer_id);
-        emitMeshEvent("peer_upsert", { peer });
+        if (!classifyEphemeralEntry(peer, peerFilterOpts).ephemeral) {
+          emitMeshEvent("peer_upsert", { peer });
+        }
         return sendJson(res, 200, { ok: true, peer: decoratePeerWithWake(peer) });
       }
 
@@ -2881,6 +2939,24 @@ export async function startMeshDaemon({
       if (req.method === "POST" && pathname === "/v1/hook-tick") {
         const body = await readJsonBody(req);
         const incoming = body.presence || body;
+        const existingAlias = incoming?.peer_id ? store.aliasForPeer(incoming.peer_id) : undefined;
+        const incomingCls = classifyEphemeralEntry(
+          existingAlias ? { ...incoming, alias: existingAlias } : incoming,
+          peerFilterOpts,
+        );
+        if (body.skip_presence || incomingCls.ephemeral) {
+          return sendJson(res, 200, {
+            ok: true,
+            skipped_ephemeral: true,
+            ephemeral_reason: incomingCls.reason || "hook_skip",
+            peer: null,
+            siblings: [],
+            joined_siblings: [],
+            left_siblings: [],
+            messages: [],
+            formatted: [],
+          });
+        }
         const prevPeer = store.localPeers.get(incoming?.peer_id || "");
         const peer = store.upsertPresence(incoming, { location: "local" });
         wakeManager.touchPeerActivity(peer.peer_id);
@@ -2889,8 +2965,9 @@ export async function startMeshDaemon({
         }
         const messages = store.readInbox(peer.peer_id, { ack: body.ack !== false });
         if (body.ack !== false && messages.length > 0) scheduleInboxPersist();
+        const signalPeers = filterSignalEntries(store.listPeers(), { includeEphemeral: false, ...peerFilterOpts }).visible;
         const siblings = body.include_peers
-          ? store.listPeers().filter((p) => p.peer_id !== peer.peer_id).slice(0, 12)
+          ? signalPeers.filter((p) => p.peer_id !== peer.peer_id).slice(0, 12)
           : [];
         let delta = { joined: [], left: [] };
         if (body.include_peers) {
@@ -2914,7 +2991,9 @@ export async function startMeshDaemon({
       if (req.method === "POST" && pathname === "/v1/broadcast") {
         const body = await readJsonBody(req);
         const fromPeerId = stripControlChars(body.from_peer_id || "", 160);
-        const siblings = store.listPeers().filter((p) => p.peer_id !== fromPeerId);
+        const siblings = filterSignalEntries(store.listPeers(), { includeEphemeral: false, ...peerFilterOpts }).visible.filter(
+          (p) => p.peer_id !== fromPeerId,
+        );
         const delivered = [];
         const errors = [];
         const threadId = stripControlChars(body.thread_id || crypto.randomUUID(), 120);
@@ -2969,7 +3048,7 @@ export async function startMeshDaemon({
       if (req.method === "POST" && pathname === "/v1/messages") {
         const body = await readJsonBody(req);
         const location = body.location === "local" || body.location === "cloud" ? body.location : undefined;
-        const resolution = store.resolvePeer(body.to_peer_id, { location, command: "hivra peer send" });
+        const resolution = store.resolvePeer(body.to_peer_id, { location, command: "hivra mesh send", ...peerFilterOpts });
         if (resolution.status === "ambiguous") {
           return sendJson(res, 409, {
             error: resolution.error,
@@ -3446,7 +3525,7 @@ export async function startMeshDaemon({
       if (req.method === "POST" && pathname === "/v1/ask") {
         const body = await readJsonBody(req);
         const location = body.location === "local" || body.location === "cloud" ? body.location : undefined;
-        const resolution = store.resolvePeer(body.to_peer_id, { location, command: "hivra peer ask" });
+        const resolution = store.resolvePeer(body.to_peer_id, { location, command: "hivra mesh ask", ...peerFilterOpts });
         if (resolution.status === "ambiguous") {
           return sendJson(res, 409, {
             error: resolution.error,
@@ -3519,6 +3598,7 @@ export async function startMeshDaemon({
             envelope,
             silenceTimeoutMs: silenceMs,
             maxDurationMs: maxMs,
+            explicitSilence: body.silence_timeout_ms !== undefined,
             sync: true,
           });
           const wakeRes = await queued.promise;

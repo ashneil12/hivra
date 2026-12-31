@@ -670,6 +670,7 @@ export function buildBrainLinkSeedScript(input: BrainLinkSeedInput): string {
       lines.push(
         '  run_as_agent ln -sf "$RUNTIME_DIR/bin/hivra-agent-link.mjs" "$LOCAL_BIN/hivra-agent-link"',
         '  run_as_agent ln -sf "$RUNTIME_DIR/bin/hivra-mem.mjs" "$LOCAL_BIN/hivra-mem"',
+        '  run_as_agent ln -sf "$RUNTIME_DIR/bin/hivra-mem.mjs" "$LOCAL_BIN/hivra-memory"',
         "fi",
       );
     }

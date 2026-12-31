@@ -9,7 +9,9 @@ import {
   createHelpResolver,
   formatActionableError,
   formatRootHelp,
+  hasJsonFlagBeforeDashDash,
   OSS_CLOUD_FOOTER,
+  readBoundedRegularFile,
   readBoundedStdin,
 } from "../services/hivra-cli/src/cli-ergonomics.mjs";
 import {
@@ -158,7 +160,7 @@ function readVaultVersion() {
 
 export function parseVaultArgs(argv) {
   const positionals = [];
-  const flags = {};
+  const flags = Object.create(null);
   let afterDoubleDash = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -391,7 +393,7 @@ export async function runVaultCli(
   argv,
   { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
 ) {
-  const wantsJson = Array.isArray(argv) && argv.includes("--json");
+  const wantsJson = hasJsonFlagBeforeDashDash(argv);
   let parsed;
   try {
     parsed = parseVaultArgs(argv);
@@ -419,6 +421,15 @@ export async function runVaultCli(
     return 0;
   }
 
+  const writeHelpText = (text) => {
+    const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+    } else {
+      stdout.write(`${clean}\n`);
+    }
+  };
+
   if (flags.help || cmd === "help") {
     if (cmd === "help" && positionals[1]) {
       const subHelp = VAULT_HELP_RESOLVER.getSubcommandHelp(positionals[1]);
@@ -426,7 +437,7 @@ export async function runVaultCli(
         writeErr(stdout, stderr, json, "help", `Unknown command "${positionals[1]}". Run "hivra-vault --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
     if (flags.help && positionals[0] && cmd !== "help") {
@@ -435,10 +446,10 @@ export async function runVaultCli(
         writeErr(stdout, stderr, json, cmd, `Unknown command "${positionals[0]}". Run "hivra-vault --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
-    stdout.write(VAULT_HELP_TEXT);
+    writeHelpText(VAULT_HELP_TEXT);
     return 0;
   }
 
@@ -510,34 +521,17 @@ export async function runVaultCli(
         const targetFile = path.resolve(String(flags.file));
         const MAX_REDACT_FILE_BYTES = 16 * 1024 * 1024;
         try {
-          const st = lstatSync(targetFile);
-          if (st.isSymbolicLink() || !st.isFile()) {
-            throw new Error(
-              formatActionableError(
-                `Refusing symlink or non-regular file for --file: ${flags.file}`,
-                "hivra-vault redact --file ./app.log --json",
-              ),
-            );
-          }
-          if (st.size > MAX_REDACT_FILE_BYTES) {
-            throw new Error(
-              formatActionableError(
-                `Input file exceeds maximum allowed size (${MAX_REDACT_FILE_BYTES} bytes): ${flags.file}`,
-                "hivra-vault redact --file ./app.log --json",
-              ),
-            );
-          }
-          rawInput = readFileSync(targetFile, "utf8");
+          rawInput = readBoundedRegularFile(targetFile, {
+            label: "Input file",
+            maxBytes: MAX_REDACT_FILE_BYTES,
+          });
         } catch (err) {
-          if (err instanceof Error && (err.message.includes("Refusing symlink") || err.message.includes("exceeds maximum"))) {
-            throw err;
-          }
           const reason =
             err?.code === "ENOENT"
               ? `Input file not found: ${flags.file}`
-              : err?.code === "EISDIR"
-                ? `Input path is a directory, expected a file: ${flags.file}`
-                : `Cannot read file "${flags.file}": ${err instanceof Error ? err.message : String(err)}`;
+              : err instanceof Error
+                ? err.message
+                : `Cannot read file "${flags.file}": ${String(err)}`;
           throw new Error(
             formatActionableError(reason, "hivra-vault redact --file ./app.log --json"),
           );

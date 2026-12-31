@@ -9,6 +9,7 @@ import {
   createHelpResolver,
   formatActionableError,
   formatRootHelp,
+  hasJsonFlagBeforeDashDash,
   OSS_CLOUD_FOOTER,
   parseIpv4CidrList,
 } from "../services/hivra-cli/src/cli-ergonomics.mjs";
@@ -198,9 +199,18 @@ function readFleetVersion() {
 
 export function parseFleetArgs(argv) {
   const positionals = [];
-  const flags = {};
+  const flags = Object.create(null);
+  let afterDoubleDash = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
+    if (afterDoubleDash) {
+      positionals.push(token);
+      continue;
+    }
+    if (token === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
     if (token === "-h" || token === "--help") {
       flags.help = true;
       continue;
@@ -291,7 +301,7 @@ export async function runFleetCli(
   argv,
   { stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
 ) {
-  const wantsJson = Array.isArray(argv) && argv.includes("--json");
+  const wantsJson = hasJsonFlagBeforeDashDash(argv);
   let parsed;
   try {
     parsed = parseFleetArgs(argv);
@@ -319,6 +329,15 @@ export async function runFleetCli(
     return 0;
   }
 
+  const writeHelpText = (text) => {
+    const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+    } else {
+      stdout.write(`${clean}\n`);
+    }
+  };
+
   if (flags.help || cmd === "help") {
     if (cmd === "help" && positionals[1]) {
       const subHelp = FLEET_HELP_RESOLVER.getSubcommandHelp(positionals[1]);
@@ -326,7 +345,7 @@ export async function runFleetCli(
         writeErr(stdout, stderr, json, "help", `Unknown command "${positionals[1]}". Run "hivra-fleet --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
     if (flags.help && positionals[0] && cmd !== "help") {
@@ -335,10 +354,10 @@ export async function runFleetCli(
         writeErr(stdout, stderr, json, cmd, `Unknown command "${positionals[0]}". Run "hivra-fleet --help" for usage.`);
         return 2;
       }
-      stdout.write(subHelp);
+      writeHelpText(subHelp);
       return 0;
     }
-    stdout.write(FLEET_HELP_TEXT);
+    writeHelpText(FLEET_HELP_TEXT);
     return 0;
   }
 
