@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,7 +42,7 @@ test("parseCliArgs parses --repo, --out, --check, rejects unknown flags and flag
   assert.throws(() => parseCliArgs(["--out"]), /Missing value for --out/);
 });
 
-test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, passes hygiene/tests/pack, pins CI SHAs, and enforces PUBLISH HOLD", () => {
+test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, passes hygiene/tests/pack, pins CI SHAs, and enforces PUBLISH HOLD", async () => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-suite-stage-"));
   try {
     const out1 = path.join(parent, "run-1");
@@ -131,7 +131,40 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.ok(installIdx > 0 && initIdx > installIdx && hooksIdx > initIdx && mcpIdx > hooksIdx, "hivra-memory Connect Coding Agents must order global install & gateway init before install-hooks and mcp");
         assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
         assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
+        assert.match(readme, /## Self-Host Free vs\. Hivra Cloud/);
+        assert.match(readme, /## Hivra Open-Source Suite/);
+        assert.equal(
+          readme.includes("[`ashneil12/hivra-memory`](https://github.com/ashneil12/hivra-memory) **(this repo)**"),
+          true,
+          "README for hivra-memory must mark itself as (this repo) in the suite cross-links table",
+        );
+        for (const suiteRepo of ["hivra", "hivra-drive", "hivra-memory", "hivra-fleet", "hivra-sandbox", "hivra-vault", "hivra-mesh", "hivra-beam", "hivra-verify"]) {
+          assert.ok(
+            readme.includes(`[\`ashneil12/${suiteRepo}\`](https://github.com/ashneil12/${suiteRepo})`),
+            `README for hivra-memory must link ashneil12/${suiteRepo}`,
+          );
+        }
+        assert.doesNotMatch(readme, /[\u2014\u2013]/);
         assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
+
+        const memHelpOut = execFileSync(
+          process.execPath,
+          [path.join(stagedRepoDir, "services/hivra-agent-link/bin/hivra-mem.mjs"), "--help"],
+          { encoding: "utf8" },
+        );
+        assert.ok(
+          memHelpOut.includes("Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud"),
+          "hivra-mem --help must include the exact https://hivra.cloud framing line",
+        );
+        const linkHelpOut = execFileSync(
+          process.execPath,
+          [path.join(stagedRepoDir, "services/hivra-agent-link/bin/hivra-agent-link.mjs"), "--help"],
+          { encoding: "utf8" },
+        );
+        assert.ok(
+          linkHelpOut.includes("Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud"),
+          "hivra-agent-link --help must include the exact https://hivra.cloud framing line",
+        );
 
         const nestedReadme = fs.readFileSync(path.join(stagedRepoDir, "services/hivra-agent-link/README.md"), "utf8");
         assert.doesNotMatch(nestedReadme, /canary\.hermesos\.cloud/);
@@ -151,6 +184,20 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.match(readme, /hivra_connector\.py/);
         assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
         assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
+        assert.match(readme, /## Self-Host Free vs\. Hivra Cloud/);
+        assert.match(readme, /## Hivra Open-Source Suite/);
+        assert.equal(
+          readme.includes("[`ashneil12/hivra-fleet`](https://github.com/ashneil12/hivra-fleet) **(this repo)**"),
+          true,
+          "README for hivra-fleet must mark itself as (this repo) in the suite cross-links table",
+        );
+        for (const suiteRepo of ["hivra", "hivra-drive", "hivra-memory", "hivra-fleet", "hivra-sandbox", "hivra-vault", "hivra-mesh", "hivra-beam", "hivra-verify"]) {
+          assert.ok(
+            readme.includes(`[\`ashneil12/${suiteRepo}\`](https://github.com/ashneil12/${suiteRepo})`),
+            `README for hivra-fleet must link ashneil12/${suiteRepo}`,
+          );
+        }
+        assert.doesNotMatch(readme, /[\u2014\u2013]/);
         const connectorReadme = fs.readFileSync(path.join(stagedRepoDir, "services/host-connector/README.md"), "utf8");
         assert.doesNotMatch(connectorReadme, /\(\.\.\/host-relay-worker\/\)/);
         assert.doesNotMatch(connectorReadme, /`dashboard\/bootstrap\/home-connector\/`/);
@@ -160,6 +207,33 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         const fleetBinPath = path.join(stagedRepoDir, "bin/hivra-fleet.mjs");
         assert.equal(fs.existsSync(fleetBinPath), true);
         assert.notEqual(fs.statSync(fleetBinPath).mode & 0o111, 0, "bin/hivra-fleet.mjs must be executable");
+        const fleetHelpOut = execFileSync(process.execPath, [fleetBinPath, "--help"], { encoding: "utf8" });
+        assert.ok(
+          fleetHelpOut.includes("Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud"),
+          "hivra-fleet --help must include the exact https://hivra.cloud framing line",
+        );
+        const runClosedFleet = (args, { closeStdout = false, closeStderr = false } = {}) =>
+          new Promise((resolve, reject) => {
+            const child = spawn(process.execPath, ["--no-warnings", fleetBinPath, ...args], {
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            if (closeStdout) child.stdout.destroy();
+            else child.stdout.resume();
+            if (closeStderr) child.stderr.destroy();
+            else child.stderr.resume();
+            child.on("error", reject);
+            child.on("close", (code, signal) => resolve({ code, signal }));
+          });
+        assert.deepEqual(await runClosedFleet(["--help"], { closeStdout: true }), { code: 0, signal: null });
+        assert.deepEqual(await runClosedFleet(["bogus-cmd"], { closeStderr: true }), { code: 2, signal: null });
+        assert.deepEqual(
+          await runClosedFleet(["bogus-cmd"], { closeStdout: true, closeStderr: true }),
+          { code: 2, signal: null },
+        );
+        assert.deepEqual(
+          await runClosedFleet(["bogus-cmd", "--json"], { closeStdout: true, closeStderr: true }),
+          { code: 2, signal: null },
+        );
         assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
 
         const packFiles = JSON.parse(

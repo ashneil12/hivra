@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -1177,6 +1177,51 @@ it("hivra-mem CLI, --version, and mcp-stdio default to local-first offline markd
     assert.match(memVer.trim(), /^hivra-mem v\d+\.\d+\.\d+/);
     const linkVer = await runNodeBin(LINK_BIN, ["-v"], env);
     assert.match(linkVer.trim(), /^hivra-agent-link v\d+\.\d+\.\d+/);
+    const framingRe = /Self-host free with zero account, or skip setup on Hivra Cloud: https:\/\/hivra\.cloud/;
+    for (const helpArgs of [["--help"], ["-h"], ["help"], []]) {
+      const memHelpRes = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, ...helpArgs], { env, encoding: "utf8" });
+      assert.equal(memHelpRes.status, 0);
+      assert.equal(memHelpRes.stderr, "");
+      assert.match(memHelpRes.stdout, framingRe);
+    }
+    const memBogusRes = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "bogus-subcommand"], { env, encoding: "utf8" });
+    assert.equal(memBogusRes.status, 1);
+    assert.match(memBogusRes.stderr, framingRe);
+    for (const helpArgs of [["--help"], ["-h"], ["help"]]) {
+      const linkHelpRes = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, ...helpArgs], { env, encoding: "utf8" });
+      assert.equal(linkHelpRes.status, 0);
+      assert.equal(linkHelpRes.stderr, "");
+      assert.match(linkHelpRes.stdout, framingRe);
+    }
+    for (const errArgs of [[], ["bogus-subcommand"]]) {
+      const linkErrRes = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, ...errArgs], { env, encoding: "utf8" });
+      assert.equal(linkErrRes.status, 1);
+      assert.equal(linkErrRes.stdout, "");
+      assert.match(linkErrRes.stderr, framingRe);
+    }
+
+    const runClosed = (binPath, args, { closeStdout = false, closeStderr = false } = {}) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ["--no-warnings", binPath, ...args], {
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        if (closeStdout) child.stdout.destroy();
+        else child.stdout.resume();
+        if (closeStderr) child.stderr.destroy();
+        else child.stderr.resume();
+        child.on("error", reject);
+        child.on("close", (code, signal) => resolve({ code, signal }));
+      });
+
+    for (const binPath of [MEM_BIN, LINK_BIN]) {
+      assert.deepEqual(await runClosed(binPath, ["--help"], { closeStdout: true }), { code: 0, signal: null });
+      assert.deepEqual(await runClosed(binPath, ["bogus-subcommand"], { closeStderr: true }), { code: 1, signal: null });
+      assert.deepEqual(
+        await runClosed(binPath, ["bogus-subcommand"], { closeStdout: true, closeStderr: true }),
+        { code: 1, signal: null },
+      );
+    }
 
     const statusOut = JSON.parse(await runNodeBin(MEM_BIN, ["status"], env));
     assert.equal(statusOut.configured, false);

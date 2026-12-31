@@ -52,6 +52,8 @@ export const FLEET_HELP_TEXT = [
   "Outbound NAT-friendly Python connector:",
   "  python3 services/host-connector/hivra_connector.py --help",
   "",
+  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
+  "",
 ].join("\n");
 
 const VALUE_FLAGS = new Set([
@@ -440,15 +442,17 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
-  const ignoreEpipe = (err) => {
-    if (err && err.code === "EPIPE") {
-      process.exitCode = 0;
+  process.stdout.on("error", (err) => {
+    if (err?.code === "EPIPE") {
+      if (process.exitCode == null) process.exitCode = 0;
       return;
     }
     throw err;
-  };
-  process.stdout.on("error", ignoreEpipe);
-  process.stderr.on("error", ignoreEpipe);
+  });
+  process.stderr.on("error", (err) => {
+    if (err?.code === "EPIPE") return;
+    throw err;
+  });
   runFleetCli(process.argv.slice(2))
     .then((code) => {
       if (typeof code === "number" && code !== 0) {

@@ -1260,6 +1260,7 @@ test("hivra-fleet standalone CLI binary runs --help, inspect, tailnet, pair-code
   const helpOut = execFileSync(process.execPath, [FLEET_BIN, "--help"], { encoding: "utf8" });
   assert.match(helpOut, /hivra-fleet inspect/);
   assert.match(helpOut, /hivra-fleet daemon/);
+  assert.ok(helpOut.includes("Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud"));
 
   // Simulate npm install -g . symlinked binary invocation
   const linkDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-fleet-symlink-"));
