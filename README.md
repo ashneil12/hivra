@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="#download-hivra-app">Download App</a> ·
   <a href="#60-second-quick-start">60-Second Quick Start</a> ·
   <a href="docs/self-host/QUICKSTART.md">Self-Host Quickstart</a> ·
   <a href="docs/STATUS.md">What Ships Today</a> ·
@@ -20,6 +21,20 @@
 </p>
 
 Hivra gives every AI agent its own durable computer and shared toolchain across your laptop, home servers, and cloud infrastructure. Run everything locally and self-hosted with zero external account required, or use [Hivra Cloud](https://hivra.cloud) for managed compute.
+
+<a id="download-hivra-app"></a>
+
+## Download the Hivra App
+
+Install the native desktop client for one-click access to your agents, `hivra://` links, and Host Mode - or visit the [Hivra download hub](https://hivra.cloud/download).
+
+| Platform | Direct Download | Notes |
+| --- | --- | --- |
+| **macOS** | [Download Hivra.dmg (v0.3.0)](https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg) | Apple silicon & Intel, macOS 14+, signed & notarized |
+| **Windows** | [Download x64 Setup `.exe` (v0.1.1)](https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe) | 64-bit Windows 10/11 NSIS installer · Currently unsigned (Windows SmartScreen may prompt until Authenticode signing is configured; verify [`SHA256SUMS.txt`](https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt)) |
+| **Linux** | [Download AppImage (v0.1.1)](https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage) · [`.deb` (Ubuntu / Debian)](https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb) | 64-bit (`x86_64`) with signed Tauri auto-update feeds |
+
+The Windows and Linux desktop app is open source, built with Rust and Tauri in [`apps/desktop/HivraDesktop`](apps/desktop/HivraDesktop). Closing the app window never stops your remote computers or agents; these are desktop clients for Hivra, not hosted macOS or Windows machines (see [`docs/STATUS.md`](docs/STATUS.md#desktop-client)).
 
 ## 60-Second Quick Start
 
