@@ -440,6 +440,15 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
+  const ignoreEpipe = (err) => {
+    if (err && err.code === "EPIPE") {
+      process.exitCode = 0;
+      return;
+    }
+    throw err;
+  };
+  process.stdout.on("error", ignoreEpipe);
+  process.stderr.on("error", ignoreEpipe);
   runFleetCli(process.argv.slice(2))
     .then((code) => {
       if (typeof code === "number" && code !== 0) {

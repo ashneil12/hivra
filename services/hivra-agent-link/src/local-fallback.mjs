@@ -30,9 +30,19 @@ export function resolveFallbackLocalMemoryDir({
 const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
 const FORBIDDEN_SLUG_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
+function normalizeWorkflowTag(tag) {
+  let cleaned = scrubSecretsFromText(String(tag || ""))
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._/-]+/g, "-");
+  while (cleaned.startsWith("-")) cleaned = cleaned.slice(1);
+  while (cleaned.endsWith("-")) cleaned = cleaned.slice(0, -1);
+  return cleaned.slice(0, 48);
+}
+
 function isManagedWorkflowTag(tag) {
-  const norm = String(tag || "").trim().toLowerCase();
-  return norm.startsWith("status-") || norm === "claimed";
+  const norm = normalizeWorkflowTag(tag);
+  return norm.startsWith("status-") || norm === "claimed" || norm === "handoff";
 }
 
 function deriveFallbackSlug(prefix, rawTitle, localMem) {
@@ -404,8 +414,9 @@ export async function executeLocalMemoryTool({
       const baseTags = (Array.isArray(args.tags) ? args.tags : []).filter(
         (t) => !isManagedWorkflowTag(t),
       );
-      const tags = ["handoff", `status-${status}`, ...baseTags];
-      if (status === "in_progress" || status === "done") tags.push("claimed");
+      const managedTags = ["handoff", `status-${status}`];
+      if (status === "in_progress" || status === "done") managedTags.push("claimed");
+      const tags = [...managedTags, ...baseTags];
       const saved = localMem.rememberLocalMemory({
         title,
         slug,
@@ -455,15 +466,16 @@ export async function executeLocalMemoryTool({
       const actor = typeof args.actor_label === "string" && args.actor_label.trim() ? args.actor_label.trim() : "local-agent";
       const note = typeof args.note === "string" && args.note.trim() ? ` - ${args.note.trim()}` : "";
       const filteredTags = (page.tags || []).filter((t) => !isManagedWorkflowTag(t));
-      filteredTags.push("handoff", `status-${status}`);
-      if (status === "in_progress" || status === "done") filteredTags.push("claimed");
+      const managedTags = ["handoff", `status-${status}`];
+      if (status === "in_progress" || status === "done") managedTags.push("claimed");
+      const tags = [...managedTags, ...filteredTags];
       const updated = localMem.rememberLocalMemory({
         title: page.title,
         slug: page.slug,
         content: `${page.content}\n\n[${new Date().toISOString()}] ${actor} -> ${status}${note}`,
         mode: "replace",
         pinned: page.pinned,
-        tags: filteredTags,
+        tags,
         source: "handoff",
         memoryScope: page.memoryScope ?? null,
         projectSlug: page.projectSlug ?? null,
@@ -481,8 +493,8 @@ export async function executeLocalMemoryTool({
       const slug = localMem.sanitizeMemorySlug(`episodes/${stamp}-${crypto.randomBytes(3).toString("hex")}`);
       const title =
         typeof args.summary === "string" && args.summary.trim()
-          ? args.summary.trim()
-          : content.slice(0, 80);
+          ? scrubSecretsFromText(args.summary.trim())
+          : Array.from(scrubSecretsFromText(content)).slice(0, 80).join("");
       const saved = localMem.rememberLocalMemory({
         title,
         slug,

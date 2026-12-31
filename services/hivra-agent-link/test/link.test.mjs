@@ -1584,27 +1584,29 @@ it("Stage 2 Pass 2 security regressions (@theo P1-1, P1-2, P1-4, P2): config-err
     assert.ok(Buffer.byteLength(cjkSaved.content, "utf8") <= 128 * 1024);
     const cjkRead = localMem.readLocalMemoryPage({ slug: "notes/cjk-byte-cap", localMemoryDir: localMemDir, env });
     assert.ok(cjkRead && cjkRead.content.length > 0);
+    const assertValidSurrogates = (text, label) => {
+      assert.equal(text.includes("\uFFFD"), false, `${label}: must not contain replacement char`);
+      for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = text.charCodeAt(i + 1);
+          assert.ok(next >= 0xdc00 && next <= 0xdfff, `${label}: High surrogate must be paired`);
+          i += 1;
+        } else {
+          assert.ok(code < 0xdc00 || code > 0xdfff, `${label}: Unpaired low surrogate detected`);
+        }
+      }
+    };
     const cjkReplaced = localMem.rememberLocalMemory({
       title: "CJK Note",
       slug: "notes/cjk-byte-cap",
-      content: "🚀".repeat(40000),
+      content: "a" + "🚀".repeat(40000),
       mode: "replace",
       localMemoryDir: localMemDir,
       env,
     });
     assert.ok(Buffer.byteLength(cjkReplaced.content, "utf8") <= 128 * 1024);
-    assert.equal(cjkReplaced.content.includes("\uFFFD"), false);
-    // Verify no split surrogate pairs
-    for (let i = 0; i < cjkReplaced.content.length; i += 1) {
-      const code = cjkReplaced.content.charCodeAt(i);
-      if (code >= 0xd800 && code <= 0xdbff) {
-        const next = cjkReplaced.content.charCodeAt(i + 1);
-        assert.ok(next >= 0xdc00 && next <= 0xdfff, "High surrogate must be paired");
-        i += 1;
-      } else {
-        assert.ok(code < 0xdc00 || code > 0xdfff, "Unpaired low surrogate detected");
-      }
-    }
+    assertValidSurrogates(cjkReplaced.content, "misaligned-head-emoji");
     const emojiAppended = localMem.rememberLocalMemory({
       title: "CJK Note",
       slug: "notes/cjk-byte-cap",
@@ -1614,6 +1616,7 @@ it("Stage 2 Pass 2 security regressions (@theo P1-1, P1-2, P1-4, P2): config-err
       env,
     });
     assert.ok(Buffer.byteLength(emojiAppended.content, "utf8") <= 128 * 1024);
+    assertValidSurrogates(emojiAppended.content, "appended-tail-emoji");
     const emojiRead = localMem.readLocalMemoryPage({ slug: "notes/cjk-byte-cap", localMemoryDir: localMemDir, env });
     assert.ok(emojiRead && emojiRead.revision === 3);
 
@@ -1695,18 +1698,226 @@ it("Stage 2 Pass 2 security regressions (@theo P1-1, P1-2, P1-4, P2): config-err
     });
     assert.match(extractOpenHandoffs(briefAfterUpperTags.content[0].text), /Case Tag Open Task/);
 
-    // Pass 3 P2: Symlinked pages/ directory refused and inferLocalPageScopeAndProject safe against prototype keys
+    // Pass 3 P2 + Pass 4 P1-2/P2-1: Symlinked pages/ & baseDir refused across read/forget/status/--local, and constructor key safe
     const symPagesRoot = path.join(dir, "sym-pages-mem");
     const symPagesTarget = path.join(dir, "outside-pages");
     fs.mkdirSync(symPagesRoot, { recursive: true });
     fs.mkdirSync(symPagesTarget, { recursive: true });
+    const victimFile = path.join(symPagesTarget, "victim-note.md");
+    fs.writeFileSync(victimFile, "# Do not delete\n");
     fs.symlinkSync(symPagesTarget, path.join(symPagesRoot, "pages"));
     assert.throws(
-      () => localMem.readLocalMemoryPage({ slug: "any", localMemoryDir: symPagesRoot, env }),
+      () => localMem.readLocalMemoryPage({ slug: "victim-note", localMemoryDir: symPagesRoot, env }),
       /symlink/i,
     );
-    const protoScope = localMem.inferLocalPageScopeAndProject({ slug: "notes/x", projectSlug: "toString" }, {});
-    assert.equal(protoScope.projectSlug, "tostring");
+    assert.throws(
+      () => localMem.forgetLocalMemory({ slug: "victim-note", localMemoryDir: symPagesRoot, env }),
+      /symlink/i,
+    );
+    assert.equal(fs.existsSync(victimFile), true, "forgetLocalMemory must never delete through symlinked pages/");
+
+    const symBaseDir = path.join(dir, "sym-base-mem");
+    fs.symlinkSync(symPagesTarget, symBaseDir);
+    assert.throws(
+      () => localMem.getLocalMemoryStats({ localMemoryDir: symBaseDir, env }),
+      /symlink/i,
+    );
+    assert.throws(
+      () => localMem.rememberLocalMemory({ title: "Nope", slug: "notes/nope", content: "x", localMemoryDir: symBaseDir, env }),
+      /symlink/i,
+    );
+
+    // Symlinked effectiveStateDir refused even for --local and status (before touching localMemoryDir)
+    let symLocalErr = "";
+    const symLocalCode = await runCli(["remember", "Symlink Test", "Should fail", "--local"], {
+      stateDir: symlinkStateDir,
+      stdout: { write() { return true; } },
+      stderr: { write(chunk) { symLocalErr += String(chunk); return true; } },
+    });
+    assert.equal(symLocalCode, 1);
+    assert.match(symLocalErr, /symlink/i);
+    assert.equal(fs.existsSync(path.join(remoteStateDir, "local-memory")), false);
+
+    let symStatusOut = "";
+    const symStatusCode = await runCli(["status"], {
+      stateDir: symlinkStateDir,
+      stdout: { write(chunk) { symStatusOut += String(chunk); return true; } },
+      stderr: { write() { return true; } },
+    });
+    assert.equal(symStatusCode, 1);
+    const symStatusJson = JSON.parse(symStatusOut);
+    assert.equal(symStatusJson.mode, "config-error");
+    assert.match(symStatusJson.error, /symlink/i);
+
+    const protoScope = localMem.inferLocalPageScopeAndProject({ slug: "notes/x", projectSlug: "constructor" }, {});
+    assert.equal(protoScope.projectSlug, "constructor");
+
+    // Pass 4 P1-1: Done handoff with >256 duplicate tags or >=62 unique tags keeps "claimed" & stays out of Open Handoffs;
+    // punctuation-disguised managed tags ("!claimed!", "status:done") cannot hide an open handoff
+    const doneDupRes = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Done Dup Tags",
+        content: "Already finished",
+        status: "done",
+        project: "gamma",
+        tags: Array(260).fill("dup"),
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(doneDupRes.isError, false);
+    const doneManyRes = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Done Many Tags",
+        content: "Finished with 70 tags",
+        status: "done",
+        project: "gamma",
+        tags: Array.from({ length: 70 }, (_, i) => `tag-${i}`),
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(doneManyRes.isError, false);
+    const bypassOpenRes = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Bypass Open Task",
+        content: "Must stay open despite spoofed punctuation tags",
+        status: "open",
+        project: "gamma",
+        tags: ["!claimed!", "status:done", "---claimed---", "legit"],
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(bypassOpenRes.isError, false);
+    const gammaBrief = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "gamma" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    const gammaOpenSection = extractOpenHandoffs(gammaBrief.content[0].text);
+    assert.doesNotMatch(gammaOpenSection, /Done Dup Tags/);
+    assert.doesNotMatch(gammaOpenSection, /Done Many Tags/);
+    assert.match(gammaOpenSection, /Bypass Open Task/);
+
+    // Claiming a handoff that already has 63 user tags still keeps "claimed" & "status-done"
+    const heavyOpen = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Heavy Claim Task",
+        content: "Has many tags",
+        status: "open",
+        project: "gamma",
+        tags: Array.from({ length: 63 }, (_, i) => `user-${i}`),
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(heavyOpen.isError, false);
+    const heavyClaim = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: {
+        slug: "handoff/heavy-claim-task",
+        expected_revision: 1,
+        status: "done",
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(heavyClaim.isError, false);
+    const gammaBriefAfterClaim = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "gamma" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.doesNotMatch(extractOpenHandoffs(gammaBriefAfterClaim.content[0].text), /Heavy Claim Task/);
+
+    // Pass 4 P1-3: memory_log_episode scrubs secrets BEFORE slicing content to 80 chars
+    const straddleToken = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+    const epRes = await executeLocalMemoryTool({
+      name: "memory_log_episode",
+      arguments: {
+        content: `${"a".repeat(64)} ${straddleToken} rotated`,
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(epRes.isError, false);
+    const epSlugMatch = epRes.content[0].text.match(/"(episodes\/[^"]+)"/);
+    assert.ok(epSlugMatch);
+    const epPage = localMem.readLocalMemoryPage({ slug: epSlugMatch[1], localMemoryDir: localMemDir, env });
+    assert.ok(epPage);
+    assert.doesNotMatch(epPage.title, /ghp_Z9y8/i);
+    assert.doesNotMatch(fs.readFileSync(path.join(localMemDir, "index.json"), "utf8"), /ghp_Z9y8/i);
+
+    // Pass 4 P1-2: forgetLocalMemory also refuses deleting a symlinked page file inside a real pages/ dir
+    const symPageTarget = path.join(dir, "victim-individual.md");
+    fs.writeFileSync(symPageTarget, "# Individual Victim\n");
+    fs.symlinkSync(symPageTarget, path.join(localMemDir, "pages", "sym-individual.md"));
+    assert.throws(
+      () => localMem.forgetLocalMemory({ slug: "sym-individual", localMemoryDir: localMemDir, env }),
+      /symlink/i,
+    );
+    assert.equal(fs.existsSync(symPageTarget), true);
+    fs.unlinkSync(path.join(localMemDir, "pages", "sym-individual.md"));
+
+    // Pass 4 P2-3 & P2-4: validateGatewayUrl canonicalization + join rejection + saveConfig symlink refusal + metadata caps
+    const { validateGatewayUrl } = await import("../src/key-store.mjs");
+    assert.equal(validateGatewayUrl("https://hivra.cloud/"), "https://hivra.cloud");
+    assert.throws(() => validateGatewayUrl("https://hivra.cloud/?"), /query/i);
+    assert.throws(() => validateGatewayUrl("https://hivra.cloud/#"), /fragment/i);
+    assert.throws(() => validateGatewayUrl("https://@hivra.cloud"), /credentials/i);
+    let joinErr = "";
+    let joinFetchCalled = false;
+    const badJoinCode = await runCli(["join", "--gateway", "http://evil.example", "--no-wait"], {
+      stateDir: dir,
+      stdout: { write() { return true; } },
+      stderr: { write(chunk) { joinErr += String(chunk); return true; } },
+      fetchImpl: async () => {
+        joinFetchCalled = true;
+        throw new Error("should not fetch insecure gateway");
+      },
+    });
+    assert.equal(badJoinCode, 1);
+    assert.equal(joinFetchCalled, false);
+    assert.match(joinErr, /insecure gatewayUrl/i);
+    assert.throws(
+      () =>
+        saveConfig(symlinkStateDir, {
+          gatewayUrl: "https://hivra.cloud",
+          orgId: "org-1",
+          principalId: "p-1",
+          publicKey,
+        }),
+      /symlink/i,
+    );
+    const cappedMetaPage = localMem.rememberLocalMemory({
+      title: "Meta Cap Test",
+      slug: "notes/meta-cap",
+      content: "body",
+      project: `proj-${straddleToken}`,
+      expiresAt: "x".repeat(200),
+      evidence: { repo: "r".repeat(300), verdict: "v".repeat(300) },
+      localMemoryDir: localMemDir,
+      env,
+    });
+    assert.ok(cappedMetaPage.expiresAt.length <= 64);
+    assert.ok(cappedMetaPage.repo.length <= 128);
+    assert.ok(cappedMetaPage.verdict.length <= 128);
+    assert.doesNotMatch(String(cappedMetaPage.projectSlug || ""), /ghp_z9y8/i);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -19,7 +19,19 @@ export function resolveStateDir(stateDir) {
 }
 
 function ensureStateDir(dir) {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let st = null;
+  try {
+    st = fs.lstatSync(dir);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+  if (st) {
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error("Gateway state directory must not be a symlink or non-directory.");
+    }
+  } else {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
   try {
     fs.chmodSync(dir, 0o700);
   } catch {
@@ -137,6 +149,7 @@ export function inspectConfig(stateDir) {
     }
     return {
       status: "error",
+      stateDirError: true,
       config: null,
       configPath,
       error: `Unable to stat gateway state directory: ${err instanceof Error ? err.message : String(err)}`,
@@ -145,6 +158,7 @@ export function inspectConfig(stateDir) {
   if (dirSt.isSymbolicLink()) {
     return {
       status: "error",
+      stateDirError: true,
       config: null,
       configPath,
       error: "Gateway state directory must not be a symlink.",
@@ -153,6 +167,7 @@ export function inspectConfig(stateDir) {
   if (!dirSt.isDirectory()) {
     return {
       status: "error",
+      stateDirError: true,
       config: null,
       configPath,
       error: "Gateway state path is not a directory.",
@@ -254,7 +269,10 @@ export function loadConfig(stateDir) {
  * into <stateDir>/config.json with mode 0600. Never writes private keys, nonces, or tokens.
  */
 export function validateGatewayUrl(rawUrl) {
-  let trimmed = String(rawUrl || "").trim();
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || /[?#@]/.test(trimmed)) {
+    throw new Error("gatewayUrl must not contain credentials, query parameters, or fragments.");
+  }
   let parsed;
   try {
     parsed = new URL(trimmed);
@@ -269,8 +287,9 @@ export function validateGatewayUrl(rawUrl) {
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
     throw new Error(`Refusing insecure gatewayUrl scheme "${parsed.protocol}" for non-loopback host "${host}".`);
   }
-  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
-  return trimmed;
+  let canonical = `${parsed.origin}${parsed.pathname}`;
+  while (canonical.endsWith("/")) canonical = canonical.slice(0, -1);
+  return canonical;
 }
 
 export function saveConfig(stateDir, cfg) {
@@ -287,6 +306,15 @@ export function saveConfig(stateDir, cfg) {
     publicKey: String(cfg.publicKey),
   };
   const configPath = path.join(dir, "config.json");
+  let existingSt = null;
+  try {
+    existingSt = fs.lstatSync(configPath);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+  if (existingSt && (existingSt.isSymbolicLink() || !existingSt.isFile())) {
+    throw new Error("Gateway config.json must not be a symlink or non-regular file.");
+  }
   const tmpPath = `${configPath}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + "\n", { mode: 0o600 });
   try { fs.chmodSync(tmpPath, 0o600); } catch {}

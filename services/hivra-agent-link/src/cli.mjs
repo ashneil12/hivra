@@ -8,7 +8,14 @@ import { fileURLToPath } from "node:url";
 import { installRuntimeHooks, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, getAccessToken, joinWithNonce } from "./gateway-client.mjs";
 import { uploadFileToMeshGrant } from "./large-file-transfer.mjs";
-import { getConfigPath, getKeyPath, inspectConfig, loadConfig, resolveStateDir } from "./key-store.mjs";
+import {
+  getConfigPath,
+  getKeyPath,
+  inspectConfig,
+  loadConfig,
+  resolveStateDir,
+  validateGatewayUrl,
+} from "./key-store.mjs";
 import {
   executeLocalMemoryTool,
   loadLocalMemoryModule,
@@ -324,6 +331,24 @@ export async function runCli(
       const cfgInfo = inspectConfig(effectiveStateDir);
       const keyPath = getKeyPath(effectiveStateDir);
       const configPath = cfgInfo.configPath || getConfigPath(effectiveStateDir);
+      if (cfgInfo.status === "error") {
+        const keyExists = cfgInfo.stateDirError ? false : fs.existsSync(keyPath);
+        stdout.write(
+          JSON.stringify(
+            {
+              configured: false,
+              mode: "config-error",
+              error: cfgInfo.error,
+              stateDir: effectiveStateDir,
+              configPath,
+              keyPresent: keyExists,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return 1;
+      }
       const keyExists = fs.existsSync(keyPath);
       const localMem = await loadLocalMemoryModule();
       const localMemoryDir = localMem
@@ -337,24 +362,6 @@ export async function runCli(
         localMem && localMemoryDir
           ? localMem.getLocalMemoryStats({ localMemoryDir })
           : null;
-      if (cfgInfo.status === "error") {
-        stdout.write(
-          JSON.stringify(
-            {
-              configured: false,
-              mode: "config-error",
-              error: cfgInfo.error,
-              stateDir: effectiveStateDir,
-              configPath,
-              keyPresent: keyExists,
-              ...(localMemoryDir ? { localMemoryDir, localPageCount: localStats?.pageCount ?? 0 } : {}),
-            },
-            null,
-            2,
-          ) + "\n",
-        );
-        return 1;
-      }
       if (cfgInfo.status === "missing") {
         stdout.write(
           JSON.stringify(
@@ -397,8 +404,7 @@ export async function runCli(
       const rawGateway = typeof flags.gateway === "string" && flags.gateway.trim()
         ? flags.gateway.trim()
         : "https://hivra.cloud";
-      let base = rawGateway;
-      while (base.endsWith("/")) base = base.slice(0, -1);
+      const base = validateGatewayUrl(rawGateway);
       const name = typeof flags.name === "string" && flags.name.trim()
         ? flags.name.trim()
         : (positionals[cmd === "join" ? 1 : 2] || os.hostname() || "Agent");
@@ -416,8 +422,7 @@ export async function runCli(
           if (fs.existsSync(localCliConfigPath)) {
             const localCfg = JSON.parse(fs.readFileSync(localCliConfigPath, "utf8"));
             if (localCfg?.token && localCfg?.url) {
-              let localBase = String(localCfg.url).trim();
-              while (localBase.endsWith("/")) localBase = localBase.slice(0, -1);
+              const localBase = validateGatewayUrl(localCfg.url);
               const enrollRes = await fetchImpl(`${localBase}/api/account/shared-memory/clients/auto-enroll`, {
                 method: "POST",
                 headers: {
@@ -1547,9 +1552,11 @@ export async function runCli(
     }
 
     const cfgInfo = inspectConfig(effectiveStateDir);
-    if (cfgInfo.status === "error" && !flags.local) {
+    if (cfgInfo.status === "error" && (cfgInfo.stateDirError || !flags.local)) {
       stderr.write(
-        `Gateway config error (${cfgInfo.configPath}): ${cfgInfo.error} Fix or remove config.json, or pass --local to force local offline memory.\n`,
+        cfgInfo.stateDirError
+          ? `Gateway state directory error (${effectiveStateDir}): ${cfgInfo.error}\n`
+          : `Gateway config error (${cfgInfo.configPath}): ${cfgInfo.error} Fix or remove config.json, or pass --local to force local offline memory.\n`,
       );
       return 1;
     }
