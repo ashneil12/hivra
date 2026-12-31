@@ -74,7 +74,7 @@ describe("Footer", () => {
     render(<Footer tokenSurfaces />);
     expect(screen.getByRole("link", { name: "Computers" })).toHaveAttribute("href", "/#computers");
     expect(screen.getByRole("link", { name: "Hosting & self-hosting" })).toHaveAttribute("href", "/#hosting");
-    expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
   });
 
   it("hides the Mac link when desktop sign-in is disabled", () => {
@@ -103,7 +103,7 @@ describe("Footer", () => {
     try {
       render(<Footer />);
       expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute(
-        "href", "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+        "href", "https://github.com/hivra-cloud/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
       );
     } finally {
       env.restore();
@@ -160,7 +160,7 @@ describe("Footer", () => {
     // Nibbii is no longer part of Hivra or a token use.
     expect(screen.queryByRole("link", { name: "Nibbii" })).not.toBeInTheDocument();
     const github = screen.getByRole("link", { name: "GitHub" });
-    expect(github).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(github).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
     expect(github).toHaveAttribute("target", "_blank");
     expect(github).toHaveAttribute("rel", "noopener noreferrer");
     screen.getAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/")).forEach((link) => {

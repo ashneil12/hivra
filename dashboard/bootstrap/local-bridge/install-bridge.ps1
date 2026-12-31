@@ -2,7 +2,7 @@
 # ask to run one command here, and nothing runs until you approve it in Hivra.
 # The bridge only dials out to Hivra; nothing on your router or firewall changes.
 # Run it as your own user account, not as Administrator. Source:
-# https://github.com/ashneil12/hivra/tree/canary/services/host-connector
+# https://github.com/hivra-cloud/hivra/tree/canary/services/host-connector
 param(
   [Parameter(Position = 0)]
   [string]$Code = ""

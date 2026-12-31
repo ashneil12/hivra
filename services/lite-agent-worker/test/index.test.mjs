@@ -2891,7 +2891,7 @@ test('watches probe GitHub cheaply (0 LLM calls when unchanged), deliver one use
           },
         };
       }
-      if (host === 'raw.githubusercontent.com' && pathname === '/ashneil12/hivra/canary/pin.txt') {
+      if (host === 'raw.githubusercontent.com' && pathname === '/hivra-cloud/hivra/canary/pin.txt') {
         return { rawBody: pinContent, contentType: 'text/plain' };
       }
       modelCalls += 1;
@@ -2939,7 +2939,7 @@ test('watches probe GitHub cheaply (0 LLM calls when unchanged), deliver one use
     what: 'Watch Hermes releases and check if Hivra pin needs updating',
     sourceUrl: 'NousResearch/hermes-agent',
     sourceLabel: 'Release notes',
-    compareUrl: 'https://github.com/ashneil12/hivra/blob/canary/pin.txt',
+    compareUrl: 'https://github.com/hivra-cloud/hivra/blob/canary/pin.txt',
     compareLabel: 'Hivra pin',
     pingCriteria: 'Only ping if Hermes shipped a newer release than Hivra pins',
     intervalMinutes: 1440,
@@ -2978,7 +2978,7 @@ test('watches probe GitHub cheaply (0 LLM calls when unchanged), deliver one use
   assert.match(thread.body.messages[0].content, /Hermes shipped v0\.9\.1/);
   assert.doesNotMatch(thread.body.messages[0].content, /PING_REASON:/);
   assert.match(thread.body.messages[0].content, /\[Release notes\]\(https:\/\/github\.com\/NousResearch\/hermes-agent\/releases\/tag\/v0\.9\.1\)/);
-  assert.match(thread.body.messages[0].content, /\[Hivra pin\]\(https:\/\/github\.com\/ashneil12\/hivra\/blob\/canary\/pin\.txt\)/);
+  assert.match(thread.body.messages[0].content, /\[Hivra pin\]\(https:\/\/github\.com\/hivra-cloud\/hivra\/blob\/canary\/pin\.txt\)/);
 
   const check2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, {
     dailyCronLimit: 5,
@@ -3042,7 +3042,7 @@ test('agent tools manage_watch and suggest_watch create watches and attach sanit
                         title: 'Hermes releases',
                         what: 'Watch Hermes releases against Hivra pin',
                         sourceUrl: 'NousResearch/hermes-agent',
-                        compareUrl: 'https://github.com/ashneil12/hivra/blob/canary/pin.txt',
+                        compareUrl: 'https://github.com/hivra-cloud/hivra/blob/canary/pin.txt',
                         pingCriteria: 'New release not yet pinned',
                         reason: 'You have hit this twice — want me to watch it and tell you when it is unblocked?',
                       }),
@@ -3066,7 +3066,7 @@ test('agent tools manage_watch and suggest_watch create watches and attach sanit
   assert.equal(sent.body.reply.actions.length, 1);
   assert.equal(sent.body.reply.actions[0].type, 'suggest_watch');
   assert.equal(sent.body.reply.actions[0].sourceUrl, 'https://github.com/NousResearch/hermes-agent/releases');
-  assert.equal(sent.body.reply.actions[0].compareUrl, 'https://github.com/ashneil12/hivra/blob/canary/pin.txt');
+  assert.equal(sent.body.reply.actions[0].compareUrl, 'https://github.com/hivra-cloud/hivra/blob/canary/pin.txt');
 });
 
 test('watch SSRF hardening rejects trailing-dot internal hosts, wildcard-IP DNS, and path traversal', async (t) => {

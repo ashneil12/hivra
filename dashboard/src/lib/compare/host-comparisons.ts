@@ -157,7 +157,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
                 hivra: "Your files are on the computer you can open. Copy out what you need",
                 alternative: "Workspace is plain files, downloadable from the file browser or terminal. A deleted Cloud instance leaves a recovery copy for a week",
               },
-              { criterion: "Open source and self-host", hivra: "Open source, with the code on [GitHub](https://github.com/ashneil12/hivra). Self-hosting the whole platform is a preview", alternative: "Its pages we read do not mention a self-hosted release" },
+              { criterion: "Open source and self-host", hivra: "Open source, with the code on [GitHub](https://github.com/hivra-cloud/hivra). Self-hosting the whole platform is a preview", alternative: "Its pages we read do not mention a self-hosted release" },
               {
                 criterion: "Best for",
                 hivra: "A fixed bill and a machine you open and keep using",

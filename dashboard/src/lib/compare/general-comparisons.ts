@@ -72,7 +72,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
         heading: "Where Hivra fits",
         blocks: paragraphs(
           "The difference is the work you take on. You need safe SSH access, firewalls, TLS, agent installation, secret handling, backups, updates and monitoring. None of that is impossible, but problems tend to appear when you are busy doing something else. If you already automate server maintenance, Hivra may offer less advantage.",
-          `On Hivra the computer is created from the dashboard and you open it from there. ${STAYS_ON} Hermes on a Hivra computer is the official Hermes Agent, unmodified, with its own web UI behind your Hivra sign-in, and you update it with \`hermes update\` or the Update Hermes button. Hivra is open source and links its [repository](https://github.com/ashneil12/hivra); self-hosting the whole platform is a preview, not a finished path.`,
+          `On Hivra the computer is created from the dashboard and you open it from there. ${STAYS_ON} Hermes on a Hivra computer is the official Hermes Agent, unmodified, with its own web UI behind your Hivra sign-in, and you update it with \`hermes update\` or the Update Hermes button. Hivra is open source and links its [repository](https://github.com/hivra-cloud/hivra); self-hosting the whole platform is a preview, not a finished path.`,
           "Hivra is not affiliated with or endorsed by Hetzner, DigitalOcean or Nous Research. It runs agents that other people make, and those makers are not involved in how Hivra sells them.",
         ),
       },

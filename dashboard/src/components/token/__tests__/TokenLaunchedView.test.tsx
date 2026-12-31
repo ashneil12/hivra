@@ -195,7 +195,7 @@ describe.each(Object.entries(PHASES))("launched /token (%s)", (_phase, entries) 
       ["Read the tokenomics", "/tokenomics"],
       ["@HivraOS", "https://x.com/HivraOS"],
       ["discord.gg/tDQZq8479F", "https://discord.gg/tDQZq8479F"],
-      ["github.com/ashneil12/hivra", "https://github.com/ashneil12/hivra"],
+      ["github.com/hivra-cloud/hivra", "https://github.com/hivra-cloud/hivra"],
       ["Read the migration details", "/token/migration"],
     ]);
   });
@@ -220,7 +220,7 @@ describe.each(Object.entries(PHASES))("launched /token (%s)", (_phase, entries) 
   it("lists the official channels as Ash wrote them", () => {
     const { container } = renderLaunched(entries);
     const items = Array.from(container.querySelectorAll("#official-accounts li")).map((node) => node.textContent);
-    expect(items).toEqual(["X: @HivraOS", "Discord: discord.gg/tDQZq8479F", "GitHub: github.com/ashneil12/hivra"]);
+    expect(items).toEqual(["X: @HivraOS", "Discord: discord.gg/tDQZq8479F", "GitHub: github.com/hivra-cloud/hivra"]);
   });
 
   it("has no placeholder, em dash or obsolete automatic-airdrop copy", () => {

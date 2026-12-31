@@ -134,14 +134,14 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.match(readme, /## Self-Host Free vs\. Hivra Cloud/);
         assert.match(readme, /## Hivra Open-Source Suite/);
         assert.equal(
-          readme.includes("[`ashneil12/hivra-memory`](https://github.com/ashneil12/hivra-memory) **(this repo)**"),
+          readme.includes("[`hivra-cloud/hivra-memory`](https://github.com/hivra-cloud/hivra-memory) **(this repo)**"),
           true,
           "README for hivra-memory must mark itself as (this repo) in the suite cross-links table",
         );
         for (const suiteRepo of ["hivra", "hivra-drive", "hivra-memory", "hivra-fleet", "hivra-sandbox", "hivra-vault", "hivra-mesh", "hivra-beam", "hivra-verify"]) {
           assert.ok(
-            readme.includes(`[\`ashneil12/${suiteRepo}\`](https://github.com/ashneil12/${suiteRepo})`),
-            `README for hivra-memory must link ashneil12/${suiteRepo}`,
+            readme.includes(`[\`hivra-cloud/${suiteRepo}\`](https://github.com/hivra-cloud/${suiteRepo})`),
+            `README for hivra-memory must link hivra-cloud/${suiteRepo}`,
           );
         }
         assert.doesNotMatch(readme, /[\u2014\u2013]/);
@@ -187,14 +187,14 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.match(readme, /## Self-Host Free vs\. Hivra Cloud/);
         assert.match(readme, /## Hivra Open-Source Suite/);
         assert.equal(
-          readme.includes("[`ashneil12/hivra-fleet`](https://github.com/ashneil12/hivra-fleet) **(this repo)**"),
+          readme.includes("[`hivra-cloud/hivra-fleet`](https://github.com/hivra-cloud/hivra-fleet) **(this repo)**"),
           true,
           "README for hivra-fleet must mark itself as (this repo) in the suite cross-links table",
         );
         for (const suiteRepo of ["hivra", "hivra-drive", "hivra-memory", "hivra-fleet", "hivra-sandbox", "hivra-vault", "hivra-mesh", "hivra-beam", "hivra-verify"]) {
           assert.ok(
-            readme.includes(`[\`ashneil12/${suiteRepo}\`](https://github.com/ashneil12/${suiteRepo})`),
-            `README for hivra-fleet must link ashneil12/${suiteRepo}`,
+            readme.includes(`[\`hivra-cloud/${suiteRepo}\`](https://github.com/hivra-cloud/${suiteRepo})`),
+            `README for hivra-fleet must link hivra-cloud/${suiteRepo}`,
           );
         }
         assert.doesNotMatch(readme, /[\u2014\u2013]/);
@@ -252,7 +252,7 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.match(readme, /## Self-Host Free vs\. Hivra Cloud/);
         assert.match(readme, /## Hivra Open-Source Suite/);
         assert.equal(
-          readme.includes(`[\`ashneil12/${entry1.repoName}\`](https://github.com/ashneil12/${entry1.repoName}) **(this repo)**`),
+          readme.includes(`[\`hivra-cloud/${entry1.repoName}\`](https://github.com/hivra-cloud/${entry1.repoName}) **(this repo)**`),
           true,
           `README for ${entry1.repoName} must mark itself as (this repo) in the suite cross-links table`,
         );

@@ -31,7 +31,7 @@ export interface LlmsTxtSection {
 // The curated public surfaces, grouped. Site-relative paths are resolved to
 // absolute SITE_URL-based URLs by buildLlmsTxt; the source links are absolute
 // GitHub URLs. Every link is a real public page.
-export const PUBLIC_REPOSITORY_URL = "https://github.com/ashneil12/hivra";
+export const PUBLIC_REPOSITORY_URL = "https://github.com/hivra-cloud/hivra";
 
 /** "A", "A and B" or "A, B and C". */
 function joinNames(names: readonly string[]): string {

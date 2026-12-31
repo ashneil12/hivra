@@ -293,7 +293,7 @@ describe("the md's own structure", () => {
       ...hubCopyMarkup(),
       ...PAGES.flatMap(({ content }) => pageMarkup(content)),
     ].flatMap(linkHrefs);
-    expect([...new Set(hrefs)].sort()).toEqual(["/docs/connect-your-own-server", "/sandboxes", "/terms", "https://github.com/ashneil12/hivra"]);
+    expect([...new Set(hrefs)].sort()).toEqual(["/docs/connect-your-own-server", "/sandboxes", "/terms", "https://github.com/hivra-cloud/hivra"]);
   });
 
   it("describes OpenClaw as a new launch rather than importing an existing installation", () => {

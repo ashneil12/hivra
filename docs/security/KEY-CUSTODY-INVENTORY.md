@@ -8,7 +8,7 @@ only: what exists, what each item can do, whose funds are involved, how long
 funds stay, who can move them and how access is revoked. It contains no legal
 conclusions. Custody and regulatory treatment are under legal review.
 
-- **Source:** this repository (`ashneil12/hivra`), branch `canary` at
+- **Source:** this repository (`hivra-cloud/hivra`), branch `canary` at
   `f6737a2`, plus the change set that adds this file.
 - **Row counts:** read-only aggregate queries on 2026-09-23 against the
   production database (Supabase project; the ref is kept in the private ops notes) and the

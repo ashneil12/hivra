@@ -65,7 +65,7 @@ describe("committed configuration", () => {
       senderAddress: "0x3B954866d4329E19C1B9165774c88508f2fefA0c",
       snapshotBlock: 53005062,
       snapshotTakenAt: "2026-10-23T23:51:11Z",
-      snapshotUrl: "https://github.com/ashneil12/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
+      snapshotUrl: "https://github.com/hivra-cloud/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
       claim: {
         campaignUrl: "https://app.sablier.com/airdrops/campaign/0x4131ab8f9797bb4887a72470b8af48fbec37522f-8453",
         opensAt: "2026-10-29T13:30:00Z",
@@ -79,7 +79,7 @@ describe("committed configuration", () => {
     expect(facts.problems).toEqual([]);
     expect(facts.snapshot).toEqual({
       block: 53005062,
-      url: "https://github.com/ashneil12/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
+      url: "https://github.com/hivra-cloud/hivra/blob/main/dashboard/src/data/token/hivra-airdrop.json",
       takenAt: "2026-10-23T23:51:11.000Z",
     });
     // Before 29 Oct 13:30 UTC the claim is set but not open yet.
@@ -121,7 +121,7 @@ describe("committed configuration", () => {
     expect(SNAPSHOT_URL_ALLOWED_LOCATIONS).toEqual([
       { host: "hivra.cloud", pathPrefix: "/" },
       { host: "canary.hermesos.cloud", pathPrefix: "/" },
-      { host: "github.com", pathPrefix: "/ashneil12/hivra/" },
+      { host: "github.com", pathPrefix: "/hivra-cloud/hivra/" },
     ]);
   });
 });
@@ -272,14 +272,14 @@ describe("resolveAirdropFacts", () => {
 describe("readAllowedUrl", () => {
   const allowed = [
     { host: "hivra.cloud", pathPrefix: "/" },
-    { host: "github.com", pathPrefix: "/ashneil12/hivra/" },
+    { host: "github.com", pathPrefix: "/hivra-cloud/hivra/" },
   ];
 
   it.each([
     ["https://hivra.cloud/x", "https://hivra.cloud/x"],
     ["https://HIVRA.cloud/x", "https://hivra.cloud/x"],
     ["https://hivra.cloud:443/x", "https://hivra.cloud/x"],
-    ["https://github.com/ashneil12/hivra/blob/main/snapshot.csv", "https://github.com/ashneil12/hivra/blob/main/snapshot.csv"],
+    ["https://github.com/hivra-cloud/hivra/blob/main/snapshot.csv", "https://github.com/hivra-cloud/hivra/blob/main/snapshot.csv"],
   ])("accepts %s", (input, expected) => {
     expect(readAllowedUrl(input, allowed)).toBe(expected);
   });
@@ -292,9 +292,9 @@ describe("readAllowedUrl", () => {
     "https://hivra.cloud:8443/x",
     "https://hivra.cloud.evil.example/x",
     "https://user:pass@hivra.cloud/x",
-    "https://github.com/ashneil12/hivra-fake/x",
-    "https://github.com/ashneil12/hivra/../evil/x",
-    "https://github.com/ashneil12/hivra/%2e%2e/evil/x",
+    "https://github.com/hivra-cloud/hivra-fake/x",
+    "https://github.com/hivra-cloud/hivra/../evil/x",
+    "https://github.com/hivra-cloud/hivra/%2e%2e/evil/x",
     "javascript:alert(1)",
     "not a url",
     "",

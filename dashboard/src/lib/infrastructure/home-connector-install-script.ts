@@ -22,7 +22,7 @@ export class HomeConnectorScriptError extends Error {
 const HEAD = (origin: string) => `#!/usr/bin/env bash
 # Hivra: install the connector on this machine. It only dials out to Hivra's
 # relay; nothing on your router or firewall changes. Source:
-# https://github.com/ashneil12/hivra/tree/canary/services/host-connector
+# https://github.com/hivra-cloud/hivra/tree/canary/services/host-connector
 set -euo pipefail
 origin='${origin}'
 token="\${1:-}"

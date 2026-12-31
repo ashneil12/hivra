@@ -30,9 +30,9 @@ Install the native desktop client for one-click access to your agents, `hivra://
 
 | Platform | Direct Download | Notes |
 | --- | --- | --- |
-| **macOS** | [Download Hivra.dmg (v0.3.0)](https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg) | Apple silicon & Intel, macOS 14+, signed & notarized |
-| **Windows** | [Download x64 Setup `.exe` (v0.1.1)](https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe) | 64-bit Windows 10/11 NSIS installer · Currently unsigned (Windows SmartScreen may prompt until Authenticode signing is configured; verify [`SHA256SUMS.txt`](https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt)) |
-| **Linux** | [Download AppImage (v0.1.1)](https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage) · [`.deb` (Ubuntu / Debian)](https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb) | 64-bit (`x86_64`) with signed Tauri auto-update feeds |
+| **macOS** | [Download Hivra.dmg (v0.3.0)](https://github.com/hivra-cloud/hivra/releases/download/mac-v0.3.0/Hivra.dmg) | Apple silicon & Intel, macOS 14+, signed & notarized |
+| **Windows** | [Download x64 Setup `.exe` (v0.1.1)](https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe) | 64-bit Windows 10/11 NSIS installer · Currently unsigned (Windows SmartScreen may prompt until Authenticode signing is configured; verify [`SHA256SUMS.txt`](https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt)) |
+| **Linux** | [Download AppImage (v0.1.1)](https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage) · [`.deb` (Ubuntu / Debian)](https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb) | 64-bit (`x86_64`) with signed Tauri auto-update feeds |
 
 The Windows and Linux desktop app is open source, built with Rust and Tauri in [`apps/desktop/HivraDesktop`](apps/desktop/HivraDesktop). Closing the app window never stops your remote computers or agents; these are desktop clients for Hivra, not hosted macOS or Windows machines (see [`docs/STATUS.md`](docs/STATUS.md#desktop-client)).
 
@@ -41,7 +41,7 @@ The Windows and Linux desktop app is open source, built with Rust and Tauri in [
 ### Option 1: One-command Docker self-host (~300 MB RAM, Docker Compose v2)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash
 ```
 
 Open `http://127.0.0.1:3000` in your browser to create your local operator account (no Hivra Cloud account required). Prebuilt `ghcr.io/ashneil12/hivra:latest` images target `linux/amd64`; on ARM64 / Apple Silicon hosts, pass `--from-source` from a local checkout below.
@@ -49,7 +49,7 @@ Open `http://127.0.0.1:3000` in your browser to create your local operator accou
 ### Option 2: Run the CLI or self-host stack directly from a fresh git clone
 
 ```bash
-git clone https://github.com/ashneil12/hivra.git
+git clone https://github.com/hivra-cloud/hivra.git
 cd hivra
 
 # Install the local `hivra` CLI shim from source (Node 20+, zero dependencies)

@@ -41,7 +41,7 @@ const internalWorkingPaths = [
 ];
 
 // Managed-hosting / commercial-only paths that belong exclusively in private
-// ashneil12/hivra-cloud and must never be committed to public ashneil12/hivra.
+// ashneil12/hivra-cloud and must never be committed to public hivra-cloud/hivra.
 const privateManagedPaths = [
   /^(?:LITEPAPER|TOKENOMICS|WHITEPAPER)\.md$/,
   /^apps\/macos\/HivraMac(?:\/|$)/,

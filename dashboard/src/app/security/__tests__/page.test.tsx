@@ -132,7 +132,7 @@ describe("/security claims", () => {
     const main = container.querySelector("main");
     const github = [...(main?.querySelectorAll("a[href^='https://github.com']") ?? [])].map((a) => a.getAttribute("href"));
     expect(github.length).toBeGreaterThanOrEqual(3);
-    for (const href of github) expect(href).toMatch(/^https:\/\/github\.com\/ashneil12\/hivra\//);
+    for (const href of github) expect(href).toMatch(/^https:\/\/github\.com\/hivra-cloud\/hivra\//);
   });
 });
 

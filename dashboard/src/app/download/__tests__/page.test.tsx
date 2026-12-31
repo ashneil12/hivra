@@ -127,7 +127,7 @@ describe("/download", () => {
     try {
       render(await DownloadRoute());
       expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute(
-        "href", "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+        "href", "https://github.com/hivra-cloud/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
       );
     } finally {
       env.restore();
@@ -245,8 +245,8 @@ describe("/download", () => {
       ...process.env,
       HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
       HIVRA_AUTH_MODE: "hosted",
-      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
-      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
     });
     try {
       render(await DownloadRoute());

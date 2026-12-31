@@ -1,6 +1,6 @@
 [Unit]
 Description=Hivra connector (outbound relay so hosted Hivra can reach this machine's SSH server)
-Documentation=https://github.com/ashneil12/hivra/tree/canary/services/host-connector
+Documentation=https://github.com/hivra-cloud/hivra/tree/canary/services/host-connector
 After=network-online.target
 Wants=network-online.target
 

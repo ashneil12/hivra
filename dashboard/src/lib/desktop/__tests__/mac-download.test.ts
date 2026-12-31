@@ -6,9 +6,9 @@ describe("desktop download availability", () => {
   }])("hides all desktop downloads where browser sign-in is unavailable: %j", (env) => {
     const downloads = getDesktopDownloads({
       ...env,
-      HIVRA_WINDOWS_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
-      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
-      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+      HIVRA_WINDOWS_DOWNLOAD_URL: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
+      HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+      HIVRA_LINUX_DEB_DOWNLOAD_URL: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
     });
     expect(downloads.macos).toEqual({ status: "pending", href: null });
     expect(downloads.windows).toEqual({ status: "pending", href: null });
@@ -20,25 +20,25 @@ describe("desktop download availability", () => {
     const downloads = getDesktopDownloads({ HIVRA_DESKTOP_BROWSER_SIGNIN: " ON " });
     expect(downloads.macos).toEqual({
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+      href: "https://github.com/hivra-cloud/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
       label: "For Apple silicon and Intel Macs, macOS 14 or newer.",
     });
     expect(downloads.windows).toEqual({
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
+      href: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
       label: "For Windows 10 and 11 (64-bit).",
       signed: false,
-      checksumsHref: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt",
+      checksumsHref: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt",
     });
     expect(downloads.linux).toEqual({
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage",
+      href: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage",
       actionLabel: "Download AppImage",
       label: "For 64-bit Linux (AppImage and Ubuntu/Debian .deb).",
       alternates: [
         {
           label: "Download .deb (Ubuntu / Debian)",
-          href: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb",
+          href: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb",
         },
       ],
     });
@@ -58,7 +58,7 @@ describe("desktop download availability", () => {
   });
 
   it("supports single-format Linux overrides and rejects non-HTTPS URLs", () => {
-    const debUrl = "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb";
+    const debUrl = "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb";
     const downloads = getDesktopDownloads({
       HIVRA_DESKTOP_BROWSER_SIGNIN: "1",
       HIVRA_WINDOWS_DOWNLOAD_URL: "http://insecure.example/Hivra.exe",
@@ -82,10 +82,10 @@ describe("desktop download availability", () => {
     });
     expect(signedDefault.windows).toEqual({
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
+      href: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
       label: "For Windows 10 and 11 (64-bit).",
       signed: true,
-      checksumsHref: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt",
+      checksumsHref: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt",
     });
 
     const customInstallerOnly = getDesktopDownloads({
@@ -118,7 +118,7 @@ describe("desktop download availability", () => {
     });
     expect(insecureChecksums.windows).toEqual({
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
+      href: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe",
       label: "For Windows 10 and 11 (64-bit).",
       signed: false,
     });

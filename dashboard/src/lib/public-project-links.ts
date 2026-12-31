@@ -3,7 +3,7 @@ import { desktopBrowserSignInEnabled } from "./desktop/browser-sign-in-enabled";
 /**
  * Public website destinations, verified independently of the private Git remote.
  *
- * Public source verified on 2026-09-21 at github.com/ashneil12/hivra.
+ * Public source verified on 2026-09-21 at github.com/hivra-cloud/hivra.
  * Desktop download links require desktop browser sign-in on this deployment.
  *
  * Replace a pending entry only after its public destination is verified. A stars
@@ -62,13 +62,13 @@ export function getPublishedDesktopPlatforms(downloads: DesktopDownloads): Deskt
 }
 
 const DEFAULT_WINDOWS_DOWNLOAD_URL =
-  "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe" as const;
+  "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe" as const;
 const DEFAULT_WINDOWS_CHECKSUMS_URL =
-  "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt" as const;
+  "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt" as const;
 const DEFAULT_LINUX_APPIMAGE_DOWNLOAD_URL =
-  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage" as const;
+  "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage" as const;
 const DEFAULT_LINUX_DEB_DOWNLOAD_URL =
-  "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb" as const;
+  "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb" as const;
 
 function parseEnvBoolean(raw: string | undefined): boolean {
   const normalized = raw?.trim().toLowerCase();
@@ -131,7 +131,7 @@ export function getDesktopDownloads(env: Record<string, string | undefined> = pr
   return {
     macos: {
       status: "published",
-      href: "https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
+      href: "https://github.com/hivra-cloud/hivra/releases/download/mac-v0.3.0/Hivra.dmg",
       label: "For Apple silicon and Intel Macs, macOS 14 or newer.",
     },
     windows: windowsHref
@@ -153,12 +153,12 @@ export const PUBLIC_PROJECT_LINKS: Readonly<{
   /** Official X account, the same handle as twitter:site in app/layout.tsx. */
   x: `https://x.com/${string}`;
 }> = {
-  repository: { status: "published", href: "https://github.com/ashneil12/hivra", stars: null },
+  repository: { status: "published", href: "https://github.com/hivra-cloud/hivra", stars: null },
   browser: "/dashboard",
   x: "https://x.com/HivraOS",
 };
 
-export const SELF_HOST_QUICKSTART_URL = "https://github.com/ashneil12/hivra/blob/main/docs/self-host/QUICKSTART.md";
+export const SELF_HOST_QUICKSTART_URL = "https://github.com/hivra-cloud/hivra/blob/main/docs/self-host/QUICKSTART.md";
 
 /** Official profiles for Organization structured data (schema.org sameAs). */
 export function officialProfileLinks(): string[] {

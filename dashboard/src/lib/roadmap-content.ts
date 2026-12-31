@@ -24,7 +24,7 @@
 // reads both and fails when they drift apart.
 
 /** The public repository. The page says "open source" and links here; it never names the licence. */
-export const ROADMAP_REPOSITORY_URL = "https://github.com/ashneil12/hivra";
+export const ROADMAP_REPOSITORY_URL = "https://github.com/hivra-cloud/hivra";
 
 export type Sentence = string | { readonly token: string; readonly plain?: string };
 /** A paragraph, or a list of sentences joined with a space (so one can be token copy). */

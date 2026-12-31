@@ -69,7 +69,7 @@ test("buildUpdaterManifest builds a Windows NSIS manifest and fails closed when 
           platform: "windows",
           version: "0.1.0",
           tag: "windows-v0.1.0",
-          repo: "ashneil12/hivra",
+          repo: "hivra-cloud/hivra",
           bundleDir: dir,
         }),
       /Missing updater signature file/,
@@ -82,7 +82,7 @@ test("buildUpdaterManifest builds a Windows NSIS manifest and fails closed when 
           platform: "windows",
           version: "0.1.0",
           tag: "windows-v0.1.0",
-          repo: "ashneil12/hivra",
+          repo: "hivra-cloud/hivra",
           bundleDir: dir,
         }),
       /Updater signature file is empty/,
@@ -93,7 +93,7 @@ test("buildUpdaterManifest builds a Windows NSIS manifest and fails closed when 
       platform: "windows",
       version: "0.1.0",
       tag: "windows-v0.1.0",
-      repo: "ashneil12/hivra",
+      repo: "hivra-cloud/hivra",
       bundleDir: dir,
       notes: "Hivra for Windows 0.1.0",
       pubDate: "2026-11-30T16:00:00Z",
@@ -101,7 +101,7 @@ test("buildUpdaterManifest builds a Windows NSIS manifest and fails closed when 
 
     const expectedEntry = {
       signature: "sig-windows-123",
-      url: "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
+      url: "https://github.com/hivra-cloud/hivra/releases/download/windows-v0.1.0/Hivra_0.1.0_x64-setup.exe",
     };
     assert.deepEqual(manifest, {
       version: "0.1.0",
@@ -127,7 +127,7 @@ test("buildUpdaterManifest builds a Linux manifest for AppImage and includes deb
       platform: "linux",
       version: "0.1.0",
       tag: "linux-v0.1.0",
-      repo: "ashneil12/hivra",
+      repo: "hivra-cloud/hivra",
       bundleDir: dir,
       pubDate: "2026-11-30T16:00:00Z",
     });
@@ -137,7 +137,7 @@ test("buildUpdaterManifest builds a Linux manifest for AppImage and includes deb
     ]);
     assert.equal(
       appImageOnly.platforms["linux-x86_64-appimage"].url,
-      "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
+      "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.AppImage",
     );
 
     writeFile(`${deb}.sig`, "sig-deb\n");
@@ -145,7 +145,7 @@ test("buildUpdaterManifest builds a Linux manifest for AppImage and includes deb
       platform: "linux",
       version: "0.1.0",
       tag: "linux-v0.1.0",
-      repo: "ashneil12/hivra",
+      repo: "hivra-cloud/hivra",
       bundleDir: dir,
       pubDate: "2026-11-30T16:00:00Z",
     });
@@ -156,7 +156,7 @@ test("buildUpdaterManifest builds a Linux manifest for AppImage and includes deb
     ]);
     assert.deepEqual(withDeb.platforms["linux-x86_64-deb"], {
       signature: "sig-deb",
-      url: "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
+      url: "https://github.com/hivra-cloud/hivra/releases/download/linux-v0.1.0/Hivra_0.1.0_amd64.deb",
     });
   });
 });

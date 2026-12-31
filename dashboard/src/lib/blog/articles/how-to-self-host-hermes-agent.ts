@@ -12,7 +12,7 @@ import { HOSTED_COMPUTE_NEEDS_PLAN_SHORT, ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE } fr
 // https://hermes-agent.nousresearch.com/docs/developer-guide/gateway-internals
 // https://docs.docker.com/reference/cli/docker/compose/down/
 // https://docs.docker.com/engine/containers/start-containers-automatically/
-// https://raw.githubusercontent.com/ashneil12/hivra/8b1892fdd765a59a9062b594f98ea94a84cf6275/docs/STATUS.md
+// https://raw.githubusercontent.com/hivra-cloud/hivra/8b1892fdd765a59a9062b594f98ea94a84cf6275/docs/STATUS.md
 // https://raw.githubusercontent.com/NousResearch/hermes-agent/main/hermes_cli/backup.py
 // https://raw.githubusercontent.com/NousResearch/hermes-agent/main/hermes_cli/backup_keep_host.py
 // https://raw.githubusercontent.com/NousResearch/hermes-agent/main/hermes_cli/gateway_setup_service.py

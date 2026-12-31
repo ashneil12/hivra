@@ -8,9 +8,9 @@ import {
 } from "@/lib/week-board";
 
 const MERGED_URL =
-  "https://api.github.com/repos/ashneil12/hivra/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100";
+  "https://api.github.com/repos/hivra-cloud/hivra/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100";
 const OPEN_URL =
-  "https://api.github.com/repos/ashneil12/hivra/pulls?state=open&sort=updated&direction=asc&per_page=100";
+  "https://api.github.com/repos/hivra-cloud/hivra/pulls?state=open&sort=updated&direction=asc&per_page=100";
 
 const USER_AGENT = "Hivra (https://hivra.cloud/week)";
 const TIMEOUT_MS = 8000;

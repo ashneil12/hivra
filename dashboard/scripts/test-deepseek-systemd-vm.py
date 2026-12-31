@@ -118,7 +118,7 @@ def snapshot_source(target):
 def require_ci():
     checked(os.name == "posix" and os.uname().sysname == "Linux" and os.geteuid() == 0, "linux_root_ci_required")
     checked(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-            and os.environ.get("GITHUB_REPOSITORY") == "ashneil12/hivra", "disposable_canary_ci_required")
+            and os.environ.get("GITHUB_REPOSITORY") == "hivra-cloud/hivra", "disposable_canary_ci_required")
     checked(Path(os.environ["GITHUB_WORKSPACE"]).resolve() == ROOT, "unexpected_checkout")
     # This command must never run on the persistent homelab runner.
     checked(os.environ.get("HIVRA_DISPOSABLE_CI") == "offline-native-systemd", "explicit_fixture_scope_required")

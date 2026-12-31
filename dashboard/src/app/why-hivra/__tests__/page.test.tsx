@@ -189,7 +189,7 @@ describe("/why-hivra page", () => {
     const links = within(row).getAllByRole("link");
     expect(links.map((node) => [node.textContent, node.getAttribute("href")])).toEqual([
       ["Explore Agent Computers", "/"],
-      ["Read the open-source code", "https://github.com/ashneil12/hivra"],
+      ["Read the open-source code", "https://github.com/hivra-cloud/hivra"],
       ["See the ecosystem", "/ecosystem"],
     ]);
     expect(links[1]).toHaveAttribute("target", "_blank");

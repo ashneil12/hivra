@@ -118,7 +118,7 @@ test("sandbox new maps --claude, --repo shorthand, --ref, --expose, --size, --na
       "new",
       "--claude",
       "--repo",
-      "ashneil12/hivra",
+      "hivra-cloud/hivra",
       "--ref",
       "canary",
       "--size",
@@ -154,7 +154,7 @@ test("sandbox new maps --claude, --repo shorthand, --ref, --expose, --size, --na
   assert.deepEqual(calls[0].body, {
     name: "fix-auth",
     preset: "claude-code",
-    repo: { url: "https://github.com/ashneil12/hivra", ref: "canary", shallow: true },
+    repo: { url: "https://github.com/hivra-cloud/hivra", ref: "canary", shallow: true },
     exposePorts: [3000, 5173],
     size: "medium",
   });
@@ -227,8 +227,8 @@ test("sandbox new rejects conflicting preset flags, bad ports, and unsafe repo U
     ["sandbox", "new", "--claude", "--preset", "python-3.13", "--json"],
     ["sandbox", "new", "--preset", "unknown-os", "--json"],
     ["sandbox", "new", "--expose", "22", "--json"],
-    ["sandbox", "new", "--repo", "http://github.com/ashneil12/hivra", "--json"],
-    ["sandbox", "new", "--repo", "https://user:pass@github.com/ashneil12/hivra", "--json"],
+    ["sandbox", "new", "--repo", "http://github.com/hivra-cloud/hivra", "--json"],
+    ["sandbox", "new", "--repo", "https://user:pass@github.com/hivra-cloud/hivra", "--json"],
     ["sandbox", "new", "--repo", "https://git.internal/owner/repo", "--json"],
     ["sandbox", "new", "--ref", "main", "--json"],
   ]) {

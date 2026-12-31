@@ -1,6 +1,6 @@
 # Supabase Migration Runbook
 
-Use this runbook from `dashboard/` in the public `ashneil12/hivra` repository.
+Use this runbook from `dashboard/` in the public `hivra-cloud/hivra` repository.
 
 > [!IMPORTANT]
 > After adding any new SQL file under `dashboard/supabase/migrations/`, regenerate `dashboard/src/lib/generated/migrations-manifest.ts` before committing:

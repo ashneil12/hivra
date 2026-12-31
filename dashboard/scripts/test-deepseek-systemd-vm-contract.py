@@ -223,7 +223,7 @@ class OfflineVmContract(unittest.TestCase):
     def test_ci_gate_rejects_local_and_self_hosted_execution(self):
         with patch.dict(vm.os.environ, {}, clear=True), self.assertRaises(RuntimeError):
             vm.require_ci()
-        hosted = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REPOSITORY": "ashneil12/hivra",
+        hosted = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REPOSITORY": "hivra-cloud/hivra",
                   "GITHUB_WORKSPACE": str(vm.ROOT), "HIVRA_DISPOSABLE_CI": "offline-native-systemd"}
         with patch.object(vm.os, "geteuid", return_value=0), \
              patch.object(vm.os, "uname", return_value=SimpleNamespace(sysname="Linux")):

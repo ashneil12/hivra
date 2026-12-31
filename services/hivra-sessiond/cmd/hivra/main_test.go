@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/api"
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/session"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/api"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/session"
 )
 
 func TestRunTermEventsSendsAuthAndReturnsDeniedOn401(t *testing.T) {

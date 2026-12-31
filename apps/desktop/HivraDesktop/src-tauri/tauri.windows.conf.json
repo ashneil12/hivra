@@ -11,7 +11,7 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": ["https://github.com/ashneil12/hivra/releases/download/windows-updates/latest.json"],
+      "endpoints": ["https://github.com/hivra-cloud/hivra/releases/download/windows-updates/latest.json"],
       "windows": { "installMode": "passive" }
     }
   }

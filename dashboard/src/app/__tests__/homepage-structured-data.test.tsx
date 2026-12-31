@@ -42,7 +42,7 @@ describe("homepage Organization structured data", () => {
   it("links the official X account and the public repository as sameAs profiles", async () => {
     const schema = findSchema(await LandingPage({}));
     const organization = schema?.["@graph"].find((entry) => entry["@type"] === "Organization");
-    expect(organization?.sameAs).toEqual(["https://x.com/HivraOS", "https://github.com/ashneil12/hivra"]);
+    expect(organization?.sameAs).toEqual(["https://x.com/HivraOS", "https://github.com/hivra-cloud/hivra"]);
   });
 });
 

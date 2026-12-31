@@ -4,7 +4,7 @@ Zero-dependency Node.js (20+ ESM) CLI for Hivra — Zero-MCP Shared Memory, Unif
 
 ## Install from source
 
-Install Node.js 20 or later. Keep a checkout of the [public repository](https://github.com/ashneil12/hivra) on the machine that will run the CLI. From its root, run:
+Install Node.js 20 or later. Keep a checkout of the [public repository](https://github.com/hivra-cloud/hivra) on the machine that will run the CLI. From its root, run:
 
 ```bash
 node services/hivra-cli/bin/hivra.mjs cli install

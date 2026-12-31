@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * Fail-closed monorepo-to-standalone repository sync for the 7 Hivra Suite
- * repositories (ashneil12/hivra-{memory,drive,fleet,vault,mesh,beam,verify}).
+ * repositories (hivra-cloud/hivra-{memory,drive,fleet,vault,mesh,beam,verify}).
  *
  * Security & Governance Guarantees:
- *   - Monorepo (`ashneil12/hivra`) remains the single source of truth.
+ *   - Monorepo (`hivra-cloud/hivra`) remains the single source of truth.
  *   - Defaults to `--dry-run` (stages & verifies locally without pushing).
  *   - Runs the full fail-closed `stageHivraSuiteRepos` gate (public-tree hygiene,
  *     forbidden string scan, authoritative Apache-2.0 LICENSE SHA-256 check,
@@ -395,9 +395,9 @@ function syncSingleVerifiedRepo({
 
   const shortSha = sourceSha === "unknown" ? "unknown" : sourceSha.slice(0, 12);
   const commitMessage = [
-    `chore(sync): mirror ${repoName} from ashneil12/hivra@${shortSha}`,
+    `chore(sync): mirror ${repoName} from hivra-cloud/hivra@${shortSha}`,
     "",
-    `Source-Commit: ashneil12/hivra@${sourceSha}`,
+    `Source-Commit: hivra-cloud/hivra@${sourceSha}`,
     `Manifest-SHA256: ${manifest.manifestSha256}`,
   ].join("\n");
 
@@ -460,7 +460,7 @@ export async function syncHivraSuiteRepos({
   repo = "all",
   sourceRoot = REPO_ROOT,
   driveSourceDir,
-  owner = "ashneil12",
+  owner = "hivra-cloud",
   branch = "main",
   dryRun = true,
   expectedVisibility = "private",
@@ -648,7 +648,7 @@ export async function syncHivraSuiteRepos({
 export function parseCliArgs(argv) {
   const opts = {
     repo: "all",
-    owner: "ashneil12",
+    owner: "hivra-cloud",
     branch: "main",
     driveSourceDir: undefined,
     dryRun: true,
@@ -730,7 +730,7 @@ if (isMain) {
           "",
           "Options:",
           "  --repo <all|hivra-memory|hivra-drive|hivra-fleet|hivra-vault|hivra-mesh|hivra-beam|hivra-verify>",
-          "  --owner <github-owner>                 Default: ashneil12",
+          "  --owner <github-owner>                 Default: hivra-cloud",
           "  --branch <branch>                      Default: main",
           "  --drive-source <dir>                   Optional local path to services/hivra-drive",
           "  --expected-visibility <private|any>    Default: private (never mutates visibility)",

@@ -4,14 +4,14 @@
 
 Hivra is split across two repositories with strict ownership boundaries:
 
-- **This repository (`ashneil12/hivra`, PUBLIC Apache-2.0):** Strictly the open-source, standalone self-hostable core control plane (`dashboard/`), `self-host/` Docker stack, `services/hivra-cli/` (`@hivra/cli`, Host Mode daemon, MCP server), `services/host-connector/`, `dashboard/provisioner/`, `agent-overlay/`, `apps/desktop/HivraDesktop/`, and public `skills/`.
+- **This repository (`hivra-cloud/hivra`, PUBLIC Apache-2.0):** Strictly the open-source, standalone self-hostable core control plane (`dashboard/`), `self-host/` Docker stack, `services/hivra-cli/` (`@hivra/cli`, Host Mode daemon, MCP server), `services/host-connector/`, `dashboard/provisioner/`, `agent-overlay/`, `apps/desktop/HivraDesktop/`, and public `skills/`.
 <!-- instructions-drift:ignore-next-line: lists private hivra-cloud-only paths -->
 - **Managed SaaS repository (`ashneil12/hivra-cloud`, PRIVATE):** Owns the managed hosting deployments (`hivra.cloud` and `canary.hermesos.cloud`, self-hosted on OpenShip; legacy Vercel projects are paused and retired), commercial marketing/editorial/token routes (`/blog`, `/pricing`, `/compare`, `/checkout`, `/token`, `/tokenomics`, `LITEPAPER.md`, `TOKENOMICS.md`, `WHITEPAPER.md`), Clerk/Stripe/Apple IAP billing & webhooks (`/api/billing/*`, `/api/webhooks/{stripe,clerk,apple}`), managed ops routes & `fleet-*` ops scripts (`/api/ops/*`, `/dashboard/ops/*`), and `apps/macos/HivraMac`.
 <!-- instructions-drift:ignore-next-line: lists private hivra-cloud-only paths blocked by public-tree-hygiene -->
 - **Mechanical private-path CI fence:** `Current tree safety` (`scripts/release/public-tree-hygiene.mjs`) automatically blocks PRs that add `hivra-cloud`-only paths (`LITEPAPER.md`, `TOKENOMICS.md`, `WHITEPAPER.md`, `apps/macos/HivraMac/`, `/pricing`, `/blog`, `/compare`, `/checkout`, `/token`, `/api/billing`, `/api/ops`, `/api/webhooks/{apple,clerk,stripe}`, `fleet-*` scripts, `scripts/sync-from-public.sh`) with `private-managed-only-path`. Never bypass this check; author managed-hosting changes directly in private `ashneil12/hivra-cloud`.
 - **No Vercel deployments (retired) & no managed deploys from this repository:** Managed hosting (`hivra.cloud` and `canary.hermesos.cloud`) runs on self-hosted OpenShip and deploys exclusively from private `ashneil12/hivra-cloud`. Legacy Vercel projects are paused/retired — never unpause Vercel and never run `vercel deploy`, `vercel --prod`, `vercel redeploy`, `vercel promote`, `vercel rollback`, `vercel alias set`, or `vercel link`.
 <!-- instructions-drift:ignore-next-line: references downstream sync script in private hivra-cloud -->
-- **Sync flow (no fork drift):** Open-source core improvements ship in `ashneil12/hivra` via PR against `canary` (and `main` releases) and sync downstream into `ashneil12/hivra-cloud` via `./scripts/sync-from-public.sh canary`. Never add commercial marketing pages, billing/token routes, managed fleet ops scripts, or closed-source macOS app code back into `ashneil12/hivra`.
+- **Sync flow (no fork drift):** Open-source core improvements ship in `hivra-cloud/hivra` via PR against `canary` (and `main` releases) and sync downstream into `ashneil12/hivra-cloud` via `./scripts/sync-from-public.sh canary`. Never add commercial marketing pages, billing/token routes, managed fleet ops scripts, or closed-source macOS app code back into `hivra-cloud/hivra`.
 
 ## Product Source of Truth
 
@@ -32,7 +32,7 @@ Documents marked historical or superseded must not override the canonical vision
 
 Keep current and target behavior visibly distinct. Do not claim that a runtime, provider, access surface, task, fleet state, security control, self-host flow, or open-source release exists until its implementation and acceptance evidence exist. Never fabricate progress percentages, queued execution, subagents, completion, or success.
 
-Owner decision (2026-09-30): copy may call Hivra open source and self-hostable and link the repository (https://github.com/ashneil12/hivra). The licence file in the repository is authoritative. Never say "public domain". Do not name the licence in marketing copy.
+Owner decision (2026-09-30): copy may call Hivra open source and self-hostable and link the repository (https://github.com/hivra-cloud/hivra). The licence file in the repository is authoritative. Never say "public domain". Do not name the licence in marketing copy.
 
 - Commit each successfully confirmed fix, feature, or milestone.
 - Work on a branch and use a pull request unless the repository owner has explicitly selected another contribution flow.
@@ -47,7 +47,7 @@ Everything in this repository is public (Apache-2.0): every branch, commit messa
 
 - Never put commercial or partnership details in the repository or on GitHub: deal terms, letters of intent, credit or discount amounts agreed with a partner, pricing negotiations, partner contact names or handles, or partnerships that have not been announced. Keep them in private notes.
 - Describe product work neutrally by what the open-source core does.
-- Never commit commercial-only routes, managed hosting ops scripts, private hostnames/IPs, or secrets into `ashneil12/hivra`. Those belong in private `ashneil12/hivra-cloud`.
+- Never commit commercial-only routes, managed hosting ops scripts, private hostnames/IPs, or secrets into `hivra-cloud/hivra`. Those belong in private `ashneil12/hivra-cloud`.
 - If any of the above lands by mistake, edit the PR description or comment and tell the owner. Rewriting published history is a separate, owner-approved decision.
 
 ## Repository map
@@ -97,4 +97,4 @@ For dashboard changes, `cd dashboard && npm run verify:plan -- --risk <tiny|norm
 
 ## Plain English
 
-This public repo (`ashneil12/hivra`) is strictly the Apache-2.0 open-source core and self-host stack. Managed SaaS hosting (`hivra.cloud` and `canary.hermesos.cloud`), commercial marketing/billing/token/ops routes, and `HivraMac` live in private `ashneil12/hivra-cloud`. Small changes get small checks; core changes get stronger checks. End substantive agent handoffs with a short conversational Plain English summary paragraph.
+This public repo (`hivra-cloud/hivra`) is strictly the Apache-2.0 open-source core and self-host stack. Managed SaaS hosting (`hivra.cloud` and `canary.hermesos.cloud`), commercial marketing/billing/token/ops routes, and `HivraMac` live in private `ashneil12/hivra-cloud`. Small changes get small checks; core changes get stronger checks. End substantive agent handoffs with a short conversational Plain English summary paragraph.

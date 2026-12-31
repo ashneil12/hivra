@@ -245,16 +245,16 @@ describe(".github/scripts/pr-ready.cjs", () => {
 
     it("matches same-repo owner/repo#N and http/https GitHub URLs while skipping other repos and huge numbers", () => {
       const body = [
-        "fixes ashneil12/hivra#204",
-        "closes https://github.com/ashneil12/hivra/pull/205",
-        "resolves https://github.com/ashneil12/hivra/issues/206",
-        "fixes http://github.com/ashneil12/hivra/issues/209",
+        "fixes hivra-cloud/hivra#204",
+        "closes https://github.com/hivra-cloud/hivra/pull/205",
+        "resolves https://github.com/hivra-cloud/hivra/issues/206",
+        "fixes http://github.com/hivra-cloud/hivra/issues/209",
         "fixes other-org/other-repo#207",
         "closes https://github.com/other-org/other-repo/issues/208",
         "fixes #999999999999999999999999",
       ].join("\n");
 
-      const matches = prReady.findAutoCloseReferences(body, { repository: "ashneil12/hivra" });
+      const matches = prReady.findAutoCloseReferences(body, { repository: "hivra-cloud/hivra" });
       expect(matches.map((m) => m.number)).toEqual([204, 205, 206, 209]);
     });
 
@@ -300,7 +300,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
         prTitle: "chore(ci): add auto-close guard for agentes task #542",
         prBody: "Tracks agentes task #542 (`closed #204` inside backticks is fine).",
         commits: [{ sha: "1234567890abcdef", commit: { message: "feat: agentes task #542" } }],
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: lookup,
       });
 
@@ -326,7 +326,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
             commit: { message: "fix(guard): `fixes #204` and <!-- resolves #199 -->" },
           },
         ],
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: lookup,
       });
 
@@ -348,7 +348,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
     it("sanitizes CR/LF characters from target PR titles in violation output", () => {
       const res = prReady.evaluateAutoCloseGuard({
         prBody: "closed #204",
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: () => ({ kind: "pull_request", state: "open", title: "Line 1\r\nLine 2\nLine 3" }),
       });
 
@@ -361,7 +361,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
       const res = prReady.evaluateAutoCloseGuard({
         prBody: "This PR fixes #542.",
         commits: [],
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: () => ({ kind: "not_found" }),
       });
 
@@ -375,7 +375,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
       const lookup = jest.fn(() => ({ kind: "issue", state: "open", title: "Real issue" }));
       const res = prReady.evaluateAutoCloseGuard({
         prBody: "fixes #1, fixes #2, fixes #3, fixes #4",
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: lookup,
         maxLookups: 2,
       });
@@ -392,7 +392,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
       const res = prReady.evaluateAutoCloseGuard({
         prBody: "Resolves: #123",
         commits: [{ sha: "9999999", commit: { message: "fix: closes #123" } }],
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: () => ({ kind: "issue", state: "open", title: "Real GitHub issue" }),
       });
 
@@ -403,7 +403,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
     it("fails closed with actionable fix-hint on lookup errors or missing lookupTarget", () => {
       const apiErrRes = prReady.evaluateAutoCloseGuard({
         prBody: "fixes #287",
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: () => ({ kind: "error", message: "HTTP 403 Forbidden" }),
       });
       expect(apiErrRes.ok).toBe(false);
@@ -413,7 +413,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
 
       const multilineErrRes = prReady.evaluateAutoCloseGuard({
         prBody: "fixes #288",
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
         lookupTarget: () => ({ kind: "error", message: "HTTP 502\r\nBad Gateway\nRetry later" }),
       });
       expect(multilineErrRes.ok).toBe(false);
@@ -422,7 +422,7 @@ describe(".github/scripts/pr-ready.cjs", () => {
 
       const unverifiedRes = prReady.evaluateAutoCloseGuard({
         prBody: "closed #204",
-        repository: "ashneil12/hivra",
+        repository: "hivra-cloud/hivra",
       });
       expect(unverifiedRes.ok).toBe(false);
       expect(unverifiedRes.violations[0].reason).toBe("unverified_auto_close_keyword");

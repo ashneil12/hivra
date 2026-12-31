@@ -8,9 +8,9 @@ import { SUPPORT_EMAIL } from "@/lib/support-channels";
 
 export const SECURITY_EMAIL = SUPPORT_EMAIL;
 export const SECURITY_EMAIL_SUBJECT = "[Hivra security]";
-export const GITHUB_PRIVATE_REPORT_URL = "https://github.com/ashneil12/hivra/security/advisories/new";
-export const SECURITY_POLICY_SOURCE_URL = "https://github.com/ashneil12/hivra/blob/main/SECURITY.md";
-export const SECURITY_MODEL_URL = "https://github.com/ashneil12/hivra/blob/main/docs/SECURITY-MODEL.md";
+export const GITHUB_PRIVATE_REPORT_URL = "https://github.com/hivra-cloud/hivra/security/advisories/new";
+export const SECURITY_POLICY_SOURCE_URL = "https://github.com/hivra-cloud/hivra/blob/main/SECURITY.md";
+export const SECURITY_MODEL_URL = "https://github.com/hivra-cloud/hivra/blob/main/docs/SECURITY-MODEL.md";
 
 /**
  * RFC 9116 requires an Expires field, recommends less than a year ahead, and

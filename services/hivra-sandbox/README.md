@@ -20,7 +20,7 @@ Launch per-instance LUKS2 encrypted cloud computers and isolated cloud sandboxes
 Every command below runs from a cold `git clone` with zero external dependencies and zero cloud accounts required for offline inspection and cryptographic verification:
 
 ```bash
-git clone https://github.com/ashneil12/hivra-sandbox.git
+git clone https://github.com/hivra-cloud/hivra-sandbox.git
 cd hivra-sandbox
 
 # Option A: run the CLI directly from the checkout (works offline)
@@ -166,16 +166,16 @@ npm test
 
 ## Hivra Open-Source Suite
 
-Every Hivra module works standalone with zero account required, or together inside the full control plane ([`ashneil12/hivra`](https://github.com/ashneil12/hivra)):
+Every Hivra module works standalone with zero account required, or together inside the full control plane ([`hivra-cloud/hivra`](https://github.com/hivra-cloud/hivra)):
 
 | Repo | What it does |
 | --- | --- |
-| [`ashneil12/hivra`](https://github.com/ashneil12/hivra) | Self-hostable control plane, local-first CLI, desktop app, and full suite monorepo |
-| [`ashneil12/hivra-drive`](https://github.com/ashneil12/hivra-drive) | Agent-native file drive, local sync, and MCP server |
-| [`ashneil12/hivra-memory`](https://github.com/ashneil12/hivra-memory) | Cross-agent persistent memory, local knowledge graph, and MCP bridge |
-| [`ashneil12/hivra-fleet`](https://github.com/ashneil12/hivra-fleet) | Spare-laptop Host Mode daemon, LAN/tailnet discovery, and NAT-friendly host connector |
-| **[`ashneil12/hivra-sandbox`](https://github.com/ashneil12/hivra-sandbox)** (this repo) | Multi-provider isolated agent sandboxes, attestation verification, and audit chains |
-| [`ashneil12/hivra-vault`](https://github.com/ashneil12/hivra-vault) | Deterministic secret redaction, capability file broker, and SSRF-safe egress proxy |
-| [`ashneil12/hivra-mesh`](https://github.com/ashneil12/hivra-mesh) | Local multi-agent peer discovery, presence, wake queueing, and artifact relay |
-| [`ashneil12/hivra-beam`](https://github.com/ashneil12/hivra-beam) | Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY daemon |
-| [`ashneil12/hivra-verify`](https://github.com/ashneil12/hivra-verify) | Machine-checkable goal contracts, diff audits, browser QA receipts, and failure ledgers |
+| [`hivra-cloud/hivra`](https://github.com/hivra-cloud/hivra) | Self-hostable control plane, local-first CLI, desktop app, and full suite monorepo |
+| [`hivra-cloud/hivra-drive`](https://github.com/hivra-cloud/hivra-drive) | Agent-native file drive, local sync, and MCP server |
+| [`hivra-cloud/hivra-memory`](https://github.com/hivra-cloud/hivra-memory) | Cross-agent persistent memory, local knowledge graph, and MCP bridge |
+| [`hivra-cloud/hivra-fleet`](https://github.com/hivra-cloud/hivra-fleet) | Spare-laptop Host Mode daemon, LAN/tailnet discovery, and NAT-friendly host connector |
+| **[`hivra-cloud/hivra-sandbox`](https://github.com/hivra-cloud/hivra-sandbox)** (this repo) | Multi-provider isolated agent sandboxes, attestation verification, and audit chains |
+| [`hivra-cloud/hivra-vault`](https://github.com/hivra-cloud/hivra-vault) | Deterministic secret redaction, capability file broker, and SSRF-safe egress proxy |
+| [`hivra-cloud/hivra-mesh`](https://github.com/hivra-cloud/hivra-mesh) | Local multi-agent peer discovery, presence, wake queueing, and artifact relay |
+| [`hivra-cloud/hivra-beam`](https://github.com/hivra-cloud/hivra-beam) | Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY daemon |
+| [`hivra-cloud/hivra-verify`](https://github.com/hivra-cloud/hivra-verify) | Machine-checkable goal contracts, diff audits, browser QA receipts, and failure ledgers |

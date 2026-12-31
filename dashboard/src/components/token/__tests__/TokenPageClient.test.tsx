@@ -50,7 +50,7 @@ describe("TokenPageClient impersonation and risk facts", () => {
     const accounts = within(screen.getByRole("region", { name: "Official accounts" }));
     expect(accounts.getByRole("link", { name: "@HivraOS" })).toHaveAttribute("href", "https://x.com/HivraOS");
     expect(accounts.getByRole("link", { name: SUPPORT_DISCORD_URL.replace("https://", "") })).toHaveAttribute("href", SUPPORT_DISCORD_URL);
-    expect(accounts.getByRole("link", { name: "github.com/ashneil12/hivra" })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(accounts.getByRole("link", { name: "github.com/hivra-cloud/hivra" })).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
     for (const link of accounts.getAllByRole("link")) expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(
       accounts.getByText("Hivra has no Telegram. Anyone offering a Hivra Telegram, airdrop, presale or claim in DMs is not Hivra.")
@@ -106,7 +106,7 @@ describe("TokenPageClient with the committed launch", () => {
   it("keeps the official channels, the no-Telegram line, the lookalike caution and the risk line", () => {
     render(<TokenPageClient entries={getTokenPageEntries()} />);
     expect(screen.getByRole("link", { name: "@HivraOS" })).toHaveAttribute("href", "https://x.com/HivraOS");
-    expect(screen.getByRole("link", { name: "github.com/ashneil12/hivra" })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+    expect(screen.getByRole("link", { name: "github.com/hivra-cloud/hivra" })).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
     expect(screen.getByText("Hivra does not have an official Telegram group.")).toBeInTheDocument();
     expect(screen.getByText(/Be wary of lookalike tokens, fake claim sites and impersonators\./)).toBeInTheDocument();
     expect(screen.getByTestId("token-risk-line")).toHaveTextContent(/Cryptoassets can lose all their value\./);

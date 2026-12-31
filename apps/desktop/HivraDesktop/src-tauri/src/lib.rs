@@ -1824,7 +1824,7 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
             NewWindowAction::OpenExternalBrowser
         );
         assert_eq!(
-            new_window_action(&Url::parse("https://github.com/ashneil12/hivra").unwrap(), &connection),
+            new_window_action(&Url::parse("https://github.com/hivra-cloud/hivra").unwrap(), &connection),
             NewWindowAction::OpenExternalBrowser
         );
         assert_eq!(

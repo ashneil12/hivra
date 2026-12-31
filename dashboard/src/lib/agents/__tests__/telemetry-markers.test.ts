@@ -10,7 +10,7 @@ describe("AgentTelemetryParser", () => {
     expect(parser.feedLine("regular build output")).toBe(false);
     expect(parser.feedLine("::hivra-step:: Running Jest suite")).toBe(true);
     expect(parser.feedLine("::hivra-cost:: 0.42")).toBe(true);
-    expect(parser.feedLine("::hivra-pr:: https://github.com/ashneil12/hivra/pull/99")).toBe(true);
+    expect(parser.feedLine("::hivra-pr:: https://github.com/hivra-cloud/hivra/pull/99")).toBe(true);
     expect(parser.feedLine("::hivra-summary:: All tests passed.")).toBe(true);
     expect(parser.feedLine(`::hivra-shot:: ${JSON.stringify({ name: "home.png", sha256: sha, parts: 2 })}`)).toBe(true);
     expect(parser.feedLine(`::hivra-shot-part:: ${imgB64.slice(0, 10)}`)).toBe(true);
@@ -20,7 +20,7 @@ describe("AgentTelemetryParser", () => {
     expect(snap.summary).toBe("All tests passed.");
     expect(snap.steps).toEqual(["Running Jest suite"]);
     expect(snap.costUsd).toBe(0.42);
-    expect(snap.prUrl).toBe("https://github.com/ashneil12/hivra/pull/99");
+    expect(snap.prUrl).toBe("https://github.com/hivra-cloud/hivra/pull/99");
     expect(snap.shots).toHaveLength(1);
     expect(snap.shots[0]).toMatchObject({ name: "home.png", verified: true, base64: imgB64 });
 

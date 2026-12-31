@@ -73,8 +73,8 @@ describe("GET /llms.txt", () => {
       `${SITE_URL}/WHITEPAPER.md`,
       `${SITE_URL}/TOKENOMICS.md`,
       `${SITE_URL}/token`,
-      "https://github.com/ashneil12/hivra",
-      "https://github.com/ashneil12/hivra/blob/main/docs/self-host/QUICKSTART.md",
+      "https://github.com/hivra-cloud/hivra",
+      "https://github.com/hivra-cloud/hivra/blob/main/docs/self-host/QUICKSTART.md",
     ];
     for (const url of expectedUrls) {
       expect(body).toContain(`(${url})`);

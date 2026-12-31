@@ -2,13 +2,13 @@
 /**
  * Deterministic local staging & verification pipeline for the 7 standalone
  * open-source Hivra Suite repositories (Apache-2.0):
- *   1. ashneil12/hivra-memory
- *   2. ashneil12/hivra-drive
- *   3. ashneil12/hivra-fleet
- *   4. ashneil12/hivra-vault
- *   5. ashneil12/hivra-mesh
- *   6. ashneil12/hivra-beam
- *   7. ashneil12/hivra-verify
+ *   1. hivra-cloud/hivra-memory
+ *   2. hivra-cloud/hivra-drive
+ *   3. hivra-cloud/hivra-fleet
+ *   4. hivra-cloud/hivra-vault
+ *   5. hivra-cloud/hivra-mesh
+ *   6. hivra-cloud/hivra-beam
+ *   7. hivra-cloud/hivra-verify
  *
  * STRICT EXTERNAL-PUBLISH HOLD:
  * This script stages and verifies standalone repositories strictly inside a
@@ -75,7 +75,7 @@ export const SUITE_REPO_NAMES = Object.freeze([
 export const SUITE_SPECS = Object.freeze({
   "hivra-memory": {
     repoName: "hivra-memory",
-    targetRepo: "ashneil12/hivra-memory",
+    targetRepo: "hivra-cloud/hivra-memory",
     packageName: "@hivra/memory",
     version: "0.1.0",
     description: "Cross-agent persistent memory, local knowledge graph, MCP bridge, and self-hostable sync worker.",
@@ -115,7 +115,7 @@ export const SUITE_SPECS = Object.freeze({
   },
   "hivra-drive": {
     repoName: "hivra-drive",
-    targetRepo: "ashneil12/hivra-drive",
+    targetRepo: "hivra-cloud/hivra-drive",
     packageName: "@hivra/drive",
     version: "0.1.0",
     description: "Mounted, versioned agent workspaces with offline-first sync, auto-merge, search, and stdio MCP.",
@@ -129,7 +129,7 @@ export const SUITE_SPECS = Object.freeze({
   },
   "hivra-fleet": {
     repoName: "hivra-fleet",
-    targetRepo: "ashneil12/hivra-fleet",
+    targetRepo: "hivra-cloud/hivra-fleet",
     packageName: "@hivra/fleet",
     version: "0.1.0",
     description: "Spare-laptop and server pooled Host Mode daemon, LAN discovery, tailnet detection, and outbound NAT-friendly connector.",
@@ -173,7 +173,7 @@ export const SUITE_SPECS = Object.freeze({
   },
   "hivra-vault": {
     repoName: "hivra-vault",
-    targetRepo: "ashneil12/hivra-vault",
+    targetRepo: "hivra-cloud/hivra-vault",
     packageName: "@hivra/vault",
     version: "0.1.0",
     description: "Secret redaction, capability-scoped path broker, and egress allowlist proxy for AI agents.",
@@ -209,7 +209,7 @@ export const SUITE_SPECS = Object.freeze({
   },
   "hivra-mesh": {
     repoName: "hivra-mesh",
-    targetRepo: "ashneil12/hivra-mesh",
+    targetRepo: "hivra-cloud/hivra-mesh",
     packageName: "@hivra/mesh",
     version: "0.1.0",
     description: "Peer-to-peer local and cloud agent discovery, wake routing, session handoffs, and autostart daemon.",
@@ -253,7 +253,7 @@ export const SUITE_SPECS = Object.freeze({
   },
   "hivra-beam": {
     repoName: "hivra-beam",
-    targetRepo: "ashneil12/hivra-beam",
+    targetRepo: "hivra-cloud/hivra-beam",
     packageName: "@hivra/beam",
     version: "0.1.0",
     description: "Local-to-cloud agent session move engine, portable bundles, project sync, and PTY session daemon.",
@@ -299,7 +299,7 @@ export const SUITE_SPECS = Object.freeze({
   },
   "hivra-verify": {
     repoName: "hivra-verify",
-    targetRepo: "ashneil12/hivra-verify",
+    targetRepo: "hivra-cloud/hivra-verify",
     packageName: "@hivra/verify",
     version: "0.1.0",
     description: "Immutable goal contracts, signed test and browser QA receipts, and accountability gates for autonomous agents.",
@@ -495,22 +495,22 @@ function sanitizeStagedBytes(relPath, bytes) {
     next = next
       .replace(
         /\[relay\]\(\.\.\/host-relay-worker\/\)/g,
-        "[relay](https://github.com/ashneil12/hivra/tree/main/services/host-relay-worker)",
+        "[relay](https://github.com/hivra-cloud/hivra/tree/main/services/host-relay-worker)",
       )
       .replace(
         /`dashboard\/bootstrap\/home-connector\/`/g,
-        "[the Hivra control plane (`home-connector`)](https://github.com/ashneil12/hivra/tree/main/dashboard/bootstrap/home-connector)",
+        "[the Hivra control plane (`home-connector`)](https://github.com/hivra-cloud/hivra/tree/main/dashboard/bootstrap/home-connector)",
       )
       .replace(
         /`dashboard\/bootstrap\/local-bridge\/`/g,
-        "[the Hivra control plane (`local-bridge`)](https://github.com/ashneil12/hivra/tree/main/dashboard/bootstrap/local-bridge)",
+        "[the Hivra control plane (`local-bridge`)](https://github.com/hivra-cloud/hivra/tree/main/dashboard/bootstrap/local-bridge)",
       );
   } else if (relPath === "services/hivra-sessiond/README.md") {
     next = next
       .replace(/\s*\u2014\s*/g, " - ")
       .replace(
         /\(\.\.\/\.\.\/docs\/superpowers\/specs\/2026-12-03-rex-class-sessions-and-agent-stack\.md\)/g,
-        "(https://github.com/ashneil12/hivra/blob/main/docs/superpowers/specs/2026-12-03-rex-class-sessions-and-agent-stack.md)",
+        "(https://github.com/hivra-cloud/hivra/blob/main/docs/superpowers/specs/2026-12-03-rex-class-sessions-and-agent-stack.md)",
       );
   } else if (relPath === "services/hivra-cli/src/host-daemon.mjs") {
     next = next.replace(
@@ -653,7 +653,7 @@ function buildStandaloneReadme(spec) {
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "git clone https://github.com/ashneil12/hivra-memory.git",
+      "git clone https://github.com/hivra-cloud/hivra-memory.git",
       "cd hivra-memory",
       "",
       "# Option A: run the CLI binaries directly from the checkout (works offline with zero account)",
@@ -750,7 +750,7 @@ function buildStandaloneReadme(spec) {
       "## 60-Second Quick Start (Fresh Clone, Node 22+ & Python 3.8+)",
       "",
       "```bash",
-      "git clone https://github.com/ashneil12/hivra-fleet.git",
+      "git clone https://github.com/hivra-cloud/hivra-fleet.git",
       "cd hivra-fleet",
       "",
       "# Option A: run the standalone CLI directly from the checkout",
@@ -830,7 +830,7 @@ function buildStandaloneReadme(spec) {
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "git clone https://github.com/ashneil12/hivra-vault.git",
+      "git clone https://github.com/hivra-cloud/hivra-vault.git",
       "cd hivra-vault",
       "",
       "# Option A: run the standalone CLI directly from the checkout",
@@ -896,7 +896,7 @@ function buildStandaloneReadme(spec) {
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "git clone https://github.com/ashneil12/hivra-mesh.git",
+      "git clone https://github.com/hivra-cloud/hivra-mesh.git",
       "cd hivra-mesh",
       "",
       "# Option A: run the standalone CLI directly from the checkout",
@@ -970,7 +970,7 @@ function buildStandaloneReadme(spec) {
       "## 60-Second Quick Start (Fresh Clone, Node 22+ & Go 1.24+)",
       "",
       "```bash",
-      "git clone https://github.com/ashneil12/hivra-beam.git",
+      "git clone https://github.com/hivra-cloud/hivra-beam.git",
       "cd hivra-beam",
       "",
       "# Option A: run the standalone CLI directly from the checkout",
@@ -1054,7 +1054,7 @@ function buildStandaloneReadme(spec) {
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "git clone https://github.com/ashneil12/hivra-verify.git",
+      "git clone https://github.com/hivra-cloud/hivra-verify.git",
       "cd hivra-verify",
       "",
       "# Option A: run the standalone CLI directly from the checkout",
@@ -1128,7 +1128,7 @@ function buildStandaloneReadme(spec) {
     ["hivra-verify", "Machine-checkable goal contracts, diff audits, browser QA receipts, and failure ledgers"],
   ].map(([repo, summary]) => {
     const marker = repo === spec.repoName ? " **(this repo)**" : "";
-    return `| [\`ashneil12/${repo}\`](https://github.com/ashneil12/${repo})${marker} | ${summary} |`;
+    return `| [\`hivra-cloud/${repo}\`](https://github.com/hivra-cloud/${repo})${marker} | ${summary} |`;
   });
 
   return [
@@ -1147,7 +1147,7 @@ function buildStandaloneReadme(spec) {
     "",
     "## Hivra Open-Source Suite",
     "",
-    "Every Hivra module works standalone with zero account required, or together inside the full control plane ([`ashneil12/hivra`](https://github.com/ashneil12/hivra)):",
+    "Every Hivra module works standalone with zero account required, or together inside the full control plane ([`hivra-cloud/hivra`](https://github.com/hivra-cloud/hivra)):",
     "",
     "| Repo | What it does |",
     "| --- | --- |",

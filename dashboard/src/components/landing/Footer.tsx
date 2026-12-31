@@ -18,7 +18,7 @@ const COLUMNS = [
     { label: "Status", href: "/status" },
   ] },
   { title: "Explore", links: [
-    { label: "GitHub", href: "https://github.com/ashneil12/hivra" },
+    { label: "GitHub", href: "https://github.com/hivra-cloud/hivra" },
     { label: "X (@HivraOS)", href: PUBLIC_PROJECT_LINKS.x },
     { label: "Litepaper", href: LITEPAPER_HREF, tokenSurface: true },
     { label: "Docs", href: "/docs" },

@@ -18,19 +18,19 @@ Use this skill whenever the user wants a clean, isolated home server or VPS cont
 Run a dry run first when checking prerequisites:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --dry-run --json
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --dry-run --json
 ```
 
 Install locally (binds to `127.0.0.1:3000`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --yes --json
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --yes --json
 ```
 
 Install on a VPS or home server with automatic Let's Encrypt HTTPS (DNS A/AAAA record must point to the host on ports 80 and 443):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --yes --domain hivra.example.com --json
+curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash -s -- --yes --domain hivra.example.com --json
 ```
 
 Or build from a local git checkout:

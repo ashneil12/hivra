@@ -2492,13 +2492,13 @@ test("host-daemon parseTelemetryMarkersFromStdout extracts structured ::hivra-*:
     "build started",
     "::hivra-step:: Running tests",
     "::hivra-cost:: 0.18",
-    "::hivra-pr:: https://github.com/ashneil12/hivra/pull/42",
+    "::hivra-pr:: https://github.com/hivra-cloud/hivra/pull/42",
     "::hivra-summary:: Done",
   ].join("\n"));
   assert.deepEqual(parsed, {
     summary: "Done",
     steps: ["Running tests"],
-    prUrl: "https://github.com/ashneil12/hivra/pull/42",
+    prUrl: "https://github.com/hivra-cloud/hivra/pull/42",
     costUsd: 0.18,
     errors: [],
   });

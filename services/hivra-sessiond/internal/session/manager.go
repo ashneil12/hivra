@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/osc"
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/pty"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/osc"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/pty"
 )
 
 var (

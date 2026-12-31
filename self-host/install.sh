@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HIVRA_RAW_BASE="${HIVRA_RAW_BASE:-https://raw.githubusercontent.com/ashneil12/hivra/main/self-host}"
+HIVRA_RAW_BASE="${HIVRA_RAW_BASE:-https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host}"
 HIVRA_DIR="${HIVRA_DIR:-$HOME/.hivra}"
 HIVRA_PORT_EXPLICIT=0
 HIVRA_DOMAIN_EXPLICIT=0

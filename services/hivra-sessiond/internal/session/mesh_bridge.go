@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/osc"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/osc"
 )
 
 func resolveMeshSocketPath() string {

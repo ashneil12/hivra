@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/osc"
+	"github.com/hivra-cloud/hivra/services/hivra-sessiond/internal/osc"
 )
 
 func TestForwardStatusToMeshPostsPresenceOverUnixSocket(t *testing.T) {

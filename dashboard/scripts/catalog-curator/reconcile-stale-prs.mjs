@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO_ROOT = path.resolve(DASHBOARD_DIR, "..");
-const GH_REPO = process.env.CURATOR_GH_REPO || "ashneil12/hivra";
+const GH_REPO = process.env.CURATOR_GH_REPO || "hivra-cloud/hivra";
 const DRY_RUN = process.argv.includes("--dry-run");
 
 function gh(args) {

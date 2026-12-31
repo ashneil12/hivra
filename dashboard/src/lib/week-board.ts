@@ -3,7 +3,7 @@
 const MS_DAY = 24 * 60 * 60 * 1000;
 const STALE_AFTER_MS = 7 * MS_DAY;
 
-export const WEEK_PULL_URL = "https://github.com/ashneil12/hivra/pull";
+export const WEEK_PULL_URL = "https://github.com/hivra-cloud/hivra/pull";
 
 export interface WeekPull {
   number: number;

@@ -21,7 +21,7 @@ Do not revoke before every box has run the scrub. GHCR answers "denied" to a sto
 1. Find every copy that is yours to change.
    - Vercel: `hermesos` and `hermesos-canary`, Settings, Environment Variables, look for `GHCR_TOKEN`. Any Vercel env change is Ash only; agents do not touch it.
    - `builderbox-1`: `docker logout ghcr.io` state and any env file used by `release-builder.ts`.
-   - GitHub Actions secrets in `ashneil12/hivra` (Settings, Secrets and variables, Actions) that mention GHCR. The default `GITHUB_TOKEN` is not this token and needs no rotation.
+   - GitHub Actions secrets in `hivra-cloud/hivra` (Settings, Secrets and variables, Actions) that mention GHCR. The default `GITHUB_TOKEN` is not this token and needs no rotation.
 2. Confirm images pull without a login. From a machine with no ghcr login (`docker logout ghcr.io` first), run `docker pull ghcr.io/ashneil12/hermes-webui:stable` and `docker pull ghcr.io/ashneil12/vanilla-hermes-agent:stable`. Both must succeed. Also check each package shows "Public" at https://github.com/users/ashneil12/packages. If one is private, make it public or keep a read-only token (below) and plan for it.
 3. Confirm the scrub reached the fleet. For each running box, as root: `grep -c ghcr.io /root/.docker/config.json` must fail (file gone) or show no `ghcr.io` entry for `__token__`. Boxes that still have it need a dashboard update or redeploy first. This is a fleet roll, so it is Ash's call per box (see `hivra-vm-side-rollout`).
 4. Create the replacement only if something still needs one.

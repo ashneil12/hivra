@@ -39,5 +39,5 @@ test.each([
 
  test("the default destination is the published Hivra repository", () => {
   render(<SourceLink />);
-  expect(screen.getByRole("link", { name: "Hivra on GitHub" })).toHaveAttribute("href", "https://github.com/ashneil12/hivra");
+  expect(screen.getByRole("link", { name: "Hivra on GitHub" })).toHaveAttribute("href", "https://github.com/hivra-cloud/hivra");
 });

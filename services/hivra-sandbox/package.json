@@ -9,11 +9,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/ashneil12/hivra-sandbox.git"
+    "url": "https://github.com/hivra-cloud/hivra-sandbox.git"
   },
-  "homepage": "https://github.com/ashneil12/hivra-sandbox#readme",
+  "homepage": "https://github.com/hivra-cloud/hivra-sandbox#readme",
   "bugs": {
-    "url": "https://github.com/ashneil12/hivra-sandbox/issues"
+    "url": "https://github.com/hivra-cloud/hivra-sandbox/issues"
   },
   "main": "./src/index.mjs",
   "exports": {

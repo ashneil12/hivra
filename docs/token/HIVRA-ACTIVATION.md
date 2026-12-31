@@ -542,7 +542,7 @@ in. Then, in order, each group by its own reviewed PR:
 2. **When the snapshot is taken, verified and published:** `snapshotBlock`,
    `snapshotTakenAt` and `snapshotUrl` together. The list must be public at that
    URL first, on `hivra.cloud`, `canary.hermesos.cloud` or under
-   `github.com/ashneil12/hivra/`; anything else is rejected and logged
+   `github.com/hivra-cloud/hivra/`; anything else is rejected and logged
    (`HIVRA airdrop config rejected`). The snapshot shows only when the block and
    the URL are both set and valid. `snapshotTakenAt` is dropped and logged when
    it is not a real UTC instant to the second or is in the future.
