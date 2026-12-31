@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,25 +28,26 @@ export const FLEET_HELP_TEXT = [
   "hivra-fleet - Spare-laptop & server Host Mode CLI, LAN discovery, and tailnet diagnostics",
   "",
   "Usage:",
-  "  hivra-fleet inspect [--json]",
+  "  hivra-fleet inspect [--json]                                  (alias: status)",
   "  hivra-fleet tailnet [--json]",
   "  hivra-fleet discover [--timeout <100..10000>] [--port <port>] [--json]",
-  "  hivra-fleet pair-code [--json]",
-  "  hivra-fleet subnet [--existing <cidr,...>] [--json]",
+  "  hivra-fleet pair-code [--json]                                (alias: pairing-code)",
+  "  hivra-fleet subnet [plan] [--existing <cidr,...>] [--cidr <cidr,...>] [--json]",
   "  hivra-fleet daemon [--name <label>] [--port <0..65535>] [--discovery-port <0..65535>]",
   "                     [--bind <0.0.0.0>] [--cli-dir <dir>] [--workspace <dir>]",
   "                     [--hub <url> --claim-token-env <VAR>]",
   "                     [--isolation host|docker-subnet] [--egress internet-no-lan|offline]",
-  "                     [--no-lan] [--no-lid-closed] [--json]",
+  "                     [--no-lan] [--lid-closed|--no-lid-closed] [--json]  (alias: up)",
+  "  hivra-fleet --version",
   "  hivra-fleet --help",
   "",
   "Commands:",
-  "  inspect    Inspect local CPU, RAM, GPU, Docker, installed tools, LAN IPs, and tailnet state",
+  "  inspect    Inspect local CPU, RAM, GPU, Docker, installed tools, LAN IPs, and tailnet state (alias: status)",
   "  tailnet    Detect active Tailscale / CGNAT IPv4 and tailnet DNS status",
   "  discover   Broadcast a LAN discovery probe to find nearby Hivra Host Mode nodes",
-  "  pair-code  Generate a cryptographic one-time host pairing code and masked preview",
-  "  subnet     Select a non-colliding Docker agent subnet avoiding local LAN interfaces",
-  "  daemon     Start the local Host Mode daemon (Ctrl+C to stop cleanly)",
+  "  pair-code  Generate a cryptographic one-time host pairing code and masked preview (alias: pairing-code)",
+  "  subnet     Select a non-colliding Docker agent subnet avoiding local LAN interfaces (supports: subnet plan)",
+  "  daemon     Start the local Host Mode daemon (Ctrl+C to stop cleanly; alias: up)",
   "",
   "Outbound NAT-friendly Python connector:",
   "  python3 services/host-connector/hivra_connector.py --help",
@@ -58,6 +59,7 @@ const VALUE_FLAGS = new Set([
   "port",
   "discovery-port",
   "existing",
+  "cidr",
   "name",
   "bind",
   "cli-dir",
@@ -68,7 +70,16 @@ const VALUE_FLAGS = new Set([
   "egress",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["json", "help", "no-lan", "no-lid-closed"]);
+const BOOLEAN_FLAGS = new Set(["json", "help", "version", "no-lan", "lid-closed", "no-lid-closed"]);
+
+function readFleetVersion() {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (typeof pkg?.version === "string" && pkg.version.trim()) return pkg.version.trim();
+  } catch {}
+  return "0.1.0";
+}
 
 export function parseFleetArgs(argv) {
   const positionals = [];
@@ -77,6 +88,10 @@ export function parseFleetArgs(argv) {
     const token = argv[i];
     if (token === "-h" || token === "--help") {
       flags.help = true;
+      continue;
+    }
+    if (token === "-v" || token === "--version") {
+      flags.version = true;
       continue;
     }
     if (!token.startsWith("--")) {
@@ -152,15 +167,30 @@ export async function runFleetCli(
   }
 
   const { positionals, flags } = parsed;
-  const cmd = positionals[0] || "help";
+  const rawCmd = positionals[0] || "help";
+  const aliasMap = {
+    status: "inspect",
+    "pairing-code": "pair-code",
+    up: "daemon",
+  };
+  const cmd = aliasMap[rawCmd] || rawCmd;
   const json = Boolean(flags.json);
+
+  if (flags.version || cmd === "version") {
+    const version = readFleetVersion();
+    writeOut(stdout, json, { ok: true, command: "version", data: { name: "hivra-fleet", version } }, [
+      `hivra-fleet v${version}`,
+    ]);
+    return 0;
+  }
 
   if (flags.help || cmd === "help") {
     stdout.write(FLEET_HELP_TEXT);
     return 0;
   }
 
-  if (positionals.length > 1) {
+  const isSubnetPlan = cmd === "subnet" && positionals.length === 2 && positionals[1] === "plan";
+  if (positionals.length > 1 && !isSubnetPlan) {
     writeErr(
       stdout,
       stderr,
@@ -227,9 +257,10 @@ export async function runFleetCli(
     }
 
     if (cmd === "subnet") {
+      const rawExisting = flags.existing !== undefined ? flags.existing : flags.cidr;
       const existingSubnets =
-        flags.existing !== undefined
-          ? String(flags.existing)
+        rawExisting !== undefined
+          ? String(rawExisting)
               .split(",")
               .map((s) => s.trim())
               .filter(Boolean)

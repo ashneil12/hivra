@@ -423,6 +423,11 @@ function sanitizeStagedBytes(relPath, bytes) {
       /host !== "hivra\.cloud" && host !== "canary\.hermesos\.cloud"/g,
       'host !== "hivra.cloud" && host !== "canary.hivra.cloud"',
     );
+  } else if (relPath === "services/host-connector/README.md") {
+    next = next.replace(
+      /\[relay\]\(\.\.\/host-relay-worker\/\)/g,
+      "[relay](https://github.com/ashneil12/hivra/tree/main/services/host-relay-worker)",
+    );
   } else if (relPath === "services/hivra-cli/src/host-daemon.mjs") {
     next = next.replace(
       /\n  "https:\/\/canary\.hermesos\.cloud": \{\n    origin: "https:\/\/canary\.hermesos\.cloud",\n    claimUrl: "https:\/\/canary\.hermesos\.cloud\/api\/infrastructure\/lan-hosts\/claim",\n  \},/g,
@@ -549,7 +554,9 @@ function buildStandaloneReadme(spec) {
   const usageByRepo = {
     "hivra-memory": [
       '<p align="center">',
-      '  <img src="docs/assets/demo.gif" alt="Hivra Memory CLI and local knowledge-graph demo" width="860" />',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Memory cross-agent Ed25519 sync and recall demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution showing the cross-agent Ed25519 sync workflow (<code>hivra-agent-link init</code>, <code>hivra-mem remember</code>, <code>recall</code>, <code>brief</code>, <code>status</code>) alongside zero-config local-first markdown memory below.</sub>",
       "</p>",
       "",
       "Give every AI coding agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, or custom agents) durable, cross-session memory, episodic zoom timelines, workflow handoffs, and a self-hostable knowledge graph with zero vendor lock-in.",
@@ -582,17 +589,20 @@ function buildStandaloneReadme(spec) {
       "'",
       "```",
       "",
-      "### Connect Coding Agents (Hooks & Stdio MCP)",
+      "### Connect Coding Agents (Hooks, Ed25519 Sync & Stdio MCP)",
       "",
       "```bash",
       "# Wire automatic Claude Code / Codex session-start and turn-capture hooks",
       "hivra-agent-link install-hooks --runtime auto",
       "",
+      "# Pair an agent with Ed25519 challenge-response against a Hivra Memory gateway",
+      'hivra-agent-link init --gateway https://hivra.cloud --nonce "<one-time-nonce>" --name "claude-code"',
+      "",
+      "# Or self-join a Hivra Shared Memory & Agent Mesh gateway",
+      'hivra-mem join --name "Code Reviewer" --runtime claude-code --alias reviewer',
+      "",
       "# Run the JSON-RPC 2.0 stdio MCP server for any MCP-compatible editor",
       "hivra-agent-link mcp",
-      "",
-      "# Self-join a Hivra Shared Memory & Agent Mesh gateway",
-      'hivra-mem join --name "Code Reviewer" --runtime claude-code --alias reviewer',
       "```",
       "",
       "### Core `hivra-mem` CLI Commands",
@@ -631,7 +641,9 @@ function buildStandaloneReadme(spec) {
     ],
     "hivra-fleet": [
       '<p align="center">',
-      '  <img src="docs/assets/demo.gif" alt="Hivra Fleet CLI hardware inspection and subnet demo" width="860" />',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Fleet CLI hardware inspection, subnet, daemon, and UDP discovery demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution: <code>hivra-fleet inspect</code>, <code>subnet</code>, live <code>daemon</code>, UDP LAN <code>discover</code>, <code>pair-code</code>, and <code>python3 services/host-connector/hivra_connector.py version</code>.</sub>",
       "</p>",
       "",
       "Turn spare laptops, desktops, and home/office Linux servers into pooled agent-compute hosts with LAN multicast auto-discovery, Tailscale detection, non-colliding Docker subnets, and an outbound NAT-friendly Python connector that needs zero open inbound ports.",
@@ -655,12 +667,13 @@ function buildStandaloneReadme(spec) {
       "### CLI Commands (`hivra-fleet`)",
       "",
       "```bash",
-      "hivra-fleet inspect [--json]                          # CPU, RAM, GPU, Docker, LAN IPs, tailnet & tools",
+      "hivra-fleet inspect [--json]                          # CPU, RAM, GPU, Docker, LAN IPs, tailnet & tools (alias: status)",
       "hivra-fleet tailnet [--json]                          # Detect active Tailscale CGNAT IPv4 & DNS",
       "hivra-fleet discover [--timeout 1500] [--json]        # UDP multicast LAN discovery for nearby hosts",
-      "hivra-fleet pair-code [--json]                        # Generate one-time 8-char host pairing code",
-      "hivra-fleet subnet [--existing 10.0.0.0/24] [--json]  # Pick non-colliding Docker agent subnet",
-      'hivra-fleet daemon --name "lab-box" --port 41235      # Start Host Mode HTTP + LAN beacon daemon',
+      "hivra-fleet pair-code [--json]                        # Generate one-time 8-char host pairing code (alias: pairing-code)",
+      "hivra-fleet subnet [--existing 10.0.0.0/24] [--json]  # Pick non-colliding Docker agent subnet (supports: subnet plan)",
+      'hivra-fleet daemon --name "lab-box" --port 41235      # Start Host Mode HTTP + LAN beacon daemon (alias: up)',
+      "hivra-fleet --version                                 # Print CLI version",
       "```",
       "",
       "### Outbound NAT-Friendly Python Connector (`services/host-connector/`)",
@@ -942,6 +955,21 @@ test("hivra-fleet standalone CLI binary runs --help, inspect, tailnet, pair-code
   );
   assert.equal(subnetRes.ok, true);
   assert.match(subnetRes.data.subnet, /^\\d+\\.\\d+\\.\\d+\\.\\d+\\/\\d+$/);
+
+  // Version + ergonomic aliases (status, pairing-code, subnet plan)
+  const verOut = execFileSync(process.execPath, [FLEET_BIN, "--version"], { encoding: "utf8" });
+  assert.match(verOut, /^hivra-fleet v\\d+\\.\\d+\\.\\d+/);
+  const statusAlias = JSON.parse(execFileSync(process.execPath, [FLEET_BIN, "status", "--json"], { encoding: "utf8" }));
+  assert.equal(statusAlias.ok, true);
+  assert.equal(statusAlias.command, "inspect");
+  const pairAlias = JSON.parse(execFileSync(process.execPath, [FLEET_BIN, "pairing-code", "--json"], { encoding: "utf8" }));
+  assert.equal(pairAlias.ok, true);
+  assert.match(pairAlias.data.pairingCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  const subnetPlan = JSON.parse(
+    execFileSync(process.execPath, [FLEET_BIN, "subnet", "plan", "--cidr", "10.0.0.0/24", "--json"], { encoding: "utf8" }),
+  );
+  assert.equal(subnetPlan.ok, true);
+  assert.match(subnetPlan.data.subnet, /^\\d+\\.\\d+\\.\\d+\\.\\d+\\/\\d+$/);
 
   // Validation & error-path exit code 2 regressions
   for (const badArgs of [
