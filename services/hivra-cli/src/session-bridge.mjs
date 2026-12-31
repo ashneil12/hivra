@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -66,16 +67,36 @@ export function readAgentPolicy({ homeDir = os.homedir(), env = process.env } = 
 export function writeAgentPolicy(tier, { homeDir = os.homedir(), env = process.env } = {}) {
   const validated = normalizePermissionTier(tier);
   const policyPath = resolveAgentPolicyPath({ homeDir, env });
+  let existingStat = null;
+  try {
+    existingStat = fs.lstatSync(policyPath);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+    throw new Error(`Refusing to write agent policy to non-regular or symlinked path: ${policyPath}`);
+  }
   fs.mkdirSync(path.dirname(policyPath), { recursive: true, mode: 0o700 });
   const payload = {
     tier: validated,
     updated_at: new Date().toISOString(),
   };
-  fs.writeFileSync(policyPath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
+  const tmp = `${policyPath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
   try {
-    fs.chmodSync(policyPath, 0o600);
-  } catch {
-    // Ignore on platforms without POSIX chmod.
+    fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    try {
+      fs.chmodSync(tmp, 0o600);
+    } catch {
+      // Ignore on platforms without POSIX chmod.
+    }
+    fs.renameSync(tmp, policyPath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // Ignore cleanup error.
+    }
+    throw err;
   }
   return { tier: validated, path: policyPath };
 }

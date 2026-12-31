@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -282,12 +282,32 @@ export function verifyQaReceipt(receipt, { hmacKey } = {}) {
 
 export function writeQaReceiptFile(filePath, receipt) {
   const resolved = path.resolve(filePath);
-  fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(resolved, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 });
+  let existingStat = null;
   try {
-    fs.chmodSync(resolved, 0o600);
-  } catch {
-    // ignore
+    existingStat = fs.lstatSync(resolved);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+    throw new Error(`Refusing to write QA receipt to non-regular or symlinked path: ${resolved}`);
+  }
+  fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
+  const tmp = `${resolved}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(receipt, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    try {
+      fs.chmodSync(tmp, 0o600);
+    } catch {
+      // ignore on platforms without POSIX chmod
+    }
+    fs.renameSync(tmp, resolved);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
   }
   return resolved;
 }

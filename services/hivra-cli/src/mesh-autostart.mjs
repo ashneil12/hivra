@@ -1,9 +1,26 @@
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { DEFAULT_CLI_ENTRY_PATH } from "./cli-installer.mjs";
+
+const STANDALONE_MESH_BIN_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+  "bin",
+  "hivra-mesh.mjs",
+);
+
+function resolveDefaultMeshCliEntryPath() {
+  if (fs.existsSync(DEFAULT_CLI_ENTRY_PATH)) return DEFAULT_CLI_ENTRY_PATH;
+  if (fs.existsSync(STANDALONE_MESH_BIN_PATH)) return STANDALONE_MESH_BIN_PATH;
+  return DEFAULT_CLI_ENTRY_PATH;
+}
 
 const HOMEBREW_PREFIXES = ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"];
 
@@ -74,7 +91,7 @@ export function resolveMeshAutostartConfig({
   homeDir = os.homedir(),
   platform = process.platform,
   nodePath = process.execPath,
-  cliEntryPath = DEFAULT_CLI_ENTRY_PATH,
+  cliEntryPath = resolveDefaultMeshCliEntryPath(),
   existsSync = fs.existsSync,
 } = {}) {
   const safeHome = assertSafeServicePath(homeDir, "homeDir");
@@ -171,7 +188,7 @@ export function enableMeshAutostart({
   homeDir = os.homedir(),
   platform = process.platform,
   nodePath = process.execPath,
-  cliEntryPath = DEFAULT_CLI_ENTRY_PATH,
+  cliEntryPath = resolveDefaultMeshCliEntryPath(),
   dryRun = false,
   skipSystemCtl = false,
   execImpl = execFileSync,
@@ -181,10 +198,35 @@ export function enableMeshAutostart({
   let serviceLoaded = false;
 
   if (!dryRun) {
-    const existed = fs.existsSync(cfg.filePath);
+    let existingStat = null;
+    try {
+      existingStat = fs.lstatSync(cfg.filePath);
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+    if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+      throw new Error(`Refusing to write mesh autostart unit to non-regular or symlinked path: ${cfg.filePath}`);
+    }
+    const existed = Boolean(existingStat);
     fs.mkdirSync(path.dirname(cfg.filePath), { recursive: true });
     fs.mkdirSync(cfg.logDir, { recursive: true });
-    fs.writeFileSync(cfg.filePath, cfg.content, { encoding: "utf8", mode: 0o644 });
+    const tmp = `${cfg.filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+    try {
+      fs.writeFileSync(tmp, cfg.content, { encoding: "utf8", mode: 0o644, flag: "wx" });
+      try {
+        fs.chmodSync(tmp, 0o644);
+      } catch {
+        // Ignore on platforms without POSIX chmod.
+      }
+      fs.renameSync(tmp, cfg.filePath);
+    } catch (err) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // Ignore cleanup error.
+      }
+      throw err;
+    }
 
     if (!skipSystemCtl) {
       try {

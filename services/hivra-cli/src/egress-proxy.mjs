@@ -91,6 +91,14 @@ export function isReservedOrPrivateAddress(host) {
   if (!clean || clean === "localhost" || clean === "ip6-localhost" || clean.endsWith(".localhost")) return true;
   const family = net.isIP(clean);
   if (family === 4) return isReservedIpv4(clean);
+  if (family === 0 && /^[0-9a-fx.]+$/i.test(clean)) {
+    try {
+      const canonical = new URL(`http://${clean}`).hostname;
+      if (net.isIP(canonical) === 4) return isReservedIpv4(canonical);
+    } catch {
+      return true;
+    }
+  }
   if (family === 6) {
     const h = expandIpv6(clean);
     if (!h) return true;

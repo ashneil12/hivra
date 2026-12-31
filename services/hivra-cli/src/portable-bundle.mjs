@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { createZipBuffer } from "./zip.mjs";
 
-const SKIP_DIRS = new Set([".git", "node_modules", ".next", "dist", "build", ".venv", "__pycache__", ".ssh", ".aws", ".gnupg"]);
+const SKIP_DIRS = new Set([".git", "node_modules", ".next", "dist", "build", ".venv", "__pycache__", ".ssh", ".aws", ".gnupg", ".kube"]);
 const MAX_SINGLE_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 const MAX_BUNDLE_ARCHIVE_BYTES = 40 * 1024 * 1024;
@@ -12,27 +12,45 @@ const MAX_BUNDLE_ENTRIES = 2000;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
 function isSensitiveRelPath(relPath) {
-  const segments = String(relPath || "").replaceAll("\\", "/").split("/");
+  const normalized = String(relPath || "").replaceAll("\\", "/");
+  const segments = normalized.split("/");
+  const cleanSegs = [];
   for (const seg of segments) {
     const trimmed = seg.trim();
     let end = trimmed.length;
     while (end > 0 && (trimmed.charCodeAt(end - 1) === 46 || trimmed.charCodeAt(end - 1) === 32)) end -= 1;
     const lower = trimmed.slice(0, end).toLowerCase();
     if (!lower) continue;
+    cleanSegs.push(lower);
     if (
       lower === ".env" ||
       lower.startsWith(".env.") ||
       lower.endsWith(".pem") ||
       lower.endsWith(".key") ||
+      lower.endsWith(".p12") ||
+      lower.endsWith(".pfx") ||
+      lower.endsWith(".token") ||
+      /^id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?$/.test(lower) ||
+      lower === "credentials.json" ||
+      /^service-account.*\.json$/.test(lower) ||
       lower === ".ssh" ||
       lower === ".aws" ||
       lower === ".gnupg" ||
+      lower === ".kube" ||
       lower === ".git" ||
+      /^git~\d+$/.test(lower) ||
       lower === ".npmrc" ||
       lower === ".netrc"
     ) {
       return true;
     }
+  }
+  const cleanPath = cleanSegs.join("/");
+  if (
+    /(?:^|\/)\.hivra\/(?:cli|identity)\.json$/.test(cleanPath) ||
+    /(?:^|\/)\.docker\/config\.json$/.test(cleanPath)
+  ) {
+    return true;
   }
   return false;
 }
@@ -97,8 +115,33 @@ export function exportAgentBundle({
   const target = outputPath
     ? path.resolve(outputPath)
     : path.resolve(process.cwd(), `${name.replace(/[^a-zA-Z0-9._-]/g, "-")}-bundle.zip`);
+  let existingStat = null;
+  try {
+    existingStat = lstatSync(target);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) {
+    throw new Error(`Refusing to write portable bundle to non-regular or symlinked path: ${target}`);
+  }
   mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, zipBuf, { mode: 0o600 });
+  const tmp = `${target}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
+  try {
+    writeFileSync(tmp, zipBuf, { mode: 0o600, flag: "wx" });
+    try {
+      chmodSync(tmp, 0o600);
+    } catch {
+      // Ignore on platforms without POSIX chmod.
+    }
+    renameSync(tmp, target);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // Ignore cleanup error.
+    }
+    throw err;
+  }
   return { path: target, bytes: zipBuf.length, fileCount: walked.files.length, manifest };
 }
 
