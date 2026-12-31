@@ -347,6 +347,7 @@
 .planSummary { min-width: 0; display: grid; gap: 0.2rem; }
 .planSummary strong { font-size: 0.9rem; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
 .planSummary small { color: var(--text-secondary); font-size: 0.8rem; line-height: 1.45; }
+.planSummary .fitBadge { grid-column: auto; margin-top: 0.15rem; }
 
 .planPanel { padding: 0.8rem 1rem 1rem; }
 

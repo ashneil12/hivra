@@ -469,7 +469,7 @@ export function validateGbrainEndpoint(endpoint: string): string {
 export { createGbrainHttpBrainAdapter, type GbrainHttpAdapterConfig } from "./brain-gbrain-adapter";
 
 export const GBRAIN_UPGRADE_REASON =
-  "Dedicated gbrain is available on Power ($19.99/mo), Command ($49/mo), or self-hosted deployments.";
+  "Dedicated managed gbrain is available on Hivra Prime ($19.99/mo), Pro ($39/mo), Max ($99/mo), or self-hosted deployments ($0).";
 
 export interface GbrainPoolProfile {
   reservedCpu: number;

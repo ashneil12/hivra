@@ -14,7 +14,6 @@ export const FIRST_RUN_AGENTS: readonly FirstRunAgent[] = [
     job: "Research and automation",
     name: "Hermes Agent",
     description: "Research, browse, write, use tools and automate recurring work.",
-    hosting: "Runs on Hivra Cloud only.",
   },
   {
     id: "claude-code",

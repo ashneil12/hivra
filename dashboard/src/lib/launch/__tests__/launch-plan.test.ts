@@ -21,6 +21,7 @@ import {
   launchProfileFitSubject,
   launchReturnPath,
   matchingSizePreset,
+  ownServerHolds,
   parseLaunchArrival,
   parseLaunchDraftParam,
   planHoldAction,
@@ -103,7 +104,7 @@ const PRO_ON_HOLD: PlanInfo = {
 describe("launchFit", () => {
   it("says Hivra Cloud needs a plan for an account without one, never that Free fits", () => {
     const noPlan = evidence(NO_PLAN);
-    expect(launchFit(launchProfileFitSubject("hermes"), noPlan)).toEqual({ label: "Needs Pro", tone: "needs" });
+    expect(launchFit(launchProfileFitSubject("hermes"), noPlan)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     expect(launchFit(launchProfileFitSubject("codex"), noPlan)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     expect(launchFit(launchProfileFitSubject("ubuntu-desktop"), noPlan)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     // Their own computer is the free path.
@@ -113,7 +114,7 @@ describe("launchFit", () => {
   it("counts what an account without a plan already runs, and never assumes nothing", () => {
     // A lapsed account still running an agent: Free would have no room.
     const running = evidence({ ...NO_PLAN, usage: { agentCount: 1, usedCpu: 0.5, usedRam: 1 } });
-    expect(launchFit(launchProfileFitSubject("hermes"), running)).toEqual({ label: "Needs Pro", tone: "needs" });
+    expect(launchFit(launchProfileFitSubject("hermes"), running)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     // Unread is unknown, not empty.
     const unread = evidence({ ...NO_PLAN, usage: undefined });
     expect(launchFit(launchProfileFitSubject("hermes"), unread)).toEqual({ label: "Couldn't check your plan", tone: "neutral" });
@@ -132,9 +133,10 @@ describe("launchFit", () => {
     const free = evidence(FREE);
     expect(launchFit(launchProfileFitSubject("codex"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     expect(launchFit(launchProfileFitSubject("claude-code"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
-    expect(launchFit(launchProfileFitSubject("hermes"), free)).toEqual({ label: "Needs Pro", tone: "needs" });
-    // DeepSeek Harness has no own-server option, so a Free account is not pointed at one.
-    expect(launchFit(launchProfileFitSubject("deepseek-harness"), free)).toEqual({ label: "Needs Pro", tone: "needs" });
+    expect(launchFit(launchProfileFitSubject("hermes"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
+    expect(launchFit(launchProfileFitSubject("hermes-computer"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
+    // DeepSeek Harness runs on Hivra Cloud or a compatible server the owner connected.
+    expect(launchFit(launchProfileFitSubject("deepseek-harness"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     expect(launchFit(launchProfileFitSubject("aeon"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     expect(launchFit(launchProfileFitSubject("openclaw"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     expect(launchFit(launchProfileFitSubject("agent-zero"), free)).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
@@ -151,7 +153,7 @@ describe("launchFit", () => {
 
   it("counts open slots and the pool the owner already uses", () => {
     const fullFree = { ...FREE, usage: { agentCount: 1, usedCpu: 0.5, usedRam: 1 } };
-    expect(launchFit(launchProfileFitSubject("hermes"), evidence(fullFree))).toEqual({ label: "Needs Pro", tone: "needs" });
+    expect(launchFit(launchProfileFitSubject("hermes"), evidence(fullFree))).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     expect(launchFit(launchProfileFitSubject("codex"), evidence(fullFree))).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
   });
 
@@ -164,6 +166,73 @@ describe("launchFit", () => {
     expect(launchFit(launchProfileFitSubject("ubuntu-desktop"), evidence(FREE, [small]))).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
     // Linux Sandbox needs a gVisor host, not a Proxmox one.
     expect(launchFit(launchProfileFitSubject("linux-terminal"), evidence(FREE, [PROXMOX]))).toEqual({ label: "Needs your own server", tone: "needs" });
+  });
+
+  it("never lets minPlan gate self-managed connected BYO targets on Free, lower paid plans, or self-host", () => {
+    const allRuntimesTarget: DeploymentTargetDto = {
+      ...PROXMOX,
+      capabilities: {
+        ...PROXMOX.capabilities,
+        runtimeCompatibility: {
+          ...PORTABLE_HIVRA_RUNTIME_COMPATIBILITY,
+          supportedCatalogRuntimeIds: [
+            "codex", "openclaw", "agent-zero", "openbot", "nuphos", "deepseek-harness", "hermes", "linux-desktop",
+          ],
+        },
+      },
+    };
+    for (const profileId of ["hermes", "hermes-computer"] as const) {
+      const subject = launchProfileFitSubject(profileId);
+      expect(subject.ownServer).toBe(true);
+      expect(launchFit(subject, evidence(FREE, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+      expect(launchFit(subject, evidence(NO_PLAN, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+      expect(launchFit(subject, evidence(PRO_ON_HOLD, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+      expect(launchFit(subject, evidence(null, [allRuntimesTarget], { selfHosted: true }))).toEqual({ label: "Ready on your server", tone: "fits" });
+    }
+    for (const profileId of ["openclaw", "agent-zero", "openbot", "nuphos", "deepseek-harness", "ubuntu-desktop"] as const) {
+      const subject = launchProfileFitSubject(profileId);
+      expect(subject.minPlan).toBe("pro");
+      expect(launchFit(subject, evidence(FREE, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+      expect(launchFit(subject, evidence(NO_PLAN, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+      expect(launchFit(subject, evidence(PRO_ON_HOLD, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+      expect(launchFit(subject, evidence(null, [allRuntimesTarget], { selfHosted: true }))).toEqual({ label: "Ready on your server", tone: "fits" });
+    }
+    const powerTierSubject = { ...launchProfileFitSubject("openclaw"), minPlan: "power" as const };
+    // On Hivra Cloud without a connected server, minPlan still requires upgrading above Pro.
+    expect(launchFit(powerTierSubject, evidence(PRO))).toEqual({ label: "Needs Power or your own server", tone: "needs" });
+    expect(launchFit(powerTierSubject, evidence(FREE))).toEqual({ label: "Needs Power or your own server", tone: "needs" });
+    // With a compatible connected BYO target, minPlan never gates Free, Pro, or self-hosted launches.
+    expect(launchFit(powerTierSubject, evidence(FREE, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+    expect(launchFit(powerTierSubject, evidence(PRO, [allRuntimesTarget]))).toEqual({ label: "Ready on your server", tone: "fits" });
+    expect(launchFit(powerTierSubject, evidence(null, [allRuntimesTarget], { selfHosted: true }))).toEqual({ label: "Ready on your server", tone: "fits" });
+  });
+
+  it("matches universal catalog apps by placementRuntimeId (Proxmox only, never provider-vm) and enforces Hermes 1 CPU / 2 GB floor on self-managed", () => {
+    const proxmoxCatalog: DeploymentTargetDto = {
+      ...PROXMOX,
+      capabilities: {
+        ...PROXMOX.capabilities,
+        runtimeCompatibility: {
+          ...PORTABLE_HIVRA_RUNTIME_COMPATIBILITY,
+          supportedCatalogRuntimeIds: ["catalog-app", "hermes"],
+        },
+      },
+    };
+    const rustpadSubject = launchProfileFitSubject("rustpad");
+    expect(rustpadSubject.placementRuntimeId).toBe("catalog-app");
+    expect(launchFit(rustpadSubject, evidence(FREE, [proxmoxCatalog]))).toEqual({ label: "Ready on your server", tone: "fits" });
+
+    // 1 GB Proxmox host cannot run self-managed Hermes (/api/hivra/agents floor is 1 CPU / 2 GB).
+    const tinyProxmox: DeploymentTargetDto = {
+      ...proxmoxCatalog,
+      capacity: {
+        ...proxmoxCatalog.capacity,
+        cpu: { totalCores: 2, utilizationRatio: 0 },
+        memoryBytes: { total: 2 * 1024 ** 3, available: 1 * 1024 ** 3 },
+      },
+    };
+    expect(launchFit(launchProfileFitSubject("hermes"), evidence(FREE, [tinyProxmox]))).toEqual({ label: "Needs Pro or your own server", tone: "needs" });
+    expect(launchFit(launchProfileFitSubject("hermes"), evidence(FREE, [proxmoxCatalog]))).toEqual({ label: "Ready on your server", tone: "fits" });
   });
 
   it("shows no badge until the evidence it depends on is known", () => {
@@ -338,13 +407,23 @@ describe("fitting a size to where it runs", () => {
     expect(recommendedLaunchSize("deepseek-harness", pro, { browser: false })).toEqual(pinned(2, 4));
   });
 
-  it("describes DeepSeek Harness as Hivra Cloud only, at its catalog floor, with Small at its accepted size", () => {
+  it("describes DeepSeek Harness for Hivra Cloud and connected servers, at its catalog floor, with Small at its accepted size", () => {
     expect(launchProfileFitSubject("deepseek-harness")).toMatchObject({
       placementRuntimeId: "deepseek-harness", hivraCloud: "plan", minPlan: "pro", floor: { cpu: 2, ram: 3 },
-      browserFloor: null, poolExempt: false, ownServer: false,
+      browserFloor: null, poolExempt: false, ownServer: true,
     });
     expect(launchFit(launchProfileFitSubject("deepseek-harness"), { ...evidence(PRO), selfHosted: true }))
-      .toEqual({ label: "Runs on Hivra Cloud only", tone: "needs" });
+      .toEqual({ label: "Needs a connected server", tone: "needs" });
+    // Provider VMs cannot run DeepSeek Harness; only compatible Proxmox hosts report Ready on your server.
+    const providerTarget = {
+      ...PROXMOX,
+      isolationClass: "provider-vm",
+      capabilities: {
+        ...PROXMOX.capabilities,
+        kind: "provider-vm",
+      },
+    } as unknown as DeploymentTargetDto;
+    expect(ownServerHolds(launchProfileFitSubject("deepseek-harness"), [providerTarget])).toBe(false);
     expect(sizePresets("deepseek-harness").map(preset => [preset.resources.cpu, preset.resources.ram, preset.resources.maximumCpu, preset.resources.maximumRam]))
       .toEqual([[2, 4, 2, 4], [4, 8, 4, 8], [8, 16, 8, 16]]);
     expect(capabilitySummary("deepseek-harness", { browser: false })).toBe("DeepSeek's own interface on its own computer.");

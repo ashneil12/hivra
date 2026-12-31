@@ -72,8 +72,9 @@ export function SharedMemoryGbrainSection({
         <>
           <p className={styles.subcopy}>
             1-click managed gbrain inside your Hivra workspace runs inside your own workspace
-            compute pool (~0.25 vCPU / 512 MB RAM when awake, 0 MB idle) and requires Power
-            ($19.99/mo), Command ($49/mo), or a self-hosted deployment for the extra RAM headroom.
+            compute pool (~0.25 vCPU / 512 MB RAM when awake, 0 MB idle) and requires Hivra Prime
+            ($19.99/mo), Pro ($39/mo), Max ($99/mo), or a self-hosted deployment ($0) for the extra
+            RAM headroom.
           </p>
           {eligibilityReason ? <p className={styles.subcopy}>{eligibilityReason}</p> : null}
           <div className={styles.actionsRow}>

@@ -30,6 +30,7 @@ import {
   type LaunchProfileId,
 } from "./contracts";
 import {
+  creditsAvailableMicroUsd,
   creditsWallet,
   effectiveModel,
   effectiveProvider,
@@ -422,7 +423,7 @@ async function submitHermes(draft: LaunchDraft, options: LaunchSubmitOptions): P
   if (payload?.reason === "plan_required" || payload?.failureType === HOSTED_COMPUTE_REQUIRES_PLAN_CODE) {
     // A Hivra-run computer needs a plan. There is no card check to offer.
     throw new LaunchCorrectableError(
-      "Hermes runs on Hivra Cloud only, and that needs a paid plan. Choose a plan to launch it.",
+      "Hermes on Hivra Cloud needs a paid plan. Choose a plan, or run Hermes on your own connected server for $0.",
       response.status,
       HOSTED_COMPUTE_REQUIRES_PLAN_CODE,
       { kind: "open", label: "Choose a plan", href: "/dashboard/billing?tab=plans" },
@@ -642,92 +643,39 @@ export async function submitLaunchDraft(
   }
   if (profileId === "codex") return submitCodex(draft, deployment, options);
   if (profileId === "hermes") {
-    if (deployment.mode !== "hivra-managed") {
-      throw new HivraLaunchCorrectableError("Hermes runs on Hivra Cloud only.", 409, "hermes_managed_only");
-    }
-    return submitHermes(draft, options);
+    return deployment.mode === "hivra-managed"
+      ? submitHermes(draft, options)
+      : submitHermesOnHivraAgent(draft, deployment, options);
   }
   if (profileId === "deepseek-harness") {
-    // The launch its acceptance ran: Hivra Cloud, no browser, no receipt ID.
-    // DeepSeek's own settings refuse a remote key, so the launch always carries
-    // a model: Hivra credits, or the owner's Venice key.
-    if (deployment.mode !== "hivra-managed") {
-      throw new HivraLaunchCorrectableError("DeepSeek Harness runs on Hivra Cloud only.", 409, "deepseek_managed_only");
-    }
     const deepseekAccess = accessOf(draft);
     const model = effectiveModel("deepseek-harness", deepseekAccess);
+    const base = { type: "deepseek-harness" as const, name: draft.name.trim(), cpu: draft.resources.cpu, ram: draft.resources.ram, browser: false, deployment };
     if (deepseekAccess.mode === "credits") {
-      const walletType = creditsWallet(deepseekAccess, options.balance ?? { state: "unknown" });
+      const balance = options.balance ?? { state: "unknown" };
+      if (deployment.mode === "self-managed") {
+        const available = creditsAvailableMicroUsd(deepseekAccess, balance);
+        if (available !== null && available <= 0) {
+          throw new HivraLaunchCorrectableError(
+            "Use your own Venice API key on your own server ($0), or add Hivra credits first.",
+            400,
+            "deepseek_self_managed_credits_required",
+          );
+        }
+      }
+      const walletType = creditsWallet(deepseekAccess, balance);
       return submitObserved(withSharedMemoryOptOut(withLiteHandoff(dashboardAgentRequest({
-        type: "deepseek-harness",
-        name: draft.name.trim(),
-        cpu: draft.resources.cpu,
-        ram: draft.resources.ram,
-        browser: false,
-        credits: { walletType },
-        llm: { provider: "venice", mode: "managed", model, walletType },
-        deployment,
+        ...base, credits: { walletType }, llm: { provider: "venice", mode: "managed", model, walletType },
       }), draft), options), draft, options);
     }
     if (deepseekAccess.mode !== "api-key") {
       throw new HivraLaunchCorrectableError("Choose Hivra credits or your Venice API key for DeepSeek Harness.", 400, "model_access_required");
     }
     return submitObserved(withSharedMemoryOptOut(withLiteHandoff(dashboardAgentRequest({
-      type: "deepseek-harness",
-      name: draft.name.trim(),
-      cpu: draft.resources.cpu,
-      ram: draft.resources.ram,
-      browser: false,
-      credits: null,
-      llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
-      deployment,
+      ...base, credits: null, llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
     }), draft), options), draft, options);
   }
-  if (profileId === "hermes-computer") {
-    // Hermes as a Hivra computer: the official Hermes, its own web UI. It is
-    // pointed at Venice at install (Hivra credits or the owner's Venice key),
-    // or left to be set up inside Hermes. Always the generic Hivra agent
-    // launch, like OpenClaw.
-    if (deployment.mode !== "hivra-managed") {
-      throw new HivraLaunchCorrectableError("Hermes runs on Hivra Cloud only.", 409, "hermes_managed_only");
-    }
-    const hermesAccess = accessOf(draft);
-    const model = effectiveModel("hermes-computer", hermesAccess);
-    if (hermesAccess.mode === "credits") {
-      const walletType = creditsWallet(hermesAccess, options.balance ?? { state: "unknown" });
-      return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
-        type: "hermes",
-        name: draft.name.trim(),
-        cpu: draft.resources.cpu,
-        ram: draft.resources.ram,
-        browser: false,
-        credits: { walletType },
-        llm: { provider: "venice", mode: "managed", model, walletType },
-        deployment,
-      }), draft), draft), options), draft, options);
-    }
-    if (hermesAccess.mode === "api-key") {
-      return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
-        type: "hermes",
-        name: draft.name.trim(),
-        cpu: draft.resources.cpu,
-        ram: draft.resources.ram,
-        browser: false,
-        credits: null,
-        llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
-        deployment,
-      }), draft), draft), options), draft, options);
-    }
-    return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
-      type: "hermes",
-      name: draft.name.trim(),
-      cpu: draft.resources.cpu,
-      ram: draft.resources.ram,
-      browser: false,
-      credits: null,
-      deployment,
-    }), draft), draft), options), draft, options);
-  }
+  if (profileId === "hermes-computer") return submitHermesOnHivraAgent(draft, deployment, options);
   if (profileId === "claude-code") {
     const claudeAccess = accessOf(draft);
     return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(nativeCliAgentRequest({
@@ -793,6 +741,48 @@ export async function submitLaunchDraft(
   }), draft), draft), options), draft, options);
 }
 
+async function submitHermesOnHivraAgent(
+  draft: LaunchDraft,
+  deployment: AgentDeploymentDestination,
+  options: LaunchSubmitOptions,
+): Promise<LaunchResult> {
+  const hermesAccess = accessOf(draft);
+  const balance = options.balance ?? { state: "unknown" };
+  const model = hermesAccess.model.trim() || effectiveModel("hermes-computer", hermesAccess);
+  const base = { type: "hermes" as const, name: draft.name.trim(), cpu: draft.resources.cpu, ram: draft.resources.ram, browser: false, deployment };
+  if (hermesAccess.mode === "credits") {
+    if (deployment.mode === "self-managed") {
+      const available = creditsAvailableMicroUsd(hermesAccess, balance);
+      if (available !== null && available <= 0) {
+        throw new HivraLaunchCorrectableError(
+          "Use your own Venice API key or set up a model inside Hermes on your own server ($0), or add Hivra credits first.",
+          400,
+          "hermes_self_managed_credits_required",
+        );
+      }
+    }
+    const walletType = creditsWallet(hermesAccess, balance);
+    return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
+      ...base, credits: { walletType }, llm: { provider: "venice", mode: "managed", model, walletType },
+    }), draft), draft), options), draft, options);
+  }
+  if (hermesAccess.mode === "api-key") {
+    if (draft.profileId === "hermes" && effectiveProvider("hermes", hermesAccess) !== "venice") {
+      throw new HivraLaunchCorrectableError(
+        "On your own server, choose Venice for launch-time API key setup or choose native setup to connect another provider inside Hermes after it opens.",
+        400,
+        "hermes_self_managed_provider_unsupported",
+      );
+    }
+    return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
+      ...base, credits: null, llm: { provider: "venice", mode: "byok", model, ...(await launchKey(draft, options)) },
+    }), draft), draft), options), draft, options);
+  }
+  return submitObserved(withSharedMemoryOptOut(withLiteHandoff(withTemplate(dashboardAgentRequest({
+    ...base, credits: null,
+  }), draft), draft), options), draft, options);
+}
+
 /** Looks, without sending anything, for the computer a launch whose answer
  * was lost created. Null means it isn't visible (yet). */
 export async function reconcileLaunchDraft(draft: LaunchDraft): Promise<LaunchResult | null> {
@@ -802,7 +792,9 @@ export async function reconcileLaunchDraft(draft: LaunchDraft): Promise<LaunchRe
     const receipt = await findHivraLaunchReceipt(draft.launchRequestId);
     return receipt?.state === "accepted" ? receipt.agent : null;
   }
-  return draft.profileId === "hermes" ? findObservedHermes(draft) : findObservedAgent(draft);
+  const hermesSelfManaged = draft.profileId === "hermes"
+    && (draft.submittedDeployment ? draft.submittedDeployment.mode === "self-managed" : draft.capacity.mode === "self-managed");
+  return draft.profileId === "hermes" && !hermesSelfManaged ? findObservedHermes(draft) : findObservedAgent(draft);
 }
 
 /** Where a launched agent or computer opens: each runtime's own surface. */
@@ -810,7 +802,9 @@ export function launchResultHref(draft: LaunchDraft, agentId: string): string {
   const id = encodeURIComponent(agentId);
   // A DigitalOcean agent opens its own chat and files.
   if (draft.capacity.mode === "digitalocean") return `/dashboard/agent/${id}`;
-  if (draft.profileId === "hermes") {
+  const hermesSelfManaged = draft.profileId === "hermes"
+    && (draft.submittedDeployment ? draft.submittedDeployment.mode === "self-managed" : draft.capacity.mode === "self-managed");
+  if (draft.profileId === "hermes" && !hermesSelfManaged) {
     return buildPostDeployDestination({
       instanceId: agentId,
       providerId: accessOf(draft).mode === "native" ? undefined : effectiveProvider("hermes", accessOf(draft)),

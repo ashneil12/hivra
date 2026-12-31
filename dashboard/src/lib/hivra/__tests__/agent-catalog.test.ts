@@ -130,7 +130,7 @@ describe("Hivra agent catalog", () => {
     expect(resizeFloor("openclaw", false)).toEqual({ cpu: 1, ram: 2 });
     expect(resizeFloor("openclaw", true)).toEqual({ cpu: 2, ram: 4 });
     // Paid tier required: the 1/2 footprint can't fit the free pool.
-    expect(canLaunchAgent(openclaw!, "free")).toEqual({ ok: false, reason: "Needs Pro" });
+    expect(canLaunchAgent(openclaw!, "free")).toEqual({ ok: false, reason: "Needs Prime" });
     expect(canLaunchAgent(openclaw!, "pro")).toEqual({ ok: true });
   });
 
@@ -154,7 +154,7 @@ describe("Hivra agent catalog", () => {
     expect(resizeFloor("agent-zero", false)).toEqual({ cpu: 1, ram: 2 });
     expect(resizeFloor("agent-zero", true)).toEqual({ cpu: 1, ram: 2 });
     // Paid tier required: the 2/4 footprint can't fit the free pool.
-    expect(canLaunchAgent(agentZero!, "free")).toEqual({ ok: false, reason: "Needs Pro" });
+    expect(canLaunchAgent(agentZero!, "free")).toEqual({ ok: false, reason: "Needs Prime" });
     expect(canLaunchAgent(agentZero!, "pro")).toEqual({ ok: true });
   });
 
@@ -233,7 +233,7 @@ describe("Hivra agent catalog", () => {
     const harness = getAgent("deepseek-harness");
     expect(harness).toMatchObject({ surface: "dashboard", available: true, minPlan: "pro", floor: { cpu: 2, ram: 3 }, browser: false });
     expect(AGENTS.some(agent => agent.id === "deepseek-harness")).toBe(true);
-    expect(canLaunchAgent(harness!, "free")).toEqual({ ok: false, reason: "Needs Pro" });
+    expect(canLaunchAgent(harness!, "free")).toEqual({ ok: false, reason: "Needs Prime" });
     expect(canLaunchAgent(harness!, "pro")).toEqual({ ok: true });
     // It gets its model at launch: Hivra credits through managed Venice, or a Venice key.
     expect(harness?.llm).toEqual({ wire: "openai", providers: ["venice"] });

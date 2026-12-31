@@ -24,9 +24,9 @@ export const doc: DocPage = {
       heading: "Pick how to connect",
       paragraphs: [
         "There are two main routes, and they run different things. The route decides what you can launch, so choose before you start.",
-        "| How you connect | Server | What it can run |\n| --- | --- | --- |\n| SSH details | Proxmox VE | Claude Code, Codex, OpenClaw, Agent Zero, Aeon and [Ubuntu Desktop](/docs/ubuntu-desktop), plus [Windows](/docs/windows) from your own licensed image |\n| One command | Ubuntu 22.04 or 24.04 on x86 | [Linux Sandbox](/docs/linux-sandbox) only |",
+        "| How you connect | Server | What it can run |\n| --- | --- | --- |\n| SSH details | Proxmox VE | Claude Code, Codex, Hermes, OpenClaw, Agent Zero, Aeon, DeepSeek Harness, OpenBot, Nuphos and [Ubuntu Desktop](/docs/ubuntu-desktop), plus [Windows](/docs/windows) from your own licensed image |\n| One command | Ubuntu 22.04 or 24.04 on x86 | [Linux Sandbox](/docs/linux-sandbox) only |",
         "On a connected Proxmox VE server, Launch creates a new OpenClaw computer. Connecting the server does not import or take over an existing OpenClaw installation.",
-        "Hermes and DeepSeek Harness run on Hivra Cloud only, so a connected server cannot run them. Everything else in the first row needs the Proxmox route: an Ubuntu server connected with the one command gives you Linux Sandbox and nothing more.",
+        "Everything in the first row needs the Proxmox route (Hermes requires provisioner release 2026.11.12.1 or later): an Ubuntu server connected with the one command gives you Linux Sandbox and nothing more.",
         "There are also direct connections to two cloud accounts, covered further down. They do not need a server to exist first.",
         "![The Add capacity chooser with three options: Let Hivra host it, Use my cloud account and Connect my own machine](/images/docs/dash-infra-choose.webp \"The first-setup chooser with sample props. Connect my own machine is the third card, and Connecting does not buy a server appears on the cloud card.\")",
       ],
@@ -58,7 +58,7 @@ export const doc: DocPage = {
     {
       heading: "Connect Proxmox VE with SSH details",
       paragraphs: [
-        "Use this route for Proxmox VE, or when you cannot run a command on the server. It is the route for Claude Code, Codex, OpenClaw, Agent Zero, Aeon and Ubuntu Desktop on your own host.",
+        "Use this route for Proxmox VE, or when you cannot run a command on the server. It is the route for Claude Code, Codex, Hermes, OpenClaw, Agent Zero, Aeon, DeepSeek Harness, OpenBot, Nuphos, Ubuntu Desktop and Linux computer on your own host.",
         "1. Open [Servers](/dashboard/infrastructure) and reach the **Connect a server you already have** panel as above. In the setup-command panel, choose **Connect with SSH details instead (advanced)**. You can also choose **Connect it with SSH details instead** next to the Proxmox question.\n2. Under **Connection details**, fill in **Connection name**, **SSH host** (a hostname or IP address, no URL) and open **SSH settings** for the **SSH user** and **Port**. Proxmox VE connects as root for now.\n3. In **Pinned SSH fingerprint**, enter the server's fingerprint. To get it, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` on the server, or use the provider's console. Hivra never trusts a first connection automatically.\n4. Alternatively press **Read it from the server**. Hivra shows the identity the server presented. Compare it with your provider's console. Only if it matches, press **It matches: use this fingerprint**. If someone were intercepting the connection, what you see could be their key, so do not skip the comparison.\n5. Under **Credential**, paste the **SSH private key** or press **Choose key file**. If your key has a passphrase, enter it under **Key passphrase (only if your key has one)**.\n6. Press **Connect and inspect**.",
         "Hivra stores the key encrypted and never returns it to the browser. If the key has a passphrase, Hivra unlocks it once, stores only the unlocked key (encrypted) and does not store the passphrase.",
         "A non-root user can be used on a generic Linux host if it has passwordless sudo. The wizard shows a checkbox for it and the rule it needs, `<user> ALL=(ALL:ALL) NOPASSWD: ALL` in `/etc/sudoers.d`. Proxmox launches need a root login for now, and Proxmox setup stops with a message asking you to set the SSH user to root if you connected as someone else.",
@@ -131,7 +131,7 @@ export const doc: DocPage = {
     {
       heading: "What Hivra does and does not do",
       paragraphs: [
-        "- Hivra connects over SSH and inspects first. It does not change the host until you approve a setup step.\n- Hivra does not create an agent or buy anything during setup. Launch is its own step.\n- Hivra does not guarantee that a server is compatible. Connecting does not mean it can run everything.\n- Hivra does not run Hermes or DeepSeek Harness on a connected server.\n- Hivra does not run the one-command route's agents beyond Linux Sandbox. For Claude Code, Codex, OpenClaw, Agent Zero, Aeon or Ubuntu Desktop on your own host, connect Proxmox VE.\n- Hivra does not remove the `hivra` user when you disconnect. Run the uninstall command for that.\n- Hivra does not become the operator of your server.",
+        "- Hivra connects over SSH and inspects first. It does not change the host until you approve a setup step.\n- Hivra does not create an agent or buy anything during setup. Launch is its own step.\n- Hivra does not guarantee that a server is compatible. Connecting does not mean it can run everything.\n- Hivra does not run the one-command route's agents beyond Linux Sandbox. For Claude Code, Codex, Hermes, OpenClaw, Agent Zero, Aeon, DeepSeek Harness, OpenBot, Nuphos or Ubuntu Desktop on your own host, connect Proxmox VE.\n- Hivra does not remove the `hivra` user when you disconnect. Run the uninstall command for that.\n- Hivra does not become the operator of your server.",
       ],
     },
   ],
@@ -162,7 +162,7 @@ export const doc: DocPage = {
     },
     {
       q: "Can Hermes run on my own server?",
-      a: "No. Hermes and DeepSeek Harness run on Hivra Cloud only, so a connected server cannot run them.",
+      a: "Yes. Connect a Proxmox VE server (provisioner release 2026.11.12.1 or later) to run Hermes on your own hardware for $0 with your own Venice API key or native provider setup.",
     },
   ],
   articles: ["run-managed-agents-on-your-own-computer", "managed-vs-self-hosted-ai-agents"],

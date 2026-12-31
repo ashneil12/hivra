@@ -14,8 +14,8 @@ export const doc: DocPage = {
       heading: "Preview status, in plain terms",
       paragraphs: [
         "OpenBot on Hivra is a **preview**, and it is **off by default**. It appears on the Launch screen only on deployments where Hivra has switched it on (`NEXT_PUBLIC_HIVRA_OPENBOT_AGENT=1`) with an eligible host on provisioner release 2026.11.12.4 or later.",
-        "If you see an OpenBot tile on Launch and have a paid Hivra Cloud plan plus a CopilotKit Intelligence key, you can launch it using the steps below. If you do not see the tile, the preview switch is off on your deployment and the supported agents in the Launch list are the ones to use. The [agents page](/agents) shows them.",
-        "| Question | Answer |\n| --- | --- |\n| Is it in the Launch list? | Only on deployments where Hivra has switched the preview on (`NEXT_PUBLIC_HIVRA_OPENBOT_AGENT=1`). Otherwise it is hidden. |\n| Where is it supported? | On a Hivra Cloud computer. A server you connected yourself is not a supported place for OpenBot. |\n| Does it need a paid plan? | Yes. This preview requires a paid Hivra Cloud plan. |\n| Does it need anything from CopilotKit? | Yes, an Intelligence key. |\n| Is it Hivra's own agent? | No. It is CopilotKit's software, run as CopilotKit ships it. |",
+        "If you see an OpenBot tile on Launch and have either a paid Hivra Cloud plan or a compatible connected Proxmox server, plus a CopilotKit Intelligence key, you can launch it using the steps below. If you do not see the tile, the preview switch is off on your deployment and the supported agents in the Launch list are the ones to use. The [agents page](/agents) shows them.",
+        "| Question | Answer |\n| --- | --- |\n| Is it in the Launch list? | Only on deployments where Hivra has switched the preview on (`NEXT_PUBLIC_HIVRA_OPENBOT_AGENT=1`). Otherwise it is hidden. |\n| Where is it supported? | On a Hivra Cloud computer (paid plan) or a Proxmox VE server you connected (provisioner release 2026.11.12.4 or later). |\n| Does it need a paid plan? | Only on Hivra Cloud. On a Proxmox server you connected, there is no Hivra hosting charge. |\n| Does it need anything from CopilotKit? | Yes, an Intelligence key. |\n| Is it Hivra's own agent? | No. It is CopilotKit's software, run as CopilotKit ships it. |",
         "Hivra checks the preview against the provisioner, the part of Hivra that sets up each computer. It needs provisioner release 2026.11.12.4 or later, which is part of why it stays switched off until a deployment is ready for it.",
       ],
     },
@@ -31,7 +31,7 @@ export const doc: DocPage = {
     {
       heading: "What it needs before you open it",
       paragraphs: [
-        "- **A Hivra Cloud computer on a paid plan.**",
+        "- **A Hivra Cloud computer on a paid plan, or a connected Proxmox VE server** (provisioner release 2026.11.12.4 or later).",
         "- **At least 1 vCPU and 3 GB of RAM.** That is the floor Hivra enforces for OpenBot. See the sizing section below.",
         "- **A CopilotKit Intelligence key.** OpenBot will not start without one. It keeps its conversations and memory in CopilotKit Intelligence, so it needs a key from your CopilotKit project. At the time of writing CopilotKit has a free plan, so getting a key does not mean paying CopilotKit first. Plans and limits are theirs to set and can change, so check CopilotKit's pricing page.",
         "- **A way to pay for model use.** By default models run through Venice on your Hivra credits, which you top up in Hivra. You can switch provider inside OpenBot afterwards. See [models and credits](/docs/models-and-credits).",
@@ -44,14 +44,14 @@ export const doc: DocPage = {
         "Hivra runs CopilotKit's official OpenBot image, from `ghcr.io/copilotkit/openbot`, unmodified. When the computer is set up it pulls the latest release, records that exact image by digest, and runs it on the computer's own loopback in OpenBot's single-user mode, with its own embedded database. Nothing about OpenBot is rebuilt or patched by Hivra.",
         "OpenBot's workspace is then served at the root of the computer's address, behind your Hivra sign-in. The workspace is reached only through Hivra's authenticated gateway.",
         "| Part | How it works |\n| --- | --- |\n| Software | CopilotKit's official OpenBot image, the latest release at install time |\n| Where it listens | The computer's loopback, on port 3101, never directly on the internet |\n| How you reach it | Hivra's authenticated gateway, with the workspace at the computer's root and `/openbot/` as the entry path |\n| Browser | OpenBot brings its own. Hivra's separate browser stack is not used, so there is no Browser tab and no browser toggle at launch |\n| Version | Hivra does not choose a tested version for you. The computer runs the exact image it pulled at install or at the last update, recorded by digest. Update installs the newest release |\n| Where the key lives | On the computer only, in a file only its owner can read |",
-        "Hivra Cloud is the supported place for OpenBot. Run it on a connected server at your own risk, because that is not something Hivra supports.",
+        "You can launch OpenBot on Hivra Cloud (paid plan) or on a Proxmox VE server you connected with provisioner release 2026.11.12.4 or later.",
       ],
     },
     {
       heading: "If it is enabled: launching it",
       paragraphs: [
         "These are the steps on a deployment where the switch is on. If you do not see an OpenBot tile on the Launch screen, it is off for you and none of this applies yet.",
-        "1. Open **Launch** from the dashboard.\n2. On the **Choose** step, pick the **OpenBot** tile: \"CopilotKit's open-source AI coworkers, in OpenBot's own workspace.\"\n3. On the review step, name the agent and check **Where it runs**. Hivra Cloud is the supported place for OpenBot.\n4. Pick a **Size** (below).\n5. Pick how it gets its model. For OpenBot there are two choices. **Set up inside OpenBot after it opens** is described as \"Choose a model provider in OpenBot's own settings\". The other is **Hivra credits**. With credits, the screen notes that models come from Venice through Hivra, so you do not need a Venice account, and that you can change the provider later in OpenBot's own settings.\n6. Press **Launch**.",
+        "1. Open **Launch** from the dashboard.\n2. On the **Choose** step, pick the **OpenBot** tile: \"CopilotKit's open-source AI coworkers, in OpenBot's own workspace.\"\n3. On the review step, name the agent and check **Where it runs**. Choose Hivra Cloud (paid plan) or a compatible connected Proxmox server.\n4. Pick a **Size** (below).\n5. Pick how it gets its model. For OpenBot there are two choices. **Set up inside OpenBot after it opens** is described as \"Choose a model provider in OpenBot's own settings\". The other is **Hivra credits**. With credits, the screen notes that models come from Venice through Hivra, so you do not need a Venice account, and that you can change the provider later in OpenBot's own settings.\n6. Press **Launch**.",
         "OpenBot does not offer the sign-in-with-your-own-account or paste-your-own-API-key choices that Codex does. Those are not listed for it.",
         "For the general launch flow, which is the same screen for every agent, see [launch your first agent](/docs/getting-started).",
       ],
@@ -97,7 +97,7 @@ export const doc: DocPage = {
       heading: "What Hivra does and does not do",
       paragraphs: [
         "**Hivra does:** run CopilotKit's official image on a computer of its own, serve OpenBot's workspace behind your Hivra sign-in, keep your Intelligence key on that computer, provide models through Venice on Hivra credits by default, and offer an Update button with a rollback for a release that does not start.",
-        "**Hivra does not:** modify OpenBot, choose a tested version for it, provide your CopilotKit key or plan, promise backups, or make OpenBot available outside Hivra Cloud. It does not make an agent safe: a separate computer is a boundary, not a guarantee. Credentials you put on the computer are stored there, and Hivra administrators retain infrastructure access on Hivra-managed computers. Use low-stakes work and accounts you can afford to have mistaken actions in. See [security and access](/docs/security-and-access).",
+        "**Hivra does not:** modify OpenBot, choose a tested version for it, provide your CopilotKit key or plan, or promise backups. It does not make an agent safe: a separate computer is a boundary, not a guarantee. Credentials you put on the computer are stored there, and Hivra administrators retain infrastructure access on Hivra-managed computers. Use low-stakes work and accounts you can afford to have mistaken actions in. See [security and access](/docs/security-and-access).",
         "Hivra is not affiliated with or endorsed by CopilotKit.",
       ],
     },
@@ -121,7 +121,7 @@ export const doc: DocPage = {
     },
     {
       q: "Can I run OpenBot on my own server?",
-      a: "No. OpenBot is offered on Hivra Cloud only.",
+      a: "Yes. OpenBot runs with no Hivra hosting charge on a compatible connected Proxmox server (provisioner release 2026.11.12.4 or later) with your own CopilotKit Intelligence key and model key, or on Hivra Cloud on a paid plan.",
     },
     {
       q: "How do I update it, and what if the update breaks it?",

@@ -1,5 +1,5 @@
 // /agents/hermes. Wording from Ash's batch 02 file 06-hermes.md, with the edits listed in the lane
-// ledger. Hermes runs on Hivra Cloud only (lib/launch/contracts.ts, ownServer false) and can be
+// ledger. Hermes runs on Hivra Cloud or a connected Proxmox server (lib/launch/contracts.ts, ownServer true) and can be
 // paid for with a key it supports or with Hivra credits (lib/launch/model-access.ts).
 
 import { fill } from "./shared";
@@ -87,7 +87,7 @@ export const HERMES_CONTENT: AgentPageContent = {
               title: "Choose Hermes",
               paragraphs: [
                 fill(
-                  "Open Hivra's launch flow with Hermes selected, give the agent a name and choose a plan. {paidShort} Hermes runs on Hivra Cloud only. The entry option is **{entry}**, with **{larger}**.",
+                  "Open Hivra's launch flow with Hermes selected, give the agent a name and choose where it runs. {paidNote} The entry option is **{entry}**, with **{larger}**.",
                 ),
               ],
             },

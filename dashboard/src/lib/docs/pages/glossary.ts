@@ -94,7 +94,7 @@ export const doc: DocPage = {
     },
     {
       q: "What is the difference between Hivra Cloud and a connected server?",
-      a: `On Hivra Cloud, Hivra runs the computers. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} A connected server is a machine you own that you connect to Hivra, if your account is eligible to connect it. Some agents run on Hivra Cloud only, such as Hermes and DeepSeek Harness.`,
+      a: `On Hivra Cloud, Hivra runs the computers. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} A connected server is a machine you own that you connect to Hivra. Supported agents (including Hermes on provisioner release 2026.11.12.1 or later) can run on a compatible connected server.`,
     },
     {
       q: "Is Manage the same as Settings?",

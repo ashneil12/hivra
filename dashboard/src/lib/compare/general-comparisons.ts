@@ -1050,7 +1050,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
               { lead: "Chloe, whose agent has to click through a desktop browser and a few GUI-only tools:", text: "Pick Orgo. It is built around graphical desktops that agents drive, and Hivra is not built as a desktop API for computer-use agents." },
               { lead: "Tomás, who is comfortable with Linux and wants root, a chosen location and the lowest bill:", text: "Pick a VPS from Hetzner or DigitalOcean. The server price can be lower than Hivra's, and the updates, firewall and security of the box are yours." },
               { lead: "Marcus, who wants Hermes working on a schedule with its files and memory kept in one place:", text: "Hermes has its own cron and brings its own dashboard, so it runs on any host that gives it a persistent disk. Fly lists Hermes among its agents, and a VPS runs it with full root control. Check the Hivra agent catalog before planning around Hivra, because what can be launched there changes as releases ship, and compare a full month including model usage." },
-              { lead: "Raj, who runs a Proxmox server at home and uses Claude Code or OpenClaw:", text: "Pick Hivra with a free account and connect that server, so those agents run on hardware he owns. A free account works with a server you connect; Hermes runs on Hivra Cloud only." },
+              { lead: "Raj, who runs a Proxmox server at home and uses Claude Code or OpenClaw:", text: "Pick Hivra with a free account and connect that server, so those agents run on hardware he owns. A free account works with a server you connect." },
             ],
           },
         ],

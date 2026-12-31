@@ -174,7 +174,7 @@ export async function POST(req: NextRequest) {
       if (!eligibility.eligible) {
         return apiError(
           eligibility.reason ??
-            "Managed gbrain spin-up inside your workspace pool requires Power ($19.99/mo), Command ($49/mo), or a self-hosted deployment. You can still connect your own self-hosted gbrain endpoint on any plan.",
+            "Managed gbrain spin-up inside your workspace pool requires Hivra Prime ($19.99/mo), Pro ($39/mo), Max ($99/mo), or a self-hosted deployment ($0). You can still connect your own self-hosted gbrain endpoint for free ($0) on any plan.",
           403,
           undefined,
           {
@@ -281,7 +281,7 @@ export async function POST(req: NextRequest) {
       if (!eligibility.eligible) {
         return apiError(
           eligibility.reason ??
-            "Managed gbrain requires Power ($19.99/mo), Command ($49/mo), or a self-hosted deployment.",
+            "Managed gbrain requires Hivra Prime ($19.99/mo), Pro ($39/mo), Max ($99/mo), or a self-hosted deployment ($0).",
           403,
           undefined,
           { planKey: plan.planKey, eligibility },

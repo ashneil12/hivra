@@ -151,7 +151,7 @@ export function buildAboutContent({ tokens }: { tokens: boolean }): AboutContent
     today: [
       {
         lead: "Run supported AI agents.",
-        text: `Examples include Claude Code, Codex, Hermes, OpenClaw, Agent Zero and Aeon. See the [agent catalog](/agents) for the current list and where each agent runs. Hermes runs on Hivra Cloud only. ${hostedCompute}`,
+        text: `Examples include Claude Code, Codex, Hermes, OpenClaw, Agent Zero and Aeon. See the [agent catalog](/agents) for the current list and where each agent runs. ${hostedCompute}`,
       },
       {
         lead: "Launch a computer for yourself.",

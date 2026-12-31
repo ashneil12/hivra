@@ -59,7 +59,6 @@ import { selectAvoidingCriticalHosts } from "@/lib/hivra/capacity/placement";
 import { GOALS } from "@/lib/hivra/agent-identity";
 import { MAX_CONTEXT_LEN } from "@/lib/hivra/agent-limits";
 import { applyCardTrialSleep } from "@/lib/billing/card-trial";
-import { FREE_PLAN_CLOSED_CODE, FREE_PLAN_CLOSED_MESSAGE, accountNeedsPlanForFree } from "@/lib/billing/free-plan-closure";
 import { validateAgentResources, isActiveComputeStatus, planAgentLimitMessage, resolvePlanAgentSlots } from "@/lib/hivra/resource-gate";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
 import { decideProvisionSeatFunding } from "@/lib/billing/provision-seat-funding";
@@ -159,6 +158,7 @@ import {
   isCompatibleProxmoxProvisionerVersion,
   provisionerVersionMeetsRuntimeMinimum,
   CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID,
+  CATALOG_APP_PINNED_DIGEST_RUNTIME_ID,
   CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID,
   provisionerSupportsActivityTelemetry,
   provisionerSupportsHostCapacityAdmission,
@@ -1287,22 +1287,13 @@ export async function launchHivraAgentForUser(
       || (type === "openbot" && !isOpenBotAgentEnabled())) {
       return apiError("That agent isn't launchable yet", 400);
     }
+    const localSelfManaged = isLocalAuthMode() && deployment.mode === "self-managed";
     const requiresPinnedCatalogDigest = catalogManifest !== undefined && catalogAppRequiresPinnedDigest(catalogManifest);
-    if (requiresPinnedCatalogDigest
-      && (deployment.mode !== "hivra-managed" || managedProvisionerChannel !== "canary")) {
+    if (requiresPinnedCatalogDigest && deployment.mode === "hivra-managed" && managedProvisionerChannel !== "canary") {
       return apiError("Digest-pinned catalog apps require the managed Canary provisioner.", 409);
     }
-    // DeepSeek Harness has acceptance only on Hivra's managed Proxmox hosts, with
-    // the named HTTPS access its host script requires. A connected server or a
-    // computer in the owner's own cloud has none (its typed provider adapter
-    // stays private), so refuse before any target is read or row is written.
-    if (type === "deepseek-harness") {
-      if (deployment.mode !== "hivra-managed") {
-        return apiError(`${def.name} runs on Hivra Cloud only.`, 409, undefined, { code: "deepseek_managed_only" });
-      }
-      if (!isTunnelConfigured()) {
-        return apiError(`${def.name} requires this Hivra installation's named HTTPS access.`, 503);
-      }
+    if (type === "deepseek-harness" && !isTunnelConfigured()) {
+      return apiError(`${def.name} requires this Hivra installation's named HTTPS access.`, 503);
     }
     // The runtime the box provisions: the chat CLI for claude-code/codex, the
     // universal "catalog-app" runner for manifest-driven apps/agents, or the
@@ -1329,11 +1320,8 @@ export async function launchHivraAgentForUser(
     );
     const compatibilityRuntimeId = headless ? "linux-server" : catalogAppSpec ? "catalog-app" : type;
     const desktopControlOrigin = type === "linux-desktop" ? activityControlOrigin() : null;
-    if (type === "linux-desktop" && (!desktopControlOrigin || !isTunnelConfigured())) {
-      return apiError(
-        `${launchLabel} requires this Hivra installation's canonical HTTPS access and named-tunnel configuration.`,
-        503,
-      );
+    if (type === "linux-desktop" && (!desktopControlOrigin || (!isTunnelConfigured() && !localSelfManaged))) {
+      return apiError(`${launchLabel} requires this Hivra installation's canonical HTTPS access and named-tunnel configuration.`, 503);
     }
 
     // Optional alternative LLM provider (Venice byok/managed). Validated against
@@ -1428,13 +1416,9 @@ export async function launchHivraAgentForUser(
       if (prepared.existing) return apiSuccess({ agent: sanitizeHivraAgentRow(prepared.existing.agent),
         launchRequestId: prepared.existing.requestId }, 200);
       launchAdmission = prepared.admission;
-      if (!isTunnelConfigured() && !(isLocalAuthMode() && deployment.mode === "self-managed")) {
+      if (!isTunnelConfigured() && !localSelfManaged) {
         return apiError("Secure model-settings access is not configured on this Hivra installation. Use native sign-in or configure named access before launching with a model key.", 503);
       }
-    }
-
-    if (deployment.mode === "self-managed" && (await accountNeedsPlanForFree(userId))) {
-      return apiError(FREE_PLAN_CLOSED_MESSAGE, 403, undefined, { code: FREE_PLAN_CLOSED_CODE });
     }
 
     if (deployment.mode === "self-managed") {
@@ -1448,6 +1432,7 @@ export async function launchHivraAgentForUser(
         return apiError("Could not verify the selected infrastructure target.", 503);
       }
       if (!isProxmoxDeploymentTarget(target)) {
+        if (type === "deepseek-harness" || catalogAppSpec !== null) return apiError(`${launchLabel} requires a connected Proxmox server or Hivra Cloud.`, 409);
         // A provider computer runs only the desktop profile, never ubuntu-server.
         if (def.resourceKind === "computer" && (type !== "linux-desktop" || computerProfile !== "ubuntu-desktop")) {
           return apiError(
@@ -1504,10 +1489,12 @@ export async function launchHivraAgentForUser(
     }
 
     // Only the standalone provider adapter above can bind VM-owned HTTPS.
-    // Proxmox/model-key launches still require their existing named access;
-    // a browser-selected self-managed destination alone cannot relax it.
+    // Proxmox model-key and Linux Desktop launches still require named tunnels.
     if (launchModels && !isTunnelConfigured()) {
       return apiError("Secure model-settings access is not configured on this Hivra installation. Use native sign-in or configure named access before launching with a model key.", 503);
+    }
+    if (type === "linux-desktop" && !isTunnelConfigured()) {
+      return apiError(`${launchLabel} on Proxmox requires named HTTPS tunnel access. On self-hosted installs without Cloudflare Tunnel, launch Ubuntu Desktop on a connected cloud VM with direct HTTPS.`, 503);
     }
 
     let env: Record<string, string | undefined>;
@@ -1559,6 +1546,9 @@ export async function launchHivraAgentForUser(
         if (anthropicCredits
           && !provisionerVersionMeetsRuntimeMinimum(context.runtime.provisionerVersion, CLAUDE_CODE_HIVRA_CREDITS_RUNTIME_ID)) {
           return apiError(`This server needs an update before ${def.name} can use Hivra credits. Prepare it again, or launch with native sign-in.`, 409);
+        }
+        if (requiresPinnedCatalogDigest && !provisionerVersionMeetsRuntimeMinimum(context.runtime.provisionerVersion, CATALOG_APP_PINNED_DIGEST_RUNTIME_ID)) {
+          return apiError(`This server needs an update before it can run ${launchLabel}. Prepare it again, then launch.`, 409);
         }
         if (usesContainerSandbox
           && !provisionerVersionMeetsRuntimeMinimum(context.runtime.provisionerVersion, CATALOG_APP_CONTAINER_SANDBOX_RUNTIME_ID)) {

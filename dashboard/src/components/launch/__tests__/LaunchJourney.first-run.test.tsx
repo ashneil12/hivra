@@ -141,8 +141,8 @@ describe("a new account in Launch", () => {
     render(<LaunchJourney />);
 
     const hermes = await screen.findByRole("button", { name: /^Hermes\b/ });
-    await within(hermes).findByText("onHold" in plan ? "Pro plan on hold" : "Needs Pro");
-    expect(hermes).toHaveTextContent("Runs on Hivra Cloud only.");
+    await within(hermes).findByText("onHold" in plan ? "Pro plan on hold" : "Needs Pro or your own server");
+    expect(hermes).not.toHaveTextContent("Runs on Hivra Cloud only.");
     expect(hermes).not.toHaveTextContent("Recommended for general work");
     expect(screen.getByRole("button", { name: /^Claude Code\b/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Codex\b/ })).toBeVisible();
@@ -161,7 +161,7 @@ describe("a new account in Launch", () => {
     render(<LaunchJourney legacyHermesLane />);
     await screen.findByRole("heading", { name: "What do you want to launch?" });
 
-    expect(await screen.findByText("Hivra Cloud is part of a paid plan, from $9.99 a month. On Free you can run Claude Code, Codex and other agents on a Proxmox VE server you connect, or Linux Sandbox on an Ubuntu server. Hermes needs a paid plan.")).toBeInTheDocument();
+    expect(await screen.findByText("Hivra Cloud is part of a paid plan, from $9.99 a month. On Free you can run Claude Code, Codex, Hermes and other agents on a Proxmox VE server you connect, or Linux Sandbox on an Ubuntu server.")).toBeInTheDocument();
     expect(screen.queryByText(/The Free plan runs one agent/)).not.toBeInTheDocument();
     expect(screen.queryByText(/turn it on/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/couldn.t check your plan/i)).not.toBeInTheDocument();

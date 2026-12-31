@@ -90,14 +90,14 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
-it("tells a free account Hermes runs on Hivra Cloud only, without offering a computer", async () => {
+it("offers connecting your own server ($0) or choosing a plan for Hermes on a free account", async () => {
   render(<LaunchJourney legacyHermesLane />);
   await screen.findByRole("heading", { name: "What do you want to launch?" });
   fireEvent.click(screen.getByRole("button", { name: /^Hermes/ }));
 
-  expect(await screen.findByText("Hermes runs on Hivra Cloud only, and that needs a paid plan. Choose a plan to launch it.")).toBeInTheDocument();
-  expect(screen.queryByText(/works with your own computer|connect one/i)).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Set up your own capacity" })).not.toBeInTheDocument();
+  expect(await screen.findByText(/Hermes on Hivra Cloud needs a paid plan\. Your free account works with your own server/)).toBeInTheDocument();
+  expect(screen.queryByText(/Hermes runs on Hivra Cloud only/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Set up your own capacity" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /Upgrade to|Review plans/ })).toBeInTheDocument();
 });
 
@@ -136,4 +136,51 @@ it("offers a connected server separately from the paid Hivra Cloud path", async 
   expect(screen.getByRole("button", { name: /^My infrastructure/ })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByTestId("launch-primary-action")).toBeEnabled());
+});
+
+it("launches self-managed Hermes on a connected Proxmox server via /api/hivra/agents without Honcho or /api/instances readiness polling", async () => {
+  const hermesServer: DeploymentTargetDto = {
+    ...SERVER,
+    capabilities: {
+      ...SERVER.capabilities,
+      runtimeCompatibility: { ...PORTABLE_HIVRA_RUNTIME_COMPATIBILITY, supportedCatalogRuntimeIds: ["hermes", "codex"] },
+    },
+  };
+  targets = [hermesServer];
+  const calls: string[] = [];
+  const createdId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (url.includes("/api/infrastructure/targets")) return json({ success: true, data: { targets } });
+    if (url === "/api/vault") return json({ success: true, data: [{ id: "11111111-1111-4111-8111-111111111111", provider: "honcho", name: "Honcho", key_preview: "honcho...9d1c" }] });
+    if (url === "/api/hivra/agents" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      expect(body).toMatchObject({ type: "hermes", deployment: { mode: "self-managed" }, managedVenice: false });
+      expect(body.cpu).toBeGreaterThanOrEqual(1);
+      expect(body.ram).toBeGreaterThanOrEqual(2);
+      return json({ success: true, data: { agent: { id: createdId, name: body.name, type: "hermes", status: "provisioning" } } });
+    }
+    if (url === "/api/hivra/agents") return json({ success: true, data: { agents: [] } });
+    if (url === `/api/hivra/agents/${createdId}`) return json({ success: true, data: { agent: { id: createdId, name: "Hermes 1", type: "hermes", status: "running", webui_url: "https://agent.example" } } });
+    if (url === "/api/instances?summary=true") return json({ success: true, data: [] });
+    if (url === "/api/hivra/managed-sessions") return json({ success: true, data: { sessions: [], targets: [] } });
+    throw new Error(`Unexpected request: ${url}`);
+  }) as unknown as typeof fetch;
+
+  render(<LaunchJourney legacyHermesLane />);
+  await screen.findByRole("heading", { name: "What do you want to launch?" });
+  fireEvent.click(screen.getByRole("button", { name: /^Hermes/ }));
+
+  expect(await screen.findAllByText("New Proxmox / pve-01")).not.toHaveLength(0);
+  // Honcho memory toggle belongs strictly to the managed /api/instances Hermes lane.
+  expect(screen.queryByRole("switch", { name: /honcho/i })).not.toBeInTheDocument();
+  // Switch to native setup ($0) so free account launches with zero credits.
+  fireEvent.click(screen.getByRole("button", { name: /Set up inside Hermes after it opens/i }));
+  await waitFor(() => expect(screen.getByTestId("launch-primary-action")).toBeEnabled());
+  fireEvent.click(screen.getByTestId("launch-primary-action"));
+
+  await waitFor(() => expect(calls).toContain(`POST /api/hivra/agents`));
+  await waitFor(() => expect(calls.some(c => c.includes(`/api/hivra/agents/${createdId}`))).toBe(true));
+  expect(calls.some(c => c.includes("/api/instances/") && c.includes("workspace-url"))).toBe(false);
 });

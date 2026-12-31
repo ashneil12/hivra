@@ -235,6 +235,9 @@ export function modelAccessOptions(profileId: LaunchProfileId, context: ModelAcc
       const codexKeyGap = profileId === "codex" && context.selfManaged && !context.modelSettingsSupported
         ? "This server hasn't said it can take a model key safely yet. Update it in Capacity, or choose another option."
         : null;
+      const providerApiKeyGap = context.providerComputer && profileId !== "codex"
+        ? `API key setup at launch isn't supported for ${PROFILE_DETAILS[profileId].name} on a computer in your own cloud yet.`
+        : null;
       if (mode === "api-key") {
         return {
           mode,
@@ -242,7 +245,7 @@ export function modelAccessOptions(profileId: LaunchProfileId, context: ModelAcc
           detail: profileId === "codex" || profileId === "deepseek-harness" || profileId === "hermes-computer"
             ? "Connect with a Venice key. Venice bills your usage."
             : "Connect with a key from a supported provider. The provider bills your usage.",
-          unavailable: codexKeyGap,
+          unavailable: codexKeyGap ?? providerApiKeyGap,
           offerAddCredit: false,
         };
       }

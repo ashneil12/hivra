@@ -155,9 +155,9 @@ describe("what each page says about AI usage, credits and where the agent runs",
     expect(hubCopy(HUB_CONTENT).join("\n")).toMatch(/subject to the provider's terms/);
   });
 
-  it("matches 'Hermes runs on Hivra Cloud only' to the launch rules", () => {
-    expect(PROFILE_DETAILS.hermes.ownServer).toBe(false);
-    expect(copyOf("hermes")).toContain("Hermes runs on Hivra Cloud only.");
+  it("matches Hermes ownServer availability to the launch rules", () => {
+    expect(PROFILE_DETAILS.hermes.ownServer).toBe(true);
+    expect(copyOf("hermes")).not.toContain("Hermes runs on Hivra Cloud only.");
     // No page claims a free tier, a trial or a no-card start.
     for (const { slug } of PAGES) expect(copyOf(slug)).not.toMatch(/free (?:tier|plan)|trial|no card/i);
   });

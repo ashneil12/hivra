@@ -53,13 +53,13 @@ const FEATURE_CONTENT: Record<PaywallFeature, {
   agents: {
     icon: <Layers size={18} />,
     title: "Run a fleet of agents",
-    body: `The free account includes one agent on your own computer. A paid plan runs up to ${PLANS.operator.maxAgents} pooled agents at once, each with its own memory, tools, and job. Real work happening in parallel while you sleep.`,
+    body: `Run unlimited agents on your own connected servers for free ($0). A paid plan adds up to ${PLANS.operator.maxAgents} pooled agents hosted on Hivra Cloud, each with its own memory, tools, and job. Real work happening in parallel while you sleep.`,
     example: "e.g. one agent triaging your inbox, one tracking competitors, one shipping code, all at the same time.",
   },
   generic: {
     icon: <Lock size={18} />,
     title: "This feature needs a paid plan",
-    body: "This capability isn’t included on the free account. A paid plan adds browsing, persistent memory, scheduled tasks, and a computer that Hivra runs for you.",
+    body: "Hivra Cloud hosting needs a paid plan. Every feature is free ($0) on your own connected server or self-hosted install, or upgrade for a computer that Hivra runs for you.",
     example: "e.g. Hivra runs a computer that stays on, and your agent gains browsing, memory, and scheduled tasks.",
   },
 };
@@ -138,7 +138,7 @@ export function UpgradePaywallModal({
       <dl className={styles.ledger}>
         <div className={styles.ledgerRow}>
           <dt>Free</dt>
-          <dd>{feature === "agents" ? "1 agent, on your own computer" : "Not included"}</dd>
+          <dd>{feature === "agents" ? "Unlimited on your own server ($0)" : "Free ($0) on your own server"}</dd>
         </div>
         <div className={styles.ledgerRow}>
           <dt>Paid plan · from {PRO_PRICE}</dt>

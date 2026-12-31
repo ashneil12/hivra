@@ -303,4 +303,17 @@ describe("/api/infrastructure/connections", () => {
     expect((await POST(unauthenticated)).status).toBe(401);
     expect(mockCreateConnection).not.toHaveBeenCalled();
   });
+
+  it("never blocks BYO server connections with free_plan_closed even when HIVRA_FREE_PLAN_CLOSED_AT is in the past", async () => {
+    const previous = process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+    process.env.HIVRA_FREE_PLAN_CLOSED_AT = "2020-01-01T00:00:00Z";
+    try {
+      const response = await POST(post(validBody()));
+      expect(response.status).toBe(201);
+      expect(mockCreateConnection).toHaveBeenCalledWith("user_a", validBody());
+    } finally {
+      if (previous === undefined) delete process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+      else process.env.HIVRA_FREE_PLAN_CLOSED_AT = previous;
+    }
+  });
 });
