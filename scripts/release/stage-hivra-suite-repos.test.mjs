@@ -114,6 +114,21 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.match(readme, /docs\/assets\/demo\.gif/);
         assert.match(readme, /hivra-mem/);
         assert.match(readme, /hivra-agent-link/);
+        assert.match(
+          readme,
+          /hivra-agent-link init --gateway https:\/\/hivra\.cloud --org <org-id> --principal <principal-id> --nonce/,
+        );
+        assert.doesNotMatch(readme, /hivra-agent-link init[^\n]*--name/);
+        assert.match(readme, /Requires a connected gateway via `hivra-mem join` or `hivra-agent-link init`/);
+        const connectSection = readme.slice(readme.indexOf("### Connect Coding Agents"));
+        const codeStart = connectSection.indexOf("```bash");
+        const codeEnd = connectSection.indexOf("\n```", codeStart);
+        const connectCode = connectSection.slice(codeStart, codeEnd);
+        const installIdx = connectCode.indexOf("npm install -g .");
+        const initIdx = connectCode.indexOf("hivra-agent-link init ");
+        const hooksIdx = connectCode.indexOf("hivra-agent-link install-hooks");
+        const mcpIdx = connectCode.indexOf("hivra-agent-link mcp");
+        assert.ok(installIdx > 0 && initIdx > installIdx && hooksIdx > initIdx && mcpIdx > hooksIdx, "hivra-memory Connect Coding Agents must order global install & gateway init before install-hooks and mcp");
         assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
         assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
         assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);

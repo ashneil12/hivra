@@ -591,21 +591,28 @@ function buildStandaloneReadme(spec) {
       "",
       "### Connect Coding Agents (Hooks, Ed25519 Sync & Stdio MCP)",
       "",
+      "Install the binaries on `PATH` and link a Hivra Memory gateway first (`install-hooks` writes `hivra-agent-link` hook commands, and `hivra-agent-link mcp` requires an initialized gateway config):",
+      "",
       "```bash",
-      "# Wire automatic Claude Code / Codex session-start and turn-capture hooks",
-      "hivra-agent-link install-hooks --runtime auto",
+      "# 1. Install `hivra-mem` and `hivra-agent-link` globally from this checkout",
+      "npm install -g .",
       "",
-      "# Pair an agent with Ed25519 challenge-response against a Hivra Memory gateway",
-      'hivra-agent-link init --gateway https://hivra.cloud --nonce "<one-time-nonce>" --name "claude-code"',
+      "# 2. Pair an agent with Ed25519 challenge-response against a Hivra Memory gateway",
+      'hivra-agent-link init --gateway https://hivra.cloud --org <org-id> --principal <principal-id> --nonce "<one-time-nonce>"',
       "",
-      "# Or self-join a Hivra Shared Memory & Agent Mesh gateway",
+      "#    Or self-join a Hivra Shared Memory & Agent Mesh gateway",
       'hivra-mem join --name "Code Reviewer" --runtime claude-code --alias reviewer',
       "",
-      "# Run the JSON-RPC 2.0 stdio MCP server for any MCP-compatible editor",
+      "# 3. Wire automatic Claude Code / Codex session-start and turn-capture hooks",
+      "hivra-agent-link install-hooks --runtime auto",
+      "",
+      "# 4. Run the JSON-RPC 2.0 stdio MCP server for any MCP-compatible editor",
       "hivra-agent-link mcp",
       "```",
       "",
       "### Core `hivra-mem` CLI Commands",
+      "",
+      "Requires a connected gateway via `hivra-mem join` or `hivra-agent-link init` (the local markdown snippet above works 100% offline with zero account):",
       "",
       "```bash",
       "hivra-mem brief                                              # Compact wake-up memory brief",
@@ -1006,6 +1013,7 @@ test("hivra-fleet daemon starts with real nodeId/daemonPort/pairingCode and exit
         "--discovery-port",
         "0",
         "--no-lan",
+        "--no-lid-closed",
         "--cli-dir",
         cliDir,
         "--json",
@@ -1013,9 +1021,13 @@ test("hivra-fleet daemon starts with real nodeId/daemonPort/pairingCode and exit
       { stdio: ["ignore", "pipe", "pipe"] },
     );
 
+    let errBuf = "";
+    child.stderr.on("data", (chunk) => {
+      errBuf += chunk.toString("utf8");
+    });
+
     const startupJson = await new Promise((resolve, reject) => {
       let buf = "";
-      let errBuf = "";
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
         reject(new Error(\`Daemon startup timeout. stdout=\${buf} stderr=\${errBuf}\`));
@@ -1028,12 +1040,9 @@ test("hivra-fleet daemon starts with real nodeId/daemonPort/pairingCode and exit
           resolve(parsed);
         } catch {}
       });
-      child.stderr.on("data", (chunk) => {
-        errBuf += chunk.toString("utf8");
-      });
-      child.on("exit", (code) => {
+      child.on("exit", (code, signal) => {
         clearTimeout(timer);
-        reject(new Error(\`Daemon exited prematurely (\${code}): \${errBuf}\`));
+        reject(new Error(\`Daemon exited prematurely (code=\${code}, signal=\${signal}): \${errBuf}\`));
       });
     });
 
@@ -1044,19 +1053,23 @@ test("hivra-fleet daemon starts with real nodeId/daemonPort/pairingCode and exit
     assert.ok(Number.isInteger(startupJson.data.daemonPort) && startupJson.data.daemonPort > 0);
     assert.notEqual(startupJson.data.pairingCodeMasked, "****-****");
 
-    const exitCode = await new Promise((resolve, reject) => {
+    const exitResult = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
-        reject(new Error("Daemon did not exit cleanly after SIGINT"));
+        reject(new Error(\`Daemon did not exit cleanly after SIGINT. stderr=\${errBuf}\`));
       }, 8_000);
-      child.once("exit", (code) => {
+      child.once("exit", (code, signal) => {
         clearTimeout(timer);
-        resolve(code);
+        resolve({ code, signal });
       });
       child.kill("SIGINT");
     });
 
-    assert.equal(exitCode, 0);
+    assert.equal(
+      exitResult.code,
+      0,
+      \`Expected clean exit 0 on SIGINT, got code=\${exitResult.code} signal=\${exitResult.signal} stderr=\${errBuf}\`,
+    );
   } finally {
     fs.rmSync(cliDir, { recursive: true, force: true });
   }
@@ -1463,18 +1476,29 @@ function finalizeAndVerifyStage({
   if (verify) {
     const cleanTestEnv = { ...process.env };
     delete cleanTestEnv.NODE_TEST_CONTEXT;
-    execFileSync("npm", ["test"], { cwd: stageDir, stdio: "pipe", env: cleanTestEnv });
+    const runVerifyCommand = (cmd, cmdArgs, label) => {
+      try {
+        return execFileSync(cmd, cmdArgs, {
+          cwd: stageDir,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          env: cleanTestEnv,
+        });
+      } catch (err) {
+        const out = typeof err?.stdout === "string" ? err.stdout : Buffer.isBuffer(err?.stdout) ? err.stdout.toString("utf8") : "";
+        const errOut = typeof err?.stderr === "string" ? err.stderr : Buffer.isBuffer(err?.stderr) ? err.stderr.toString("utf8") : "";
+        throw new Error(
+          `[${spec.repoName}] ${label} failed (exit ${err?.status ?? "unknown"}):\n${out}${errOut ? `\n--- stderr ---\n${errOut}` : ""}`.trim(),
+        );
+      }
+    };
+    runVerifyCommand("npm", ["test"], "npm test");
     npmTestStatus = "pass";
     if (spec.pythonTestArgs) {
-      execFileSync("python3", spec.pythonTestArgs, { cwd: stageDir, stdio: "pipe", env: cleanTestEnv });
+      runVerifyCommand("python3", spec.pythonTestArgs, "python3 tests");
       pythonTestStatus = "pass";
     }
-    const packStdout = execFileSync("npm", ["pack", "--dry-run", "--json"], {
-      cwd: stageDir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: cleanTestEnv,
-    });
+    const packStdout = runVerifyCommand("npm", ["pack", "--dry-run", "--json"], "npm pack --dry-run --json");
     const packEntries = JSON.parse(packStdout);
     if (!Array.isArray(packEntries) || packEntries.length !== 1 || !Array.isArray(packEntries[0]?.files)) {
       throw new Error(`[${spec.repoName}] Unexpected npm pack --dry-run --json output.`);
