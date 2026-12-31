@@ -13,7 +13,7 @@ import { runCaptureHook, scrubSecretsFromText } from "../../hivra-agent-link/src
 import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { uploadFileToMeshGrant } from "../../hivra-agent-link/src/large-file-transfer.mjs";
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
-import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
+import { classifyEphemeralEntry, formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadCliConfig, loadFeatures, stripTrailingSlashes } from "./config.mjs";
 import { isReservedOrPrivateAddress } from "./egress-proxy.mjs";
 import { HubClient } from "./hub-client.mjs";
@@ -365,20 +365,34 @@ export function deriveLocalPeerId({ runtime, cwd = process.cwd(), sessionRef, en
   return base;
 }
 
-export async function listPeersWithMeta({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
-  const qs = location ? `?location=${encodeURIComponent(location)}` : "";
+export async function listPeersWithMeta({
+  socketPath = resolveMeshSocketPath(),
+  location,
+  includeEphemeral = false,
+  timeoutMs = 1500,
+} = {}) {
+  const params = new URLSearchParams();
+  if (location) params.set("location", location);
+  if (includeEphemeral) params.set("include_ephemeral", "1");
+  const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await meshHttpRequest({ socketPath, reqPath: `/v1/peers${qs}`, timeoutMs });
   if (res.status !== 200) {
     throw new Error(res.body?.error || `Failed to list peers (HTTP ${res.status})`);
   }
   return {
     peers: res.body?.peers || [],
+    hiddenCount: Number(res.body?.hidden_count || 0),
     offlineAliases: res.body?.offline_aliases || [],
   };
 }
 
-export async function listPeers({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
-  const { peers } = await listPeersWithMeta({ socketPath, location, timeoutMs });
+export async function listPeers({
+  socketPath = resolveMeshSocketPath(),
+  location,
+  includeEphemeral = false,
+  timeoutMs = 1500,
+} = {}) {
+  const { peers } = await listPeersWithMeta({ socketPath, location, includeEphemeral, timeoutMs });
   return peers;
 }
 
@@ -2360,10 +2374,11 @@ export async function runAgentHook({
     summary,
     capabilities,
   };
+  const ephemeralHookPresence = classifyEphemeralEntry(presencePayload, { homeDir });
 
   // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
   const [tickRes, brief] = await Promise.all([
-    meshSocketExists
+    meshSocketExists && !ephemeralHookPresence.ephemeral
       ? meshHttpRequest({
           socketPath,
           method: "POST",
@@ -2433,7 +2448,7 @@ export async function runAgentHook({
     const delegation = moveEnabled ? readDelegationBanner(homeDir) : null;
     if (delegation) contextParts.push(delegation);
     const siblings = meshEnabled && Array.isArray(tickRes?.siblings) ? tickRes.siblings : [];
-    if (meshEnabled && tickRes) {
+    if (meshEnabled && tickRes && !tickRes.skipped_ephemeral) {
       const rosterBlock = formatOnlineAgentsContext({
         selfPeer: tickRes.peer || presencePayload,
         siblings,

@@ -4,7 +4,9 @@ import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster
 import { goalContractRequiresShell, normalizeGoalContract } from "./goal-contract.mjs";
 import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
-import { discoverLocalSessions } from "./mesh-sessions.mjs";
+import { discoverLocalSessions, discoverLocalSessionsWithMeta } from "./mesh-sessions.mjs";
+import { handleMeshMcpToolCall } from "./mesh-mcp.mjs";
+import { isVirtualTargetNeedle, resolveMeshTarget } from "./mesh-targeting.mjs";
 import {
   approveMeshJoinCode,
   askPeer,
@@ -911,23 +913,25 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_list",
-    description: "List all online local and cloud agents in the Hivra Agent Mesh with live state, repo, branch, and summary.",
+    description: "List active coding threads in the Hivra Agent Mesh (disposable temp/subagent/offline noise hidden by default; set include_ephemeral: true to show everything).",
     inputSchema: {
       type: "object",
       properties: {
         location: { type: "string", enum: ["local", "cloud"] },
+        include_ephemeral: { type: "boolean", description: "Include hidden temp/subagent/offline runs (default false)." },
       },
       additionalProperties: false,
     },
   },
   {
     name: "hivra_peer_send",
-    description: "Send a message to another online local or cloud agent. Automatically attaches repo, branch, HEAD commit, modified files, and mentioned workspace files (secrets filtered; set with_git: false to omit git metadata).",
+    description: 'Send a message to another online local or cloud agent (accepts natural targets like "latest", "claude", "codex", repo name, alias, or peer_id). Automatically attaches repo, branch, HEAD commit, modified files, and mentioned workspace files (secrets filtered; set with_git: false to omit git metadata).',
     inputSchema: {
       type: "object",
-      required: ["to_peer_id", "body"],
+      required: ["body"],
       properties: {
         to_peer_id: { type: "string" },
+        target: { type: "string", description: "Optional natural target alias for to_peer_id." },
         body: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
         thread_id: { type: "string" },
@@ -946,12 +950,13 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_ask",
-    description: "Ask another local or cloud agent a question (optionally waking it headlessly with wake: true). Automatically attaches repo, branch, HEAD commit, modified files, and mentioned workspace files (secrets filtered).",
+    description: 'Ask another local or cloud agent a question (supports natural targets like "latest", "latest:antigravity", "claude", "codex", repo name, alias, or peer_id, and auto-registers resumable sessions without manual checkin). Set wake: true to wake headlessly.',
     inputSchema: {
       type: "object",
-      required: ["to_peer_id", "question"],
+      required: ["question"],
       properties: {
         to_peer_id: { type: "string" },
+        target: { type: "string", description: "Optional natural target alias for to_peer_id." },
         question: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
         wake: { type: "boolean" },
@@ -1251,13 +1256,14 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_sessions",
-    description: "Discover existing resumable local conversations from Claude Code (~/.claude/projects), Codex (~/.codex/sessions), and Antigravity (agy conversations list) so you can continue an existing conversation on the Hivra Mesh via hivra_peer_checkin(session_ref=...).",
+    description: "Discover existing resumable local conversations from Claude Code (~/.claude/projects), Codex (~/.codex/sessions), and Antigravity (agy conversations list). Disposable temp/subagent noise is hidden by default (set include_ephemeral: true to show all).",
     inputSchema: {
       type: "object",
       properties: {
         runtime: { type: "string", enum: ["all", "claude-code", "codex", "antigravity"] },
         cwd: { type: "string", description: "Optional workspace path filter." },
         limit: { type: "number", description: "Maximum sessions to return (default 20, max 100)." },
+        include_ephemeral: { type: "boolean", description: "Include hidden temp/subagent sessions (default false)." },
       },
       additionalProperties: false,
     },
@@ -1358,7 +1364,7 @@ const CORE_PROFILE_TOOL_NAMES = new Set([
 export function classifyMcpToolFeature(toolName) {
   const n = String(toolName || "");
   if (n.startsWith("hivra_memory_")) return "shared-memory";
-  if (n.startsWith("hivra_peer_") || n === "hivra_agent_invite") return "agent-mesh";
+  if (n.startsWith("hivra_peer_") || n.startsWith("mesh_") || n === "hivra_agent_invite") return "agent-mesh";
   if (n === "hivra_move_cloud" || n === "hivra_move_local") return "cloud-move";
   return null;
 }
@@ -1367,7 +1373,7 @@ export function classifyMcpToolGroup(toolName) {
   const n = String(toolName || "");
   if (n === "hivra_guide" || n === "hivra_status" || n === "hivra_doctor" || n === "hivra_tool_search") return "core";
   if (n.startsWith("hivra_memory_")) return "memory";
-  if (n.startsWith("hivra_peer_") || n === "hivra_agent_invite") return "mesh";
+  if (n.startsWith("hivra_peer_") || n.startsWith("mesh_") || n === "hivra_agent_invite") return "mesh";
   if (n.startsWith("hivra_session_") || n === "hivra_attention_inbox") return "sessions";
   if (n.startsWith("hivra_move_")) return "move";
   if (n.startsWith("hivra_cua_")) return "cua";
@@ -1504,12 +1510,16 @@ export async function callHubTool(
       "hivra_peer_conversations",
       "hivra_peer_conversation_read",
       "hivra_peer_sessions",
+      "mesh_list",
+      "mesh_list_threads",
+      "mesh_sessions",
       "hivra_move_status",
       "hivra_qa_verify_receipt",
       "hivra_cua_setup",
       "hivra_cua_windows",
     ]);
     if (readOnlyTools.has(toolName)) return true;
+    if (toolName === "mesh_inbox") return toolArgs?.mark_read === false;
     const act = String(toolArgs?.action || "").trim().toLowerCase();
     if (toolName === "hivra_peer_fetch_artifact") return !(typeof toolArgs?.output_path === "string" && toolArgs.output_path.trim());
     if (toolName === "hivra_cua_see") return !(typeof toolArgs?.screenshotPath === "string" && toolArgs.screenshotPath.trim());
@@ -2735,16 +2745,35 @@ export async function callHubTool(
         );
         return toolResult(res, !res.ok);
       }
+      case "mesh_list":
+      case "mesh_list_threads":
+      case "mesh_ask":
+      case "mesh_send":
+      case "mesh_reply":
+      case "mesh_inbox":
+      case "mesh_sessions": {
+        return handleMeshMcpToolCall(name, args, {
+          homeDir,
+          cliDir,
+          env,
+          socketPath: resolveMeshSocketPath({ homeDir, env }),
+          senderPeerId: mcpSession?.peerId || undefined,
+        });
+      }
       case "hivra_peer_list": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
-        const { peers, offlineAliases } = await listPeersWithMeta({
+        const includeEphemeral = Boolean(args?.include_ephemeral || args?.includeEphemeral);
+        const { peers, offlineAliases, hiddenCount } = await listPeersWithMeta({
           socketPath,
           location: typeof args?.location === "string" ? args.location : undefined,
+          includeEphemeral,
         });
         const grouped = partitionPeersByLocation(peers);
         return toolResult({
           count: peers.length,
+          hiddenCount,
+          hidden_count: hiddenCount,
           localCount: grouped.localCount,
           cloudCount: grouped.cloudCount,
           localPeers: grouped.localPeers,
@@ -2757,13 +2786,44 @@ export async function callHubTool(
         const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         try {
-          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd() });
+          const sendCwd = typeof args?.cwd === "string" ? args.cwd : process.cwd();
+          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: sendCwd });
+          const rawTarget = String(args?.to_peer_id || args?.target || "").trim();
+          if (!rawTarget) {
+            return toolResult({ ok: false, code: "invalid_target", error: "to_peer_id or target is required." }, true);
+          }
+          const location = typeof args?.location === "string" ? args.location : undefined;
+          const resolved = await resolveMeshTarget(rawTarget, {
+            socketPath,
+            homeDir,
+            cliDir,
+            env,
+            cwd: sendCwd,
+            location,
+            fromPeerId: senderPeerId,
+            autoRegister: true,
+            command: "hivra mesh send",
+          });
+          if (resolved.status === "ambiguous") {
+            return toolResult({ ok: false, code: "ambiguous_peer", error: resolved.error, candidates: resolved.candidates || [] }, true);
+          }
+          if (resolved.status === "none" && isVirtualTargetNeedle(rawTarget)) {
+            return toolResult(
+              {
+                ok: false,
+                code: "peer_not_found",
+                error: resolved.error || `No thread matched "${rawTarget}".`,
+                recovery_hint: resolved.recovery_hint || "Run: hivra mesh ls",
+              },
+              true,
+            );
+          }
           const res = await sendPeerMessage(
             {
               fromPeerId: senderPeerId,
-              toPeerId: String(args?.to_peer_id || ""),
+              toPeerId: resolved.peer?.peer_id || rawTarget,
               body: String(args?.body || ""),
-              location: typeof args?.location === "string" ? args.location : undefined,
+              location: resolved.peer?.location || location,
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
               inReplyTo: typeof args?.in_reply_to === "string" ? args.in_reply_to : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
@@ -2772,7 +2832,7 @@ export async function callHubTool(
               ping: args?.no_ping !== true,
               silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
               maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
-              cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+              cwd: sendCwd,
             },
             { socketPath },
           );
@@ -2797,24 +2857,67 @@ export async function callHubTool(
         try {
           const askCwd = typeof args?.cwd === "string" ? args.cwd : process.cwd();
           const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: askCwd });
+          const rawTarget = String(args?.to_peer_id || args?.target || "").trim();
+          if (!rawTarget) {
+            return toolResult({ ok: false, code: "invalid_target", error: "to_peer_id or target is required." }, true);
+          }
+          const location = typeof args?.location === "string" ? args.location : undefined;
+          const resolved = await resolveMeshTarget(rawTarget, {
+            socketPath,
+            homeDir,
+            cliDir,
+            env,
+            cwd: askCwd,
+            location,
+            fromPeerId: senderPeerId,
+            autoRegister: true,
+            command: "hivra mesh ask",
+          });
+          if (resolved.status === "ambiguous") {
+            return toolResult({ ok: false, code: "ambiguous_peer", error: resolved.error, candidates: resolved.candidates || [] }, true);
+          }
+          if (resolved.status !== "matched" || !resolved.peer) {
+            return toolResult(
+              {
+                ok: false,
+                code: "peer_not_found",
+                error: resolved.error || `Peer "${rawTarget}" not found.`,
+                recovery_hint: resolved.recovery_hint || "Run: hivra mesh ls",
+              },
+              true,
+            );
+          }
+          const wantWake = Boolean(args?.wake);
           const res = await askPeer(
             {
               fromPeerId: senderPeerId,
-              toPeerId: String(args?.to_peer_id || ""),
+              toPeerId: resolved.peer.peer_id,
               question: String(args?.question || ""),
-              location: typeof args?.location === "string" ? args.location : undefined,
-              wake: Boolean(args?.wake),
+              location: resolved.peer.location || location,
+              wake: wantWake,
               silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
               maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
               withGit: args?.with_git !== false,
-              cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+              cwd: askCwd,
             },
             { socketPath },
           );
-          return toolResult(res);
+          if (wantWake && !res.answer && res.routed === "local_inbox_fallback") {
+            return toolResult(
+              {
+                ...res,
+                ok: false,
+                target: resolved.peer,
+                error: res.wake?.reason || res.wake?.error || `Could not wake ${resolved.peer.peer_id}.`,
+                recovery_hint: res.wake?.recovery_hint || "Run: hivra mesh doctor",
+              },
+              true,
+            );
+          }
+          return toolResult({ ...res, target: resolved.peer, auto_registered: Boolean(resolved.autoRegistered) });
         } catch (err) {
           if (err?.code === "ambiguous_peer") {
             return toolResult({ ok: false, code: "ambiguous_peer", error: err.message, candidates: err.candidates || [] }, true);
@@ -3235,14 +3338,16 @@ export async function callHubTool(
         return toolResult({ error: `Unsupported hivra_peer_channel action: ${action}` }, true);
       }
       case "hivra_peer_sessions": {
-        const sessions = discoverLocalSessions({
+        const includeEphemeral = Boolean(args?.include_ephemeral || args?.includeEphemeral);
+        const { sessions, hiddenCount } = discoverLocalSessionsWithMeta({
           runtime: typeof args?.runtime === "string" ? args.runtime : "all",
           cwd: typeof args?.cwd === "string" ? args.cwd : null,
           limit: typeof args?.limit === "number" ? args.limit : 20,
+          includeEphemeral,
           ...(homeDir ? { homeDir } : {}),
           ...(env ? { env } : {}),
         });
-        return toolResult({ ok: true, count: sessions.length, sessions });
+        return toolResult({ ok: true, count: sessions.length, hiddenCount, hidden_count: hiddenCount, sessions });
       }
       case "hivra_move_status": {
         const moves = listLocalMoveRecords({ ...(homeDir ? { homeDir } : {}) });

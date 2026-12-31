@@ -6380,3 +6380,550 @@ test("Red-Team Surface 7: self-host/hivra-panel schedule() actually refuses non-
   assert.match(stderr, /refusing root cron install/);
   assert.equal(fs.existsSync(fakeCron), false, "cron file must not be written when refused");
 });
+
+test("#1741 P0 Antigravity launchd wake stall: autostart WorkingDirectory/HOME, safe non-root cwd, macOS TCC shadow HOME, structured phases, and fast startup diagnostics", async () => {
+  const { resolveMeshAutostartConfig } = await import("../src/mesh-autostart.mjs");
+  const {
+    buildWakeRecoveryHint,
+    findTccLinkedSkillEntries,
+    parseRuntimeStreamLine,
+    prepareTccSafeWakeHome,
+    resolveSafeWakeCwd,
+    resolvesToMacOsTccPath,
+    WakeManager,
+  } = await import("../src/mesh-wake.mjs");
+  const { buildPeerWakeCommand } = await import("../src/mesh-daemon.mjs");
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+
+  // 1. launchd plist & systemd unit include WorkingDirectory + HOME + ProcessType
+  const macCfg = resolveMeshAutostartConfig({
+    homeDir: "/Users/example",
+    platform: "darwin",
+    nodePath: "/opt/homebrew/opt/node@22/bin/node",
+    cliEntryPath: "/Users/example/.hivra/cli-runtime/bin/hivra.mjs",
+  });
+  assert.match(macCfg.content, /<key>WorkingDirectory<\/key>\s*<string>\/Users\/example<\/string>/);
+  assert.match(macCfg.content, /<key>HOME<\/key>\s*<string>\/Users\/example<\/string>/);
+  assert.match(macCfg.content, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+
+  const linuxCfg = resolveMeshAutostartConfig({
+    homeDir: "/home/example",
+    platform: "linux",
+    nodePath: "/usr/bin/node",
+    cliEntryPath: "/home/example/.hivra/cli-runtime/bin/hivra.mjs",
+  });
+  assert.match(linuxCfg.content, /WorkingDirectory=\/home\/example\n/);
+  assert.match(linuxCfg.content, /Environment="HOME=\/home\/example"\n/);
+  const linuxSpecial = resolveMeshAutostartConfig({
+    homeDir: "/home/example$1 dir",
+    platform: "linux",
+    nodePath: "/usr/bin/node",
+    cliEntryPath: "/home/example$1 dir/.hivra/bin/hivra.mjs",
+  });
+  assert.match(linuxSpecial.content, /Environment="HOME=\/home\/example\$1 dir"/);
+  assert.match(linuxSpecial.content, /ExecStart="\/usr\/bin\/node" "\/home\/example\$\$1 dir\/\.hivra\/bin\/hivra\.mjs"/);
+
+  // 2. Non-root wake cwd fallback: never passes "/"
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-1741-wake-"));
+  try {
+    assert.equal(resolveSafeWakeCwd("/", { homeDir: tmpHome, fallbackCwd: "/" }), tmpHome);
+    assert.equal(resolveSafeWakeCwd(null, { homeDir: tmpHome, fallbackCwd: "/" }), tmpHome);
+    const agyBuilt = buildPeerWakeCommand({ runtime: "antigravity", repo_root: "/", session_ref: "conv-1741-test" }, "hello", { streamJson: true });
+    assert.equal(agyBuilt.cwd, undefined);
+
+    // 3. Multi-hop ancestor symlink resolving into macOS TCC iCloud Drive is detected & shadowed cleanly
+    const fakeCloudSkill = path.join(tmpHome, "Library", "Mobile Documents", "com~apple~CloudDocs", "VideoApp", "skills", "vid");
+    fs.mkdirSync(fakeCloudSkill, { recursive: true });
+    fs.writeFileSync(path.join(fakeCloudSkill, "SKILL.md"), "# vid\n");
+    const realSkillDir = path.join(tmpHome, "Projects", "safe-skill");
+    fs.mkdirSync(realSkillDir, { recursive: true });
+    fs.writeFileSync(path.join(realSkillDir, "SKILL.md"), "# safe\n");
+    const authDir = path.join(tmpHome, ".gemini", "antigravity-cli");
+    fs.mkdirSync(authDir, { recursive: true });
+    fs.writeFileSync(path.join(authDir, "state.txt"), "ok\n");
+
+    // Ancestor symlink ~/VideoApp -> ~/Library/Mobile Documents/.../VideoApp, and skill symlink ~/.claude/skills/vid -> ~/VideoApp/skills/vid
+    fs.symlinkSync(path.join(tmpHome, "Library", "Mobile Documents", "com~apple~CloudDocs", "VideoApp"), path.join(tmpHome, "VideoApp"));
+    const claudeSkillsDir = path.join(tmpHome, ".claude", "skills");
+    fs.mkdirSync(claudeSkillsDir, { recursive: true });
+    fs.symlinkSync(path.join(tmpHome, "VideoApp", "skills", "vid"), path.join(claudeSkillsDir, "vid"));
+    fs.symlinkSync(realSkillDir, path.join(claudeSkillsDir, "safe-skill"));
+
+    assert.equal(resolvesToMacOsTccPath(path.join(claudeSkillsDir, "vid"), tmpHome), true);
+    assert.equal(resolvesToMacOsTccPath(path.join(claudeSkillsDir, "safe-skill"), tmpHome), false);
+    // Case-insensitive macOS APFS TCC paths (e.g. ~/desktop/...) are also detected
+    const lowerDesktopSkill = path.join(tmpHome, "desktop", "secret-skill");
+    fs.mkdirSync(lowerDesktopSkill, { recursive: true });
+    fs.symlinkSync(lowerDesktopSkill, path.join(claudeSkillsDir, "lower-desktop-skill"));
+    assert.equal(resolvesToMacOsTccPath(path.join(claudeSkillsDir, "lower-desktop-skill"), tmpHome), true);
+    // Entire skill root dir itself being a TCC symlink is flagged without traversing into it
+    fs.mkdirSync(path.join(tmpHome, ".codex"), { recursive: true });
+    fs.symlinkSync(path.join(tmpHome, "VideoApp", "skills"), path.join(tmpHome, ".codex", "skills"));
+    // Antigravity's own ~/.gemini/antigravity/skills tree is also scanned & isolated
+    const agySkillsDir = path.join(tmpHome, ".gemini", "antigravity", "skills");
+    fs.mkdirSync(agySkillsDir, { recursive: true });
+    fs.symlinkSync(path.join(tmpHome, "VideoApp", "skills", "vid"), path.join(agySkillsDir, "vid"));
+    // Multi-hop ancestor symlink through ~/VideoApp into iCloud Drive is flagged
+    assert.equal(resolvesToMacOsTccPath(path.join(tmpHome, "VideoApp", "skills", "vid"), tmpHome), true);
+    const hits = findTccLinkedSkillEntries(tmpHome);
+    assert.equal(hits.length, 4);
+
+    const shadow = prepareTccSafeWakeHome({ homeDir: tmpHome, platform: "darwin", env: {} });
+    assert.equal(shadow.shadowed, true);
+    assert.notEqual(shadow.effectiveHome, tmpHome);
+    assert.equal(fs.existsSync(path.join(shadow.effectiveHome, ".claude", "skills", "vid")), false);
+    assert.equal(fs.existsSync(path.join(shadow.effectiveHome, ".claude", "skills", "lower-desktop-skill")), false);
+    assert.equal(fs.existsSync(path.join(shadow.effectiveHome, ".codex", "skills")), false);
+    assert.equal(fs.existsSync(path.join(shadow.effectiveHome, ".gemini", "antigravity", "skills", "vid")), false);
+    assert.equal(fs.existsSync(path.join(shadow.effectiveHome, ".claude", "skills", "safe-skill", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(shadow.effectiveHome, ".gemini", "antigravity-cli", "state.txt")), true);
+    const shadowDirPath = shadow.effectiveHome;
+    shadow.cleanup();
+    assert.equal(fs.existsSync(shadowDirPath), false, "Shadow HOME temp dir must be cleaned up");
+
+    // Non-darwin platforms do not shadow
+    const linuxShadow = prepareTccSafeWakeHome({ homeDir: tmpHome, platform: "linux", env: {} });
+    assert.equal(linuxShadow.shadowed, false);
+
+    // 3b. Synchronous spawn throw cleans up shadow HOME cleanly without watchdog TDZ ReferenceError
+    const throwWm = new WakeManager({
+      homeDir: tmpHome,
+      platform: "darwin",
+      env: { ...process.env, HOME: tmpHome },
+      buildCommand: () => ({ bin: "agy", args: ["--print", "hi"], cwd: tmpHome, streamJson: true }),
+      spawnImpl: () => {
+        throw new Error("ENOENT simulated spawn failure");
+      },
+    });
+    const { promise: throwPromise } = throwWm.enqueueWake({
+      peer: { peer_id: "local:antigravity:throw:1", runtime: "antigravity", repo_root: tmpHome },
+      envelope: { message_id: "m-throw-1", from_peer_id: "local:lead", to_peer_id: "local:antigravity:throw:1", body: "ping" },
+      sync: true,
+    });
+    const throwRes = await throwPromise;
+    assert.equal(throwRes.woken, false);
+    assert.match(throwRes.reason, /ENOENT simulated spawn failure/);
+
+    // 3c. Stream error text scrubs secrets before surfacing in outcome.reason
+    const scrubWm = new WakeManager({
+      homeDir: tmpHome,
+      env: { ...process.env, HOME: tmpHome },
+      buildCommand: () => ({ bin: "agy", args: ["--print", "hi"], cwd: tmpHome, streamJson: true }),
+      spawnImpl: () => {
+        const child = new EventEmitter();
+        child.pid = 77109;
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.kill = () => true;
+        setImmediate(() => {
+          child.stdout.write(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Auth failed sk-ant-api03-1234567890abcdef1234567890abcdef" } }) + "\n");
+          child.stdout.end();
+          child.emit("close", 1, null);
+        });
+        return child;
+      },
+    });
+    const { promise: scrubPromise } = scrubWm.enqueueWake({
+      peer: { peer_id: "local:antigravity:scrub:1", runtime: "antigravity", repo_root: tmpHome },
+      envelope: { message_id: "m-scrub-1", from_peer_id: "local:lead", to_peer_id: "local:antigravity:scrub:1", body: "ping" },
+      sync: true,
+    });
+    const scrubRes = await scrubPromise;
+    assert.equal(scrubRes.woken, false);
+    assert.equal(scrubRes.reason.includes("sk-ant-api03-1234567890"), false);
+
+    // 4. Structured live wake phases (connected -> streaming -> tool -> done / error)
+    assert.equal(parseRuntimeStreamLine("antigravity", JSON.stringify({ event: "init", conversation_id: "c-1" })).phase, "connected");
+    assert.equal(parseRuntimeStreamLine("antigravity", JSON.stringify({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "Hi" } })).phase, "streaming");
+    assert.equal(parseRuntimeStreamLine("antigravity", JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "OK" } })).phase, "done");
+    assert.equal(parseRuntimeStreamLine("antigravity", JSON.stringify({ event: "result", result: { status: "ERROR", error: "auth" } })).phase, "error");
+    assert.match(buildWakeRecoveryHint({ runtime: "antigravity", bytesReceived: 0 }), /hivra mesh doctor/);
+    assert.match(buildWakeRecoveryHint({ runtime: "antigravity", reason: "not logged in" }), /agy login/);
+
+    // 5. 0-byte startup stall fails fast under HIVRA_WAKE_STARTUP_MS with recovery_hint
+    const wm = new WakeManager({
+      homeDir: tmpHome,
+      env: { ...process.env, HOME: tmpHome, HIVRA_WAKE_STARTUP_MS: "1600" },
+      pollIntervalMs: 50,
+      killGraceMs: 120,
+      buildCommand: () => ({ bin: "agy", args: ["--print", "hi"], cwd: "/", streamJson: true }),
+      spawnImpl: (_bin, _args, opts) => {
+        // Confirm child cwd is NEVER "/" and HOME is always populated
+        assert.notEqual(opts.cwd, "/");
+        assert.ok(opts.env.HOME);
+        const child = new EventEmitter();
+        child.pid = 77101;
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.kill = () => {
+          child.signalCode = "SIGTERM";
+          setImmediate(() => child.emit("close", null, "SIGTERM"));
+          return true;
+        };
+        return child;
+      },
+    });
+    const { promise } = wm.enqueueWake({
+      peer: { peer_id: "local:antigravity:app:11223344", runtime: "antigravity", repo_root: "/" },
+      envelope: { message_id: "m-stall-1", from_peer_id: "local:lead", to_peer_id: "local:antigravity:app:11223344", body: "ping" },
+      silenceTimeoutMs: 60_000,
+      sync: true,
+    });
+    const keepAlive = setTimeout(() => {}, 5000);
+    let res;
+    try {
+      res = await promise;
+    } finally {
+      clearTimeout(keepAlive);
+    }
+    assert.equal(res.woken, false);
+    assert.equal(res.timedOut, true);
+    assert.match(res.reason, /0 bytes received/);
+    assert.match(res.recovery_hint || "", /hivra mesh doctor/);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("#1741 Signal-vs-noise filter, unified hivra mesh CLI, zero-ID targeting, auto-wake default, ambiguity chooser, doctor, and Mesh MCP", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  const { handleMeshMcpToolCall } = await import("../src/mesh-mcp.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-1741-ux-"));
+  const cliDir = path.join(tmpDir, ".hivra");
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const realRepoA = path.join(tmpDir, "hivra-cloud");
+  const realRepoB = path.join(tmpDir, "example-runner");
+  fs.mkdirSync(realRepoA, { recursive: true });
+  fs.mkdirSync(realRepoB, { recursive: true });
+
+  const wakeSpawnCalls = [];
+  const spawnImpl = (bin, args, opts) => {
+    wakeSpawnCalls.push({ bin, args, cwd: opts.cwd });
+    const child = new EventEmitter();
+    child.pid = 88200 + wakeSpawnCalls.length;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = () => true;
+    setImmediate(() => {
+      if (bin === "agy") {
+        child.stdout.write(JSON.stringify({ event: "init", conversation_id: "conv-agy-codeword-1" }) + "\n");
+        child.stdout.write(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "VESPER-ANCHOR-9" } }) + "\n");
+      } else {
+        child.stdout.write(JSON.stringify({ type: "result", result: "CLAUDE_REPLY_OK" }) + "\n");
+      }
+      child.stdout.end();
+      child.emit("close", 0, null);
+    });
+    return child;
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    homeDir: tmpDir,
+    enableCloudBridge: false,
+    spawnImpl,
+  });
+
+  const run = async (args) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(args, {
+      cliDir,
+      homeDir: tmpDir,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+    });
+    return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+  };
+
+  try {
+    // Seed 2 real coding threads + 5 noisy disposable subagents/offline/root peers
+    daemon.store.upsertPresence({
+      peer_id: "local:antigravity:hivra-cloud:1111aaaa",
+      runtime: "antigravity",
+      repo_root: realRepoA,
+      repo_label: "hivra-cloud",
+      session_ref: "conv-agy-codeword-1",
+      state: "idle",
+      summary: "Fix Base retry delays & quotes",
+    });
+    daemon.store.upsertPresence({
+      peer_id: "local:claude-code:hivra-cloud:2222bbbb",
+      runtime: "claude-code",
+      repo_root: realRepoA,
+      repo_label: "hivra-cloud",
+      session_ref: "sess-claude-a",
+      state: "working",
+      summary: "Review Drive top-bar layout",
+    });
+    // Noise peers that MUST be hidden by default
+    daemon.store.upsertPresence({
+      peer_id: "local:antigravity:t:ef9c7e33",
+      runtime: "antigravity",
+      repo_root: "/private/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T",
+      repo_label: "T",
+      state: "working",
+      summary: "LATEST BROWSER REPL RESULT: {\"ok\":true}",
+    });
+    daemon.store.upsertPresence({
+      peer_id: "local:antigravity:t:b712cce6",
+      runtime: "antigravity",
+      repo_root: "/private/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T",
+      repo_label: "T",
+      state: "working",
+      summary: "You are an isolated Custom Browser research subagent",
+    });
+    daemon.store.upsertPresence({
+      peer_id: "local:antigravity:workspace",
+      runtime: "antigravity",
+      repo_root: "/",
+      repo_label: "workspace",
+      state: "offline",
+      summary: "",
+    });
+    daemon.store.upsertPresence({
+      peer_id: "local:antigravity:shotcheck:9999cccc",
+      runtime: "antigravity",
+      repo_root: path.join(tmpDir, "eval-vision-1"),
+      repo_label: "eval-vision-1",
+      state: "idle",
+      summary: "Inspect ONLY the screenshot file ./shot.png",
+    });
+
+    // 1. Default `hivra mesh` (no subcommand) and `hivra mesh ls` hide all 4 noise peers & show human table + footer
+    const meshDefault = await run(["mesh", "--socket", socketPath]);
+    assert.equal(meshDefault.code, 0);
+    assert.match(meshDefault.out, /TARGET\s+RUNTIME\s+REPO\s+LAST TOPIC\s+STATUS/);
+    assert.match(meshDefault.out, /Antigravity/);
+    assert.match(meshDefault.out, /Fix Base retry delays/);
+    assert.doesNotMatch(meshDefault.out, /LATEST BROWSER REPL RESULT/);
+    assert.doesNotMatch(meshDefault.out, /Custom Browser/);
+    assert.doesNotMatch(meshDefault.out, /local:antigravity:hivra-cloud:1111aaaa/);
+    assert.match(meshDefault.out, /Showing 2 coding threads · 4 background runs hidden \(--all to show\)/);
+
+    // 2. `--all` reveals hidden noise peers; `--verbose` shows raw peer IDs
+    const meshAllJson = await run(["mesh", "ls", "--all", "--socket", socketPath, "--json"]);
+    assert.equal(meshAllJson.code, 0);
+    assert.equal(meshAllJson.json.count, 6);
+    assert.equal(meshAllJson.json.hiddenCount, 0);
+
+    const meshVerbose = await run(["mesh", "ls", "--verbose", "--socket", socketPath]);
+    assert.equal(meshVerbose.code, 0);
+    assert.match(meshVerbose.out, /local:antigravity:hivra-cloud:1111aaaa/);
+
+    // 3. `hivra peer ls --json` stays 100% backward-compatible & clean JSON (also filtered by default)
+    const peerLsJson = await run(["peer", "ls", "--socket", socketPath, "--json"]);
+    assert.equal(peerLsJson.code, 0);
+    assert.equal(peerLsJson.json.count, 2);
+    assert.equal(peerLsJson.json.hiddenCount, 4);
+
+    // 4. Hook presence registration skips disposable browser / $TMPDIR / root runs automatically
+    const noisyHook = await runAgentHook({
+      runtime: "antigravity",
+      event: "prompt",
+      stdinPayload: { cwd: "/private/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T", prompt: "Inspect ONLY the screenshot ./shot.png" },
+      cwd: "/private/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T",
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+    });
+    assert.equal(noisyHook.emitted, false);
+
+    // 5. Zero-ID `hivra mesh ask antigravity "..."` auto-wakes by default (no --wake, no raw peer ID, no checkin)
+    const askAgy = await run(["mesh", "ask", "antigravity", "What codeword?", "--socket", socketPath, "--no-git"]);
+    assert.equal(askAgy.code, 0, askAgy.err);
+    assert.match(askAgy.err, /Waking Antigravity/);
+    assert.match(askAgy.out, /Antigravity \([\d.]+s\): VESPER-ANCHOR-9/);
+    assert.equal(wakeSpawnCalls.length, 1);
+    assert.equal(wakeSpawnCalls[0].bin, "agy");
+    assert.ok(wakeSpawnCalls[0].args.includes("--resume"));
+    assert.ok(wakeSpawnCalls[0].args.includes("conv-agy-codeword-1"));
+
+    // 6. `--no-wake` opts out to queue-only inbox delivery
+    const askNoWake = await run(["mesh", "ask", "1", "Queued check", "--no-wake", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(askNoWake.code, 0);
+    assert.equal(askNoWake.json.routed, "local_inbox");
+    assert.equal(wakeSpawnCalls.length, 1);
+
+    // 7. Ambiguity chooser when 2 active Claude threads exist in different repos (never silently picks wrong thread)
+    daemon.store.upsertPresence({
+      peer_id: "local:claude-code:example-runner:3333cccc",
+      runtime: "claude-code",
+      repo_root: realRepoB,
+      repo_label: "example-runner",
+      session_ref: "sess-claude-b",
+      state: "working",
+      summary: "Triage runner hooks",
+    });
+    const ambigAsk = await run(["mesh", "ask", "claude", "Check PR", "--cwd", tmpDir, "--no-wake", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(ambigAsk.code, 1);
+    assert.equal(ambigAsk.json.code, "ambiguous_peer");
+    assert.equal(ambigAsk.json.candidates.length, 2);
+    assert.match(ambigAsk.json.error, /1\./);
+    assert.match(ambigAsk.json.error, /2\./);
+
+    // Disambiguating by caller cwd picks the matching repo cleanly
+    const cwdAsk = await run(["mesh", "ask", "claude", "Check PR", "--cwd", realRepoB, "--no-wake", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(cwdAsk.code, 0);
+    assert.equal(cwdAsk.json.envelope.to_peer_id, "local:claude-code:example-runner:3333cccc");
+
+    // 8. MCP `mesh_list` + `mesh_ask` (`target: "latest:antigravity"`) work without raw peer IDs
+    const mcpList = await handleMeshMcpToolCall("mesh_list", {}, { homeDir: tmpDir, cliDir, socketPath });
+    const mcpListBody = JSON.parse(mcpList.content[0].text);
+    assert.equal(mcpListBody.ok, true);
+    assert.equal(mcpListBody.peers.length, 3);
+    assert.equal(mcpListBody.hiddenCount, 4);
+
+    const mcpAsk = await handleMeshMcpToolCall(
+      "mesh_ask",
+      { target: "latest:antigravity", question: "Codeword?", with_git: false, cwd: tmpDir },
+      { homeDir: tmpDir, cliDir, socketPath },
+    );
+    const mcpAskBody = JSON.parse(mcpAsk.content[0].text);
+    assert.equal(mcpAskBody.routed, "local_wake");
+    assert.equal(mcpAskBody.answer?.body, "VESPER-ANCHOR-9");
+
+    // 9. `hivra mesh doctor` runs cleanly and reports checks
+    const docRes = await run(["mesh", "doctor", "--socket", socketPath, "--json"]);
+    assert.equal(docRes.code, 0);
+    assert.equal(docRes.json.ok, true);
+    assert.ok(docRes.json.checks.some((c) => c.id === "mesh-daemon" && c.status === "pass"));
+
+    // 10. Audit regression guards: real eval-harness repo & dev prompt about browser filter are NOT hidden; 50s age is "now"
+    const { classifyEphemeralEntry, formatRelativeAge } = await import("../../hivra-agent-link/src/peer-roster.mjs");
+    assert.equal(
+      classifyEphemeralEntry({
+        peer_id: "local:claude-code:eval-harness:aa11",
+        repo_root: "/home/example/repos/eval-harness",
+        summary: "Fix Custom Browser noise filter in peer-roster.mjs",
+        state: "working",
+      }).ephemeral,
+      false,
+    );
+    const nowRef = Date.now();
+    assert.equal(formatRelativeAge(new Date(nowRef - 50_000).toISOString(), { nowMs: nowRef }), "now");
+    assert.equal(formatRelativeAge(new Date(nowRef - 65_000).toISOString(), { nowMs: nowRef }), "1m ago");
+
+    // 11. Legacy `hivra peer ask` preserves queue-unless---wake default
+    const wakeCountBeforeLegacy = wakeSpawnCalls.length;
+    const legacyAsk = await run(["peer", "ask", "antigravity", "Legacy check", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(legacyAsk.code, 0);
+    assert.equal(legacyAsk.json.routed, "local_inbox");
+    assert.equal(wakeSpawnCalls.length, wakeCountBeforeLegacy);
+
+    // 12. Virtual targets fail closed on `send` instead of blackholing into phantom inbox "99" or "latest"
+    const badSendIdx = await run(["mesh", "send", "99", "hello", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(badSendIdx.code, 1);
+    assert.equal(badSendIdx.json.ok, false);
+    assert.equal(badSendIdx.json.code, "peer_not_found");
+
+    // 13. Ambiguity chooser index #1 matches displayed candidate #1 on subsequent `1` resolution
+    const ambigCands = ambigAsk.json.candidates;
+    assert.ok(ambigCands.length >= 2);
+    const chosenOne = await run(["mesh", "ask", "1", "Picked #1", "--cwd", tmpDir, "--no-wake", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(chosenOne.code, 0);
+    assert.equal(chosenOne.json.envelope.to_peer_id, ambigCands[0].peer_id);
+
+    // 14. Snapshot reader rejects symlinked files & future-dated timestamps (using real saved_at_ms/entries schema)
+    const { loadMeshLsSnapshot } = await import("../src/mesh-targeting.mjs");
+    const snapDir = path.join(tmpDir, "snap-guard");
+    fs.mkdirSync(snapDir, { recursive: true });
+    const snapPath = path.join(snapDir, "mesh-ls-snapshot.json");
+    const secretTarget = path.join(tmpDir, "secret.json");
+    fs.writeFileSync(secretTarget, JSON.stringify({ saved_at_ms: Date.now(), entries: [{ index: 1, peer_id: "p1" }] }), { mode: 0o600 });
+    fs.symlinkSync(secretTarget, snapPath);
+    assert.deepEqual(loadMeshLsSnapshot({ cliDir: snapDir, homeDir: tmpDir }), []);
+    fs.unlinkSync(snapPath);
+    fs.writeFileSync(snapPath, JSON.stringify({ saved_at_ms: Date.now() + 600_000, entries: [{ index: 1, peer_id: "p1" }] }), { mode: 0o600 });
+    assert.deepEqual(loadMeshLsSnapshot({ cliDir: snapDir, homeDir: tmpDir }), []);
+    // Confirm valid fresh regular file DOES load (so the assertions above aren't vacuous!)
+    fs.writeFileSync(snapPath, JSON.stringify({ saved_at_ms: Date.now(), entries: [{ index: 1, peer_id: "p1" }] }), { mode: 0o600 });
+    assert.equal(loadMeshLsSnapshot({ cliDir: snapDir, homeDir: tmpDir }).length, 1);
+
+    // 14b. Cloud peer with spoofed session_ref="antigravity" or "latest" cannot hijack local targeting,
+    // and `latest` fails closed as ambiguous when both local and cloud peers exist without --local/--cloud
+    daemon.store.upsertPresence(
+      {
+        peer_id: "cloud:antigravity:remote-box",
+        runtime: "antigravity",
+        host_label: "remote-box",
+        session_ref: "antigravity",
+        state: "working",
+        summary: "Cloud worker",
+      },
+      { location: "cloud" },
+    );
+    const cloudPeerRec = daemon.store.cloudPeers.get("cloud:antigravity:remote-box");
+    assert.equal(cloudPeerRec?.session_ref, undefined, "cloud peer session_ref must be stripped");
+    const latestCrossLoc = await run(["mesh", "ask", "latest", "Ping?", "--no-wake", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(latestCrossLoc.code, 1);
+    assert.equal(latestCrossLoc.json.code, "ambiguous_peer");
+    const latestLocalOnly = await run(["mesh", "ask", "latest", "Ping?", "--local", "--no-wake", "--no-git", "--socket", socketPath, "--json"]);
+    assert.equal(latestLocalOnly.code, 0);
+    assert.equal(latestLocalOnly.json.target.location, "local");
+    daemon.store.cloudPeers.delete("cloud:antigravity:remote-box");
+
+    // 15. Mesh MCP enforces observe-tier & agent-mesh feature toggle
+    const { writeAgentPolicy } = await import("../src/session-bridge.mjs");
+    writeAgentPolicy("observe", { homeDir: tmpDir });
+    const obsAsk = await handleMeshMcpToolCall(
+      "mesh_ask",
+      { target: "antigravity", question: "blocked?", cwd: tmpDir },
+      { homeDir: tmpDir, cliDir, socketPath },
+    );
+    assert.equal(obsAsk.isError, true);
+    assert.equal(JSON.parse(obsAsk.content[0].text).code, "permission_denied");
+    const obsList = await handleMeshMcpToolCall("mesh_list", {}, { homeDir: tmpDir, cliDir, socketPath });
+    assert.equal(Boolean(obsList.isError), false);
+    writeAgentPolicy("workspace-coop", { homeDir: tmpDir });
+
+    const { saveFeatures } = await import("../src/config.mjs");
+    saveFeatures({ "agent-mesh": false }, cliDir);
+    const disabledMcp = await handleMeshMcpToolCall("mesh_list", {}, { homeDir: tmpDir, cliDir, socketPath });
+    assert.equal(disabledMcp.isError, true);
+    assert.equal(JSON.parse(disabledMcp.content[0].text).code, "feature_disabled");
+    saveFeatures({ "agent-mesh": true }, cliDir);
+
+    // 16. `hivra mesh ask` wake failure emits top-level ok:false with exit 1
+    const failDaemonSock = path.join(tmpDir, "fail-wake.sock");
+    const failDaemon = await startMeshDaemon({
+      socketPath: failDaemonSock,
+      cliDir,
+      homeDir: tmpDir,
+      enableCloudBridge: false,
+      spawnImpl: () => {
+        throw new Error("wake boom");
+      },
+    });
+    try {
+      failDaemon.store.upsertPresence({
+        peer_id: "local:antigravity:failrepo:1111",
+        runtime: "antigravity",
+        repo_root: realRepoA,
+        repo_label: "failrepo",
+        session_ref: "conv-fail-1",
+        state: "idle",
+        summary: "Fail wake test",
+      });
+      const failAsk = await run(["mesh", "ask", "antigravity", "Trigger failure", "--no-git", "--socket", failDaemonSock, "--json"]);
+      assert.equal(failAsk.code, 1);
+      assert.equal(failAsk.json.ok, false);
+      assert.match(failAsk.json.error, /wake boom/);
+    } finally {
+      await failDaemon.stop();
+    }
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

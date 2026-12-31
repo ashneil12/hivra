@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { filterSignalEntries } from "../../hivra-agent-link/src/peer-roster.mjs";
 
 function cleanPreview(text, maxLen = 140) {
   return scrubSecretsFromText(String(text || ""))
@@ -128,7 +129,7 @@ function scanClaudeSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
       title: title || "(untitled Claude session)",
       updated_at: new Date(cand.mtimeMs).toISOString(),
       size_bytes: cand.sizeBytes,
-      resume_hint: `hivra peer checkin --runtime claude-code --session ${sessionId}`,
+      resume_hint: `hivra mesh ask claude "<question>"`,
     });
   }
   return out;
@@ -218,7 +219,7 @@ function scanCodexSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
       title: title || "(untitled Codex session)",
       updated_at: new Date(cand.mtimeMs).toISOString(),
       size_bytes: cand.sizeBytes,
-      resume_hint: `hivra peer checkin --runtime codex --session ${sessionId}`,
+      resume_hint: `hivra mesh ask codex "<question>"`,
     });
   }
   return out;
@@ -243,7 +244,7 @@ export function parseAgyConversationsOutput(rawText) {
       size_label: sizeLabel,
       title: cleanPreview(rawTitle) || "(untitled)",
       updated_at: isoDate,
-      resume_hint: `hivra peer checkin --runtime antigravity --session ${id}`,
+      resume_hint: `hivra mesh ask antigravity "<question>"`,
     });
   }
   return out;
@@ -272,10 +273,11 @@ function scanAntigravitySessions({ homeDir = os.homedir(), limit = 15, env = pro
   }
 }
 
-export function discoverLocalSessions({
+export function discoverLocalSessionsWithMeta({
   runtime = "all",
   cwd = null,
   limit = 20,
+  includeEphemeral = false,
   homeDir = os.homedir(),
   env = process.env,
   execSyncImpl = execFileSync,
@@ -285,9 +287,7 @@ export function discoverLocalSessions({
   const hasCwdFilter = Boolean(cwd && typeof cwd === "string" && cwd.trim());
   const perRuntimeLimit = hasCwdFilter
     ? Math.max(100, safeLimit * 5)
-    : filterRt === "all"
-      ? Math.max(12, Math.ceil(safeLimit / 2))
-      : safeLimit;
+    : Math.max(80, safeLimit * 4);
 
   const sessions = [];
   if (filterRt === "all" || filterRt === "claude" || filterRt === "claude-code") {
@@ -320,5 +320,18 @@ export function discoverLocalSessions({
   }
 
   filtered.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
-  return filtered.slice(0, safeLimit);
+  const signal = filterSignalEntries(filtered, {
+    includeEphemeral,
+    homeDir,
+    allowCwd: hasCwdFilter ? cwd.trim() : null,
+  });
+  return {
+    sessions: signal.visible.slice(0, safeLimit),
+    hiddenCount: signal.hiddenCount,
+    totalDiscovered: filtered.length,
+  };
+}
+
+export function discoverLocalSessions(opts = {}) {
+  return discoverLocalSessionsWithMeta(opts).sessions;
 }
