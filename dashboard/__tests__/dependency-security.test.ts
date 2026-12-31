@@ -36,7 +36,7 @@ describe("dependency security", () => {
     ["sharp", "0.35.4"],
     ["cross-spawn", "7.1.0"],
     ["handlebars", "4.7.10"],
-    ["ws", "8.23.0"],
+    ["ws", "8.23.2"],
     ["parse5", "8.1.1"],
     ["postcss", "8.5.23"],
     ["nanoid", "3.3.18"],
@@ -54,7 +54,7 @@ describe("dependency security", () => {
   });
 
   it.each([
-    ["js-yaml", { "3": "3.15.2", "4": "4.3.2" }],
+    ["js-yaml", { "3": "3.15.3", "4": "4.3.3" }],
     ["brace-expansion", { "1": "1.1.21", "5": "5.0.12" }],
     ["semver", { "6": "6.3.2", "7": "7.8.6" }],
     ["minimatch", { "3": "3.1.5", "11": "11.0.25" }],
