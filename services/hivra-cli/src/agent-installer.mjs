@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { normalizePermissionTier, writeAgentPolicy } from "./session-bridge.mjs";
+import { normalizePermissionTier, readAgentPolicy, writeAgentPolicy } from "./session-bridge.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_BIN_PATH = path.resolve(__dirname, "..", "bin", "hivra.mjs");
@@ -1204,13 +1204,20 @@ export function installHivraForAgents({
   command,
   args,
   stateDir,
-  tier = "workspace-coop",
+  tier,
   profile,
   includeMcp = true,
   installHooks = true,
   dryRun = false,
 } = {}) {
-  const validatedTier = normalizePermissionTier(tier);
+  const existingPolicy = tier === undefined ? readAgentPolicy({ homeDir, env }) : null;
+  const resolvedTier =
+    tier !== undefined
+      ? tier
+      : existingPolicy?.exists && existingPolicy.tier
+        ? existingPolicy.tier
+        : "workspace-coop";
+  const validatedTier = normalizePermissionTier(resolvedTier);
   const serverEntry = defaultMcpServerEntry({ command, args, stateDir, profile });
   const detected = detectCodingAgents({ homeDir, platform, env });
   const skillContent = loadSkillContent();

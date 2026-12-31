@@ -2,6 +2,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { goalContractRequiresShell, normalizeGoalContract } from "./goal-contract.mjs";
+import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { discoverLocalSessions, discoverLocalSessionsWithMeta } from "./mesh-sessions.mjs";
@@ -1396,8 +1397,9 @@ export function classifyMcpToolGroup(toolName) {
   return "hosts";
 }
 
-export function getVisibleMcpTools({ cliDir, env = process.env } = {}) {
-  const features = loadFeatures(cliDir);
+export function getVisibleMcpTools({ cliDir, homeDir, env = process.env } = {}) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const features = loadFeatures(effectiveCliDir);
   let visible = MCP_TOOLS.filter((tool) => {
     const feat = classifyMcpToolFeature(tool.name);
     if (feat && features[feat] === false) return false;
@@ -1503,7 +1505,6 @@ export async function callHubTool(
       "hivra_memory_brief",
       "hivra_memory_recall",
       "hivra_peer_list",
-      "hivra_peer_inbox",
       "hivra_peer_receipt",
       "hivra_peer_thread",
       "hivra_peer_history",
@@ -1519,7 +1520,7 @@ export async function callHubTool(
       "hivra_cua_windows",
     ]);
     if (readOnlyTools.has(toolName)) return true;
-    if (toolName === "mesh_inbox") return toolArgs?.mark_read === false;
+    if (toolName === "mesh_inbox" || toolName === "hivra_peer_inbox") return toolArgs?.mark_read === false;
     const act = String(toolArgs?.action || "").trim().toLowerCase();
     if (toolName === "hivra_peer_fetch_artifact") return !(typeof toolArgs?.output_path === "string" && toolArgs.output_path.trim());
     if (toolName === "hivra_cua_see") return !(typeof toolArgs?.screenshotPath === "string" && toolArgs.screenshotPath.trim());
@@ -1559,8 +1560,9 @@ export async function callHubTool(
         );
       }
     }
+    const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
     const requiredFeature = classifyMcpToolFeature(name);
-    if (requiredFeature === "agent-mesh" && !isFeatureEnabled("agent-mesh", cliDir)) {
+    if (requiredFeature === "agent-mesh" && !isFeatureEnabled("agent-mesh", effectiveCliDir)) {
       return toolResult(
         {
           error: "Hivra Agent Mesh is disabled. Re-enable with `hivra features enable agent-mesh`.",
@@ -1574,7 +1576,7 @@ export async function callHubTool(
         const query = String(args?.query || "").trim().toLowerCase();
         const groupFilter = typeof args?.group === "string" && args.group.trim() ? args.group.trim().toLowerCase() : "";
         const includeSchema = Boolean(args?.includeSchema);
-        const features = loadFeatures(cliDir);
+        const features = loadFeatures(effectiveCliDir);
         const matches = MCP_TOOLS.filter((tool) => {
           const feat = classifyMcpToolFeature(tool.name);
           if (feat && features[feat] === false) return false;
@@ -2754,7 +2756,7 @@ export async function callHubTool(
       case "mesh_sessions": {
         return handleMeshMcpToolCall(name, args, {
           homeDir,
-          cliDir,
+          cliDir: effectiveCliDir,
           env,
           socketPath: resolveMeshSocketPath({ homeDir, env }),
           senderPeerId: mcpSession?.peerId || undefined,
@@ -2762,7 +2764,7 @@ export async function callHubTool(
       }
       case "hivra_peer_list": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const includeEphemeral = Boolean(args?.include_ephemeral || args?.includeEphemeral);
         const { peers, offlineAliases, hiddenCount } = await listPeersWithMeta({
           socketPath,
@@ -2784,10 +2786,10 @@ export async function callHubTool(
       }
       case "hivra_peer_send": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         try {
           const sendCwd = typeof args?.cwd === "string" ? args.cwd : process.cwd();
-          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: sendCwd });
+          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: sendCwd, env });
           const rawTarget = String(args?.to_peer_id || args?.target || "").trim();
           if (!rawTarget) {
             return toolResult({ ok: false, code: "invalid_target", error: "to_peer_id or target is required." }, true);
@@ -2796,7 +2798,7 @@ export async function callHubTool(
           const resolved = await resolveMeshTarget(rawTarget, {
             socketPath,
             homeDir,
-            cliDir,
+            cliDir: effectiveCliDir,
             env,
             cwd: sendCwd,
             location,
@@ -2807,11 +2809,14 @@ export async function callHubTool(
           if (resolved.status === "ambiguous") {
             return toolResult({ ok: false, code: "ambiguous_peer", error: resolved.error, candidates: resolved.candidates || [] }, true);
           }
-          if (resolved.status === "none" && isVirtualTargetNeedle(rawTarget)) {
+          if (
+            resolved.status === "none" &&
+            (isVirtualTargetNeedle(rawTarget) || resolved.code === "cloud_location_required" || (resolved.candidates?.length || 0) > 0)
+          ) {
             return toolResult(
               {
                 ok: false,
-                code: "peer_not_found",
+                code: resolved.code || "peer_not_found",
                 error: resolved.error || `No thread matched "${rawTarget}".`,
                 recovery_hint: resolved.recovery_hint || "Run: hivra mesh ls",
               },
@@ -2834,7 +2839,7 @@ export async function callHubTool(
               maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
               cwd: sendCwd,
             },
-            { socketPath },
+            { socketPath, env },
           );
           if (typeof args?.wait_for_reply_ms === "number" && args.wait_for_reply_ms > 0 && res?.envelope?.message_id) {
             const waited = await waitForPeerReply(res.envelope.message_id, {
@@ -2853,10 +2858,10 @@ export async function callHubTool(
       }
       case "hivra_peer_ask": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         try {
           const askCwd = typeof args?.cwd === "string" ? args.cwd : process.cwd();
-          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: askCwd });
+          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: askCwd, env });
           const rawTarget = String(args?.to_peer_id || args?.target || "").trim();
           if (!rawTarget) {
             return toolResult({ ok: false, code: "invalid_target", error: "to_peer_id or target is required." }, true);
@@ -2865,7 +2870,7 @@ export async function callHubTool(
           const resolved = await resolveMeshTarget(rawTarget, {
             socketPath,
             homeDir,
-            cliDir,
+            cliDir: effectiveCliDir,
             env,
             cwd: askCwd,
             location,
@@ -2903,7 +2908,7 @@ export async function callHubTool(
               withGit: args?.with_git !== false,
               cwd: askCwd,
             },
-            { socketPath },
+            { socketPath, env },
           );
           if (wantWake && !res.answer && res.routed === "local_inbox_fallback") {
             return toolResult(
@@ -2978,7 +2983,7 @@ export async function callHubTool(
       }
       case "hivra_peer_remove": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const res = await removePeer(String(args?.peer_id || ""), {
           localOnly: Boolean(args?.local_only),
           revoke: args?.revoke !== false,
@@ -2989,8 +2994,9 @@ export async function callHubTool(
       }
       case "hivra_peer_inbox": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
-        const markRead = args?.mark_read !== false;
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
+        const inboxPolicy = sessionBridge.readAgentPolicy(bridgeOpts);
+        const markRead = inboxPolicy?.exists && inboxPolicy.tier === "observe" ? false : args?.mark_read !== false;
         const includeRead = Boolean(args?.include_read);
         const explicitPeer = typeof args?.peer_id === "string" ? args.peer_id.trim() : "";
         if (explicitPeer) {
@@ -3010,9 +3016,9 @@ export async function callHubTool(
           });
         }
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
-        const defaultPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        const defaultPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved, env });
         const onlineLocal = await listPeers({ socketPath, location: "local" }).catch(() => []);
-        const targetPeerIds = new Set([defaultPeerId, deriveLocalPeerId({ cwd: cwdResolved })]);
+        const targetPeerIds = new Set([defaultPeerId, deriveLocalPeerId({ cwd: cwdResolved, env })]);
         for (const p of onlineLocal) {
           if (p?.repo_root && path.resolve(p.repo_root) === cwdResolved) {
             targetPeerIds.add(p.peer_id);
@@ -3036,7 +3042,7 @@ export async function callHubTool(
       }
       case "hivra_peer_reply": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const res = await replyToPeerMessage(
           {
             messageId: String(args?.message_id || ""),
@@ -3048,13 +3054,13 @@ export async function callHubTool(
             ping: args?.no_ping !== true,
             cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
           },
-          { socketPath },
+          { socketPath, env },
         );
         return toolResult(res);
       }
       case "hivra_peer_receipt": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const messageId = String(args?.message_id || "");
         const res =
           typeof args?.wait_for_reply_ms === "number" && args.wait_for_reply_ms > 0
@@ -3064,22 +3070,22 @@ export async function callHubTool(
       }
       case "hivra_peer_checkin": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
         const runtime =
           (typeof args?.runtime === "string" && args.runtime.trim()) ||
           mcpSession?.runtime ||
-          (process.env.ANTIGRAVITY_CONVERSATION_ID || process.env.ANTIGRAVITY_LS_ADDRESS ? "antigravity" : "mcp-agent");
+          (env.ANTIGRAVITY_CONVERSATION_ID || env.ANTIGRAVITY_LS_ADDRESS ? "antigravity" : "mcp-agent");
         const sessionRef =
           (typeof args?.session_ref === "string" && args.session_ref.trim()) ||
           mcpSession?.sessionRef ||
-          process.env.ANTIGRAVITY_CONVERSATION_ID ||
-          process.env.CLAUDE_SESSION_ID ||
-          process.env.CODEX_THREAD_ID ||
+          env.ANTIGRAVITY_CONVERSATION_ID ||
+          env.CLAUDE_SESSION_ID ||
+          env.CODEX_THREAD_ID ||
           undefined;
         const peerId =
           (typeof args?.peer_id === "string" && args.peer_id.trim()) ||
-          deriveLocalPeerId({ runtime, cwd: cwdResolved, sessionRef });
+          deriveLocalPeerId({ runtime, cwd: cwdResolved, sessionRef, env });
         const presenceRes = await reportPresence(
           {
             peer_id: peerId,
@@ -3114,13 +3120,13 @@ export async function callHubTool(
       }
       case "hivra_peer_thread": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const res = await getPeerThread(String(args?.thread_id || ""), { socketPath });
         return toolResult(res);
       }
       case "hivra_peer_history": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const res = await getPeerHistory({
           peerId: typeof args?.peer_id === "string" ? args.peer_id : undefined,
           threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
@@ -3132,7 +3138,7 @@ export async function callHubTool(
       }
       case "hivra_peer_conversations": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const res = await listPeerConversations(
           {
             query: typeof args?.query === "string" ? args.query : undefined,
@@ -3147,7 +3153,7 @@ export async function callHubTool(
       }
       case "hivra_peer_conversation_read": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const convId = typeof args?.conversation_id === "string" ? args.conversation_id.trim() : "";
         if (!convId) throw new Error("conversation_id is required");
         const res = await readPeerConversation(
@@ -3163,9 +3169,9 @@ export async function callHubTool(
       }
       case "hivra_peer_share": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
-        const fromPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        const fromPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved, env });
         const rawFilePath = typeof args?.file_path === "string" ? args.file_path : undefined;
         const shared = await sharePeerArtifact(
           {
@@ -3206,7 +3212,7 @@ export async function callHubTool(
       }
       case "hivra_peer_fetch_artifact": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const res = await fetchPeerArtifact(String(args?.artifact_id || ""), {
           outputPath: typeof args?.output_path === "string" ? args.output_path : undefined,
           socketPath,
@@ -3215,7 +3221,7 @@ export async function callHubTool(
       }
       case "hivra_peer_alias": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const action = String(args?.action || "list");
         if (action === "list") {
           const aliases = await listPeerAliases({ socketPath });
@@ -3247,7 +3253,7 @@ export async function callHubTool(
       }
       case "hivra_peer_wakes": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const action = String(args?.action || "list");
         if (action === "list") {
           const res = await listPeerWakes({
@@ -3277,10 +3283,10 @@ export async function callHubTool(
       }
       case "hivra_peer_channel": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
-        await ensureMeshDaemon({ socketPath });
+        await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         const action = String(args?.action || "list");
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
-        const selfPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        const selfPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved, env });
         if (action === "list") {
           return toolResult(await listMeshChannels({ socketPath }));
         }
@@ -3756,7 +3762,7 @@ export async function handleMcpMessage(msg, deps = {}) {
       : {
           jsonrpc: "2.0",
           id: msg.id,
-          result: { tools: getVisibleMcpTools({ cliDir: deps?.cliDir, env: deps?.env }) },
+          result: { tools: getVisibleMcpTools({ cliDir: deps?.cliDir, homeDir: deps?.homeDir, env: deps?.env }) },
         };
   }
 

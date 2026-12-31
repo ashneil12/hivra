@@ -53,6 +53,54 @@ function statSafe(targetPath) {
   }
 }
 
+function parseClaudeSessionCandidate(cand) {
+  const head = readHeadChunk(cand.fullPath, 64 * 1024);
+  let sessionId = cand.name.replace(/\.jsonl$/, "");
+  let parsedSessionId = Boolean(sessionId);
+  let cwd = null;
+  let title = "";
+  for (const line of head.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const obj = JSON.parse(line);
+      if (typeof obj.sessionId === "string" && obj.sessionId.trim()) {
+        sessionId = obj.sessionId.trim();
+        parsedSessionId = true;
+      }
+      if (!cwd && typeof obj.cwd === "string" && obj.cwd.trim()) cwd = obj.cwd.trim();
+      if (!title) {
+        if (obj.type === "user" && typeof obj.message?.content === "string") {
+          title = cleanPreview(obj.message.content);
+        } else if (obj.type === "user" && Array.isArray(obj.message?.content)) {
+          const txt = obj.message.content.find((c) => c?.type === "text" && typeof c.text === "string");
+          if (txt) title = cleanPreview(txt.text);
+        } else if (typeof obj.content === "string" && obj.content.trim()) {
+          title = cleanPreview(obj.content);
+        }
+      }
+    } catch {
+      if (!cwd) {
+        const fallbackCwd = extractJsonStringField(line, "cwd");
+        if (fallbackCwd) cwd = fallbackCwd;
+      }
+      if (!parsedSessionId) {
+        const fallbackId = extractJsonStringField(line, "sessionId");
+        if (fallbackId) sessionId = fallbackId;
+      }
+    }
+  }
+  return {
+    runtime: "claude-code",
+    session_id: sessionId,
+    cwd: cwd || null,
+    repo_label: cwd ? path.basename(cwd) : cand.projName,
+    title: title || "(untitled Claude session)",
+    updated_at: new Date(cand.mtimeMs).toISOString(),
+    size_bytes: cand.sizeBytes,
+    resume_hint: `hivra mesh ask claude "<question>"`,
+  };
+}
+
 function scanClaudeSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
   const projectsDir = path.join(homeDir, ".claude", "projects");
   if (!fs.existsSync(projectsDir)) return [];
@@ -86,57 +134,51 @@ function scanClaudeSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
   const out = [];
   for (const cand of candidates.slice(0, Math.max(limit * 2, 30))) {
     if (out.length >= limit) break;
-    const head = readHeadChunk(cand.fullPath, 64 * 1024);
-    let sessionId = cand.name.replace(/\.jsonl$/, "");
-    let parsedSessionId = Boolean(sessionId);
-    let cwd = null;
-    let title = "";
-    for (const line of head.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const obj = JSON.parse(line);
-        if (typeof obj.sessionId === "string" && obj.sessionId.trim()) {
-          sessionId = obj.sessionId.trim();
-          parsedSessionId = true;
-        }
-        if (!cwd && typeof obj.cwd === "string" && obj.cwd.trim()) cwd = obj.cwd.trim();
-        if (!title) {
-          if (obj.type === "user" && typeof obj.message?.content === "string") {
-            title = cleanPreview(obj.message.content);
-          } else if (obj.type === "user" && Array.isArray(obj.message?.content)) {
-            const txt = obj.message.content.find((c) => c?.type === "text" && typeof c.text === "string");
-            if (txt) title = cleanPreview(txt.text);
-          } else if (typeof obj.content === "string" && obj.content.trim()) {
-            title = cleanPreview(obj.content);
-          }
-        }
-      } catch {
-        if (!cwd) {
-          const fallbackCwd = extractJsonStringField(line, "cwd");
-          if (fallbackCwd) cwd = fallbackCwd;
-        }
-        if (!parsedSessionId) {
-          const fallbackId = extractJsonStringField(line, "sessionId");
-          if (fallbackId) sessionId = fallbackId;
-        }
-      }
-    }
-    out.push({
-      runtime: "claude-code",
-      session_id: sessionId,
-      cwd: cwd || null,
-      repo_label: cwd ? path.basename(cwd) : cand.projName,
-      title: title || "(untitled Claude session)",
-      updated_at: new Date(cand.mtimeMs).toISOString(),
-      size_bytes: cand.sizeBytes,
-      resume_hint: `hivra mesh ask claude "<question>"`,
-    });
+    out.push(parseClaudeSessionCandidate(cand));
   }
   return out;
 }
 
-function walkCodexJsonl(dir, depth, acc, visited = new Set()) {
-  if (depth > 4 || acc.length > 300) return;
+function findClaudeSessionByIdDirect(needle, { homeDir = os.homedir() } = {}) {
+  const projectsDir = path.join(homeDir, ".claude", "projects");
+  if (!fs.existsSync(projectsDir)) return null;
+  let projEntries = [];
+  try {
+    projEntries = fs.readdirSync(projectsDir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const targetFileLower = `${needle}.jsonl`;
+  for (const proj of projEntries) {
+    const projPath = path.join(projectsDir, proj.name);
+    const projStat = proj.isSymbolicLink() ? statSafe(projPath) : null;
+    if (!proj.isDirectory() && !projStat?.isDirectory()) continue;
+    let files = [];
+    try {
+      files = fs.readdirSync(projPath, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      if (f.name.toLowerCase() !== targetFileLower) continue;
+      const fullPath = path.join(projPath, f.name);
+      const st = statSafe(fullPath);
+      if (!st?.isFile()) continue;
+      const parsed = parseClaudeSessionCandidate({
+        fullPath,
+        name: f.name,
+        projName: proj.name,
+        mtimeMs: st.mtimeMs,
+        sizeBytes: st.size,
+      });
+      if (String(parsed.session_id || "").toLowerCase() === needle) return parsed;
+    }
+  }
+  return null;
+}
+
+function walkCodexJsonl(dir, depth, acc, visited = new Set(), maxFiles = 300) {
+  if (depth > 4 || (maxFiles > 0 && acc.length > maxFiles)) return;
   let real = dir;
   try {
     real = fs.realpathSync(dir);
@@ -153,11 +195,11 @@ function walkCodexJsonl(dir, depth, acc, visited = new Set()) {
   }
   entries.sort((a, b) => b.name.localeCompare(a.name));
   for (const ent of entries) {
-    if (acc.length > 300) break;
+    if (maxFiles > 0 && acc.length > maxFiles) break;
     const fullPath = path.join(dir, ent.name);
     const st = ent.isSymbolicLink() ? statSafe(fullPath) : null;
     if (ent.isDirectory() || st?.isDirectory()) {
-      walkCodexJsonl(fullPath, depth + 1, acc, visited);
+      walkCodexJsonl(fullPath, depth + 1, acc, visited, maxFiles);
     } else if (ent.name.endsWith(".jsonl")) {
       const fStat = st || statSafe(fullPath);
       if (fStat?.isFile()) {
@@ -165,6 +207,108 @@ function walkCodexJsonl(dir, depth, acc, visited = new Set()) {
       }
     }
   }
+}
+
+function parseCodexSessionCandidate(cand) {
+  const head = readHeadChunk(cand.fullPath, 64 * 1024);
+  let sessionId = null;
+  let cwd = null;
+  let title = "";
+  for (const line of head.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const obj = JSON.parse(line);
+      if (obj.type === "session_meta" && obj.payload && typeof obj.payload === "object") {
+        sessionId = obj.payload.session_id || obj.payload.id || sessionId;
+        cwd = obj.payload.cwd || cwd;
+      }
+      if (!title && obj.type === "response_item" && obj.payload?.role === "user" && Array.isArray(obj.payload?.content)) {
+        const txt = obj.payload.content.find((c) => typeof c?.text === "string" && c.text.trim());
+        if (txt) title = cleanPreview(txt.text);
+      }
+      if (!title && obj.type === "event_msg" && obj.payload?.type === "user_message" && typeof obj.payload?.message === "string") {
+        title = cleanPreview(obj.payload.message);
+      }
+    } catch {
+      // Oversized session_meta line (e.g. >64 KB with base_instructions): extract & JSON-unescape fields cleanly
+      if (!sessionId) {
+        sessionId = extractJsonStringField(line, "session_id") || extractJsonStringField(line, "id") || sessionId;
+      }
+      if (!cwd) {
+        cwd = extractJsonStringField(line, "cwd") || cwd;
+      }
+    }
+  }
+  if (!sessionId) {
+    const fnMatch = cand.name.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i);
+    if (fnMatch) sessionId = fnMatch[1];
+  }
+  if (!sessionId) return null;
+  return {
+    runtime: "codex",
+    session_id: String(sessionId),
+    cwd: cwd || null,
+    repo_label: cwd ? path.basename(cwd) : null,
+    title: title || "(untitled Codex session)",
+    updated_at: new Date(cand.mtimeMs).toISOString(),
+    size_bytes: cand.sizeBytes,
+    resume_hint: `hivra mesh ask codex "<question>"`,
+  };
+}
+
+function findCodexSessionByIdDirect(needle, { homeDir = os.homedir() } = {}) {
+  const sessionsDir = path.join(homeDir, ".codex", "sessions");
+  if (!fs.existsSync(sessionsDir)) return null;
+  const visited = new Set();
+  const exactName = `${needle}.jsonl`;
+  const dashSuffix = `-${needle}.jsonl`;
+  const underSuffix = `_${needle}.jsonl`;
+  let filesChecked = 0;
+  const MAX_DIRECT_READS = 20;
+  const findInDir = (dir, depth) => {
+    if (depth > 4 || filesChecked >= MAX_DIRECT_READS) return null;
+    let real = dir;
+    try {
+      real = fs.realpathSync(dir);
+    } catch {
+      return null;
+    }
+    if (visited.has(real)) return null;
+    visited.add(real);
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    entries.sort((a, b) => b.name.localeCompare(a.name));
+    for (const ent of entries) {
+      if (filesChecked >= MAX_DIRECT_READS) break;
+      const fullPath = path.join(dir, ent.name);
+      const st = ent.isSymbolicLink() ? statSafe(fullPath) : null;
+      if (ent.isDirectory() || st?.isDirectory()) {
+        const hit = findInDir(fullPath, depth + 1);
+        if (hit) return hit;
+      } else if (ent.name.endsWith(".jsonl")) {
+        const lowerName = ent.name.toLowerCase();
+        if (lowerName !== exactName && !lowerName.endsWith(dashSuffix) && !lowerName.endsWith(underSuffix)) {
+          continue;
+        }
+        filesChecked += 1;
+        const fStat = st || statSafe(fullPath);
+        if (!fStat?.isFile()) continue;
+        const parsed = parseCodexSessionCandidate({
+          fullPath,
+          name: ent.name,
+          mtimeMs: fStat.mtimeMs,
+          sizeBytes: fStat.size,
+        });
+        if (parsed && String(parsed.session_id || "").toLowerCase() === needle) return parsed;
+      }
+    }
+    return null;
+  };
+  return findInDir(sessionsDir, 0);
 }
 
 function scanCodexSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
@@ -177,50 +321,8 @@ function scanCodexSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
   const out = [];
   for (const cand of candidates.slice(0, Math.max(limit * 2, 30))) {
     if (out.length >= limit) break;
-    const head = readHeadChunk(cand.fullPath, 64 * 1024);
-    let sessionId = null;
-    let cwd = null;
-    let title = "";
-    for (const line of head.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const obj = JSON.parse(line);
-        if (obj.type === "session_meta" && obj.payload && typeof obj.payload === "object") {
-          sessionId = obj.payload.session_id || obj.payload.id || sessionId;
-          cwd = obj.payload.cwd || cwd;
-        }
-        if (!title && obj.type === "response_item" && obj.payload?.role === "user" && Array.isArray(obj.payload?.content)) {
-          const txt = obj.payload.content.find((c) => typeof c?.text === "string" && c.text.trim());
-          if (txt) title = cleanPreview(txt.text);
-        }
-        if (!title && obj.type === "event_msg" && obj.payload?.type === "user_message" && typeof obj.payload?.message === "string") {
-          title = cleanPreview(obj.payload.message);
-        }
-      } catch {
-        // Oversized session_meta line (e.g. >64 KB with base_instructions): extract & JSON-unescape fields cleanly
-        if (!sessionId) {
-          sessionId = extractJsonStringField(line, "session_id") || extractJsonStringField(line, "id") || sessionId;
-        }
-        if (!cwd) {
-          cwd = extractJsonStringField(line, "cwd") || cwd;
-        }
-      }
-    }
-    if (!sessionId) {
-      const fnMatch = cand.name.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i);
-      if (fnMatch) sessionId = fnMatch[1];
-    }
-    if (!sessionId) continue;
-    out.push({
-      runtime: "codex",
-      session_id: String(sessionId),
-      cwd: cwd || null,
-      repo_label: cwd ? path.basename(cwd) : null,
-      title: title || "(untitled Codex session)",
-      updated_at: new Date(cand.mtimeMs).toISOString(),
-      size_bytes: cand.sizeBytes,
-      resume_hint: `hivra mesh ask codex "<question>"`,
-    });
+    const parsed = parseCodexSessionCandidate(cand);
+    if (parsed) out.push(parsed);
   }
   return out;
 }
@@ -278,7 +380,13 @@ export function findLocalSessionById(
   { homeDir = os.homedir(), env = process.env, execSyncImpl = execFileSync } = {},
 ) {
   const needle = String(sessionId || "").trim().toLowerCase();
-  if (!needle) return null;
+  if (!needle || needle.includes("/") || needle.includes("\\") || needle.includes("..")) return null;
+  // Direct uncapped filename lookup for Claude and Codex first (finds older >250/300 sessions in O(dir) without reading non-matching JSONL files)
+  const directClaude = findClaudeSessionByIdDirect(needle, { homeDir });
+  if (directClaude) return directClaude;
+  const directCodex = findCodexSessionByIdDirect(needle, { homeDir });
+  if (directCodex) return directCodex;
+  // Fallback recent scan for custom filenames whose internal session_id differs from the filename
   const claude = scanClaudeSessions({ homeDir, limit: 250 });
   const claudeHit = claude.find((s) => String(s.session_id || "").toLowerCase() === needle);
   if (claudeHit) return claudeHit;

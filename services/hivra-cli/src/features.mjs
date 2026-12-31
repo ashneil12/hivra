@@ -108,7 +108,7 @@ export async function applyFeatureToggle(
     env = process.env,
     socketPath = resolveMeshSocketPath({ homeDir, env }),
     brainStateDir,
-    tier = "workspace-coop",
+    tier,
     acceptMemoryConsent = false,
     dryRun = false,
     fetchImpl = globalThis.fetch,

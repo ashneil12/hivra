@@ -31,6 +31,29 @@ const RUNTIME_ALIASES = {
   hermes: "hermes",
 };
 
+export const KNOWN_RUNTIME_SHORTHANDS = new Set([
+  "antigravity",
+  "agy",
+  "claude",
+  "claude-code",
+  "codex",
+  "dot",
+  "opencode",
+  "cursor",
+  "gemini",
+  "gemini-cli",
+  "hermes",
+]);
+
+export function isVirtualTargetNeedle(raw) {
+  const lower = String(raw || "").trim().toLowerCase();
+  if (!lower) return true;
+  if (lower === "latest" || lower.startsWith("latest:")) return true;
+  if (/^\d+$/.test(lower)) return true;
+  if (KNOWN_RUNTIME_SHORTHANDS.has(lower)) return true;
+  return false;
+}
+
 export function normalizeRuntimeKey(raw) {
   const key = String(raw || "").trim().toLowerCase();
   return RUNTIME_ALIASES[key] || key;
@@ -62,16 +85,27 @@ export function formatRelativeAge(isoString, { nowMs = Date.now() } = {}) {
   return `${days}d ago`;
 }
 
-const EPHEMERAL_PROMPT_PATTERNS = [
+const STRICT_EPHEMERAL_PROMPT_PATTERNS = [
   /^LATEST\s+BROWSER\s+REPL\s+RESULT\b/i,
   /^You\s+are\s+an?\s+isolated\s+(?:[A-Za-z0-9_-]+\s+)?(?:browser|vision)\b/i,
   /^(?:\/plan\s+)?You\s+are\s+(?:[A-Za-z0-9_-]+\s+)?Browser's\s+(?:fast\s+JS-REPL|autonomous\s+coding-agent)\b/i,
   /^You\s+are\s+a\s+strict,\s*fair\s+benchmark\s+evaluator\b/i,
   /^Inspect\s+ONLY\s+the\s+screenshot\b/i,
+  /^\[HIVRA\s+PEER\s+(?:QUESTION|MESSAGE)\b/i,
+];
+
+// Prompts that commonly appear in headless eval/smoke harnesses, but can also be typed by a
+// human inside a real interactive repo workspace. Only classify them as ephemeral when no
+// valid non-ephemeral workspace path is present.
+const AMBIGUOUS_EPHEMERAL_PROMPT_PATTERNS = [
   /^Audit\s+ONLY\b/i,
   /^Return\s+ONLY\s+JSON\b/i,
   /^smoke\s+test(?:\s*[:—-]|$)/i,
-  /^\[HIVRA\s+PEER\s+(?:QUESTION|MESSAGE)\b/i,
+];
+
+const EPHEMERAL_PROMPT_PATTERNS = [
+  ...STRICT_EPHEMERAL_PROMPT_PATTERNS,
+  ...AMBIGUOUS_EPHEMERAL_PROMPT_PATTERNS,
 ];
 
 function normalizePosixPath(rawPath) {
@@ -174,10 +208,11 @@ export function isEphemeralWorkspacePath(rawPath, { homeDir = os.homedir(), allo
   return { ephemeral: false, reason: null };
 }
 
-export function isEphemeralPromptText(rawText) {
+export function isEphemeralPromptText(rawText, { strictOnly = false } = {}) {
   const text = String(rawText || "").trim();
   if (!text) return false;
-  return EPHEMERAL_PROMPT_PATTERNS.some((re) => re.test(text));
+  const patterns = strictOnly ? STRICT_EPHEMERAL_PROMPT_PATTERNS : EPHEMERAL_PROMPT_PATTERNS;
+  return patterns.some((re) => re.test(text));
 }
 
 /**
@@ -195,24 +230,28 @@ export function classifyEphemeralEntry(entry, { homeDir = os.homedir(), allowCwd
     return { ephemeral: true, reason: "offline" };
   }
 
+  const rawPath = entry.repo_root ?? entry.repoRoot ?? entry.cwd ?? null;
+  let hasValidNonTempPath = false;
+  if (rawPath) {
+    const matchesExplicitCwd =
+      allowCwd && typeof allowCwd === "string" && path.resolve(String(rawPath)) === path.resolve(allowCwd);
+    if (matchesExplicitCwd) {
+      hasValidNonTempPath = true;
+    } else {
+      const pathCheck = isEphemeralWorkspacePath(String(rawPath), { homeDir, allowBaseDir });
+      if (pathCheck.ephemeral) return pathCheck;
+      hasValidNonTempPath = true;
+    }
+  }
+
   const text = String(entry.summary || entry.title || "").trim();
-  if (isEphemeralPromptText(text)) {
+  if (isEphemeralPromptText(text, { strictOnly: hasValidNonTempPath })) {
     return { ephemeral: true, reason: "ephemeral_prompt" };
   }
 
   const peerId = String(entry.peer_id || entry.peerId || "").trim().toLowerCase();
-  if (/^local:[^:]+:t(?::|$)/.test(peerId)) {
+  if (!hasValidNonTempPath && /^local:[^:]+:t(?::|$)/.test(peerId)) {
     return { ephemeral: true, reason: "temp_peer_id" };
-  }
-
-  const rawPath = entry.repo_root ?? entry.repoRoot ?? entry.cwd ?? null;
-  if (rawPath) {
-    const matchesExplicitCwd =
-      allowCwd && typeof allowCwd === "string" && path.resolve(String(rawPath)) === path.resolve(allowCwd);
-    if (!matchesExplicitCwd) {
-      const pathCheck = isEphemeralWorkspacePath(String(rawPath), { homeDir, allowBaseDir });
-      if (pathCheck.ephemeral) return pathCheck;
-    }
   }
 
   // Root-fallback synthetic workspace peer with no real repo context

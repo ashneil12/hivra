@@ -26,7 +26,7 @@ const HOMEBREW_PREFIXES = ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linu
 
 function assertSafeServicePath(value, label) {
   const str = String(value || "");
-  if (!str || /[\r\n\0]/.test(str)) {
+  if (!str || /[\x00-\x1F\x7F]/.test(str)) {
     throw new Error(`Invalid ${label}: must not be empty or contain control characters.`);
   }
   return str;
@@ -81,6 +81,9 @@ function escapeSystemdArg(value) {
 
 function escapeSystemdPath(value) {
   const str = assertSafeServicePath(value, "systemd path");
+  if (str.endsWith("\\")) {
+    throw new Error("Invalid systemd path: must not end with a trailing backslash.");
+  }
   return str.replace(/%/g, "%%");
 }
 
@@ -109,9 +112,19 @@ export function resolveMeshAutostartConfig({
   cliEntryPath = resolveDefaultMeshCliEntryPath(),
   existsSync = fs.existsSync,
 } = {}) {
-  const safeHome = assertSafeServicePath(homeDir, "homeDir");
+  const rawHome = assertSafeServicePath(homeDir, "homeDir");
+  const isWinDrivePath = /^[A-Za-z]:[\\/]/.test(rawHome);
+  const safeHome =
+    platform === "win32" || isWinDrivePath
+      ? rawHome
+      : assertSafeServicePath(path.resolve(rawHome), "homeDir");
   const safeNode = normalizeHomebrewNodePath(assertSafeServicePath(nodePath, "nodePath"), existsSync);
-  const entry = assertSafeServicePath(path.resolve(cliEntryPath), "cliEntryPath");
+  const rawEntry = assertSafeServicePath(cliEntryPath, "cliEntryPath");
+  const isWinEntryPath = /^[A-Za-z]:[\\/]/.test(rawEntry);
+  const entry =
+    platform === "win32" || isWinEntryPath
+      ? rawEntry
+      : assertSafeServicePath(path.resolve(rawEntry), "cliEntryPath");
   const logDir = path.join(safeHome, ".local", "state", "hivra");
   const logFile = path.join(logDir, "mesh.log");
 
@@ -207,6 +220,20 @@ export function getMeshAutostartStatus({ homeDir = os.homedir(), platform = proc
   };
 }
 
+function assertNotSymlinkIfExists(targetPath, label) {
+  let st = null;
+  try {
+    st = fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`Refusing to use symlinked ${label}: ${targetPath}`);
+  }
+  return st;
+}
+
 export function enableMeshAutostart({
   homeDir = os.homedir(),
   platform = process.platform,
@@ -221,6 +248,21 @@ export function enableMeshAutostart({
   let serviceLoaded = false;
 
   if (!dryRun) {
+    const unitDir = path.dirname(cfg.filePath);
+    const unitDirStat = assertNotSymlinkIfExists(unitDir, "autostart unit directory");
+    if (unitDirStat && !unitDirStat.isDirectory()) {
+      throw new Error(`Refusing to write mesh autostart unit into non-directory: ${unitDir}`);
+    }
+    const logDirStat = assertNotSymlinkIfExists(cfg.logDir, "mesh log directory");
+    if (logDirStat && !logDirStat.isDirectory()) {
+      throw new Error(`Refusing to use non-directory mesh log path: ${cfg.logDir}`);
+    }
+    const logFilePath = path.join(cfg.logDir, "mesh.log");
+    const logFileStat = assertNotSymlinkIfExists(logFilePath, "mesh log file");
+    if (logFileStat && !logFileStat.isFile()) {
+      throw new Error(`Refusing to use non-regular mesh log file: ${logFilePath}`);
+    }
+
     let existingStat = null;
     try {
       existingStat = fs.lstatSync(cfg.filePath);
@@ -231,8 +273,23 @@ export function enableMeshAutostart({
       throw new Error(`Refusing to write mesh autostart unit to non-regular or symlinked path: ${cfg.filePath}`);
     }
     const existed = Boolean(existingStat);
-    fs.mkdirSync(path.dirname(cfg.filePath), { recursive: true, mode: 0o755 });
+
+    // Unload existing launchd plist BEFORE overwriting it so launchd cleanly tears down the prior config.
+    if (!skipSystemCtl && platform === "darwin" && existed) {
+      try {
+        execImpl("launchctl", ["unload", cfg.filePath], { stdio: "ignore", timeout: 4000 });
+      } catch {
+        // Best-effort unload before overwrite + reload.
+      }
+    }
+
+    fs.mkdirSync(unitDir, { recursive: true, mode: 0o755 });
     fs.mkdirSync(cfg.logDir, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(cfg.logDir, 0o700);
+    } catch {
+      // Ignore on platforms without POSIX chmod.
+    }
     const tmp = `${cfg.filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
     try {
       fs.writeFileSync(tmp, cfg.content, { encoding: "utf8", mode: 0o644, flag: "wx" });
@@ -254,18 +311,14 @@ export function enableMeshAutostart({
     if (!skipSystemCtl) {
       try {
         if (platform === "darwin") {
-          if (existed) {
-            try {
-              execImpl("launchctl", ["unload", cfg.filePath], { stdio: "ignore", timeout: 4000 });
-            } catch {
-              // Best-effort unload before reload.
-            }
-          }
           execImpl("launchctl", ["load", "-w", cfg.filePath], { stdio: "ignore", timeout: 4000 });
           serviceLoaded = true;
         } else if (platform === "linux") {
           execImpl("systemctl", ["--user", "daemon-reload"], { stdio: "ignore", timeout: 4000 });
           execImpl("systemctl", ["--user", "enable", "--now", "hivra-mesh.service"], { stdio: "ignore", timeout: 4000 });
+          if (existed) {
+            execImpl("systemctl", ["--user", "restart", "hivra-mesh.service"], { stdio: "ignore", timeout: 4000 });
+          }
           serviceLoaded = true;
         }
       } catch {
@@ -283,6 +336,41 @@ export function enableMeshAutostart({
     filePath: cfg.filePath,
     serviceLoaded,
   };
+}
+
+export function restartMeshAutostartService({
+  homeDir = os.homedir(),
+  platform = process.platform,
+  execImpl = execFileSync,
+} = {}) {
+  const cfg = resolveMeshAutostartConfig({ homeDir, platform });
+  let existingStat = null;
+  try {
+    existingStat = fs.lstatSync(cfg.filePath);
+  } catch {
+    return { managed: false, restarted: false, kind: cfg.kind, filePath: cfg.filePath };
+  }
+  if (!existingStat || existingStat.isSymbolicLink() || !existingStat.isFile()) {
+    return { managed: false, restarted: false, kind: cfg.kind, filePath: cfg.filePath };
+  }
+  try {
+    if (platform === "linux") {
+      execImpl("systemctl", ["--user", "restart", "hivra-mesh.service"], { stdio: "ignore", timeout: 4000 });
+      return { managed: true, restarted: true, kind: cfg.kind, filePath: cfg.filePath };
+    }
+    if (platform === "darwin") {
+      try {
+        execImpl("launchctl", ["unload", cfg.filePath], { stdio: "ignore", timeout: 4000 });
+      } catch {
+        // Ignore if not loaded.
+      }
+      execImpl("launchctl", ["load", "-w", cfg.filePath], { stdio: "ignore", timeout: 4000 });
+      return { managed: true, restarted: true, kind: cfg.kind, filePath: cfg.filePath };
+    }
+  } catch {
+    return { managed: true, restarted: false, kind: cfg.kind, filePath: cfg.filePath };
+  }
+  return { managed: false, restarted: false, kind: cfg.kind, filePath: cfg.filePath };
 }
 
 export function disableMeshAutostart({

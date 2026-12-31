@@ -13,7 +13,7 @@ import { runCaptureHook, scrubSecretsFromText } from "../../hivra-agent-link/src
 import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { uploadFileToMeshGrant } from "../../hivra-agent-link/src/large-file-transfer.mjs";
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
-import { classifyEphemeralEntry, formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
+import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadCliConfig, loadFeatures, stripTrailingSlashes } from "./config.mjs";
 import { isReservedOrPrivateAddress } from "./egress-proxy.mjs";
 import { HubClient } from "./hub-client.mjs";
@@ -655,7 +655,7 @@ export async function askPeer(
     location,
     threadId,
     wake = false,
-    timeoutMs = 300_000,
+    timeoutMs,
     silenceTimeoutMs,
     maxDurationMs,
     hopDepth,
@@ -684,7 +684,7 @@ export async function askPeer(
     ? explicitMax > 0
       ? Math.max(explicitMax, Number(silenceTimeoutMs) || 0) + 10_000
       : 0
-    : Math.max(Number(timeoutMs) || 10_000, 10_000);
+    : Math.max(Number(timeoutMs) || 300_000, 10_000);
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -697,7 +697,7 @@ export async function askPeer(
       ...(location === "local" || location === "cloud" ? { location } : {}),
       kind: "question",
       wake: Boolean(wake),
-      timeout_ms: timeoutMs,
+      ...(timeoutMs !== undefined ? { timeout_ms: Number(timeoutMs) } : {}),
       ...(silenceTimeoutMs !== undefined ? { silence_timeout_ms: Number(silenceTimeoutMs) } : {}),
       ...(maxDurationMs !== undefined ? { max_duration_ms: Number(maxDurationMs) } : {}),
       hop_depth: currentDepth,
@@ -2374,11 +2374,10 @@ export async function runAgentHook({
     summary,
     capabilities,
   };
-  const ephemeralHookPresence = classifyEphemeralEntry(presencePayload, { homeDir });
-
-  // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
+  // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start.
+  // Let the daemon perform authoritative ephemeral classification (it owns persisted aliases, allowBaseDir, and live peer state).
   const [tickRes, brief] = await Promise.all([
-    meshSocketExists && !ephemeralHookPresence.ephemeral
+    meshSocketExists
       ? meshHttpRequest({
           socketPath,
           method: "POST",
