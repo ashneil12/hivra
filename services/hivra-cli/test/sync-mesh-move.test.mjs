@@ -6487,12 +6487,17 @@ test("#1741 P0 Antigravity launchd wake stall: autostart WorkingDirectory/HOME, 
     assert.equal(linuxShadow.shadowed, false);
 
     // 3b. Synchronous spawn throw cleans up shadow HOME cleanly without watchdog TDZ ReferenceError
+    // and remaps real homeDir cwd -> shadow HOME cwd when TCC shadowing is active
+    let observedShadowCwd = null;
+    let observedShadowHome = null;
     const throwWm = new WakeManager({
       homeDir: tmpHome,
       platform: "darwin",
       env: { ...process.env, HOME: tmpHome },
       buildCommand: () => ({ bin: "agy", args: ["--print", "hi"], cwd: tmpHome, streamJson: true }),
-      spawnImpl: () => {
+      spawnImpl: (_bin, _args, opts) => {
+        observedShadowCwd = opts.cwd;
+        observedShadowHome = opts.env.HOME;
         throw new Error("ENOENT simulated spawn failure");
       },
     });
@@ -6504,6 +6509,9 @@ test("#1741 P0 Antigravity launchd wake stall: autostart WorkingDirectory/HOME, 
     const throwRes = await throwPromise;
     assert.equal(throwRes.woken, false);
     assert.match(throwRes.reason, /ENOENT simulated spawn failure/);
+    assert.equal(observedShadowCwd, observedShadowHome);
+    assert.notEqual(observedShadowCwd, tmpHome);
+    assert.equal(fs.existsSync(observedShadowHome), false, "Shadow HOME must be cleaned up on sync spawn throw");
 
     // 3c. Stream error text scrubs secrets before surfacing in outcome.reason
     const scrubWm = new WakeManager({

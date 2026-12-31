@@ -690,6 +690,7 @@ export class WakeManager {
     onStateChange,
     onQueueDirty,
     homeDir,
+    platform = process.platform,
     env = process.env,
     spawnImpl = spawn,
     execImpl = null,
@@ -708,6 +709,7 @@ export class WakeManager {
     this.onStateChange = onStateChange;
     this.onQueueDirty = onQueueDirty;
     this.homeDir = homeDir;
+    this.platform = platform;
     this.env = env;
     this.spawnImpl = spawnImpl;
     this.execImpl = execImpl;
@@ -1165,10 +1167,16 @@ export class WakeManager {
       });
     }
 
-    const cwd = resolveSafeWakeCwd(built.cwd, { homeDir: this.homeDir });
+    const rawCwd = resolveSafeWakeCwd(built.cwd, { homeDir: this.homeDir });
     const wakeHome = this.useCustomExec
       ? { effectiveHome: this.homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} }
-      : prepareTccSafeWakeHome({ homeDir: this.homeDir, env: this.env });
+      : prepareTccSafeWakeHome({ homeDir: this.homeDir, platform: this.platform, env: this.env });
+    // If wake cwd resolved to real homeDir while TCC shadow HOME is active, run inside shadow HOME
+    // so runtimes scanning `${cwd}/.claude/skills` or `${cwd}/.agents/skills` cannot hit TCC symlinks.
+    const cwd =
+      wakeHome.shadowed && path.resolve(rawCwd).toLowerCase() === path.resolve(this.homeDir).toLowerCase()
+        ? wakeHome.effectiveHome
+        : rawCwd;
     let childEnv;
     try {
       childEnv = buildChildEnv({
