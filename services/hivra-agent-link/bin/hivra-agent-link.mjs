@@ -11,6 +11,13 @@ import { runSessionStartHook } from "../src/session-hook.mjs";
 const argv = process.argv.slice(2);
 const sub = argv[0];
 
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (err) => {
+    if (err?.code === "EPIPE") process.exit(0);
+    throw err;
+  });
+}
+
 function readAgentLinkVersion() {
   try {
     const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
@@ -118,7 +125,7 @@ async function main() {
     return runCli(argv.slice(1));
   }
 
-  process.stderr.write(
+  const usageText =
     [
       "Usage: hivra-agent-link <subcommand>",
       "",
@@ -134,9 +141,18 @@ async function main() {
       "  status                Show local link status",
       "  cli <cmd> ...         Run hivra-mem CLI command",
       "  --version, -v         Print CLI version",
-    ].join("\n") + "\n",
-  );
-  return sub === "--help" || sub === "-h" ? 0 : 1;
+      "  --help, -h            Print this help message",
+      "",
+      "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
+    ].join("\n") + "\n";
+
+  if (sub === "--help" || sub === "-h" || sub === "help") {
+    process.stdout.write(usageText);
+    return 0;
+  }
+
+  process.stderr.write(usageText);
+  return 1;
 }
 
 main()

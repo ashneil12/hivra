@@ -52,6 +52,8 @@ export const FLEET_HELP_TEXT = [
   "Outbound NAT-friendly Python connector:",
   "  python3 services/host-connector/hivra_connector.py --help",
   "",
+  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
+  "",
 ].join("\n");
 
 const VALUE_FLAGS = new Set([

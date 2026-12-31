@@ -277,6 +277,8 @@ export function formatUsage() {
     "  install-hooks [--runtime claude-code|codex|auto] [--remove]  Install automatic capture hooks",
     "  status                                                Show local link & offline memory status",
     "  --version, -v                                         Print CLI version",
+    "",
+    "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
   ].join("\n");
 }
 
