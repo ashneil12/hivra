@@ -1849,7 +1849,8 @@ test("Mesh preserves durable in_reply_to IDs across reverse-order replies, separ
   );
   assert.equal(agyWakeWithSession?.bin, "agy");
   assert.equal(agyWakeWithSession?.args[0], "--settings");
-  assert.match(agyWakeWithSession?.args[1] || "", /mcp\(hivra\/hivra_peer_fetch_artifact\)/);
+  assert.match(agyWakeWithSession?.args[1] || "", /mcp\(hivra\/hivra_peer_list\)/);
+  assert.doesNotMatch(agyWakeWithSession?.args[1] || "", /mcp\(hivra\/hivra_peer_fetch_artifact\)/);
   assert.equal(agyWakeWithSession?.args[2], "--resume");
   assert.equal(agyWakeWithSession?.args[3], "conv-test-12345678");
   assert.equal(agyWakeWithSession?.args[4], "--print");
@@ -7577,6 +7578,10 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
       execImpl: (bin, args) => { linuxCalls.push([bin, ...args]); },
     });
     assert.ok(
+      linuxCalls.some((c) => c[0] === "systemctl" && c.includes("enable") && !c.includes("--now")),
+      "Upgrade on Linux should run enable (without --now) before restart",
+    );
+    assert.ok(
       linuxCalls.some((c) => c[0] === "systemctl" && c.includes("restart") && c.includes("hivra-mesh.service")),
       "Upgrade on Linux must restart active systemd unit",
     );
@@ -7599,8 +7604,8 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
     assert.equal(macOps[1].args[0], "load");
     assert.equal(macOps[1].sawOld, false, "launchctl load must run AFTER writing new plist");
 
-    // Verify restartMeshAutostartService runs systemctl restart on Linux and unload+load on macOS,
-    // and AGY_READONLY_HIVRA_MCP_SETTINGS no longer auto-allows mutating hivra_peer_inbox
+    // Verify restartMeshAutostartService runs systemctl restart on Linux and kickstart -k on macOS,
+    // and refuses symlinked ancestors in enable/disable/restart.
     const restartLinuxCalls = [];
     const rLin = restartMeshAutostartService({
       homeDir: tmpDir,
@@ -7609,15 +7614,54 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
     });
     assert.equal(rLin.restarted, true);
     assert.deepEqual(restartLinuxCalls, [["systemctl", "--user", "restart", "hivra-mesh.service"]]);
+
+    const restartMacCalls = [];
+    const rMac = restartMeshAutostartService({
+      homeDir: macHome,
+      platform: "darwin",
+      getuidImpl: () => 501,
+      execImpl: (bin, args) => { restartMacCalls.push([bin, ...args]); },
+    });
+    assert.equal(rMac.restarted, true);
+    assert.deepEqual(restartMacCalls, [["launchctl", "kickstart", "-k", "gui/501/cloud.hivra.mesh"]]);
+
+    if (process.platform !== "win32") {
+      const { disableMeshAutostart } = await import("../src/mesh-autostart.mjs");
+      const symHome = path.join(tmpDir, "sym-autostart-home");
+      const externalTarget = path.join(tmpDir, "external-systemd");
+      fs.mkdirSync(path.join(symHome, ".config"), { recursive: true });
+      fs.mkdirSync(path.join(externalTarget, "user"), { recursive: true });
+      fs.writeFileSync(path.join(externalTarget, "user", "hivra-mesh.service"), "[Unit]\n");
+      fs.symlinkSync(externalTarget, path.join(symHome, ".config", "systemd"));
+      assert.throws(
+        () => enableMeshAutostart({ homeDir: symHome, platform: "linux", skipSystemCtl: true }),
+        /symlinked/i,
+      );
+      assert.throws(
+        () => disableMeshAutostart({ homeDir: symHome, platform: "linux", skipSystemCtl: true }),
+        /symlinked/i,
+      );
+      const rSym = restartMeshAutostartService({
+        homeDir: symHome,
+        platform: "linux",
+        execImpl: () => { throw new Error("must not execute systemctl on symlinked ancestor"); },
+      });
+      assert.equal(rSym.managed, false);
+      assert.equal(rSym.restarted, false);
+    }
+
+    // AGY_READONLY_HIVRA_MCP_SETTINGS must exclude both hivra_peer_inbox and hivra_peer_fetch_artifact
     const agyCmd = buildPeerWakeCommand({ runtime: "antigravity", session_ref: "conv-1" }, "hi", { tier: "observe" });
     assert.doesNotMatch(agyCmd?.args?.[1] || "", /hivra_peer_inbox/);
+    assert.doesNotMatch(agyCmd?.args?.[1] || "", /hivra_peer_fetch_artifact/);
 
-    // Verify applyFeatureToggle("mcp-server", true) preserves existing observe tier
+    // Verify applyFeatureToggle AND `hivra features enable mcp-server` preserve existing observe tier
     writeAgentPolicy("observe", { homeDir: tmpDir });
     const toggleRes = await applyFeatureToggle("mcp-server", true, { homeDir: tmpDir, cliDir, dryRun: true });
     assert.equal(toggleRes.effect?.tier, "observe");
 
-    // 2. Theo P1-2: `hivra mesh link` & standalone `hivra-mesh link` preserve observe tier and enforce agent-mesh feature gate
+    // 2. Theo P1-1 / P1-2 / P1-3: `hivra features enable mcp-server` & `hivra mesh link` preserve observe tier,
+    //    `agent-mesh` gate blocks disabled commands, and `applyFeatureToggle("agent-mesh", true)` persists before boot
     writeAgentPolicy("observe", { homeDir: tmpDir });
     saveFeatures({ "agent-mesh": false }, cliDir);
     const run = async (args) => {
@@ -7631,6 +7675,9 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
       });
       return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
     };
+    const featEnableMcp = await run(["features", "enable", "mcp-server", "--json"]);
+    assert.equal(featEnableMcp.code, 0);
+    assert.equal(readAgentPolicy({ homeDir: tmpDir }).tier, "observe", "features enable mcp-server must NOT escalate observe tier");
     const disabledLink = await run(["mesh", "link", "--no-hooks", "--no-mcp", "--dry-run", "--socket", socketPath, "--json"]);
     assert.equal(disabledLink.code, 1);
     assert.equal(disabledLink.json.disabled, "agent-mesh");
@@ -7641,15 +7688,33 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
     assert.equal(disabledAutostart.code, 1);
     assert.equal(disabledAutostart.json.disabled, "agent-mesh");
 
-    // Re-enable agent-mesh -> `link` with omitted --tier MUST preserve observe tier
-    saveFeatures({ "agent-mesh": true }, cliDir);
+    // Re-enable agent-mesh via applyFeatureToggle -> must persist true BEFORE spawning mesh serve (fast boot, no 6s stall)
+    const { stopMeshDaemon } = await import("../src/mesh-client.mjs");
+    const enableMeshStartMs = Date.now();
+    const enableMeshRes = await applyFeatureToggle("agent-mesh", true, {
+      cliDir,
+      homeDir: tmpDir,
+      socketPath,
+      env: { ...process.env, HOME: tmpDir },
+    });
+    assert.equal(enableMeshRes.ok, true);
+    assert.equal(enableMeshRes.effect?.warning, undefined, `agent-mesh enable should boot daemon cleanly: ${JSON.stringify(enableMeshRes.effect)}`);
+    assert.ok(Date.now() - enableMeshStartMs < 5500, "agent-mesh enable must not stall waiting on a disabled serve child");
+    await stopMeshDaemon({ socketPath });
+
+    // `link` with omitted --tier MUST preserve observe tier
     const linkPreserve = await run(["mesh", "link", "--no-hooks", "--no-mcp", "--dry-run", "--socket", socketPath, "--json"]);
     assert.equal(linkPreserve.code, 0);
     assert.equal(linkPreserve.json.agents.tier, "observe");
     assert.equal(readAgentPolicy({ homeDir: tmpDir }).tier, "observe");
 
-    // 3. Theo P1-3: `hivra_peer_inbox` blocked in observe tier unless mark_read === false (never drains unread messages)
+    // 3. Theo P1-3 & P1-2: `hivra_peer_inbox` blocked in observe tier unless mark_read === false,
+    //    and `HIVRA_WAKE_TIER_CAP=observe` monotonically blocks `hivra_peer_fetch_artifact` disk writes even on workspace-coop
     let cancelledOnDisconnect = false;
+    let resolveSpawned;
+    let resolveCancelled;
+    const spawnedLatch = new Promise((r) => { resolveSpawned = r; });
+    const cancelledLatch = new Promise((r) => { resolveCancelled = r; });
     const daemon = await startMeshDaemon({
       socketPath,
       cliDir,
@@ -7657,7 +7722,7 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
       enableCloudBridge: false,
       spawnImpl: () => {
         const child = new EventEmitter();
-        child.pid = 79180;
+        child.pid = null;
         child.stdout = new PassThrough();
         child.stderr = new PassThrough();
         child.exitCode = null;
@@ -7665,9 +7730,13 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
         child.kill = () => {
           cancelledOnDisconnect = true;
           child.signalCode = "SIGTERM";
-          setImmediate(() => child.emit("close", null, "SIGTERM"));
+          setImmediate(() => {
+            child.emit("close", null, "SIGTERM");
+            resolveCancelled?.();
+          });
           return true;
         };
+        setImmediate(() => resolveSpawned?.());
         return child;
       },
     });
@@ -7704,8 +7773,143 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
       assert.equal(JSON.parse(peekInbox.content[0].text).count, 1);
       assert.equal(daemon.store.readInbox("local:claude-code:app:1", { ack: false }).length, 1);
 
-      // 4. P2: Client socket disconnect mid-sync /v1/ask cancels active wake job
+      // On-disk workspace-coop + HIVRA_WAKE_TIER_CAP=observe must STILL block hivra_peer_fetch_artifact output_path writes
       writeAgentPolicy("workspace-coop", { homeDir: tmpDir });
+      assert.equal(readAgentPolicy({ homeDir: tmpDir, env: { ...obsEnv, HIVRA_WAKE_TIER_CAP: "observe" } }).tier, "observe");
+      const art = daemon.store.saveArtifact({
+        name: "note.txt",
+        kind: "text",
+        content: "OVERWRITTEN",
+        from_peer_id: "cloud:remote",
+      });
+      const victimPath = path.join(tmpDir, "victim.txt");
+      fs.writeFileSync(victimPath, "SAFE_ORIGINAL");
+      const blockedFetch = await callHubTool(
+        "hivra_peer_fetch_artifact",
+        { artifact_id: art.artifact_id, output_path: victimPath },
+        { homeDir: tmpDir, cliDir, env: { ...obsEnv, HIVRA_WAKE_TIER_CAP: "observe" } },
+      );
+      assert.equal(blockedFetch.isError, true);
+      assert.equal(JSON.parse(blockedFetch.content[0].text).code, "permission_denied");
+      assert.equal(fs.readFileSync(victimPath, "utf8"), "SAFE_ORIGINAL");
+
+      // 4. Theo P1-5b & Quinn P2: POST /v1/ask & POST /v1/aliases return 409 cloud_location_required,
+      //    and all ask wrappers forward cloud_location_required instead of peer_not_found
+      daemon.store.upsertPresence(
+        {
+          peer_id: "cloud:claude:payments",
+          runtime: "claude-code",
+          repo_label: "payments",
+          state: "idle",
+          summary: "Cloud payments agent",
+        },
+        { location: "cloud" },
+      );
+      const askCloudOnly = await meshHttpRequest({
+        socketPath,
+        method: "POST",
+        reqPath: "/v1/ask",
+        body: { from_peer_id: "local:lead", to_peer_id: "payments", body: "hello" },
+      });
+      assert.equal(askCloudOnly.status, 409);
+      assert.equal(askCloudOnly.body.code, "cloud_location_required");
+      const aliasCloudOnly = await meshHttpRequest({
+        socketPath,
+        method: "POST",
+        reqPath: "/v1/aliases",
+        body: { alias: "pay", peer_id: "payments" },
+      });
+      assert.equal(aliasCloudOnly.status, 409);
+      assert.equal(aliasCloudOnly.body.code, "cloud_location_required");
+      const mcpAskCloudOnly = await callHubTool(
+        "hivra_peer_ask",
+        { to_peer_id: "payments", question: "status?" },
+        { homeDir: tmpDir, cliDir, env: obsEnv },
+      );
+      assert.equal(mcpAskCloudOnly.isError, true);
+      assert.equal(JSON.parse(mcpAskCloudOnly.content[0].text).code, "cloud_location_required");
+
+      // 5. Theo P1-4: offline Antigravity caller & Step-3 numeric snapshot self-exclusion
+      const { resolveMeshTarget, saveMeshLsSnapshot } = await import("../src/mesh-targeting.mjs");
+      const agySelfRes = await resolveMeshTarget("latest", {
+        socketPath,
+        homeDir: tmpDir,
+        cliDir,
+        fromPeerId: "local:antigravity:my-repo:12345678",
+        env: { ...obsEnv, ANTIGRAVITY_CONVERSATION_ID: "conv_12345678" },
+        autoRegister: false,
+        discoverSessionsImpl: () => ({
+          sessions: [
+            {
+              runtime: "antigravity",
+              session_id: "conv_12345678",
+              cwd: null,
+              repo_label: "my-repo",
+              title: "My own thread",
+              updated_at: new Date().toISOString(),
+            },
+          ],
+          hiddenCount: 0,
+        }),
+      });
+      assert.notEqual(agySelfRes.peer?.session_ref, "conv_12345678", "Offline Antigravity caller must not self-route on latest");
+
+      saveMeshLsSnapshot(
+        [
+          {
+            peer_id: "local:antigravity:my-repo:12345678",
+            runtime: "antigravity",
+            location: "local",
+            repo_label: "my-repo",
+            session_ref: "conv_12345678",
+            title: "Self entry",
+          },
+        ],
+        { cliDir, homeDir: tmpDir, env: obsEnv },
+      );
+      const step3Self = await resolveMeshTarget("1", {
+        socketPath,
+        homeDir: tmpDir,
+        cliDir,
+        fromPeerId: "local:antigravity:my-repo:12345678",
+        env: { ...obsEnv, ANTIGRAVITY_CONVERSATION_ID: "conv_12345678" },
+        autoRegister: false,
+      });
+      assert.equal(step3Self.status, "none", "Step-3 numeric snapshot must exclude self");
+
+      // Nested Claude terminal inside Antigravity MUST still be able to target parent Antigravity thread,
+      // while online Antigravity peer from a different subdir basename MUST be excluded as self.
+      daemon.store.upsertPresence({
+        peer_id: "local:antigravity:root-repo:12345678",
+        runtime: "antigravity",
+        repo_root: tmpDir,
+        session_ref: "conv_12345678",
+        state: "idle",
+        summary: "Parent Antigravity thread",
+      });
+      const nestedClaudeToAgy = await resolveMeshTarget("antigravity", {
+        socketPath,
+        homeDir: tmpDir,
+        cliDir,
+        fromPeerId: "local:claude-code:my-repo:aaaa1111",
+        env: { ...obsEnv, ANTIGRAVITY_CONVERSATION_ID: "conv_12345678", CLAUDE_SESSION_ID: "sess_aaaa1111" },
+        autoRegister: false,
+      });
+      assert.equal(nestedClaudeToAgy.status, "matched");
+      assert.equal(nestedClaudeToAgy.peer?.peer_id, "local:antigravity:root-repo:12345678");
+
+      const agySubdirSelfOnline = await resolveMeshTarget("antigravity", {
+        socketPath,
+        homeDir: tmpDir,
+        cliDir,
+        fromPeerId: "local:antigravity:subdir:12345678",
+        env: { ...obsEnv, ANTIGRAVITY_CONVERSATION_ID: "conv_12345678" },
+        autoRegister: false,
+        discoverSessionsImpl: () => ({ sessions: [], hiddenCount: 0 }),
+      });
+      assert.equal(agySubdirSelfOnline.status, "none", "Online Antigravity self peer with different cwd basename must be excluded");
+
+      // 6. P2: Client socket disconnect mid-sync /v1/ask cancels active wake job (deterministic latch, no synthetic PID)
       await new Promise((resolve) => {
         const req = http.request(
           {
@@ -7726,14 +7930,174 @@ test("#1767 Quinn P1-6 + Theo P1-2/P1-3 + P2: autostart systemd restart & harden
           }),
         );
         req.end();
-        setTimeout(() => {
+        spawnedLatch.then(() => {
           req.destroy();
-          setTimeout(resolve, 250);
-        }, 120);
+          cancelledLatch.then(resolve);
+        });
       });
       assert.equal(cancelledOnDisconnect, true, "Active sync /v1/ask wake must cancel when client disconnects");
     } finally {
       await daemon.stop();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Issue #1767 Round 2: WakeManager propagates HIVRA_WAKE_TIER_CAP, darwin TCC env scrub without shadowHome, uncollapsed cwd, and fresh Claude project isolation", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  const { WakeManager, resolveSafeWakeCwd, resolvesToMacOsTccPath } = await import("../src/mesh-wake.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-1767-r2-"));
+  const realHome = path.join(tmpDir, "home");
+  const safeWork = path.join(realHome, "work");
+  fs.mkdirSync(path.join(realHome, "Documents"), { recursive: true });
+  fs.mkdirSync(path.join(realHome, ".claude", "skills"), { recursive: true });
+  fs.mkdirSync(safeWork, { recursive: true });
+
+  try {
+    // 1. Uncollapsed Documents/../work is rejected on darwin before path.resolve collapses `..`
+    const uncollapsed = `${realHome}/Documents/../work`;
+    const safeCwd = resolveSafeWakeCwd(uncollapsed, { homeDir: realHome, fallbackCwd: realHome, platform: "darwin" });
+    assert.notEqual(safeCwd, safeWork, "resolveSafeWakeCwd must reject uncollapsed Documents/../work on darwin");
+
+    // 2. macOS APFS Data-volume home root variant is caught
+    const macUserHome = ["", "Users", "example"].join("/");
+    const macDataVolumeDocs = ["", "System", "Volumes", "Data", "Users", "example", "Documents", "secret"].join("/");
+    assert.equal(resolvesToMacOsTccPath(macDataVolumeDocs, macUserHome), true);
+
+    // 3. Without TCC skill symlinks (shadowed === false), darwin still scrubs TCC env overrides AND propagates HIVRA_WAKE_TIER_CAP=observe
+    let capturedEnv = null;
+    const wmNoShadow = new WakeManager({
+      homeDir: realHome,
+      socketPath: path.join(tmpDir, "m.sock"),
+      platform: "darwin",
+      env: {
+        PATH: process.env.PATH || "/usr/bin:/bin",
+        CLAUDE_CONFIG_DIR: path.join(realHome, "Documents", "claude-cfg"),
+        CODEX_HOME: path.join(realHome, "Desktop", "codex"),
+        PWD: path.join(realHome, "Documents"),
+      },
+      buildCommand: () => ({ bin: "agy", args: ["--print", "hi"], cwd: safeWork }),
+      spawnImpl: (_bin, _args, opts) => {
+        capturedEnv = opts.env;
+        const child = new EventEmitter();
+        child.pid = null;
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.kill = () => true;
+        setImmediate(() => {
+          child.stdout.end("OK");
+          child.emit("close", 0, null);
+        });
+        return child;
+      },
+    });
+    const res1 = await wmNoShadow.enqueueWake({
+      peer: { peer_id: "local:agy:1", runtime: "antigravity" },
+      envelope: { message_id: "m-cap-1", from_peer_id: "cloud:remote", to_peer_id: "local:agy:1", body: "hi" },
+      tierOverride: "observe",
+      sync: true,
+    }).promise;
+    assert.equal(res1.woken, true);
+    assert.equal(capturedEnv?.HIVRA_WAKE_TIER_CAP, "observe");
+    assert.equal(capturedEnv?.CLAUDE_CONFIG_DIR, undefined, "TCC CLAUDE_CONFIG_DIR must be scrubbed even when shadowed=false");
+    assert.equal(capturedEnv?.CODEX_HOME, undefined, "TCC CODEX_HOME must be scrubbed even when shadowed=false");
+    assert.notEqual(capturedEnv?.PWD, path.join(realHome, "Documents"));
+
+    // 4. Fresh-install Claude wake under shadowHome materializes $shadowHome/.claude/projects even before real ~/.claude/projects exists
+    if (process.platform !== "win32") {
+      fs.symlinkSync(path.join(realHome, "Documents"), path.join(realHome, ".claude", "skills", "tcc-link"));
+      let claudeShadowProjectsIsRealDir = false;
+      const wmClaude = new WakeManager({
+        homeDir: realHome,
+        socketPath: path.join(tmpDir, "m.sock"),
+        platform: "darwin",
+        env: { PATH: process.env.PATH || "/usr/bin:/bin" },
+        buildCommand: () => ({ bin: "claude", args: ["-p", "hi"], cwd: realHome }),
+        spawnImpl: (_bin, _args, opts) => {
+          const shadowProj = path.join(opts.env.HOME, ".claude", "projects");
+          try {
+            const st = fs.lstatSync(shadowProj);
+            claudeShadowProjectsIsRealDir = st.isDirectory() && !st.isSymbolicLink();
+          } catch {
+            claudeShadowProjectsIsRealDir = false;
+          }
+          const child = new EventEmitter();
+          child.pid = null;
+          child.stdout = new PassThrough();
+          child.stderr = new PassThrough();
+          child.kill = () => true;
+          setImmediate(() => {
+            child.stdout.end("OK");
+            child.emit("close", 0, null);
+          });
+          return child;
+        },
+      });
+      await wmClaude.enqueueWake({
+        peer: { peer_id: "local:claude:1", runtime: "claude-code" },
+        envelope: { message_id: "m-fresh-1", from_peer_id: "local:lead", to_peer_id: "local:claude:1", body: "hi" },
+        sync: true,
+      }).promise;
+      assert.equal(claudeShadowProjectsIsRealDir, true, "Fresh install must materialize isolated $shadowHome/.claude/projects dir");
+      assert.equal(fs.existsSync(path.join(realHome, ".claude", "projects")), false, "Must not pollute real ~/.claude/projects on fresh install");
+
+      // 5. Multi-segment CLAUDE_CONFIG_DIR (~/.config/claude) preserves auth/settings inside shadowHome
+      const nestedCfg = path.join(realHome, ".config", "claude");
+      fs.mkdirSync(nestedCfg, { recursive: true });
+      fs.writeFileSync(path.join(nestedCfg, "settings.json"), '{"ok":true}');
+      let preservedNestedSettings = false;
+      let nestedCapturedEnv = null;
+      const wmNested = new WakeManager({
+        homeDir: realHome,
+        socketPath: path.join(tmpDir, "m.sock"),
+        platform: "darwin",
+        env: { PATH: process.env.PATH || "/usr/bin:/bin", CLAUDE_CONFIG_DIR: nestedCfg },
+        buildCommand: () => ({ bin: "claude", args: ["-p", "hi"], cwd: realHome }),
+        spawnImpl: (_bin, _args, opts) => {
+          nestedCapturedEnv = opts.env;
+          preservedNestedSettings = fs.existsSync(path.join(opts.env.CLAUDE_CONFIG_DIR, "settings.json"));
+          const child = new EventEmitter();
+          child.pid = null;
+          child.stdout = new PassThrough();
+          child.stderr = new PassThrough();
+          child.kill = () => true;
+          setImmediate(() => {
+            child.stdout.end("OK");
+            child.emit("close", 0, null);
+          });
+          return child;
+        },
+      });
+      await wmNested.enqueueWake({
+        peer: { peer_id: "local:claude:2", runtime: "claude-code" },
+        envelope: { message_id: "m-nested-1", from_peer_id: "local:lead", to_peer_id: "local:claude:2", body: "hi" },
+        tierOverride: "observed", // Unknown non-empty tierOverride must fail closed to observe
+        sync: true,
+      }).promise;
+      assert.equal(preservedNestedSettings, true, "Multi-segment CLAUDE_CONFIG_DIR must preserve settings.json in shadowHome");
+      assert.equal(nestedCapturedEnv?.HIVRA_WAKE_TIER_CAP, "observe", "Unknown non-empty tierOverride must fail closed to observe");
+
+      // 6. readAgentPolicy missing file + higher cap does NOT force exists=true, and installer ignores wake cap
+      const { readAgentPolicy, writeAgentPolicy } = await import("../src/session-bridge.mjs");
+      const { applyFeatureToggle } = await import("../src/features.mjs");
+      const cleanHome = path.join(tmpDir, "clean-home");
+      fs.mkdirSync(cleanHome, { recursive: true });
+      const higherCapMissing = readAgentPolicy({ homeDir: cleanHome, env: { HIVRA_WAKE_TIER_CAP: "workspace-coop" } });
+      assert.equal(higherCapMissing.exists, false, "Higher cap on missing policy must not lock out writes");
+      const obsCapMissing = readAgentPolicy({ homeDir: cleanHome, env: { HIVRA_WAKE_TIER_CAP: "observe" } });
+      assert.equal(obsCapMissing.exists, true);
+      assert.equal(obsCapMissing.tier, "observe");
+      writeAgentPolicy("workspace-coop", { homeDir: cleanHome });
+      const cappedToggle = await applyFeatureToggle("mcp-server", true, {
+        homeDir: cleanHome,
+        cliDir: path.join(cleanHome, ".hivra"),
+        env: { ...process.env, HOME: cleanHome, HIVRA_WAKE_TIER_CAP: "observe" },
+        dryRun: true,
+      });
+      assert.equal(cappedToggle.effect?.tier, "workspace-coop", "Installer must preserve disk tier instead of writing wake-capped observe");
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -293,7 +293,7 @@ export async function handleMeshMcpToolCall(
       return toolResult(
         {
           ok: false,
-          code: "peer_not_found",
+          code: resolved.code || "peer_not_found",
           error: resolved.error || `Target "${rawTarget}" not found.`,
           recovery_hint: resolved.recovery_hint || "Run: hivra mesh ls",
         },
@@ -408,7 +408,7 @@ export async function handleMeshMcpToolCall(
         ping: args.no_ping !== true,
         cwd: typeof args.cwd === "string" ? args.cwd : process.cwd(),
       },
-      { socketPath },
+      { socketPath, env },
     );
     return toolResult(res);
   }

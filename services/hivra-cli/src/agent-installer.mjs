@@ -1210,7 +1210,7 @@ export function installHivraForAgents({
   installHooks = true,
   dryRun = false,
 } = {}) {
-  const existingPolicy = tier === undefined ? readAgentPolicy({ homeDir, env }) : null;
+  const existingPolicy = tier === undefined ? readAgentPolicy({ homeDir, env, ignoreWakeTierCap: true }) : null;
   const resolvedTier =
     tier !== undefined
       ? tier

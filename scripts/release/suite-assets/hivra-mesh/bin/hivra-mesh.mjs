@@ -18,6 +18,7 @@ import {
   getMeshAutostartStatus,
   normalizeHomebrewNodePath,
   resolveMeshAutostartConfig,
+  resolveRealOsUserHome,
   restartMeshAutostartService,
 } from "../services/hivra-cli/src/mesh-autostart.mjs";
 import {
@@ -26,6 +27,7 @@ import {
   deriveLocalPeerId,
   detectGitBranchSafe,
   ensureMeshDaemon,
+  getMeshDaemonHealth,
   getPeerThread,
   getPeerWake,
   isMeshDaemonHealthy,
@@ -325,10 +327,12 @@ export async function runMeshCli(
       );
       return false;
     };
-    const socketPath =
-      flags.socket !== undefined
-        ? path.resolve(String(flags.socket))
-        : resolveMeshSocketPath({ homeDir, env });
+    const rawSocketFlag = flags.socket !== undefined ? String(flags.socket).trim() : "";
+    const socketPath = rawSocketFlag
+      ? /^\\\\\.\\pipe\\/i.test(rawSocketFlag)
+        ? rawSocketFlag
+        : path.resolve(rawSocketFlag)
+      : resolveMeshSocketPath({ homeDir, env });
     const location =
       flags.location !== undefined
         ? String(flags.location).trim().toLowerCase()
@@ -390,7 +394,8 @@ export async function runMeshCli(
       if (positionals.length > 1) {
         throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`);
       }
-      await runMeshMcpServer({ stdin, stdout, homeDir, cliDir, env, socketPath });
+      if (!ensureMeshFeatureEnabled("mcp")) return 1;
+      await runMeshMcpServer({ stdin, stdout, homeDir, cliDir: effectiveCliDir, env, socketPath });
       return 0;
     }
 
@@ -404,7 +409,7 @@ export async function runMeshCli(
       const requestedAgents = rawAgents ? rawAgents.split(",").map((s) => s.trim()).filter(Boolean) : null;
       const selfBinPath = fileURLToPath(import.meta.url);
       const hasMonorepoCli = existsSync(path.resolve(path.dirname(selfBinPath), "..", "services", "hivra-cli", "bin", "hivra.mjs"));
-      const existingPolicy = readAgentPolicy({ homeDir, env });
+      const existingPolicy = readAgentPolicy({ homeDir, env, ignoreWakeTierCap: true });
       const effectiveTier =
         typeof flags.tier === "string" && flags.tier.trim()
           ? flags.tier.trim()
@@ -461,30 +466,59 @@ export async function runMeshCli(
       }
       if (!ensureMeshFeatureEnabled("restart")) return 1;
       let managed = null;
-      const defaultAutostartSocket = resolveMeshSocketPath({ homeDir, env: {} });
-      if (
+      const uid = typeof process.getuid === "function" ? process.getuid() : null;
+      const rawXdgRuntime =
+        typeof env?.XDG_RUNTIME_DIR === "string" && env.XDG_RUNTIME_DIR.trim()
+          ? path.resolve(env.XDG_RUNTIME_DIR.trim())
+          : "";
+      const isHostSystemdRuntimeDir =
+        process.platform === "linux" &&
+        Boolean(rawXdgRuntime) &&
+        (uid === null || rawXdgRuntime === `/run/user/${uid}`);
+      const autostartEnv = isHostSystemdRuntimeDir ? { XDG_RUNTIME_DIR: rawXdgRuntime } : {};
+      const defaultAutostartSocket = resolveMeshSocketPath({ homeDir, env: autostartEnv });
+      const isHostDefaultHome = path.resolve(homeDir) === resolveRealOsUserHome();
+      const isDefaultStateDir = path.resolve(effectiveCliDir) === path.resolve(path.join(homeDir, ".hivra"));
+      const hasCustomSocketEnv = Boolean(
+        (typeof env?.HIVRA_MESH_SOCKET === "string" && env.HIVRA_MESH_SOCKET.trim()) ||
+        (typeof env?.HIVRA_RUNTIME_DIR === "string" && env.HIVRA_RUNTIME_DIR.trim()),
+      );
+      const canUseManagedService =
         flags.socket === undefined &&
+        !hasCustomSocketEnv &&
+        !process.env.NODE_TEST_CONTEXT &&
+        isHostDefaultHome &&
+        isDefaultStateDir &&
         path.resolve(socketPath) === path.resolve(defaultAutostartSocket) &&
-        getMeshAutostartStatus({ homeDir }).enabled
-      ) {
+        getMeshAutostartStatus({ homeDir }).enabled;
+      const prevHealth = canUseManagedService ? await getMeshDaemonHealth({ socketPath, timeoutMs: 800 }) : null;
+      const prevPid = prevHealth?.healthy ? prevHealth.pid : null;
+      if (canUseManagedService) {
         managed = restartMeshAutostartService({ homeDir });
       }
       let res = null;
       if (managed?.restarted) {
         const deadline = Date.now() + 4000;
         while (Date.now() < deadline) {
-          if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 250 })) {
+          const health = await getMeshDaemonHealth({ socketPath, timeoutMs: 250 });
+          if (health.healthy && (prevPid === null || health.pid === null || health.pid !== prevPid)) {
             res = { started: true, socketPath };
             break;
           }
           await new Promise((r) => setTimeout(r, 60));
         }
         if (!res) {
-          res = await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
+          managed = null;
+          const stopRes = await stopMeshDaemon({ socketPath });
+          res = stopRes?.stillRunning
+            ? { started: false, socketPath, warning: "Previous mesh daemon did not stop in time" }
+            : await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
         }
       } else {
-        await stopMeshDaemon({ socketPath });
-        res = await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
+        const stopRes = await stopMeshDaemon({ socketPath });
+        res = stopRes?.stillRunning
+          ? { started: false, socketPath, warning: "Previous mesh daemon did not stop in time" }
+          : await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
       }
       if (res.warning) {
         writeErr(stdout, stderr, json, "restart", `Could not restart Hivra Mesh daemon (${res.warning}).`, {
@@ -735,7 +769,7 @@ export async function runMeshCli(
       }
       if (resolved.status !== "matched" || !resolved.peer) {
         writeErr(stdout, stderr, json, "ask", resolved.error || `No thread matched "${rawTarget}".`, {
-          code: "peer_not_found",
+          code: resolved.code || "peer_not_found",
           recovery_hint: resolved.recovery_hint || "Run: hivra-mesh ls",
         });
         return 1;
@@ -797,7 +831,7 @@ export async function runMeshCli(
           withGit: !flags["no-git"],
           ping: !flags["no-ping"],
         },
-        { socketPath },
+        { socketPath, env },
       );
       writeOut(stdout, json, { ok: true, command: "reply", data: res }, [
         `REPLIED  -> ${res.envelope?.to_peer_id} (in_reply_to: ${res.in_reply_to}, thread: ${res.envelope?.thread_id})`,

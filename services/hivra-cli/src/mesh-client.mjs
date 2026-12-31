@@ -130,14 +130,27 @@ export function meshHttpRequest({
   });
 }
 
-export async function isMeshDaemonHealthy({ socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {}) {
-  if (!fs.existsSync(socketPath) && !fs.existsSync(`${socketPath}.json`)) return false;
+export async function getMeshDaemonHealth({ socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {}) {
+  if (!fs.existsSync(socketPath) && !fs.existsSync(`${socketPath}.json`)) {
+    return { healthy: false, pid: null };
+  }
   try {
     const res = await meshHttpRequest({ socketPath, reqPath: "/v1/health", timeoutMs });
-    return res.status === 200 && Boolean(res.body?.ok);
+    if (res.status === 200 && Boolean(res.body?.ok)) {
+      return {
+        healthy: true,
+        pid: Number.isInteger(res.body?.pid) && res.body.pid > 0 ? res.body.pid : null,
+      };
+    }
+    return { healthy: false, pid: null };
   } catch {
-    return false;
+    return { healthy: false, pid: null };
   }
+}
+
+export async function isMeshDaemonHealthy({ socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {}) {
+  const health = await getMeshDaemonHealth({ socketPath, timeoutMs });
+  return health.healthy;
 }
 
 function acquireStartupLock(lockPath, staleMs = 5000) {
@@ -789,12 +802,12 @@ export async function replyToPeerMessage(
     withGit = true,
     ping = true,
   },
-  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000, brainStateDir, fetchImpl } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000, brainStateDir, fetchImpl, env = process.env } = {},
 ) {
   const cleanId = String(messageId || "").trim();
   if (!cleanId) throw new Error("messageId is required to reply");
   const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
-  const effectiveFrom = fromPeerId || deriveLocalPeerId({ cwd });
+  const effectiveFrom = fromPeerId || deriveLocalPeerId({ cwd, env });
   const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
     cwd,
     fromPeerId: effectiveFrom,
@@ -1490,13 +1503,14 @@ export async function fetchPeerArtifact(
   const safeBaseName =
     !rawBaseName || rawBaseName === "." || rawBaseName === ".." ? `${cleanId}.bin` : rawBaseName;
 
-  if (outputPath) {
-    assertSafeOutputTarget(path.resolve(outputPath));
+  const cleanOutputPath = typeof outputPath === "string" && outputPath.trim() ? outputPath.trim() : null;
+  if (cleanOutputPath) {
+    assertSafeOutputTarget(path.resolve(cleanOutputPath));
   }
 
   if (art?.local_blob_path && fs.existsSync(art.local_blob_path)) {
-    if (outputPath) {
-      const targetPath = path.resolve(outputPath);
+    if (cleanOutputPath) {
+      const targetPath = path.resolve(cleanOutputPath);
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
       const stagingPath = path.join(
         path.dirname(targetPath),
@@ -1534,7 +1548,7 @@ export async function fetchPeerArtifact(
         try { await dlRes.body?.cancel?.(); } catch {}
         throw new Error(`Failed to download cloud artifact (HTTP ${dlRes.status})`);
       }
-      const isBinaryTarget = Boolean(art?.is_binary || outputPath);
+      const isBinaryTarget = Boolean(art?.is_binary || cleanOutputPath);
       const effectiveMaxBytes =
         Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
           ? Number(maxBytes)
@@ -1547,8 +1561,8 @@ export async function fetchPeerArtifact(
         throw new Error(`Cloud artifact download exceeded maximum allowed size (${effectiveMaxBytes} bytes).`);
       }
       if (isBinaryTarget) {
-        if (outputPath) {
-          const targetPath = path.resolve(outputPath);
+        if (cleanOutputPath) {
+          const targetPath = path.resolve(cleanOutputPath);
           fs.mkdirSync(path.dirname(targetPath), { recursive: true });
           const stagingPath = path.join(
             path.dirname(targetPath),

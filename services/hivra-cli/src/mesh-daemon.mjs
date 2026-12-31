@@ -209,7 +209,6 @@ const AGY_READONLY_HIVRA_MCP_SETTINGS = JSON.stringify({
       "mcp(hivra/hivra_status)",
       "mcp(hivra/hivra_tool_search)",
       "mcp(hivra/hivra_move_status)",
-      "mcp(hivra/hivra_peer_fetch_artifact)",
       "mcp(hivra/hivra_peer_thread)",
       "mcp(hivra/hivra_peer_history)",
       "mcp(hivra/hivra_peer_sessions)",
@@ -247,8 +246,14 @@ function trimTrailingMentionPunct(str) {
 
 function safeWakeRepoRoot(rawCwd) {
   if (!rawCwd || typeof rawCwd !== "string") return undefined;
-  const resolved = path.resolve(rawCwd);
+  const trimmed = rawCwd.trim();
+  if (!trimmed) return undefined;
+  const resolved = path.resolve(trimmed);
   if (resolved === path.parse(resolved).root) return undefined;
+  // Preserve uncollapsed `..` segments on darwin so resolveSafeWakeCwd/resolvesToMacOsTccPath can inspect them.
+  if (process.platform === "darwin" && /(^|[\\/])\.\.([\\/]|$)/.test(trimmed)) {
+    return trimmed;
+  }
   return resolved;
 }
 
@@ -2366,14 +2371,21 @@ export async function startMeshDaemon({
       const policy = readAgentPolicy({ homeDir, env });
       const tierRank = { observe: 0, "workspace-coop": 1, "fleet-operator": 2 };
       const rawOverride = typeof opts?.tierOverride === "string" ? opts.tierOverride.trim().toLowerCase() : "";
+      const normalizedOverride = rawOverride
+        ? Object.prototype.hasOwnProperty.call(tierRank, rawOverride)
+          ? rawOverride
+          : "observe"
+        : "";
       const policyRank = tierRank[policy.tier] ?? 0;
-      const effectiveTier = Object.prototype.hasOwnProperty.call(tierRank, rawOverride) && tierRank[rawOverride] <= policyRank
-        ? rawOverride
-        : policy.tier;
-      return buildPeerWakeCommand(peer, prompt, {
+      const effectiveTier =
+        normalizedOverride && tierRank[normalizedOverride] <= policyRank
+          ? normalizedOverride
+          : policy.tier;
+      const cmd = buildPeerWakeCommand(peer, prompt, {
         ...opts,
         tier: effectiveTier,
       });
+      return cmd ? { ...cmd, tier: effectiveTier } : null;
     },
     resolvePeer: (peerId) =>
       store.localPeers.get(peerId) || store.findPeer(peerId) || store.knownLocalPeers.get(peerId) || null,
@@ -2670,6 +2682,22 @@ export async function startMeshDaemon({
         const resolved = store.resolvePeer(rawTarget, { location, command: "hivra mesh alias set", ...peerFilterOpts });
         if (resolved.status === "ambiguous") {
           return sendJson(res, 409, { error: resolved.error, code: "ambiguous_peer", candidates: resolved.candidates });
+        }
+        if (resolved.status === "none" && resolved.code === "cloud_location_required") {
+          return sendJson(res, 409, {
+            error: resolved.error,
+            code: "cloud_location_required",
+            candidates: resolved.candidates || [],
+          });
+        }
+        if (
+          (location === "local" && rawTarget.toLowerCase().startsWith("cloud:")) ||
+          (location === "cloud" && rawTarget.toLowerCase().startsWith("local:"))
+        ) {
+          return sendJson(res, 409, {
+            error: `Target "${rawTarget}" does not match requested location "${location}".`,
+            code: "location_mismatch",
+          });
         }
         const targetPeerId = resolved.peer?.peer_id || rawTarget;
         store.aliases.set(alias, targetPeerId);
@@ -3590,6 +3618,13 @@ export async function startMeshDaemon({
             candidates: resolution.candidates,
           });
         }
+        if (resolution.status === "none" && resolution.code === "cloud_location_required") {
+          return sendJson(res, 409, {
+            error: resolution.error,
+            code: "cloud_location_required",
+            candidates: resolution.candidates || [],
+          });
+        }
         const target = resolution.peer;
         if (!target) {
           return sendJson(res, 404, {
@@ -3675,6 +3710,9 @@ export async function startMeshDaemon({
             wakeRes = await queued.promise;
           } finally {
             res.off("close", onClientDisconnect);
+          }
+          if (res.destroyed || res.closed || res.writableEnded) {
+            return;
           }
           if (wakeRes?.woken) {
             const detail = store.getMessageWithReceipt(envelope.message_id);

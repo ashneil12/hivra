@@ -2885,7 +2885,7 @@ export async function callHubTool(
             return toolResult(
               {
                 ok: false,
-                code: "peer_not_found",
+                code: resolved.code || "peer_not_found",
                 error: resolved.error || `Peer "${rawTarget}" not found.`,
                 recovery_hint: resolved.recovery_hint || "Run: hivra mesh ls",
               },
@@ -2966,7 +2966,7 @@ export async function callHubTool(
           cwd: cwdResolved,
           sessionRef: typeof args?.session_ref === "string" ? args.session_ref : undefined,
           socketPath,
-          cliDir,
+          cliDir: effectiveCliDir,
           homeDir,
           env,
           fetchImpl,
@@ -2976,7 +2976,7 @@ export async function callHubTool(
       case "hivra_peer_approve": {
         const res = await approveMeshJoinCode(String(args?.code || ""), {
           deny: Boolean(args?.deny),
-          cliDir,
+          cliDir: effectiveCliDir,
           fetchImpl,
         });
         return toolResult(res);
@@ -3186,7 +3186,7 @@ export async function callHubTool(
             localOnly: Boolean(args?.local_only),
             allowExternalPath: Boolean(rawFilePath && path.isAbsolute(rawFilePath)),
           },
-          { socketPath },
+          { socketPath, env },
         );
         if (typeof args?.to_peer_id === "string" && args.to_peer_id.trim()) {
           const art = shared.artifact;
@@ -3204,7 +3204,7 @@ export async function callHubTool(
               ping: args?.no_ping !== true,
               cwd: cwdResolved,
             },
-            { socketPath },
+            { socketPath, env },
           );
           return toolResult({ ok: true, artifact: art, delivery: sent });
         }
@@ -3213,8 +3213,10 @@ export async function callHubTool(
       case "hivra_peer_fetch_artifact": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
+        const cleanOutputPath =
+          typeof args?.output_path === "string" && args.output_path.trim() ? args.output_path.trim() : undefined;
         const res = await fetchPeerArtifact(String(args?.artifact_id || ""), {
-          outputPath: typeof args?.output_path === "string" ? args.output_path : undefined,
+          outputPath: cleanOutputPath,
           socketPath,
         });
         return toolResult(res);
@@ -3337,7 +3339,7 @@ export async function callHubTool(
                 maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
                 cwd: cwdResolved,
               },
-              { socketPath },
+              { socketPath, env },
             ),
           );
         }

@@ -210,9 +210,10 @@ async function autoRegisterSessionCandidate(candidate, { socketPath, homeDir = o
 
   let repoRoot = homeDir;
   if (candidate.repo_root && typeof candidate.repo_root === "string") {
+    const rawIsTcc = process.platform === "darwin" && resolvesToMacOsTccPath(candidate.repo_root, homeDir);
     const resolved = path.resolve(candidate.repo_root);
     const isRoot = resolved === path.parse(resolved).root;
-    const isTcc = process.platform === "darwin" && resolvesToMacOsTccPath(resolved, homeDir);
+    const isTcc = rawIsTcc || (process.platform === "darwin" && resolvesToMacOsTccPath(resolved, homeDir));
     if (!isRoot && !isTcc) {
       try {
         const st = fs.statSync(resolved);
@@ -303,24 +304,71 @@ export async function resolveMeshTarget(
   ]);
 
   const allPeers = allMeta.peers || [];
-  const signalPeers = (signalMeta.peers || []).filter((p) => !fromPeerId || p.peer_id !== fromPeerId);
   const selfPeerRecord = fromPeerId ? allPeers.find((p) => p.peer_id === fromPeerId) : null;
-  const selfSessionRef = selfPeerRecord?.session_ref ? String(selfPeerRecord.session_ref).toLowerCase() : null;
+  const fromPeerParts = typeof fromPeerId === "string" ? fromPeerId.trim().toLowerCase().split(":") : [];
+  const fromPeerRuntime =
+    fromPeerParts.length >= 3 && fromPeerParts[0] === "local" ? normalizeRuntimeKey(fromPeerParts[1]) : null;
+  const fromPeerSessionSuffix =
+    fromPeerParts.length >= 4 && fromPeerParts[0] === "local"
+      ? fromPeerParts[fromPeerParts.length - 1].replace(/[^a-z0-9]+/g, "")
+      : null;
+
+  const selfSessionIds = new Set();
+  const addSelfSessionId = (raw) => {
+    if (typeof raw === "string" && raw.trim()) selfSessionIds.add(raw.trim().toLowerCase());
+  };
+  if (fromPeerId) {
+    addSelfSessionId(selfPeerRecord?.session_ref);
+    // Scope ambient env session IDs to the caller's runtime so a Claude/Codex terminal inside Antigravity
+    // does not falsely exclude its parent Antigravity thread, while still catching local-cli callers.
+    if (fromPeerRuntime === "antigravity") {
+      addSelfSessionId(env?.ANTIGRAVITY_CONVERSATION_ID);
+    } else if (fromPeerRuntime === "claude-code") {
+      addSelfSessionId(env?.CLAUDE_SESSION_ID);
+    } else if (fromPeerRuntime === "codex") {
+      addSelfSessionId(env?.CODEX_THREAD_ID);
+    } else if (!fromPeerRuntime || fromPeerRuntime === "local-cli") {
+      addSelfSessionId(env?.CLAUDE_SESSION_ID);
+      addSelfSessionId(env?.CODEX_THREAD_ID);
+      if (!env?.CLAUDE_SESSION_ID && !env?.CODEX_THREAD_ID) {
+        addSelfSessionId(env?.ANTIGRAVITY_CONVERSATION_ID);
+      }
+    }
+  }
 
   const isSelfSession = (s) => {
     if (!s) return true;
-    if (selfSessionRef && String(s.session_id || "").toLowerCase() === selfSessionRef) return true;
-    if (fromPeerId) {
-      const derived = deriveLocalPeerId({
-        runtime: s.runtime,
-        cwd: s.cwd || homeDir,
-        sessionRef: s.session_id,
-        env,
-      });
-      if (derived === fromPeerId) return true;
+    if (!fromPeerId) return false;
+    if (s.peer_id && s.peer_id === fromPeerId) return true;
+    const sid = String(s.session_id || s.session_ref || "").trim().toLowerCase();
+    if (sid && selfSessionIds.has(sid)) return true;
+    if (fromPeerRuntime && fromPeerSessionSuffix) {
+      const candRuntime = normalizeRuntimeKey(s.runtime);
+      if (sid) {
+        const candSuffix = sid.replace(/[^a-z0-9]+/g, "").slice(-8);
+        if (candRuntime === fromPeerRuntime && candSuffix && candSuffix === fromPeerSessionSuffix) {
+          return true;
+        }
+      }
+      if (typeof s.peer_id === "string" && s.peer_id.toLowerCase().startsWith("local:")) {
+        const parts = s.peer_id.trim().toLowerCase().split(":");
+        if (parts.length >= 4 && normalizeRuntimeKey(parts[1]) === fromPeerRuntime) {
+          const peerSuffix = parts[parts.length - 1].replace(/[^a-z0-9]+/g, "");
+          if (peerSuffix && peerSuffix === fromPeerSessionSuffix) return true;
+        }
+      }
     }
+    const derived = deriveLocalPeerId({
+      runtime: s.runtime,
+      cwd: s.cwd || s.repo_root || homeDir,
+      sessionRef: s.session_id || s.session_ref,
+      env,
+    });
+    if (derived === fromPeerId) return true;
     return false;
   };
+
+  const signalPeers = (signalMeta.peers || []).filter((p) => !fromPeerId || (p.peer_id !== fromPeerId && !isSelfSession(p)));
 
   const getSessions = (rt = "all") => {
     if (location === "cloud") return [];
@@ -447,6 +495,15 @@ export async function resolveMeshTarget(
         peer: null,
         candidates: [],
         error: `No thread #${idx} in recent \`hivra mesh ls\` snapshot (or snapshot expired after 5 minutes).`,
+        recovery_hint: "Run: hivra mesh ls",
+      };
+    }
+    if (fromPeerId && (entry.peer_id === fromPeerId || isSelfSession(entry))) {
+      return {
+        status: "none",
+        peer: null,
+        candidates: [],
+        error: `Thread #${idx} is your own current session and cannot be targeted as a peer.`,
         recovery_hint: "Run: hivra mesh ls",
       };
     }
