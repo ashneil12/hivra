@@ -1,4 +1,6 @@
 import { createHash, createPublicKey } from "node:crypto";
+import { SandboxError } from "../driver.mjs";
+import { isBlockedSsrfHost } from "../providers/http.mjs";
 
 export const LOCKED_DOWN_QGA_RPCS = Object.freeze([
   "guest-exec",
@@ -19,44 +21,62 @@ const SAFE_DEVICE_RE = /^\/dev\/(sd[b-z]|vd[b-z]|nvme0n[2-9]|nvme[1-9][0-9]*n[1-
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const UNSAFE_SHELL_URL_RE = /['"`$\\;|\s\x00-\x1f\x7f]/;
+const STRICT_SPKI_PEM_RE = /^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+\n-----END PUBLIC KEY-----$/;
 
-function assertSafeEnrollmentUrl(url, { allowInsecureLoopback = false } = {}) {
+export function assertSafeEnrollmentUrl(url, { allowInsecureLoopback = false } = {}) {
   const raw = String(url ?? "").trim();
   if (!raw || UNSAFE_SHELL_URL_RE.test(raw)) {
-    throw new Error("Enrollment URL contains unsafe or disallowed characters.");
+    throw new SandboxError("invalid_request", "Enrollment URL contains unsafe or disallowed characters.");
   }
-  const parsed = new URL(raw);
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new SandboxError("invalid_request", "Enrollment URL must be a valid https:// URL.");
+  }
   const isLoopback =
     parsed.hostname === "127.0.0.1" || parsed.hostname === "::1" || parsed.hostname === "[::1]";
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && allowInsecureLoopback && isLoopback)) {
-    throw new Error("Enrollment URL must use https://.");
+    throw new SandboxError("invalid_request", "Enrollment URL must use https://.");
   }
   if (parsed.username || parsed.password) {
-    throw new Error("Enrollment URL must not embed credentials.");
+    throw new SandboxError("invalid_request", "Enrollment URL must not embed credentials.");
   }
-  if (parsed.hash) {
-    throw new Error("Enrollment URL must not contain a URL fragment.");
+  if (parsed.hash || raw.includes("#")) {
+    throw new SandboxError("invalid_request", "Enrollment URL must not contain a URL fragment.");
+  }
+  if (isBlockedSsrfHost(parsed.hostname, { allowLoopback: allowInsecureLoopback })) {
+    throw new SandboxError("ssrf_blocked", `Refusing enrollment URL targeting blocked or metadata host: ${parsed.hostname}`);
   }
   const normalized = parsed.toString();
   if (UNSAFE_SHELL_URL_RE.test(normalized)) {
-    throw new Error("Enrollment URL contains unsafe or disallowed characters.");
+    throw new SandboxError("invalid_request", "Enrollment URL contains unsafe or disallowed characters.");
   }
   return normalized;
 }
 
-function canonicalizeEd25519PublicKeyPem(rawPem) {
-  const text = String(rawPem ?? "").trim();
-  if (!text || text.includes("\r")) {
-    throw new Error("buildEncryptedCloudInit requires a clean LF-only Ed25519 SPKI PEM controlPlanePublicKeyPem.");
+export function canonicalizeEd25519PublicKeyPem(rawPem, label = "controlPlanePublicKeyPem") {
+  if (typeof rawPem !== "string" || rawPem.includes("\r")) {
+    throw new SandboxError("invalid_request", `${label} must be a clean LF-only Ed25519 SPKI PEM.`);
+  }
+  const text = rawPem.trim();
+  if (!text) {
+    throw new SandboxError("invalid_request", `${label} must be a clean LF-only Ed25519 SPKI PEM.`);
+  }
+  if (/PRIVATE KEY/.test(text)) {
+    throw new SandboxError("invalid_request", `${label} must be a public key (SPKI PEM), not a private key.`);
+  }
+  if (!STRICT_SPKI_PEM_RE.test(text)) {
+    throw new SandboxError("invalid_request", `${label} must be a single Ed25519 SPKI PUBLIC KEY PEM block.`);
   }
   let pubKey;
   try {
     pubKey = createPublicKey(text);
   } catch {
-    throw new Error("buildEncryptedCloudInit requires a valid PEM controlPlanePublicKeyPem.");
+    throw new SandboxError("invalid_request", `${label} must be a valid PEM public key.`);
   }
   if (pubKey.asymmetricKeyType !== "ed25519") {
-    throw new Error("buildEncryptedCloudInit requires an Ed25519 controlPlanePublicKeyPem.");
+    throw new SandboxError("invalid_request", `${label} must be an Ed25519 SPKI public key PEM.`);
   }
   return pubKey.export({ type: "spki", format: "pem" }).toString().replace(/\r\n/g, "\n").trim();
 }

@@ -195,3 +195,68 @@ test("X25519 LUKS2 DEK sealing round-trips and zeroizes cleanly", () => {
   zeroizeBuffer(dek);
   assert.equal(dek.equals(Buffer.alloc(64, 0)), true);
 });
+
+test("redactSecrets redacts GCP ya29. OAuth tokens, truncated PEM keys, and hostile non-string inputs safely; verifyBreakGlassToken guards non-string rawToken", () => {
+  const fakeGcpToken = `${"ya29"}.${"a0AfH6SMC_example_token_123456"}`;
+  assert.equal(redactSecrets(`gcp=${fakeGcpToken} done`), "gcp=[redacted] done");
+
+  // Truncated 2048-bit RSA PEM private key without END marker is still fully redacted
+  const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const truncatedPem = `error body: ${pem.slice(0, 180)}`;
+  const redactedPem = redactSecrets(truncatedPem);
+  assert.equal(redactedPem, "error body: [redacted-private-key]");
+  assert.ok(!redactedPem.includes("PRIVATE KEY"));
+
+  // Hostile non-string objects with broken toString/valueOf do not throw TypeError
+  assert.doesNotThrow(() => redactBreakGlassSecrets({ toString: 1, valueOf: 1 }));
+  assert.doesNotThrow(() => redactSecrets({ toString: 1, valueOf: 1 }));
+
+  // Non-string rawToken fails closed cleanly without TypeError
+  assert.deepEqual(verifyBreakGlassToken({ toString: 1, valueOf: 1 }), {
+    valid: false,
+    reason: "invalid_prefix",
+    payload: null,
+  });
+
+  // Private key PEM rejected by verifyBreakGlassToken instead of deriving public key
+  const ed = generateKeyPairSync("ed25519");
+  const edPriv = ed.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const edPub = ed.publicKey.export({ type: "spki", format: "pem" }).toString();
+  const guestSha = computePublicKeySha256(edPub);
+  const minted = mintBreakGlassToken({
+    targetId: TARGET_ID,
+    guestPubkeySha256: guestSha,
+    grantee: { label: "Support" },
+    scopes: ["logs:read"],
+    reason: "Check private key rejection",
+    ttlSeconds: 600,
+    controlPlanePrivateKeyPem: edPriv,
+    nowSeconds: 1766991600,
+  });
+  assert.equal(
+    verifyBreakGlassToken(minted.token, {
+      controlPlanePublicKeyPem: edPriv,
+      expectedTargetId: TARGET_ID,
+      expectedGuestPubkeySha256: guestSha,
+      nowSeconds: 1766991610,
+    }).reason,
+    "invalid_cp_signature",
+  );
+
+  // Linear-time PEM redaction under adversarial repeated BEGIN headers with no END marker + PGP & hyphenated labels
+  const syntheticBegin = `${"-----BEGIN "}PRIVATE KEY-----`;
+  const repeatedBegins = `${syntheticBegin}x`.repeat(2000);
+  const started = Date.now();
+  const redactedMany = redactSecrets(repeatedBegins);
+  assert.equal(redactedMany, "[redacted-private-key]");
+  assert.ok(Date.now() - started < 500, "PEM redaction took too long (possible ReDoS)");
+  assert.equal(
+    redactSecrets(`${"-----BEGIN "}PGP PRIVATE KEY BLOCK-----\nsecretpgpdata12345\n${"-----END "}PGP PRIVATE KEY BLOCK-----`),
+    "[redacted-private-key]",
+  );
+  assert.equal(
+    redactSecrets(`${"-----BEGIN "}ML-DSA-65 PRIVATE KEY-----\nsecretmldsadata12345\n${"-----END "}ML-DSA-65 PRIVATE KEY-----`),
+    "[redacted-private-key]",
+  );
+});

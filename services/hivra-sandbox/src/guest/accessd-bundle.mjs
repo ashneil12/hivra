@@ -41,22 +41,35 @@ export function createSignedLockdownReceipt(payload, guestPrivateKeyPem) {
 }
 
 export function verifySignedLockdownReceipt(signedReceipt, guestPublicKeyPem, expected = {}) {
-  if (!signedReceipt?.payload || typeof signedReceipt.guestSig !== "string") {
+  if (!signedReceipt?.payload || typeof signedReceipt.payload !== "object" || typeof signedReceipt.guestSig !== "string") {
     return { valid: false, reason: "malformed_receipt" };
   }
   const p = signedReceipt.payload;
   if (p.lockdownVersion !== 1) return { valid: false, reason: "unsupported_version" };
-  if (expected.instanceId && p.instanceId !== expected.instanceId) {
+  if (typeof p.instanceId !== "string" || !p.instanceId.trim() || (expected.instanceId && p.instanceId !== expected.instanceId)) {
     return { valid: false, reason: "instance_mismatch" };
   }
-  if (!p.luksActive || !p.sshKeysPurged || !p.cloudInitDisabled || !p.qgaExecDisabled || !p.serialConsoleDisabled) {
+  if (
+    p.luksActive !== true ||
+    p.sshKeysPurged !== true ||
+    p.cloudInitDisabled !== true ||
+    p.qgaExecDisabled !== true ||
+    p.serialConsoleDisabled !== true
+  ) {
     return { valid: false, reason: "lockdown_incomplete" };
   }
-  if (!SHA256_HEX_RE.test(String(p.accessdSha256 || ""))) {
+  if (typeof p.accessdSha256 !== "string" || !SHA256_HEX_RE.test(p.accessdSha256)) {
     return { valid: false, reason: "invalid_accessd_digest" };
   }
-  if (expected.accessdSha256 && p.accessdSha256 !== expected.accessdSha256) {
-    return { valid: false, reason: "accessd_digest_mismatch" };
+  if (expected.accessdSha256) {
+    const expectedDigest =
+      typeof expected.accessdSha256 === "string" ? expected.accessdSha256.trim().toLowerCase() : null;
+    if (!expectedDigest || p.accessdSha256 !== expectedDigest) {
+      return { valid: false, reason: "accessd_digest_mismatch" };
+    }
+  }
+  if (typeof guestPublicKeyPem !== "string" || !guestPublicKeyPem.trim() || /PRIVATE KEY/.test(guestPublicKeyPem)) {
+    return { valid: false, reason: "invalid_guest_key" };
   }
   let pubKey;
   try {
@@ -68,7 +81,7 @@ export function verifySignedLockdownReceipt(signedReceipt, guestPublicKeyPem, ex
   const derivedSha = createHash("sha256")
     .update(pubKey.export({ type: "spki", format: "der" }))
     .digest("hex");
-  if (p.guestPubkeySha256 !== derivedSha) {
+  if (typeof p.guestPubkeySha256 !== "string" || p.guestPubkeySha256 !== derivedSha) {
     return { valid: false, reason: "guest_pubkey_mismatch" };
   }
   const sig = Buffer.from(signedReceipt.guestSig, "base64url");

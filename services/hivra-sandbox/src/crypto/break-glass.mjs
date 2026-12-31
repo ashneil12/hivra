@@ -30,10 +30,16 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function parseDurationSeconds(raw) {
-  if (typeof raw === "number" && Number.isInteger(raw)) {
+  if (typeof raw === "number") {
+    if (!Number.isSafeInteger(raw) || raw < 0) {
+      throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
+    }
     return raw;
   }
-  const text = String(raw || "").trim().toLowerCase();
+  if (typeof raw !== "string") {
+    throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
+  }
+  const text = raw.trim().toLowerCase();
   const match = text.match(/^(\d+)(s|m|h)?$/);
   if (!match) {
     throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
@@ -41,7 +47,11 @@ export function parseDurationSeconds(raw) {
   const value = Number.parseInt(match[1], 10);
   const unit = match[2] || "s";
   const mult = unit === "h" ? 3600 : unit === "m" ? 60 : 1;
-  return value * mult;
+  const total = value * mult;
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(total)) {
+    throw new Error(`Invalid TTL "${String(raw)}". Use 5m..4h (300s..14400s).`);
+  }
+  return total;
 }
 
 export function validateScopes(scopes) {
@@ -59,24 +69,58 @@ export function validateScopes(scopes) {
   return unique;
 }
 
+function safeText(value) {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return "[unserializable]";
+  }
+}
+
 export function hashBreakGlassToken(rawToken) {
-  return createHash("sha256").update(String(rawToken || ""), "utf8").digest("hex");
+  return createHash("sha256").update(typeof rawToken === "string" ? rawToken : "", "utf8").digest("hex");
 }
 
 export function redactBreakGlassSecrets(text) {
-  return String(text ?? "").replace(BREAK_GLASS_TOKEN_PATTERN, "[redacted]");
+  return safeText(text).replace(BREAK_GLASS_TOKEN_PATTERN, "[redacted]");
 }
 
-const PEM_PRIVATE_KEY_RE =
-  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g;
+const PEM_PRIVATE_BEGIN_RE = /-----BEGIN (?:[A-Z0-9-]{1,24} ){0,4}PRIVATE KEY(?: BLOCK)?-----/g;
+const PEM_PRIVATE_END_RE = /-----END (?:[A-Z0-9-]{1,24} ){0,4}PRIVATE KEY(?: BLOCK)?-----/g;
+
+function redactPemPrivateKeysLinear(input) {
+  if (!input.includes("PRIVATE KEY")) return input;
+  PEM_PRIVATE_BEGIN_RE.lastIndex = 0;
+  let out = "";
+  let pos = 0;
+  while (pos < input.length) {
+    PEM_PRIVATE_BEGIN_RE.lastIndex = pos;
+    const beginMatch = PEM_PRIVATE_BEGIN_RE.exec(input);
+    if (!beginMatch) break;
+    out += input.slice(pos, beginMatch.index);
+    out += "[redacted-private-key]";
+    PEM_PRIVATE_END_RE.lastIndex = beginMatch.index + beginMatch[0].length;
+    const endMatch = PEM_PRIVATE_END_RE.exec(input);
+    if (!endMatch) {
+      return out;
+    }
+    pos = endMatch.index + endMatch[0].length;
+  }
+  return pos === 0 ? input : out + input.slice(pos);
+}
 
 export function redactSecrets(text) {
-  return redactBreakGlassSecrets(text)
-    .replace(PEM_PRIVATE_KEY_RE, "[redacted-private-key]")
+  return redactPemPrivateKeysLinear(redactBreakGlassSecrets(text))
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [redacted]")
     .replace(/\bPVEAPIToken=[^\s"';]+/gi, "PVEAPIToken=[redacted]")
     .replace(/\bSignature=[0-9a-f]{16,}/gi, "Signature=[redacted]")
-    .replace(/(?<![A-Za-z0-9_-])(?:hvk_(?:live|test)|hvu|dop_v1|ya29)_[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]");
+    .replace(/(?<![A-Za-z0-9_-])(?:hvk_(?:live|test)|hvu|hwo|dop_v1)_[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]")
+    .replace(/(?<![A-Za-z0-9_-])ya29\.[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]");
 }
 
 function buildSigningMessage(domain, env, header, payloadBytes) {
@@ -183,7 +227,10 @@ export function mintBreakGlassToken(input) {
  * guest pubkey, required scope, time bounds, revocation list, and Ed25519 signatures.
  */
 export function verifyBreakGlassToken(rawToken, options = {}) {
-  const token = String(rawToken || "").trim();
+  if (typeof rawToken !== "string") {
+    return { valid: false, reason: "invalid_prefix", payload: null };
+  }
+  const token = rawToken.trim();
   let env = null;
   let encoded = null;
   if (token.startsWith("hbg_live_")) {
@@ -232,6 +279,9 @@ export function verifyBreakGlassToken(rawToken, options = {}) {
 
   // Verify control plane Ed25519 signature over domain + env + header + payloadBytes first
   try {
+    if (typeof options.controlPlanePublicKeyPem !== "string" || /PRIVATE KEY/.test(options.controlPlanePublicKeyPem)) {
+      return { valid: false, reason: "invalid_cp_signature", payload: null };
+    }
     const cpPub = createPublicKey(options.controlPlanePublicKeyPem);
     if (
       cpPub.asymmetricKeyType !== "ed25519" ||
@@ -266,6 +316,9 @@ export function verifyBreakGlassToken(rawToken, options = {}) {
       return { valid: false, reason: "missing_owner_signature", payload: null };
     }
     try {
+      if (typeof options.ownerPublicKeyPem !== "string" || /PRIVATE KEY/.test(options.ownerPublicKeyPem)) {
+        return { valid: false, reason: "invalid_owner_signature", payload: null };
+      }
       const ownerPub = createPublicKey(options.ownerPublicKeyPem);
       if (
         ownerPub.asymmetricKeyType !== "ed25519" ||

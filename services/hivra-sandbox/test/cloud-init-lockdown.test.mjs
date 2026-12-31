@@ -98,4 +98,69 @@ test("cloud-init lockdown burns SSH keys, blacklists all 12 QGA RPCs, disables c
       }),
     /https:\/\//,
   );
+  // Refuse SSRF / cloud-metadata / loopback enrollment URLs and bare trailing '#'
+  for (const blockedEnrollmentUrl of [
+    "https://169.254.169.254/latest/meta-data",
+    "https://metadata.google.internal/v1",
+    "https://metadata.goog/computeMetadata/v1/",
+    "https://metadata/computeMetadata/v1/",
+    "https://[fd00:ec2::254]/dek",
+    "https://[::169.254.169.254]/dek",
+    "https://[::a9fe:a9fe]/dek",
+    "https://[::ffff:169.254.169.254]/dek",
+    "https://[64:ff9b::169.254.169.254]/dek",
+    "https://[64:ff9b::a9fe:a9fe]/dek",
+    "https://[64:ff9b:1::169.254.169.254]/dek",
+    "https://100.100.100.200/latest/meta-data/",
+    "https://127.0.0.1/dek",
+    "https://enroll.example.com/v1/dek#",
+  ]) {
+    assert.throws(
+      () =>
+        buildEncryptedCloudInit({
+          instanceId,
+          workspaceDevice: "/dev/sdb",
+          accessdSha256: accessdSha,
+          controlPlanePublicKeyPem: cpPubPem,
+          enrollmentUrl: blockedEnrollmentUrl,
+        }),
+      /blocked|metadata|fragment/,
+      `expected rejection for ${blockedEnrollmentUrl}`,
+    );
+  }
+  // Refuse Ed25519 private key PEM, multi-key PEM bundle, and trailing CRLF
+  const cpPrivPem = cp.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  assert.throws(
+    () =>
+      buildEncryptedCloudInit({
+        instanceId,
+        workspaceDevice: "/dev/sdb",
+        accessdSha256: accessdSha,
+        controlPlanePublicKeyPem: cpPrivPem,
+        ephemeralShred: true,
+      }),
+    /not a private key/,
+  );
+  assert.throws(
+    () =>
+      buildEncryptedCloudInit({
+        instanceId,
+        workspaceDevice: "/dev/sdb",
+        accessdSha256: accessdSha,
+        controlPlanePublicKeyPem: `${cpPubPem}\n${cpPubPem}`,
+        ephemeralShred: true,
+      }),
+    /single Ed25519 SPKI/,
+  );
+  assert.throws(
+    () =>
+      buildEncryptedCloudInit({
+        instanceId,
+        workspaceDevice: "/dev/sdb",
+        accessdSha256: accessdSha,
+        controlPlanePublicKeyPem: `${cpPubPem.trim()}\r\n`,
+        ephemeralShred: true,
+      }),
+    /LF-only/,
+  );
 });

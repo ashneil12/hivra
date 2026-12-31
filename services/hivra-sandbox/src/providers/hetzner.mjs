@@ -3,6 +3,7 @@ import { assertConfidentialSupported, SandboxError } from "../driver.mjs";
 import { buildEncryptedCloudInit } from "../guest/cloud-init.mjs";
 import {
   createGuestAccessdOperations,
+  encodePathSegment,
   isBlockedSsrfHost,
   isValidIpv4Address,
   providerJsonRequest,
@@ -19,7 +20,7 @@ export function createHetznerDriver(config = {}) {
 
   const authHeaders = (token) => {
     const clean = String(token || config.apiToken || "").trim();
-    if (!clean) throw new SandboxError("unauthorized", "Hetzner Cloud apiToken is required.");
+    if (!clean) throw new SandboxError("unauthorized", "Hetzner Cloud apiToken is required (set HETZNER_API_TOKEN).");
     return { authorization: `Bearer ${clean}` };
   };
 
@@ -38,15 +39,17 @@ export function createHetznerDriver(config = {}) {
         provider: "hetzner",
         baseUrl,
         path: "/locations",
-        headers: authHeaders(cfg.apiToken),
+        headers: authHeaders(cfg?.apiToken),
         fetchImpl,
         allowInsecureLoopback,
       });
       return { ok: true, provider: "hetzner", locations: (resp?.locations || []).length };
     },
 
-    async create(spec) {
-      assertConfidentialSupported(driver, spec?.confidentialMode);
+    async create(rawSpec = {}) {
+      const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      assertConfidentialSupported(driver, spec.confidentialMode);
+      const headers = authHeaders(spec.apiToken);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -62,7 +65,7 @@ export function createHetznerDriver(config = {}) {
         baseUrl,
         path: "/servers",
         method: "POST",
-        headers: authHeaders(spec.apiToken),
+        headers,
         body: {
           name: spec.name || `hivra-sbx-${instanceId.slice(0, 8)}`,
           server_type: spec.serverType || "cx22",
@@ -109,7 +112,7 @@ export function createHetznerDriver(config = {}) {
       await providerJsonRequest({
         provider: "hetzner",
         baseUrl,
-        path: `/servers/${encodeURIComponent(handle.providerResourceId)}/actions/shutdown`,
+        path: `/servers/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}/actions/shutdown`,
         method: "POST",
         headers: authHeaders(handle.apiToken),
         fetchImpl,
@@ -121,7 +124,7 @@ export function createHetznerDriver(config = {}) {
       await providerJsonRequest({
         provider: "hetzner",
         baseUrl,
-        path: `/servers/${encodeURIComponent(handle.providerResourceId)}`,
+        path: `/servers/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}`,
         method: "DELETE",
         headers: authHeaders(handle.apiToken),
         fetchImpl,

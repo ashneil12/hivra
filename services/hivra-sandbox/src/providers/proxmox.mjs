@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { assertConfidentialSupported, SandboxError } from "../driver.mjs";
 import { buildEncryptedCloudInit } from "../guest/cloud-init.mjs";
 import { verifyConfidentialReceipt } from "../crypto/attestation.mjs";
-import { createGuestAccessdOperations, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
+import { createGuestAccessdOperations, encodePathSegment, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
 
 const PVE_TOKEN_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+=.{8,}$/;
 const PVE_NODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -17,12 +17,23 @@ export function createProxmoxDriver(config = {}) {
   const allowInsecureLoopback = Boolean(config.allowInsecureLoopback);
   const accessd = createGuestAccessdOperations({ provider: "proxmox", fetchImpl, allowInsecureLoopback });
 
-  const authHeaders = (cfg = {}) => {
-    const token = String(cfg.apiToken || config.apiToken || "").trim();
+  const authHeaders = (cfg) => {
+    const token = String(cfg?.apiToken || config.apiToken || "").trim();
     if (!PVE_TOKEN_RE.test(token)) {
-      throw new SandboxError("unauthorized", "Proxmox API token must be formatted as user@realm!tokenid=secret.");
+      throw new SandboxError(
+        "unauthorized",
+        "Proxmox API token must be formatted as user@realm!tokenid=secret (set PROXMOX_API_TOKEN).",
+      );
     }
     return { authorization: `PVEAPIToken=${token}` };
+  };
+
+  const resolveNode = (override) => {
+    const target = String(override || node).trim();
+    if (!PVE_NODE_RE.test(target)) {
+      throw new SandboxError("invalid_request", `Invalid Proxmox node name "${target}".`);
+    }
+    return target;
   };
 
   const driver = {
@@ -35,20 +46,24 @@ export function createProxmoxDriver(config = {}) {
       supportsByokKms: true,
     }),
 
-    async preflight(cfg = {}) {
+    async preflight(rawCfg = {}) {
+      const cfg = rawCfg && typeof rawCfg === "object" ? rawCfg : {};
+      const targetNode = resolveNode(cfg.node);
       const resp = await providerJsonRequest({
         provider: "proxmox",
         baseUrl,
-        path: `/nodes/${encodeURIComponent(cfg.node || node)}/status`,
+        path: `/nodes/${encodePathSegment(targetNode, "node")}/status`,
         headers: authHeaders(cfg),
         fetchImpl,
         allowInsecureLoopback,
       });
-      return { ok: true, provider: "proxmox", node: cfg.node || node, status: resp?.data || {} };
+      return { ok: true, provider: "proxmox", node: targetNode, status: resp?.data || {} };
     },
 
-    async create(spec) {
-      const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+    async create(rawSpec = {}) {
+      const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      const confMode = assertConfidentialSupported(driver, spec.confidentialMode);
+      const headers = authHeaders(spec);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -60,13 +75,13 @@ export function createProxmoxDriver(config = {}) {
       });
 
       const vmid = Number(spec.vmid || 2000);
-      const targetNode = spec.node || node;
+      const targetNode = resolveNode(spec.node);
       await providerJsonRequest({
         provider: "proxmox",
         baseUrl,
-        path: `/nodes/${encodeURIComponent(targetNode)}/qemu`,
+        path: `/nodes/${encodePathSegment(targetNode, "node")}/qemu`,
         method: "POST",
-        headers: authHeaders(spec),
+        headers,
         body: {
           vmid,
           name: spec.name || `hivra-sbx-${instanceId.slice(0, 8)}`,
@@ -146,10 +161,11 @@ export function createProxmoxDriver(config = {}) {
     readAuditLog: accessd.readAuditLog,
 
     async stop(handle) {
+      const targetNode = resolveNode(handle?.node);
       await providerJsonRequest({
         provider: "proxmox",
         baseUrl,
-        path: `/nodes/${encodeURIComponent(handle.node || node)}/qemu/${encodeURIComponent(handle.providerResourceId)}/status/stop`,
+        path: `/nodes/${encodePathSegment(targetNode, "node")}/qemu/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}/status/stop`,
         method: "POST",
         headers: authHeaders(handle),
         fetchImpl,
@@ -158,10 +174,11 @@ export function createProxmoxDriver(config = {}) {
     },
 
     async destroy(handle, opts = {}) {
+      const targetNode = resolveNode(handle?.node);
       await providerJsonRequest({
         provider: "proxmox",
         baseUrl,
-        path: `/nodes/${encodeURIComponent(handle.node || node)}/qemu/${encodeURIComponent(handle.providerResourceId)}?purge=1&destroy-unreferenced-disks=1`,
+        path: `/nodes/${encodePathSegment(targetNode, "node")}/qemu/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}?purge=1&destroy-unreferenced-disks=1`,
         method: "DELETE",
         headers: authHeaders(handle),
         fetchImpl,

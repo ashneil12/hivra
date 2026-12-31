@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { assertConfidentialSupported, SandboxError } from "../driver.mjs";
 import { buildEncryptedCloudInit } from "../guest/cloud-init.mjs";
 import { verifyConfidentialReceipt } from "../crypto/attestation.mjs";
-import { createGuestAccessdOperations, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
+import { createGuestAccessdOperations, encodePathSegment, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
 
 const AWS_REGION_RE = /^[a-z]{2}(?:-[a-z]+)+-\d+$/;
 
@@ -16,9 +16,14 @@ export function createAwsDriver(config = {}) {
   const allowInsecureLoopback = Boolean(config.allowInsecureLoopback);
   const accessd = createGuestAccessdOperations({ provider: "aws", fetchImpl, allowInsecureLoopback });
 
-  const authHeaders = (cfg = {}) => {
-    const token = String(cfg.authHeader || config.authHeader || "").trim();
-    if (!token) throw new SandboxError("unauthorized", "AWS SigV4 authHeader or signed proxy credential is required.");
+  const authHeaders = (cfg) => {
+    const token = String(cfg?.authHeader || config.authHeader || "").trim();
+    if (!token) {
+      throw new SandboxError(
+        "unauthorized",
+        "AWS SigV4 authHeader or signed proxy credential is required (set AWS_AUTH_HEADER).",
+      );
+    }
     return { authorization: token };
   };
 
@@ -45,8 +50,10 @@ export function createAwsDriver(config = {}) {
       return { ok: true, provider: "aws", region };
     },
 
-    async create(spec) {
-      const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+    async create(rawSpec = {}) {
+      const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      const confMode = assertConfidentialSupported(driver, spec.confidentialMode);
+      const headers = authHeaders(spec);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -72,7 +79,7 @@ export function createAwsDriver(config = {}) {
         baseUrl,
         path: "/v1/instances",
         method: "POST",
-        headers: authHeaders(spec),
+        headers,
         body,
         fetchImpl,
         allowInsecureLoopback,
@@ -137,7 +144,7 @@ export function createAwsDriver(config = {}) {
       await providerJsonRequest({
         provider: "aws",
         baseUrl,
-        path: `/v1/instances/${encodeURIComponent(handle.providerResourceId)}/stop`,
+        path: `/v1/instances/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}/stop`,
         method: "POST",
         headers: authHeaders(handle),
         fetchImpl,
@@ -149,7 +156,7 @@ export function createAwsDriver(config = {}) {
       await providerJsonRequest({
         provider: "aws",
         baseUrl,
-        path: `/v1/instances/${encodeURIComponent(handle.providerResourceId)}`,
+        path: `/v1/instances/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}`,
         method: "DELETE",
         headers: authHeaders(handle),
         fetchImpl,
