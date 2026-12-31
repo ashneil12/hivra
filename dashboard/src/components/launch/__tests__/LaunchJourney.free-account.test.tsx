@@ -184,3 +184,72 @@ it("launches self-managed Hermes on a connected Proxmox server via /api/hivra/ag
   await waitFor(() => expect(calls.some(c => c.includes(`/api/hivra/agents/${createdId}`))).toBe(true));
   expect(calls.some(c => c.includes("/api/instances/") && c.includes("workspace-url"))).toBe(false);
 });
+
+it("normalizes legacy Hermes provider to Venice and offers a 1-click fitting preset when switching from Hivra Cloud to My infrastructure", async () => {
+  const paidPlan = {
+    subscribed: true, name: "Power", key: "fleet", maxAgents: 16, maxCpuPerAgent: 4, maxRamPerAgent: 8,
+    poolCpu: 4, poolRam: 8, usage: { agentCount: 0, usedCpu: 0, usedRam: 0 },
+  };
+  fetchPlanStrictMock.mockResolvedValue(paidPlan);
+  const hermesServer: DeploymentTargetDto = {
+    ...SERVER,
+    capabilities: {
+      ...SERVER.capabilities,
+      runtimeCompatibility: { ...PORTABLE_HIVRA_RUNTIME_COMPATIBILITY, supportedCatalogRuntimeIds: ["hermes", "codex"] },
+    },
+  };
+  targets = [hermesServer];
+
+  render(<LaunchJourney legacyHermesLane />);
+  await screen.findByRole("heading", { name: "What do you want to launch?" });
+  fireEvent.click(screen.getByRole("button", { name: /^Hermes/ }));
+
+  // Paid plan starts on Hivra Cloud; pick OpenRouter API key and 0.5 CPU / 1 GB custom size.
+  await screen.findByRole("heading", { name: /Review and launch/ });
+  fireEvent.click(screen.getByRole("button", { name: /Use my own API key/i }));
+  fireEvent.change(screen.getByLabelText(/^Provider$/i), { target: { value: "openrouter" } });
+  expect(await screen.findByLabelText(/OpenRouter API key/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Change size" }));
+  fireEvent.click(screen.getByRole("button", { name: /Small.*0\.5 CPU \/ 1 GB/i }));
+
+  // Switch destination to My infrastructure.
+  fireEvent.click(screen.getByRole("button", { name: "Change where it runs" }));
+  fireEvent.click(screen.getByRole("button", { name: /^My infrastructure/ }));
+
+  // Provider normalizes to Venice and <ModelAccessControl> reflects hermes-computer.
+  expect(await screen.findByLabelText(/Venice AI API key/i)).toBeInTheDocument();
+  expect(screen.queryByLabelText(/OpenRouter API key/i)).not.toBeInTheDocument();
+  expect(screen.getByText(/Hermes's own web UI, a terminal and files on its own computer\./)).toBeInTheDocument();
+
+  // Below-floor 0.5/1 custom size shows blocker WITH a 1-click Small (1 CPU / 2 GB) preset button.
+  const blocker = await screen.findByRole("alert");
+  expect(blocker).toHaveTextContent(/needs at least 1 CPU and 2 GB RAM/);
+  const fixButton = within(blocker).getByRole("button", { name: /Use Small \(1 CPU \/ 2 GB\)/ });
+  fireEvent.click(fixButton);
+  await waitFor(() => expect(screen.queryByText(/needs at least 1 CPU and 2 GB RAM/)).not.toBeInTheDocument());
+});
+
+it("never drops recommended self-managed Hermes size below 1 CPU / 2 GB on hosts with under 2 GB free RAM", async () => {
+  const tightServer: DeploymentTargetDto = {
+    ...SERVER,
+    capacity: {
+      cpu: { totalCores: 2, utilizationRatio: 0.2 },
+      memoryBytes: { total: 4 * 1024 ** 3, available: 1.5 * 1024 ** 3 },
+      storageBytes: { total: 200 * 1024 ** 3, available: 100 * 1024 ** 3 },
+    },
+    capabilities: {
+      ...SERVER.capabilities,
+      runtimeCompatibility: { ...PORTABLE_HIVRA_RUNTIME_COMPATIBILITY, supportedCatalogRuntimeIds: ["hermes", "codex"] },
+    },
+  };
+  targets = [tightServer];
+
+  render(<LaunchJourney legacyHermesLane />);
+  await screen.findByRole("heading", { name: "What do you want to launch?" });
+  fireEvent.click(screen.getByRole("button", { name: /^Hermes/ }));
+
+  const blocker = await screen.findByRole("alert");
+  expect(blocker).toHaveTextContent(/does not have enough measured capacity for this size/);
+  expect(screen.queryByText(/0\.5 CPU \/ 1 GB/)).not.toBeInTheDocument();
+});

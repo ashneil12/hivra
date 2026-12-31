@@ -124,7 +124,7 @@ export const doc: DocPage = {
   faqs: [
     {
       q: "What can I choose if Free is closed to new accounts?",
-      a: `When Free is closed, existing Free accounts keep their access. New accounts need a plan or an eligible trial to connect and launch on their own server. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} See Pricing for plan and trial availability.`,
+      a: `Connecting and launching on your own server is free ($0) on any account. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} See Pricing for managed hosting plans and trial availability.`,
     },
     {
       q: "How does the Pro trial work if I am offered one?",

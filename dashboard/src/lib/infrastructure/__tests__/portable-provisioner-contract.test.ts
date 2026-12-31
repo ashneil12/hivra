@@ -119,8 +119,12 @@ describe("portable provisioner source contract", () => {
     // to 2026.09.21.1 silently dropped installed 2026.09.15.2 computers.
     for (const prior of ["2026.09.15.1", "2026.09.15.2", "2026.09.21.1", "2026.09.22.1", "2026.09.22.2", "2026.09.24.1", "2026.09.24.2", "2026.09.24.3", "2026.09.24.4"]) {
       expect(isCompatibleProviderVmProvisionerVersion(prior)).toBe(true);
+      expect(providerProvisionerSupportsCatalogRuntime(prior, "codex")).toBe(true);
+      expect(providerProvisionerSupportsCatalogRuntime(prior, "claude-code")).toBe(true);
       expect(supportsModelSettingsProvisionerVersion(prior)).toBe(true);
     }
+    expect(providerProvisionerSupportsCatalogRuntime("2026.09.15.1", "hermes")).toBe(false);
+    expect(providerProvisionerSupportsCatalogRuntime("2026.11.12.1", "hermes")).toBe(true);
     // 2026.09.22.2 changes only the provider-VM desktop planner, so hosts on
     // 2026.09.22.1 keep the identical Proxmox lifecycle ABI and capabilities.
     expect(isCompatibleProxmoxProvisionerVersion("2026.09.22.1")).toBe(true);

@@ -18,6 +18,7 @@ import {
 } from "@/lib/infrastructure/portable-provisioner-contract";
 import { verifyActivityCollectorToken } from "@/lib/activity-observability/auth";
 import { ACTIVITY_COLLECTOR_TTL_SECONDS } from "@/lib/activity-observability/collectors";
+import { accountNeedsPlanForFree } from "@/lib/billing/free-plan-closure";
 import { log } from "@/lib/logger";
 
 const mockAuth = jest.fn();
@@ -352,6 +353,11 @@ function selfManagedExecutionContext(overrides: {
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
+  clerkClient: jest.fn(async () => ({
+    users: {
+      getUser: jest.fn().mockResolvedValue({ createdAt: Date.parse("2026-06-01T00:00:00Z") }),
+    },
+  })),
 }));
 
 jest.mock("@/lib/supabase", () => ({
@@ -3897,10 +3903,14 @@ describe("POST /api/hivra/agents", () => {
 
     it("never blocks self-managed launches with free_plan_closed even when HIVRA_FREE_PLAN_CLOSED_AT is in the past", async () => {
       mockEnforceFreeAccountRefusal = true;
+      mockSubscriptionRow = null;
+      mockTokenQualificationRows = [];
       mockSelfManagedKickoff(205, 55);
       const previous = process.env.HIVRA_FREE_PLAN_CLOSED_AT;
       process.env.HIVRA_FREE_PLAN_CLOSED_AT = "2020-01-01T00:00:00Z";
       try {
+        // Prove accountNeedsPlanForFree genuinely evaluates true for this post-cutoff Free account.
+        expect(await accountNeedsPlanForFree("user-1")).toBe(true);
         const response = await POST(makeRequest({
           type: "claude-code",
           name: "BYO CLAUDE",

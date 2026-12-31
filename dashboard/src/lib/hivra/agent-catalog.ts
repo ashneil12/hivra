@@ -439,8 +439,8 @@ export const PLANS: Record<PlanTier, PlanDef> = {
   // A free account is sign-up only: the owner connects their own computer ($0).
   // It holds no Hivra-run computer, so it has no CPU or memory here.
   free: { id: "free", name: "Free", maxAgents: AGENT_SLOTS.free, cpu: 0, ramGb: 0, blurb: "Free ($0) on your own server or self-host. Hivra Cloud computers need a paid plan." },
-  pro: { id: "pro", name: "Prime", maxAgents: AGENT_SLOTS.operator, cpu: 2, ramGb: 4, blurb: `Up to ${AGENT_SLOTS.operator} hosted agents on Hivra Cloud.` },
-  power: { id: "power", name: "Pro", maxAgents: AGENT_SLOTS.fleet, cpu: 4, ramGb: 8, blurb: `Up to ${AGENT_SLOTS.fleet} hosted agents on Hivra Cloud.` },
+  pro: { id: "pro", name: "Pro", maxAgents: AGENT_SLOTS.operator, cpu: 2, ramGb: 4, blurb: `Up to ${AGENT_SLOTS.operator} hosted agents on Hivra Cloud.` },
+  power: { id: "power", name: "Power", maxAgents: AGENT_SLOTS.fleet, cpu: 4, ramGb: 8, blurb: `Up to ${AGENT_SLOTS.fleet} hosted agents on Hivra Cloud.` },
 };
 
 const TIER_RANK: Record<PlanTier, number> = { free: 0, pro: 1, power: 2 };

@@ -53,7 +53,7 @@ function makeState(overrides: Partial<SharedMemoryStateView> = {}): SharedMemory
       eligible: false,
       planKey: "operator",
       isSelfHosted: false,
-      reason: "Dedicated managed gbrain is available on Hivra Prime ($19.99/mo), Pro ($39/mo), Max ($99/mo), or self-hosted deployments ($0).",
+      reason: "Dedicated managed gbrain is available on Power ($19.99/mo), Command ($99/mo), or self-hosted deployments ($0).",
       poolProfile: DEFAULT_POOL,
     },
     isSelfHosted: false,

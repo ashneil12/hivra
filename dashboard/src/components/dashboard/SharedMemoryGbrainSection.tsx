@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 
+import { PLANS } from "@/lib/subscription/plans";
+
 import styles from "./SharedMemorySettingsPanel.module.css";
+
+const formatPlanMonthlyPrice = (cents: number): string =>
+  cents % 100 === 0 ? `$${cents / 100}/mo` : `$${(cents / 100).toFixed(2)}/mo`;
 
 export type GbrainActionKind =
   | "plan"
@@ -72,9 +77,10 @@ export function SharedMemoryGbrainSection({
         <>
           <p className={styles.subcopy}>
             1-click managed gbrain inside your Hivra workspace runs inside your own workspace
-            compute pool (~0.25 vCPU / 512 MB RAM when awake, 0 MB idle) and requires Hivra Prime
-            ($19.99/mo), Pro ($39/mo), Max ($99/mo), or a self-hosted deployment ($0) for the extra
-            RAM headroom.
+            compute pool (~0.25 vCPU / 512 MB RAM when awake, 0 MB idle) and requires{" "}
+            {PLANS.fleet.name} ({formatPlanMonthlyPrice(PLANS.fleet.price)}), {PLANS.command.name}{" "}
+            ({formatPlanMonthlyPrice(PLANS.command.price)}), or a self-hosted deployment ($0) for
+            the extra RAM headroom.
           </p>
           {eligibilityReason ? <p className={styles.subcopy}>{eligibilityReason}</p> : null}
           <div className={styles.actionsRow}>

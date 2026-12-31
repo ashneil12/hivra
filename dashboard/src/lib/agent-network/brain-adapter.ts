@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { PlanKey } from "@/lib/subscription/plans";
+import { PLANS, type PlanKey } from "@/lib/subscription/plans";
 
 import {
   generateTextEmbedding,
@@ -468,8 +468,11 @@ export function validateGbrainEndpoint(endpoint: string): string {
 
 export { createGbrainHttpBrainAdapter, type GbrainHttpAdapterConfig } from "./brain-gbrain-adapter";
 
+const formatPlanMonthlyPrice = (cents: number): string =>
+  cents % 100 === 0 ? `$${cents / 100}/mo` : `$${(cents / 100).toFixed(2)}/mo`;
+
 export const GBRAIN_UPGRADE_REASON =
-  "Dedicated managed gbrain is available on Hivra Prime ($19.99/mo), Pro ($39/mo), Max ($99/mo), or self-hosted deployments ($0).";
+  `Dedicated managed gbrain is available on ${PLANS.fleet.name} (${formatPlanMonthlyPrice(PLANS.fleet.price)}), ${PLANS.command.name} (${formatPlanMonthlyPrice(PLANS.command.price)}), or self-hosted deployments ($0).`;
 
 export interface GbrainPoolProfile {
   reservedCpu: number;

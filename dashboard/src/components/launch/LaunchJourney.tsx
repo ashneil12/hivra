@@ -251,7 +251,7 @@ function withRecommendedSize(
   // A host list that is still loading reports no host; keep the size until
   // the evidence is back instead of flickering through the recommendation.
   if (current.launchRequestId !== context.restoredFor || context.loading) return current;
-  const resources = recommendedHere(current.profileId, context.mode, context.selectedTarget, context.plan);
+  const resources = recommendedHere(current.profileId === "hermes" && context.mode === "self-managed" ? "hermes-computer" : current.profileId, context.mode, context.selectedTarget, context.plan);
   return sameLaunchSize(resources, current.resources) ? current : { ...current, resources };
 }
 
@@ -1581,9 +1581,10 @@ export function LaunchJourney(
   const currentSizeLabel = sizeLabel(draft.resources, presetOptions);
   const currentFittedPreset = presetOptions.find(preset => preset.id === currentPreset?.id) ?? null;
   const sizeFitsHere = sizeWithinLimits(draft.resources, sizeLimits);
+  const sizeBelowFloor = destination.mode === "self-managed" && !wholeProviderComputer && resourceFloor !== null && (draft.resources.cpu < resourceFloor.cpu || draft.resources.ram < resourceFloor.ram);
   // Offered in a size blocker: one click to a preset that runs here.
-  const fittingPreset = !sizeFitsHere && !wholeProviderComputer ? fittingPresetFor(presetOptions, draft.resources) : null;
-  const nameProblem = draft.profileId ? launchNameProblem(draft.profileId, draft.name) : null;
+  const fittingPreset = (!sizeFitsHere || sizeBelowFloor) && !wholeProviderComputer ? fittingPresetFor(presetOptions, draft.resources) : null;
+  const nameProblem = effectiveProfileId ? launchNameProblem(effectiveProfileId, draft.name) : null;
   // The plan an upgrade blocker offers: the cheapest one this launch can go
   // ahead on afterwards. Hivra's own size is fitted again to the new plan, so
   // it offers the plan the Choose badge named; the owner's size is kept.
@@ -1642,7 +1643,7 @@ export function LaunchJourney(
     offerBrowserOff = browserOn && targetFitsWithoutBrowser;
     offerFittingPreset = true;
   }
-  else if (destination.mode === "self-managed" && !wholeProviderComputer && resourceFloor && (draft.resources.cpu < resourceFloor.cpu || draft.resources.ram < resourceFloor.ram)) {
+  else if (sizeBelowFloor && resourceFloor) {
     capacityBlocker = `${currentProfile?.name ?? "This agent"} on your own server needs at least ${resourceFloor.cpu} CPU and ${resourceFloor.ram} GB RAM.`;
     offerFittingPreset = true;
   }
@@ -1900,27 +1901,18 @@ export function LaunchJourney(
   const choosePreset = (preset: SizePreset) => {
     updateDraft({ resources: { ...preset.resources, source: "custom" } });
   };
+  const hermesSelfManagedAccess = (mode: "hivra-managed" | "self-managed") =>
+    mode === "self-managed" && draft.profileId === "hermes" && draft.modelAccess.provider !== "venice"
+      ? { modelAccess: { ...draft.modelAccess, provider: "venice" as const, model: "", vaultKeyId: null, sendSavedKey: false, baseUrl: "" } } : {};
   const chooseDestinationMode = (mode: "hivra-managed" | "self-managed") => {
     destination.setMode(mode);
     setWindowsDownloadTask(null);
-    updateDraft({
-      capacity: mode === "hivra-managed"
-        ? { mode, targetId: null }
-        : { mode, targetId: destination.selectedTarget?.id ?? destination.readyTargets[0]?.id ?? null },
-      windowsIsoDownload: null,
-    });
+    updateDraft({ capacity: mode === "hivra-managed" ? { mode, targetId: null } : { mode, targetId: destination.selectedTarget?.id ?? destination.readyTargets[0]?.id ?? null }, ...hermesSelfManagedAccess(mode), windowsIsoDownload: null });
   };
   const chooseTarget = (targetId: string) => {
     destination.setSelectedTargetId(targetId);
     setWindowsDownloadTask(null);
-    updateDraft({
-      capacity: { mode: "self-managed", targetId },
-      windowsIsoVolume: null,
-      windowsIsoEvidence: null,
-      windowsIsoSource: "unknown",
-      windowsIsoDownload: null,
-      windowsRightsAttested: false,
-    });
+    updateDraft({ capacity: { mode: "self-managed", targetId }, ...hermesSelfManagedAccess("self-managed"), windowsIsoVolume: null, windowsIsoEvidence: null, windowsIsoSource: "unknown", windowsIsoDownload: null, windowsRightsAttested: false });
   };
   const startWindowsDownload = async () => {
     const deployment = destination.deployment;
@@ -2431,15 +2423,15 @@ export function LaunchJourney(
       ? `Your ${plan.name} plan lets each ${draft.resourceKind ?? "agent"} use up to ${formatLaunchSize(plan.maxCpuPerAgent, plan.maxRamPerAgent)}, so ${currentFittedPreset.label}'s maximum stops there.`
       : `This server has ${formatLaunchSize(maximumCpuLimit, maximumRamLimit)} in total, so ${currentFittedPreset.label}'s maximum stops there.`
     : null;
-  const cost = draft.profileId ? costSummary({
-    profileId: draft.profileId,
+  const cost = effectiveProfileId ? costSummary({
+    profileId: effectiveProfileId,
     substrate,
     planName: plan?.name ?? null,
     cloudPlanAccess: planChecked && plan?.usage ? isPaidPlan(plan) ? "paid" : "free" : "unknown",
-    modelNote: modelCostNote(draft.profileId, draft.modelAccess),
+    modelNote: modelCostNote(effectiveProfileId, draft.modelAccess),
     planOnHold: planHold ? planHold.planName : null,
   }) : "";
-  const whatItCanUse = draft.profileId ? capabilitySummary(draft.profileId, { browser: browserOn }) : "";
+  const whatItCanUse = effectiveProfileId ? capabilitySummary(effectiveProfileId, { browser: browserOn }) : "";
   const launchLabel = draft.profileId === "windows" ? "Start Windows setup"
     : digitalOceanLane ? "Launch and start billing"
     : `Launch ${currentProfile?.name ?? ""}`.trim();
@@ -3027,11 +3019,11 @@ export function LaunchJourney(
                 </div>
               ) : null}
 
-              {modelAccessShown && draft.profileId ? (
+              {modelAccessShown && effectiveProfileId ? (
                 <div className={`${styles.planRow} ${styles.modelAccessRow}`}>
                   <span className={styles.planLabel} aria-hidden>Model access</span>
                   <ModelAccessControl
-                    profileId={draft.profileId}
+                    profileId={effectiveProfileId}
                     agentName={draft.name}
                     access={draft.modelAccess}
                     options={modelOptions}

@@ -26,7 +26,7 @@ export const doc: DocPage = {
       heading: "Before you start",
       paragraphs: [
         "- **A Hivra account or self-hosted install.** Hermes runs on Hivra Cloud on a paid plan, or on a compatible Proxmox VE server you connect yourself (provisioner release 2026.11.12.1 or later).",
-        "- **A paid plan for the launch described here.** See [pricing](/pricing) for managed hosting options.",
+        "- **A paid plan for Hivra Cloud, or your own compatible server ($0).** See [pricing](/pricing) for managed hosting options.",
         "- **Enough size.** Hermes needs at least 1 vCPU and 2 GB of RAM. The official installer builds Hermes's web UI on the computer, and that step is what needs the memory. Launch only offers sizes Hermes can run on: up to 8 CPU and 16 GB, limited by your plan.",
         "- **A way to pay for the model.** Either Hivra credits (if you have both card credits and token credits, Review asks which to use), a Venice API key of your own, or a provider you choose inside Hermes after it opens. The plan pays for the computer. It does not pay for model usage. [Choose how your agent gets its model](/docs/models-and-credits) compares the options.",
         "- **Hivra's runtime release.** Hermes needs a host on a recent enough Hivra runtime. New Hivra Cloud launches use one. On an existing computer, open **Settings** > **Updates** and use **Update connection service**. (Settings is called Manage in some Hivra internal copy; this page says Settings, which is the label on the agent page.)",

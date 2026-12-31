@@ -188,6 +188,7 @@ export function launchActionForGvisorCheck(targetId: string, pending: PendingLau
 }
 
 function providerVmRunsRuntime(runtimeId: string): boolean {
+  if (runtimeId === "deepseek-harness" || runtimeId === "catalog-app") return false;
   return runtimeId === "linux-desktop"
     || (PORTABLE_HIVRA_SUPPORTED_PROVIDER_VM_CATALOG_RUNTIME_IDS as readonly string[]).includes(runtimeId);
 }
