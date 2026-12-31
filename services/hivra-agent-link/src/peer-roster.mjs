@@ -65,6 +65,8 @@ export function formatRelativeAge(isoString, { nowMs = Date.now() } = {}) {
 const EPHEMERAL_PROMPT_PATTERNS = [
   /^LATEST\s+BROWSER\s+REPL\s+RESULT\b/i,
   /^You\s+are\s+an?\s+isolated\s+(?:[A-Za-z0-9_-]+\s+)?(?:browser|vision)\b/i,
+  /^(?:\/plan\s+)?You\s+are\s+(?:[A-Za-z0-9_-]+\s+)?Browser's\s+(?:fast\s+JS-REPL|autonomous\s+coding-agent)\b/i,
+  /^You\s+are\s+a\s+strict,\s*fair\s+benchmark\s+evaluator\b/i,
   /^Inspect\s+ONLY\s+the\s+screenshot\b/i,
   /^Audit\s+ONLY\b/i,
   /^Return\s+ONLY\s+JSON\b/i,

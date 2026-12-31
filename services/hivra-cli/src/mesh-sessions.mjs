@@ -259,18 +259,35 @@ function scanAntigravitySessions({ homeDir = os.homedir(), limit = 15, env = pro
     // agy --sort age lists oldest first, so fetch full list and sort descending by updated_at
     const raw = execSyncImpl("agy", ["conversations", "list", "--sort", "age", "--limit", "0"], {
       encoding: "utf8",
-      timeout: 4000,
-      maxBuffer: 4 * 1024 * 1024,
+      timeout: 5000,
+      maxBuffer: 8 * 1024 * 1024,
       env: { ...env, PATH: parts.join(pathSep) },
       stdio: ["ignore", "pipe", "pipe"],
       ...(process.platform === "win32" ? { shell: true } : {}),
     });
     const parsed = parseAgyConversationsOutput(raw);
     parsed.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
-    return parsed.slice(0, limit);
+    return limit > 0 ? parsed.slice(0, limit) : parsed;
   } catch {
     return [];
   }
+}
+
+export function findLocalSessionById(
+  sessionId,
+  { homeDir = os.homedir(), env = process.env, execSyncImpl = execFileSync } = {},
+) {
+  const needle = String(sessionId || "").trim().toLowerCase();
+  if (!needle) return null;
+  const claude = scanClaudeSessions({ homeDir, limit: 250 });
+  const claudeHit = claude.find((s) => String(s.session_id || "").toLowerCase() === needle);
+  if (claudeHit) return claudeHit;
+  const codex = scanCodexSessions({ homeDir, limit: 250 });
+  const codexHit = codex.find((s) => String(s.session_id || "").toLowerCase() === needle);
+  if (codexHit) return codexHit;
+  const agyAll = scanAntigravitySessions({ homeDir, limit: 0, env, execSyncImpl });
+  const agyHit = agyAll.find((s) => String(s.session_id || "").toLowerCase() === needle);
+  return agyHit || null;
 }
 
 export function discoverLocalSessionsWithMeta({
@@ -286,8 +303,8 @@ export function discoverLocalSessionsWithMeta({
   const filterRt = String(runtime || "all").toLowerCase();
   const hasCwdFilter = Boolean(cwd && typeof cwd === "string" && cwd.trim());
   const perRuntimeLimit = hasCwdFilter
-    ? Math.max(100, safeLimit * 5)
-    : Math.max(80, safeLimit * 4);
+    ? Math.max(200, safeLimit * 8)
+    : Math.max(250, safeLimit * 8);
 
   const sessions = [];
   if (filterRt === "all" || filterRt === "claude" || filterRt === "claude-code") {

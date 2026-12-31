@@ -6813,6 +6813,22 @@ test("#1741 Signal-vs-noise filter, unified hivra mesh CLI, zero-ID targeting, a
     const nowRef = Date.now();
     assert.equal(formatRelativeAge(new Date(nowRef - 50_000).toISOString(), { nowMs: nowRef }), "now");
     assert.equal(formatRelativeAge(new Date(nowRef - 65_000).toISOString(), { nowMs: nowRef }), "1m ago");
+    assert.equal(
+      classifyEphemeralEntry({
+        peer_id: "local:antigravity:bench:1",
+        summary: "You are a strict, fair benchmark evaluator on live runs",
+        state: "idle",
+      }).ephemeral,
+      true,
+    );
+    assert.equal(
+      classifyEphemeralEntry({
+        peer_id: "local:antigravity:harness:1",
+        summary: "You are Demo Browser's fast JS-REPL coding agent paired with a harness",
+        state: "idle",
+      }).ephemeral,
+      true,
+    );
 
     // 11. Legacy `hivra peer ask` preserves queue-unless---wake default
     const wakeCountBeforeLegacy = wakeSpawnCalls.length;

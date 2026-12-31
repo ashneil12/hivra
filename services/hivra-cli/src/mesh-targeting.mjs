@@ -20,7 +20,7 @@ import {
   resolveMeshSocketPath,
 } from "./mesh-client.mjs";
 import { SAFE_SESSION_REF_RE } from "./mesh-daemon.mjs";
-import { discoverLocalSessionsWithMeta } from "./mesh-sessions.mjs";
+import { discoverLocalSessionsWithMeta, findLocalSessionById } from "./mesh-sessions.mjs";
 import { findTccLinkedSkillEntries, resolvesToMacOsTccPath } from "./mesh-wake.mjs";
 
 export const MESH_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
@@ -529,7 +529,10 @@ export async function resolveMeshTarget(
 
   // 8. Exact session_id or repo/title match in discovered local sessions (only when online peers did not match)
   const allSessions = getSessions("all");
-  const exactSession = allSessions.find((s) => String(s.session_id || "").toLowerCase() === lower);
+  let exactSession = allSessions.find((s) => String(s.session_id || "").toLowerCase() === lower);
+  if (!exactSession && SAFE_SESSION_REF_RE.test(needle) && location !== "cloud") {
+    exactSession = findLocalSessionById(needle, { homeDir, env });
+  }
   if (exactSession) {
     const candidate = sessionToCandidatePeer(exactSession, { homeDir, env });
     const registered = autoRegister
