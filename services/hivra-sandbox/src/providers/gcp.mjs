@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { assertConfidentialSupported, SandboxError } from "../driver.mjs";
 import { buildEncryptedCloudInit } from "../guest/cloud-init.mjs";
 import { verifyConfidentialReceipt } from "../crypto/attestation.mjs";
-import { createGuestAccessdOperations, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
+import { createGuestAccessdOperations, encodePathSegment, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
 
 const GCP_PROJECT_RE = /^[a-z][a-z0-9-]{4,29}$/;
 const GCP_ZONE_RE = /^[a-z]+-[a-z]+\d+-[a-z]$/;
@@ -23,8 +23,8 @@ export function createGcpDriver(config = {}) {
   const allowInsecureLoopback = Boolean(config.allowInsecureLoopback);
   const accessd = createGuestAccessdOperations({ provider: "gcp", fetchImpl, allowInsecureLoopback });
 
-  const authHeaders = (cfg = {}) => {
-    const token = String(cfg.accessToken || config.accessToken || "").trim();
+  const authHeaders = (cfg) => {
+    const token = String(cfg?.accessToken || config.accessToken || "").trim();
     if (!token) throw new SandboxError("unauthorized", "GCP OAuth2 accessToken is required (set GCP_ACCESS_TOKEN).");
     return { authorization: `Bearer ${token}` };
   };
@@ -52,8 +52,9 @@ export function createGcpDriver(config = {}) {
       return { ok: true, provider: "gcp", project, zone };
     },
 
-    async create(spec = {}) {
-      const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+    async create(rawSpec = {}) {
+      const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      const confMode = assertConfidentialSupported(driver, spec.confidentialMode);
       const headers = authHeaders(spec);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
@@ -161,7 +162,7 @@ export function createGcpDriver(config = {}) {
       await providerJsonRequest({
         provider: "gcp",
         baseUrl,
-        path: `/instances/${encodeURIComponent(handle.providerResourceId)}/stop`,
+        path: `/instances/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}/stop`,
         method: "POST",
         headers: authHeaders(handle),
         fetchImpl,
@@ -173,7 +174,7 @@ export function createGcpDriver(config = {}) {
       await providerJsonRequest({
         provider: "gcp",
         baseUrl,
-        path: `/instances/${encodeURIComponent(handle.providerResourceId)}`,
+        path: `/instances/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}`,
         method: "DELETE",
         headers: authHeaders(handle),
         fetchImpl,

@@ -25,6 +25,9 @@ export function canonicalJson(value) {
 }
 
 export function computePublicKeySha256(publicKeyPem) {
+  if (typeof publicKeyPem !== "string" || !publicKeyPem.trim() || /PRIVATE KEY/.test(publicKeyPem)) {
+    throw new Error("Expected a public key PEM (private keys are rejected).");
+  }
   const der = createPublicKey(publicKeyPem).export({ type: "spki", format: "der" });
   return createHash("sha256").update(der).digest("hex");
 }
@@ -111,7 +114,7 @@ export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId,
     return { valid: false, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "entries_not_array" };
   }
   let pubKey;
-  if (typeof guestPublicKeyPem !== "string" || !guestPublicKeyPem.trim()) {
+  if (typeof guestPublicKeyPem !== "string" || !guestPublicKeyPem.trim() || /PRIVATE KEY/.test(guestPublicKeyPem)) {
     return { valid: false, entryCount: entries.length, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "invalid_guest_key" };
   }
   try {

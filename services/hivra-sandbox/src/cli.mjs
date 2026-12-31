@@ -169,34 +169,41 @@ function allowedFlagsForHelp(cmd, sub) {
   return allowed;
 }
 
-export function readBoundedRegularFile(filePath, { label = "file", maxBytes = MAX_KEY_FILE_BYTES } = {}) {
+export function readBoundedRegularFile(
+  filePath,
+  { label = "file", maxBytes = MAX_KEY_FILE_BYTES, fsImpl = fs } = {},
+) {
   const target = String(filePath ?? "").trim();
   if (!target) {
     throw new SandboxError("invalid_request", `Invalid empty path for ${label}.`);
   }
-  const hasNoFollow = typeof fs.constants.O_NOFOLLOW === "number";
+  const constants = fsImpl.constants || {};
+  const hasNoFollow = typeof constants.O_NOFOLLOW === "number" && constants.O_NOFOLLOW !== 0;
+  let preLstat = null;
   if (!hasNoFollow) {
-    let lstat;
     try {
-      lstat = fs.lstatSync(target);
+      preLstat = fsImpl.lstatSync(target, { bigint: true });
     } catch (err) {
       throw new SandboxError(
         "invalid_request",
         `Cannot open ${label} "${target}": ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    if (lstat.isSymbolicLink()) {
+    if (preLstat.isSymbolicLink()) {
       throw new SandboxError("invalid_request", `Refusing symlink for ${label}: ${target}`);
+    }
+    if (!preLstat.isFile()) {
+      throw new SandboxError("invalid_request", `${label} must be a regular file: ${target}`);
     }
   }
   const openFlags =
-    fs.constants.O_RDONLY |
-    (typeof fs.constants.O_NONBLOCK === "number" ? fs.constants.O_NONBLOCK : 0) |
-    (hasNoFollow ? fs.constants.O_NOFOLLOW : 0);
+    (typeof constants.O_RDONLY === "number" ? constants.O_RDONLY : 0) |
+    (typeof constants.O_NONBLOCK === "number" && constants.O_NONBLOCK !== 0 ? constants.O_NONBLOCK : 0) |
+    (hasNoFollow ? constants.O_NOFOLLOW : 0);
 
   let fd;
   try {
-    fd = fs.openSync(target, openFlags);
+    fd = fsImpl.openSync(target, openFlags);
   } catch (err) {
     if (err?.code === "ELOOP") {
       throw new SandboxError("invalid_request", `Refusing symlink for ${label}: ${target}`);
@@ -208,11 +215,14 @@ export function readBoundedRegularFile(filePath, { label = "file", maxBytes = MA
   }
 
   try {
-    const stat = fs.fstatSync(fd);
+    const stat = fsImpl.fstatSync(fd, { bigint: true });
     if (!stat.isFile()) {
       throw new SandboxError("invalid_request", `${label} must be a regular file: ${target}`);
     }
-    if (stat.size > maxBytes) {
+    if (preLstat && (preLstat.dev !== stat.dev || preLstat.ino !== stat.ino)) {
+      throw new SandboxError("invalid_request", `${label} changed during open (possible symlink race): ${target}`);
+    }
+    if (BigInt(stat.size) > BigInt(maxBytes)) {
       throw new SandboxError(
         "invalid_request",
         `${label} exceeds maximum allowed size (${maxBytes} bytes): ${target}`,
@@ -223,7 +233,7 @@ export function readBoundedRegularFile(filePath, { label = "file", maxBytes = MA
     let total = 0;
     const buf = Buffer.allocUnsafe(Math.min(65536, maxBytes + 1));
     while (true) {
-      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      const n = fsImpl.readSync(fd, buf, 0, buf.length, null);
       if (n === 0) break;
       total += n;
       if (total > maxBytes) {
@@ -237,7 +247,7 @@ export function readBoundedRegularFile(filePath, { label = "file", maxBytes = MA
     return Buffer.concat(chunks, total).toString("utf8");
   } finally {
     try {
-      fs.closeSync(fd);
+      fsImpl.closeSync(fd);
     } catch {
       // Ignore close error.
     }
@@ -558,7 +568,7 @@ export async function runCli(argv, deps = {}) {
       const providerName = String(flags.provider || "hivra-cloud");
       const driver = registry.get(providerName);
       const confidentialMode = assertConfidentialSupported(driver, flags.confidential);
-      const isByoProvider = driver.capabilities.provider !== "hivra-cloud";
+      const isByoProvider = (driver?.capabilities?.provider ?? providerName.trim().toLowerCase()) !== "hivra-cloud";
       const cpPubkeyFlagName =
         typeof flags["cp-pubkey-file"] === "string"
           ? "--cp-pubkey-file"

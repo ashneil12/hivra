@@ -281,6 +281,7 @@ export function verifyReferenceManifest(signed, trustedReleasePublicKeysPem, now
     return { valid: false, reason: "manifest_signature_invalid" };
   }
   const matched = trustedReleasePublicKeysPem.some((pem) => {
+    if (typeof pem !== "string" || /PRIVATE KEY/.test(pem)) return false;
     try {
       const pub = createPublicKey(pem);
       if (pub.asymmetricKeyType !== "ed25519") return false;

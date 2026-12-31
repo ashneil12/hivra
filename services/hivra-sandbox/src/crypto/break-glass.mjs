@@ -90,15 +90,32 @@ export function redactBreakGlassSecrets(text) {
   return safeText(text).replace(BREAK_GLASS_TOKEN_PATTERN, "[redacted]");
 }
 
-const PEM_PRIVATE_KEY_RE =
-  /-----BEGIN (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY-----/g;
-const PEM_TRUNCATED_PRIVATE_KEY_RE =
-  /-----BEGIN (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY-----[\s\S]*/g;
+const PEM_PRIVATE_BEGIN_RE = /-----BEGIN (?:[A-Z0-9-]{1,24} ){0,4}PRIVATE KEY(?: BLOCK)?-----/g;
+const PEM_PRIVATE_END_RE = /-----END (?:[A-Z0-9-]{1,24} ){0,4}PRIVATE KEY(?: BLOCK)?-----/g;
+
+function redactPemPrivateKeysLinear(input) {
+  if (!input.includes("PRIVATE KEY")) return input;
+  PEM_PRIVATE_BEGIN_RE.lastIndex = 0;
+  let out = "";
+  let pos = 0;
+  while (pos < input.length) {
+    PEM_PRIVATE_BEGIN_RE.lastIndex = pos;
+    const beginMatch = PEM_PRIVATE_BEGIN_RE.exec(input);
+    if (!beginMatch) break;
+    out += input.slice(pos, beginMatch.index);
+    out += "[redacted-private-key]";
+    PEM_PRIVATE_END_RE.lastIndex = beginMatch.index + beginMatch[0].length;
+    const endMatch = PEM_PRIVATE_END_RE.exec(input);
+    if (!endMatch) {
+      return out;
+    }
+    pos = endMatch.index + endMatch[0].length;
+  }
+  return pos === 0 ? input : out + input.slice(pos);
+}
 
 export function redactSecrets(text) {
-  return redactBreakGlassSecrets(text)
-    .replace(PEM_PRIVATE_KEY_RE, "[redacted-private-key]")
-    .replace(PEM_TRUNCATED_PRIVATE_KEY_RE, "[redacted-private-key]")
+  return redactPemPrivateKeysLinear(redactBreakGlassSecrets(text))
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [redacted]")
     .replace(/\bPVEAPIToken=[^\s"';]+/gi, "PVEAPIToken=[redacted]")
     .replace(/\bSignature=[0-9a-f]{16,}/gi, "Signature=[redacted]")
@@ -262,6 +279,9 @@ export function verifyBreakGlassToken(rawToken, options = {}) {
 
   // Verify control plane Ed25519 signature over domain + env + header + payloadBytes first
   try {
+    if (typeof options.controlPlanePublicKeyPem !== "string" || /PRIVATE KEY/.test(options.controlPlanePublicKeyPem)) {
+      return { valid: false, reason: "invalid_cp_signature", payload: null };
+    }
     const cpPub = createPublicKey(options.controlPlanePublicKeyPem);
     if (
       cpPub.asymmetricKeyType !== "ed25519" ||
@@ -296,6 +316,9 @@ export function verifyBreakGlassToken(rawToken, options = {}) {
       return { valid: false, reason: "missing_owner_signature", payload: null };
     }
     try {
+      if (typeof options.ownerPublicKeyPem !== "string" || /PRIVATE KEY/.test(options.ownerPublicKeyPem)) {
+        return { valid: false, reason: "invalid_owner_signature", payload: null };
+      }
       const ownerPub = createPublicKey(options.ownerPublicKeyPem);
       if (
         ownerPub.asymmetricKeyType !== "ed25519" ||

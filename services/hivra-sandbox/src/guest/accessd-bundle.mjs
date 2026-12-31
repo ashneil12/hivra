@@ -68,7 +68,7 @@ export function verifySignedLockdownReceipt(signedReceipt, guestPublicKeyPem, ex
       return { valid: false, reason: "accessd_digest_mismatch" };
     }
   }
-  if (typeof guestPublicKeyPem !== "string" || !guestPublicKeyPem.trim()) {
+  if (typeof guestPublicKeyPem !== "string" || !guestPublicKeyPem.trim() || /PRIVATE KEY/.test(guestPublicKeyPem)) {
     return { valid: false, reason: "invalid_guest_key" };
   }
   let pubKey;

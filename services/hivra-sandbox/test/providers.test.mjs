@@ -15,6 +15,7 @@ import {
   createHetznerDriver,
   createHivraCloudDriver,
   createProxmoxDriver,
+  isBlockedSsrfHost,
 } from "../src/providers/index.mjs";
 
 function makeMockFetch(handler) {
@@ -70,17 +71,67 @@ test("Hetzner, AWS, GCP, DigitalOcean, Proxmox, and Hivra Cloud provider HTTP co
   assert.throws(() => createGcpDriver({ zone: "us-central1-a/../../evil" }), { code: "invalid_config" });
   for (const blockedUrl of [
     "https://169.254.169.254",
+    "https://100.100.100.200",
+    "https://[::169.254.169.254]",
+    "https://[::a9fe:a9fe]",
     "https://[::ffff:169.254.169.254]",
     "https://[::ffff:127.0.0.1]",
     "https://[::ffff:0.0.0.0]",
+    "https://[64:ff9b::169.254.169.254]",
+    "https://[64:ff9b::a9fe:a9fe]",
+    "https://[64:ff9b:1::a9fe:a9fe]",
+    "https://[2002:a9fe:a9fe::1]",
+    "https://[2001:0:4136:e378:8000:63bf:5601:5601]",
+    "https://[fec0::1]",
     "https://[fd00:ec2::254]",
+    "https://[fd00:ec2::253]",
     "https://[fe90::1]",
     "https://metadata.google.internal./",
+    "https://metadata.goog/computeMetadata/v1",
+    "https://metadata/computeMetadata/v1",
+    "https://metadata.tencentyun.com/latest/meta-data/",
+    "https://metadata.platformequinix.com/metadata",
+    "https://metadata.packet.net/metadata",
+    "https://ip6-localhost:9443",
+    "https://ip6-loopback:9443",
+    "https://localhost.localdomain:9443",
+    "https://0xa9fea9fe../",
+    "https://0251.0376.0251.0376../",
+    "https://127.1../",
     "https://localhost./",
   ]) {
     const { fetchImpl } = makeMockFetch(async () => ({ body: { instanceId: "i-ssrf", accessdUrl: blockedUrl } }));
     const d = createAwsDriver({ authHeader: "AWS4-HMAC-SHA256 mock", fetchImpl });
     await assert.rejects(() => d.create(BASE_SPEC), { code: "ssrf_blocked" }, `Expected ssrf_blocked for ${blockedUrl}`);
+  }
+  // Direct isBlockedSsrfHost edge cases: non-canonical IPv4 and malformed bracketed/whitespace IPv6 fail closed
+  for (const badHost of [
+    "0251.0376.0251.0376",
+    "0xa9fea9fe",
+    "2852039166",
+    "169.254.43518",
+    "0x7f000001",
+    "0177.0.0.1",
+    "127.1",
+    "0",
+    "2001:db8:: 203.0.113.4",
+    "[2001:db8::203.0.113.4 ]",
+    "[203.0.113.10]",
+    "[localhost]",
+  ]) {
+    assert.equal(isBlockedSsrfHost(badHost, { allowLoopback: false }), true, `expected blocked for ${badHost}`);
+  }
+  assert.equal(isBlockedSsrfHost("[localhost]", { allowLoopback: true }), true);
+  assert.equal(isBlockedSsrfHost("203.0.113.10"), false);
+  assert.equal(isBlockedSsrfHost("enroll.example.com"), false);
+  // Public unicast IPv6 accessdUrl is allowed
+  {
+    const { fetchImpl } = makeMockFetch(async () => ({
+      body: { instanceId: "i-ipv6-ok", accessdUrl: "https://[2001:db8::1]:9443" },
+    }));
+    const d = createAwsDriver({ authHeader: "AWS4-HMAC-SHA256 mock", fetchImpl });
+    const h = await d.create(BASE_SPEC);
+    assert.equal(h.accessdUrl, "https://[2001:db8::1]:9443");
   }
 
   // 2. AWS: supports AMD SEV-SNP (AmdSevSnp=enabled) + BYOK KMS ARN
@@ -484,5 +535,44 @@ test("hivra-accessd revocation/audit-log wire protocol and Hivra Cloud events[] 
     );
     assert.equal(revSafe.sessionsTerminated, 0);
     assert.equal(revSafe.revokedAt, notice.revokedAt);
+
+    // 8. Hivra Cloud readAuditLog handles raw-array responses cleanly (no numeric index spread; preserves entries when unverified)
+    const { fetchImpl: rawArrayFetch } = makeMockFetch(async () => ({ body: [e1] }));
+    const dRawArray = createHivraCloudDriver({ apiKey: "mock-cloud-key", fetchImpl: rawArrayFetch });
+    const rawVerified = await dRawArray.readAuditLog(
+      { instanceId, providerResourceId: instanceId, guestPublicKeyPem: guestPubPem },
+      { verify: true },
+    );
+    assert.equal(rawVerified.verified, true);
+    assert.equal(rawVerified.entries.length, 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(rawVerified, "0"), false);
+
+    const rawUnverified = await dRawArray.readAuditLog(
+      { instanceId, providerResourceId: instanceId },
+      { verify: false },
+    );
+    assert.equal(rawUnverified.verified, false);
+    assert.equal(rawUnverified.entries.length, 1);
+
+    // 9. Dot-segment, separator, and control-char path traversal IDs + Proxmox node overrides are rejected fail-closed
+    for (const badId of [".", "..", "../admin", "id\\..\\other", "id\r\nX: 1"]) {
+      await assert.rejects(
+        () => dRawArray.stop({ instanceId: badId, providerResourceId: badId }),
+        { code: "invalid_request" },
+      );
+      await assert.rejects(
+        () => dHostileRevoke.stop({ instanceId, providerResourceId: badId }),
+        { code: "invalid_request" },
+      );
+    }
+    const dPve = createProxmoxDriver({
+      baseUrl: "https://pve.example.com:8006/api2/json",
+      apiToken: "hivra@pve!sandbox=supersecretvalue",
+      fetchImpl: rawArrayFetch,
+    });
+    await assert.rejects(
+      () => dPve.stop({ node: "../evil", instanceId, providerResourceId: "2000" }),
+      { code: "invalid_request" },
+    );
   }
 });

@@ -179,7 +179,3 @@ Every Hivra module works standalone with zero account required, or together insi
 | [`ashneil12/hivra-mesh`](https://github.com/ashneil12/hivra-mesh) | Local multi-agent peer discovery, presence, wake queueing, and artifact relay |
 | [`ashneil12/hivra-beam`](https://github.com/ashneil12/hivra-beam) | Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY daemon |
 | [`ashneil12/hivra-verify`](https://github.com/ashneil12/hivra-verify) | Machine-checkable goal contracts, diff audits, browser QA receipts, and failure ledgers |
-
-## License
-
-See [LICENSE](./LICENSE) for full license terms.

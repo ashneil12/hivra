@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { test } from "node:test";
+import { readBoundedRegularFile } from "../src/cli.mjs";
 import {
   AUDIT_CHAIN_GENESIS_PREV_HASH,
   SUPPORTED_PROVIDERS,
@@ -910,7 +911,15 @@ test("CLI create validates BYO-cloud flags cleanly, rejects SSRF/bad PEMs/contra
       "http://example.com/dek",
       "https://169.254.169.254/latest/meta-data",
       "https://metadata.google.internal/v1",
+      "https://metadata.goog/computeMetadata/v1/",
+      "https://metadata/computeMetadata/v1/",
+      "https://[::169.254.169.254]/dek",
+      "https://[::a9fe:a9fe]/dek",
       "https://[::ffff:169.254.169.254]/dek",
+      "https://[64:ff9b::169.254.169.254]/dek",
+      "https://[64:ff9b::a9fe:a9fe]/dek",
+      "https://[64:ff9b:1::169.254.169.254]/dek",
+      "https://100.100.100.200/latest/meta-data/",
       "https://127.0.0.1/dek",
       "https://enroll.example.com/dek#",
       "https://user:pass@enroll.example.com/dek",
@@ -1049,7 +1058,9 @@ test("CLI create validates BYO-cloud flags cleanly, rejects SSRF/bad PEMs/contra
       assert.equal(parsedPersist.ok, true);
       assert.equal(parsedPersist.sandbox.ephemeralShred, false);
       assert.equal(parsedPersist.sandbox.expectedAccessdSha256, pinnedAccessdSha);
-      assert.ok(seenBodies[0].user_data.includes("https://enroll.example.com/v1/dek"));
+      const enrollMatch = seenBodies[0].user_data.match(/--enrollment-url '([^']+)'/);
+      assert.ok(enrollMatch, "expected --enrollment-url argument in cloud-init user_data");
+      assert.equal(new URL(enrollMatch[1]).href, "https://enroll.example.com/v1/dek");
       assert.ok(seenBodies[0].user_data.includes(`ACCESSD_SHA256='${pinnedAccessdSha}'`));
 
       let outEph = "";
@@ -1122,6 +1133,88 @@ test("CLI create validates BYO-cloud flags cleanly, rejects SSRF/bad PEMs/contra
         await assert.rejects(
           () => registry.get(provider).create(),
           (err) => err.code === "unauthorized" && err.message.includes(envVar),
+        );
+        await assert.rejects(
+          () => registry.get(provider).create(null),
+          (err) => err.code === "unauthorized" && err.message.includes(envVar),
+        );
+      }
+
+      // Mock registry driver omitting capabilities does not throw TypeError / cli_error (case-insensitive hivra-cloud)
+      let mockErr = "";
+      let mockOut = "";
+      const mockCode = await runCli(["create", "--provider", "HIVRA-CLOUD", "--json"], {
+        env: {},
+        registry: {
+          get: () => ({
+            create: async () => ({ provider: "hivra-cloud", instanceId: "sbx-mock" }),
+          }),
+        },
+        io: { stdout: (s) => { mockOut += s; }, stderr: (s) => { mockErr += s; } },
+      });
+      assert.equal(mockCode, 0, `unexpected error for mock driver without capabilities: ${mockErr}`);
+      assert.equal(JSON.parse(mockOut).sandbox.instanceId, "sbx-mock");
+    }
+
+    // 7b. Non-POSIX / Windows fallback in readBoundedRegularFile (O_NOFOLLOW === 0 or undefined)
+    {
+      const regFile = path.join(tmp, "regular-key.pem");
+      fs.writeFileSync(regFile, cpPubPem);
+      const subDir = path.join(tmp, "subdir");
+      fs.mkdirSync(subDir);
+      const symLink = path.join(tmp, "symlink-key.pem");
+      fs.symlinkSync(regFile, symLink);
+
+      for (const noFollowVal of [0, undefined]) {
+        let openCalls = 0;
+        const winFs = {
+          constants: { O_RDONLY: fs.constants.O_RDONLY, O_NOFOLLOW: noFollowVal },
+          lstatSync: (...a) => fs.lstatSync(...a),
+          openSync: (...a) => {
+            openCalls += 1;
+            return fs.openSync(...a);
+          },
+          fstatSync: (...a) => fs.fstatSync(...a),
+          readSync: (...a) => fs.readSync(...a),
+          closeSync: (...a) => fs.closeSync(...a),
+        };
+
+        // Regular file reads cleanly
+        assert.equal(readBoundedRegularFile(regFile, { label: "--cp-pubkey-file", fsImpl: winFs }), cpPubPem);
+        assert.equal(openCalls, 1);
+
+        // Symlink refused BEFORE openSync
+        openCalls = 0;
+        assert.throws(
+          () => readBoundedRegularFile(symLink, { label: "--cp-pubkey-file", fsImpl: winFs }),
+          /Refusing symlink/,
+        );
+        assert.equal(openCalls, 0);
+
+        // Directory refused with "must be a regular file" BEFORE openSync (prevents Windows EISDIR/EPERM and blocking pipes)
+        openCalls = 0;
+        assert.throws(
+          () => readBoundedRegularFile(subDir, { label: "--cp-pubkey-file", fsImpl: winFs }),
+          /must be a regular file/,
+        );
+        assert.equal(openCalls, 0);
+
+        // Simulated TOCTOU dev/ino swap between lstatSync and fstatSync is rejected
+        const raceFs = {
+          ...winFs,
+          fstatSync: (fd, opts) => {
+            const st = fs.fstatSync(fd, opts);
+            return {
+              isFile: () => true,
+              dev: st.dev,
+              ino: st.ino + 1n,
+              size: st.size,
+            };
+          },
+        };
+        assert.throws(
+          () => readBoundedRegularFile(regFile, { label: "--cp-pubkey-file", fsImpl: raceFs }),
+          /changed during open/,
         );
       }
     }

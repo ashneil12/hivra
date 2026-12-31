@@ -2,7 +2,7 @@ import { assertConfidentialSupported, SandboxError } from "../driver.mjs";
 import { verifyConfidentialReceipt } from "../crypto/attestation.mjs";
 import { computePublicKeySha256, extractGuestAuditChainEntries, verifyAuditChain } from "../crypto/audit-chain.mjs";
 import { verifySignedLockdownReceipt } from "../guest/accessd-bundle.mjs";
-import { providerJsonRequest } from "./http.mjs";
+import { encodePathSegment, providerJsonRequest } from "./http.mjs";
 
 const DEFAULT_HIVRA_API = "https://hivra.cloud";
 
@@ -15,8 +15,8 @@ export function createHivraCloudDriver(config = {}) {
   const fetchImpl = config.fetchImpl || globalThis.fetch;
   const allowInsecureLoopback = Boolean(config.allowInsecureLoopback);
 
-  const authHeaders = (cfg = {}) => {
-    const key = String(cfg.apiKey || config.apiKey || "").trim();
+  const authHeaders = (cfg) => {
+    const key = String(cfg?.apiKey || config.apiKey || "").trim();
     if (!key) throw new SandboxError("unauthorized", "Hivra Cloud API key is required (set HIVRA_API_KEY).");
     return { authorization: `Bearer ${key}` };
   };
@@ -43,8 +43,9 @@ export function createHivraCloudDriver(config = {}) {
       return { ok: true, provider: "hivra-cloud", reachable: Boolean(resp) };
     },
 
-    async create(spec = {}) {
-      const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+    async create(rawSpec = {}) {
+      const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      const confMode = assertConfidentialSupported(driver, spec.confidentialMode);
       const headers = authHeaders(spec);
       const security = {
         encryptionTier: confMode === "none" ? "standard" : "confidential",
@@ -87,7 +88,7 @@ export function createHivraCloudDriver(config = {}) {
       const resp = await providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}/attestation`,
+        path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}/attestation`,
         headers: authHeaders(handle),
         fetchImpl,
         allowInsecureLoopback,
@@ -136,7 +137,7 @@ export function createHivraCloudDriver(config = {}) {
         : await providerJsonRequest({
             provider: "hivra-cloud",
             baseUrl,
-            path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}/attestation`,
+            path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}/attestation`,
             headers: authHeaders(handle),
             fetchImpl,
             allowInsecureLoopback,
@@ -181,7 +182,7 @@ export function createHivraCloudDriver(config = {}) {
       return providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}/exec`,
+        path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}/exec`,
         method: "POST",
         headers: authHeaders(handle),
         body: { command },
@@ -194,7 +195,7 @@ export function createHivraCloudDriver(config = {}) {
       return providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}/access-grants`,
+        path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}/access-grants`,
         method: "POST",
         headers: authHeaders(handle),
         body: {
@@ -214,7 +215,7 @@ export function createHivraCloudDriver(config = {}) {
       return providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}/access-grants${qs}`,
+        path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}/access-grants${qs}`,
         method: "GET",
         headers: authHeaders(handle),
         fetchImpl,
@@ -226,7 +227,7 @@ export function createHivraCloudDriver(config = {}) {
       return providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/access-grants/${encodeURIComponent(grantId)}`,
+        path: `/api/v1/access-grants/${encodePathSegment(grantId, "grantId")}`,
         method: "DELETE",
         headers: authHeaders(handle),
         fetchImpl,
@@ -239,11 +240,12 @@ export function createHivraCloudDriver(config = {}) {
       const resp = await providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}/access-log${qs}`,
+        path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}/access-log${qs}`,
         headers: authHeaders(handle),
         fetchImpl,
         allowInsecureLoopback,
       });
+      const base = resp && typeof resp === "object" && !Array.isArray(resp) ? resp : {};
       if (opts.verify) {
         const pinnedKey = handle.guestPublicKeyPem || opts.guestPublicKeyPem;
         if (!pinnedKey) {
@@ -263,17 +265,22 @@ export function createHivraCloudDriver(config = {}) {
         if (!check.valid) {
           throw new SandboxError("audit_chain_invalid", `Audit chain invalid: ${check.reason}`, check);
         }
-        return { ...resp, entries, verified: true, verification: check };
+        return { ...base, entries, verified: true, verification: check };
       }
-      const base = resp && typeof resp === "object" && !Array.isArray(resp) ? resp : {};
-      return { ...base, verified: false, verification: null };
+      const rawEntries = Array.isArray(resp) ? resp : undefined;
+      return {
+        ...base,
+        ...(rawEntries ? { entries: rawEntries } : {}),
+        verified: false,
+        verification: null,
+      };
     },
 
     async stop(handle) {
       await providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}/stop`,
+        path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}/stop`,
         method: "POST",
         headers: authHeaders(handle),
         fetchImpl,
@@ -286,7 +293,7 @@ export function createHivraCloudDriver(config = {}) {
       const resp = await providerJsonRequest({
         provider: "hivra-cloud",
         baseUrl,
-        path: `/api/v1/sandboxes/${encodeURIComponent(handle.instanceId)}?cryptoShred=${requestShred ? "true" : "false"}`,
+        path: `/api/v1/sandboxes/${encodePathSegment(handle?.instanceId, "instanceId")}?cryptoShred=${requestShred ? "true" : "false"}`,
         method: "DELETE",
         headers: authHeaders(handle),
         fetchImpl,

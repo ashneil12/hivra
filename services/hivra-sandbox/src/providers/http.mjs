@@ -26,44 +26,217 @@ export function isValidIpv4Address(raw) {
   return true;
 }
 
-function stripTrailingDotsLinear(raw) {
-  let end = raw.length;
-  while (end > 0 && raw.charCodeAt(end - 1) === 46) {
-    end -= 1;
+const UNSAFE_PATH_SEGMENT_RE = /[/\\%?#\x00-\x1f\x7f]/;
+
+export function encodePathSegment(value, label = "id") {
+  const clean = String(value ?? "").trim();
+  if (!clean || clean === "." || clean === ".." || UNSAFE_PATH_SEGMENT_RE.test(clean)) {
+    throw new SandboxError("invalid_request", `Invalid path segment for ${label}.`);
   }
-  return raw.slice(0, end);
+  return encodeURIComponent(clean);
+}
+
+function parseFlexibleIpv4Octets(raw) {
+  if (typeof raw !== "string" || !raw) return null;
+  const parts = raw.split(".");
+  if (parts.length < 1 || parts.length > 4) return null;
+  const nums = [];
+  for (const part of parts) {
+    if (!part) return null;
+    let val;
+    if (/^0x[0-9a-f]+$/i.test(part)) {
+      val = Number.parseInt(part.slice(2), 16);
+    } else if (/^0[0-7]+$/.test(part)) {
+      val = Number.parseInt(part, 8);
+    } else if (/^(?:0|[1-9][0-9]*)$/.test(part)) {
+      val = Number.parseInt(part, 10);
+    } else {
+      return null;
+    }
+    if (!Number.isSafeInteger(val) || val < 0) return null;
+    nums.push(val);
+  }
+  const lastIdx = nums.length - 1;
+  for (let i = 0; i < lastIdx; i += 1) {
+    if (nums[i] > 255) return null;
+  }
+  const maxLast = 256 ** (4 - lastIdx);
+  if (nums[lastIdx] >= maxLast) return null;
+  let combined = nums[lastIdx];
+  for (let i = 0; i < lastIdx; i += 1) {
+    combined += nums[i] * 256 ** (3 - i);
+  }
+  return [
+    (combined >>> 24) & 0xff,
+    (combined >>> 16) & 0xff,
+    (combined >>> 8) & 0xff,
+    combined & 0xff,
+  ];
+}
+
+function isBlockedIpv4Octets(a, b, c, d, { allowLoopback = false } = {}) {
+  // Unspecified / "this network" 0.0.0.0/8
+  if (a === 0) return true;
+  // Loopback 127.0.0.0/8
+  if (a === 127) return !allowLoopback;
+  // Link-local & AWS/GCP/Azure/Oracle/DO/Hetzner IMDS 169.254.0.0/16
+  if (a === 169 && b === 254) return true;
+  // Alibaba Cloud IMDS 100.100.100.200
+  if (a === 100 && b === 100 && c === 100 && d === 200) return true;
+  // Multicast & reserved 224.0.0.0/3
+  if (a >= 224) return true;
+  return false;
+}
+
+function parseIpv6Groups(raw) {
+  if (!raw || raw !== raw.trim() || raw.includes("%") || /\s/.test(raw)) return null;
+  let body = raw;
+  let embeddedIpv4Groups = null;
+  const lastColon = body.lastIndexOf(":");
+  if (lastColon === -1) return null;
+  const tail = body.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    if (tail !== tail.trim() || !isValidIpv4Address(tail)) return null;
+    const octets = tail.split(".").map(Number);
+    embeddedIpv4Groups = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]];
+    body = body.slice(0, lastColon);
+    if (body === ":") {
+      body = "::";
+    } else if (body.endsWith(":")) {
+      body = `${body}:`;
+    }
+  }
+  const doubleColonParts = body.split("::");
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (segment) => {
+    if (!segment) return [];
+    const tokens = segment.split(":");
+    const nums = [];
+    for (const tok of tokens) {
+      if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+      nums.push(Number.parseInt(tok, 16));
+    }
+    return nums;
+  };
+
+  const left = parseSide(doubleColonParts[0]);
+  if (!left) return null;
+  const right = doubleColonParts.length === 2 ? parseSide(doubleColonParts[1]) : [];
+  if (!right) return null;
+  if (embeddedIpv4Groups) {
+    right.push(...embeddedIpv4Groups);
+  }
+
+  if (doubleColonParts.length === 1) {
+    const combined = [...left, ...right];
+    return combined.length === 8 ? combined : null;
+  }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
 }
 
 export function isBlockedSsrfHost(hostname, { allowLoopback = false } = {}) {
-  let h = stripTrailingDotsLinear(String(hostname || "").trim().toLowerCase());
+  const raw = String(hostname || "").trim().toLowerCase();
+  if (!raw || /\s/.test(raw) || raw.startsWith(".") || raw.includes("..")) return true;
+  const h = raw.endsWith(".") ? raw.slice(0, -1) : raw;
   if (!h) return true;
-  const isBracketed = h.startsWith("[") && h.endsWith("]");
-  const unwrapped = isBracketed ? h.slice(1, -1) : h;
 
-  // Exact loopback allow check (only when explicitly enabled)
-  if (unwrapped === "127.0.0.1" || unwrapped === "::1" || unwrapped === "localhost") {
-    return !allowLoopback;
+  // Any bracketed host or host containing ':' MUST parse strictly as IPv6 (fail closed otherwise)
+  if (h.startsWith("[") || h.endsWith("]") || h.includes(":")) {
+    const isBracketed = h.startsWith("[") && h.endsWith("]");
+    if ((h.startsWith("[") || h.endsWith("]")) && !isBracketed) return true;
+    const unwrapped = isBracketed ? h.slice(1, -1) : h;
+    const g = parseIpv6Groups(unwrapped);
+    if (!g) return true;
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = g;
+    // Unspecified ::
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && g7 === 0) {
+      return true;
+    }
+    // Loopback ::1
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && g7 === 1) {
+      return !allowLoopback;
+    }
+    // Deprecated IPv4-compatible IPv6 ::/96 (e.g. ::169.254.169.254 / ::a9fe:a9fe)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return true;
+    }
+    // IPv4-mapped IPv6 ::ffff:0:0/96
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      return true;
+    }
+    // IPv4-translated IPv6 ::ffff:0:0:0/96
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+      return true;
+    }
+    // NAT64 Well-Known Prefix 64:ff9b::/96 & Local-Use 64:ff9b:1::/48
+    if (
+      g0 === 0x0064 &&
+      g1 === 0xff9b &&
+      ((g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) || g2 === 0x0001)
+    ) {
+      return true;
+    }
+    // Teredo 2001:0000::/32 (embeds inverted client IPv4)
+    if (g0 === 0x2001 && g1 === 0x0000) {
+      return true;
+    }
+    // 6to4 2002::/16 embedding a blocked IPv4 address
+    if (g0 === 0x2002) {
+      const a = (g1 >> 8) & 0xff;
+      const b = g1 & 0xff;
+      const c = (g2 >> 8) & 0xff;
+      const d = g2 & 0xff;
+      if (isBlockedIpv4Octets(a, b, c, d, { allowLoopback: false })) {
+        return true;
+      }
+    }
+    // Link-local fe80::/10 and deprecated site-local fec0::/10
+    if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) {
+      return true;
+    }
+    // Multicast ff00::/8
+    if ((g0 & 0xff00) === 0xff00) {
+      return true;
+    }
+    // AWS EC2 internal IPv6 prefix fd00:ec2::/32 (includes IMDSv2 fd00:ec2::254 & VPC DNS fd00:ec2::253)
+    if (g0 === 0xfd00 && g1 === 0x0ec2) {
+      return true;
+    }
+    return false;
   }
-  if (unwrapped.endsWith(".localhost")) {
-    return !allowLoopback;
-  }
-  // Unspecified / loopback / link-local IPv4 ranges
-  if (unwrapped === "0.0.0.0" || unwrapped.startsWith("0.")) return true;
-  if (unwrapped.startsWith("127.")) return !allowLoopback;
-  if (unwrapped.startsWith("169.254.")) return true;
-  // IPv6 unspecified, link-local fe80::/10 (fe80..febf), AWS IMDSv2 IPv6, and IPv4-mapped/compatible IPv6 (::ffff:*, 0:0:0:0:0:ffff:*)
+
+  // Loopback hostnames and standard Linux /etc/hosts loopback aliases
   if (
-    unwrapped === "::" ||
-    unwrapped === "0:0:0:0:0:0:0:0" ||
-    unwrapped === "0:0:0:0:0:0:0:1" ||
-    unwrapped === "fd00:ec2::254" ||
-    /^fe[89ab][0-9a-f]:/.test(unwrapped) ||
-    unwrapped.startsWith("::ffff:") ||
-    unwrapped.includes(":ffff:")
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h === "localhost.localdomain" ||
+    h === "ip6-localhost" ||
+    h === "ip6-loopback"
+  ) {
+    return !allowLoopback;
+  }
+  // Cloud metadata hostnames (GCP, AWS, Tencent, Equinix/Packet, generic internal)
+  if (
+    h === "metadata" ||
+    h === "metadata.goog" ||
+    h.endsWith(".metadata.goog") ||
+    h === "metadata.google.internal" ||
+    h === "metadata.tencentyun.com" ||
+    h === "metadata.platformequinix.com" ||
+    h === "metadata.packet.net" ||
+    h === "instance-data" ||
+    h.endsWith(".internal")
   ) {
     return true;
   }
-  if (unwrapped === "metadata.google.internal" || unwrapped.endsWith(".internal")) return true;
+  // IPv4 (canonical dotted-quad plus octal/hex/decimal/shorthand inet_aton forms)
+  const ipv4Octets = parseFlexibleIpv4Octets(h);
+  if (ipv4Octets) {
+    return isBlockedIpv4Octets(ipv4Octets[0], ipv4Octets[1], ipv4Octets[2], ipv4Octets[3], { allowLoopback });
+  }
   return false;
 }
 

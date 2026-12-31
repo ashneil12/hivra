@@ -102,8 +102,16 @@ test("cloud-init lockdown burns SSH keys, blacklists all 12 QGA RPCs, disables c
   for (const blockedEnrollmentUrl of [
     "https://169.254.169.254/latest/meta-data",
     "https://metadata.google.internal/v1",
+    "https://metadata.goog/computeMetadata/v1/",
+    "https://metadata/computeMetadata/v1/",
     "https://[fd00:ec2::254]/dek",
+    "https://[::169.254.169.254]/dek",
+    "https://[::a9fe:a9fe]/dek",
     "https://[::ffff:169.254.169.254]/dek",
+    "https://[64:ff9b::169.254.169.254]/dek",
+    "https://[64:ff9b::a9fe:a9fe]/dek",
+    "https://[64:ff9b:1::169.254.169.254]/dek",
+    "https://100.100.100.200/latest/meta-data/",
     "https://127.0.0.1/dek",
     "https://enroll.example.com/v1/dek#",
   ]) {

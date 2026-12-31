@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { assertConfidentialSupported, SandboxError } from "../driver.mjs";
 import { buildEncryptedCloudInit } from "../guest/cloud-init.mjs";
-import { createGuestAccessdOperations, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
+import { createGuestAccessdOperations, encodePathSegment, providerJsonRequest, validateProviderBaseUrl } from "./http.mjs";
 
 const DEFAULT_DO_API = "https://api.digitalocean.com/v2";
 
@@ -34,16 +34,17 @@ export function createDigitalOceanDriver(config = {}) {
         provider: "digitalocean",
         baseUrl,
         path: "/account",
-        headers: authHeaders(cfg.apiToken),
+        headers: authHeaders(cfg?.apiToken),
         fetchImpl,
         allowInsecureLoopback,
       });
       return { ok: true, provider: "digitalocean", status: resp?.account?.status || "active" };
     },
 
-    async create(spec = {}) {
-      assertConfidentialSupported(driver, spec?.confidentialMode);
-      const headers = authHeaders(spec?.apiToken);
+    async create(rawSpec = {}) {
+      const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+      assertConfidentialSupported(driver, spec.confidentialMode);
+      const headers = authHeaders(spec.apiToken);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -99,7 +100,7 @@ export function createDigitalOceanDriver(config = {}) {
       await providerJsonRequest({
         provider: "digitalocean",
         baseUrl,
-        path: `/droplets/${encodeURIComponent(handle.providerResourceId)}/actions`,
+        path: `/droplets/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}/actions`,
         method: "POST",
         headers: authHeaders(handle.apiToken),
         body: { type: "shutdown" },
@@ -112,7 +113,7 @@ export function createDigitalOceanDriver(config = {}) {
       await providerJsonRequest({
         provider: "digitalocean",
         baseUrl,
-        path: `/droplets/${encodeURIComponent(handle.providerResourceId)}`,
+        path: `/droplets/${encodePathSegment(handle?.providerResourceId, "providerResourceId")}`,
         method: "DELETE",
         headers: authHeaders(handle.apiToken),
         fetchImpl,

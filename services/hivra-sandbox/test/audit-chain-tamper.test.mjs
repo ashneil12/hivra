@@ -3,9 +3,11 @@ import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import {
   AUDIT_CHAIN_GENESIS_PREV_HASH,
+  computePublicKeySha256,
   createSignedAuditEntry,
   verifyAuditChain,
 } from "../src/crypto/audit-chain.mjs";
+import { createSignedLockdownReceipt, verifySignedLockdownReceipt } from "../src/guest/accessd-bundle.mjs";
 
 test("tamper-evident SHA-256 hash chain detects deletion, reordering, summary mutation, and forged guest signatures", () => {
   const guest = generateKeyPairSync("ed25519");
@@ -100,4 +102,26 @@ test("tamper-evident SHA-256 hash chain detects deletion, reordering, summary mu
   const nonStringKey = verifyAuditChain([e1], { key: guestPub }, instanceId);
   assert.equal(nonStringKey.valid, false);
   assert.equal(nonStringKey.reason, "invalid_guest_key");
+
+  // 7. Offline verifiers reject PRIVATE KEY PEMs fail-closed instead of deriving public keys
+  assert.throws(() => computePublicKeySha256(guestPriv), /private keys are rejected/i);
+  const privAudit = verifyAuditChain([e1], guestPriv, instanceId);
+  assert.equal(privAudit.valid, false);
+  assert.equal(privAudit.reason, "invalid_guest_key");
+
+  const signedLockdown = createSignedLockdownReceipt(
+    {
+      instanceId,
+      luksActive: true,
+      sshKeysPurged: true,
+      cloudInitDisabled: true,
+      qgaExecDisabled: true,
+      serialConsoleDisabled: true,
+      accessdSha256: "b".repeat(64),
+    },
+    guestPriv,
+  );
+  const privLockdown = verifySignedLockdownReceipt(signedLockdown.receipt, guestPriv, { instanceId });
+  assert.equal(privLockdown.valid, false);
+  assert.equal(privLockdown.reason, "invalid_guest_key");
 });
