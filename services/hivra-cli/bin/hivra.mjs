@@ -2,6 +2,18 @@
 
 const argv = process.argv.slice(2);
 
+process.stdout.on("error", (err) => {
+  if (err && err.code === "EPIPE") {
+    if (process.exitCode == null) process.exitCode = 0;
+    return;
+  }
+  throw err;
+});
+process.stderr.on("error", (err) => {
+  if (err && err.code === "EPIPE") return;
+  throw err;
+});
+
 async function main() {
   if (argv[0] === "hook") {
     if (argv[1] === "osc7501" || argv[1] === "osc7577") {
@@ -22,6 +34,10 @@ main()
     }
   })
   .catch(async (error) => {
+    if (error && error.code === "EPIPE") {
+      if (process.exitCode == null) process.exitCode = 0;
+      return;
+    }
     const sepIdx = argv.indexOf("--");
     const flagArgs = sepIdx === -1 ? argv : argv.slice(0, sepIdx);
     const wantsJson = flagArgs.includes("--json");
@@ -38,10 +54,14 @@ main()
     } catch {
       // Fall back to raw message if redactor fails to load.
     }
-    if (wantsJson) {
-      process.stdout.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
-    } else {
-      process.stderr.write(`${msg}\n`);
+    try {
+      if (wantsJson) {
+        process.stdout.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
+      } else {
+        process.stderr.write(`${msg}\n`);
+      }
+    } catch {
+      // Ignore broken pipe on stderr/stdout.
     }
     process.exitCode = 1;
   });

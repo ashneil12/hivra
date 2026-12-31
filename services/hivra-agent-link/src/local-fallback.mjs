@@ -352,7 +352,7 @@ export async function executeLocalMemoryTool({
       if (!slug) return textResult("Slug is required.", true);
       const res = localMem.forgetLocalMemory({ slug, localMemoryDir, env });
       if (!res.deleted) {
-        return textResult(`Local memory page "${slug}" not found.`, true);
+        return textResult(`Local memory page "${slug}" is already archived (not found).`, false);
       }
       return textResult(`Archived local memory page "${res.slug}".`);
     }

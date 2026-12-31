@@ -75,7 +75,7 @@ export const SANDBOX_HELP_TEXT = [
   "  hivra sandbox ports <sandbox-id-or-name> [--url <hub-url>] [--json]",
   "  hivra sandbox start <sandbox-id-or-name> [--url <hub-url>] [--json]",
   "  hivra sandbox stop <sandbox-id-or-name> [--url <hub-url>] [--json]",
-  "  hivra sandbox rm <sandbox-id-or-name> [--url <hub-url>] [--json]",
+  "  hivra sandbox rm <sandbox-id-or-name> [--dry-run] [--yes] [--url <hub-url>] [--json]",
   "",
   "Aliases:",
   "  hivra sandboxes <verb>   Fully compatible alias (create -> new, list -> ls, delete -> rm)",
@@ -1390,10 +1390,46 @@ export async function runSandboxCommand({
     }
 
     if (action === "rm") {
+      const targetRef = String(positionals[2] || "").trim();
+      if (!targetRef) {
+        throw createSandboxCliError({
+          code: "validation_error",
+          status: 400,
+          message: "Sandbox ID or name is required.",
+          nextStep: "Run `hivra sandbox rm <sandbox-id-or-name> --dry-run` to preview or `--yes` to confirm deletion.",
+        });
+      }
+      const dryRun = flagBool(flags["dry-run"], false);
+      const confirmed = flagBool(flags.yes, false) || flagBool(flags.force, false);
+      if (dryRun) {
+        let resolvedId = UUID_REGEX.test(targetRef) ? targetRef : null;
+        if (!resolvedId && hubUrl && token) {
+          resolvedId = await resolveSandboxIdOrThrow({
+            hubUrl,
+            token,
+            idOrName: targetRef,
+            fetchImpl,
+          });
+        }
+        const dryPayload = {
+          ok: true,
+          dryRun: true,
+          deleted: false,
+          action: "rm",
+          target: targetRef,
+          ...(resolvedId ? { id: resolvedId } : {}),
+        };
+        writeOut(dryPayload, {
+          json,
+          lines: [`DRY RUN  Would delete sandbox: ${resolvedId || targetRef}`],
+          stdout,
+        });
+        return 0;
+      }
       const id = await resolveSandboxIdOrThrow({
         hubUrl,
         token,
-        idOrName: positionals[2],
+        idOrName: targetRef,
         fetchImpl,
       });
       const res = await sandboxApiRequest({
@@ -1405,7 +1441,7 @@ export async function runSandboxCommand({
       });
       const result = res.data || { id, deleted: true, status: "deleted" };
       writeOut(
-        { ok: true, ...result },
+        { ok: true, ...(confirmed ? { confirmed: true } : {}), ...result },
         { json, lines: [`Sandbox deleted: ${result.id || id}`], stdout },
       );
       return 0;

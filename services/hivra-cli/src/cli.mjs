@@ -265,7 +265,57 @@ const BOOLEAN_FLAGS = new Set([
   "no-browser",
   "verify",
   "sandbox",
+  "yes",
 ]);
+
+const KNOWN_CLI_FLAGS = new Set([
+  ...BOOLEAN_FLAGS,
+  "accept-memory-consent", "access", "ack", "action", "actor", "actual-count", "actual-state",
+  "actualCount", "actualState", "address", "agent", "agents", "alias", "all", "allow",
+  "allow-docker", "allow-domains", "allow-partial", "allowPartial", "api-key", "api-key-env",
+  "app", "app-name", "apply", "apply-mode", "artifacts", "assigned-to", "attach", "ban",
+  "base64", "before", "bg", "billing", "blind-review", "body", "brain-state-dir", "brief",
+  "brief-file", "bundle", "bundle-id", "category", "checkpoint", "checkpoint-id", "cidr",
+  "claim", "claim-token", "claude", "clear-cmd", "clear-first", "client", "cloud", "cmd",
+  "code", "codex", "combo", "command", "computer", "config", "connect-ports", "constraint",
+  "constraints", "cookie-profile", "count", "cpu", "cursor", "cwd", "daemon-port", "delivery",
+  "deny", "dev-cmd", "diff", "dir", "disabled", "discovery-port", "domain", "dry-run",
+  "egress", "email", "enabled", "env", "env-from", "expect", "expect-state", "expect-unit",
+  "expectState", "expected-count", "expected-revision", "expectedCount", "expose", "feedback",
+  "file", "files", "finding", "for", "force", "force-pointer", "from", "from-env", "global",
+  "goal", "goal-contract", "goalContract", "gpu", "grantee", "grantee-type", "health-path",
+  "help", "hmac-env", "host", "hub", "id", "idempotency-key", "idle-timeout",
+  "include-static-text", "include-transcripts", "include-video", "instance", "instruction",
+  "instructions", "interval", "isolation", "json", "keep-auth", "kind", "label", "lan",
+  "launch", "lead", "lid-closed", "limit", "live-qa", "local", "local-memory-dir",
+  "local-only", "mark-read", "max-duration", "max-mutants", "max-pages", "members", "memory",
+  "memory-scope", "message", "min-ram", "mode", "model", "models", "modifiers", "mount-point",
+  "move-id", "mutate", "name", "network", "new-slug", "next", "no-agents", "no-auto-claim",
+  "no-autostart", "no-browser", "no-clear", "no-commands", "no-git", "no-hooks", "no-lan",
+  "no-lid-closed", "no-mcp", "no-memory", "no-mesh", "no-models", "no-overflow", "no-ping",
+  "no-power", "no-refresh", "no-revoke", "no-screen", "no-shallow", "no-start-session",
+  "no-static-text", "no-verify", "note", "observe-after", "offset", "onscreen-only", "out",
+  "packet", "parent", "password-env", "path", "peek", "peer", "phase", "pinned", "pitch",
+  "pitch-count", "plan", "port", "ports", "postgres", "prefer-postgres", "preset",
+  "preview-slug", "priority", "profile", "project", "prompt", "proof-screenshot", "protect",
+  "protected-suite", "provider", "q", "query", "ram", "reason", "receipt", "redesign-url",
+  "ref", "refresh", "refresh-cache-only", "remote-cwd", "reply-to", "repo", "repro", "req",
+  "request-id", "require", "require-screen", "response", "restore-power", "reviewer", "risk",
+  "role", "run", "runtime", "sandbox", "scope", "scopes", "screenshot", "screenshot-after",
+  "screenshot-path", "secrets-env", "selection-mode", "service", "session", "session-id",
+  "share-uri", "sidecar-url", "silence-timeout", "since-days", "site-type", "size", "slug",
+  "socket", "source", "sources", "starter", "state", "state-dir", "status", "stdin",
+  "stdin-json", "subnet", "summary", "sync", "tag", "tags", "tail", "target", "target-id",
+  "text", "thread", "threshold", "tier", "timeout", "title", "to", "token", "token-env",
+  "ttl", "type", "until", "url", "verdict", "verified", "verify", "version", "video-model",
+  "video-provider", "video-source", "wait", "wake", "watch", "window-relative", "with-git",
+  "with-mcp", "workspace", "yes",
+  "window-id", "windowId", "pid", "max-elements", "max-width", "max-height",
+  "x", "y", "delta-x", "delta-y", "from-x", "from-y", "to-x", "to-y",
+  "timeout-ms", "max-steps",
+]);
+
+const ROOT_ALLOWED_FLAGS = new Set(["help", "version", "json", "state-dir"]);
 const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next", "expect", "req", "allow", "protect", "finding", "path", "expose", "ports", "scope", "scopes"]);
 const STRING_VALUE_FLAGS = new Set([
   "body",
@@ -390,7 +440,7 @@ export function parseFlags(argv) {
     if (token.startsWith("--")) {
       const body = token.slice(2);
       const eqIdx = body.indexOf("=");
-      const isMemNonCheckpoint = positionals[0] === "mem" && positionals[1] !== "checkpoint";
+      const isMemNonCheckpoint = (positionals[0] === "mem" || positionals[0] === "memory") && positionals[1] !== "checkpoint";
       const isSandboxCmd = positionals[0] === "sandbox" || positionals[0] === "sandboxes";
       const isRepeatable = (k) =>
         (REPEATABLE_STRING_FLAGS.has(k) && !isMemNonCheckpoint) || (isSandboxCmd && k === "env");
@@ -531,7 +581,7 @@ function helpText() {
     "  hivra computers list [--json]",
     "  hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>] [--json]",
     "  hivra computers inspect <name-or-id> [--json]",
-    "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+    "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--dry-run] [--yes] [--json]",
     "  hivra access <grant|list|revoke|log> <id> [flags] [--json]",
     "  hivra attestation verify <id> [--type computer|sandbox | --sandbox] [--json]",
     "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
@@ -541,6 +591,12 @@ function helpText() {
     "  hivra browser <status|goto|screenshot> [url] [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
     "  hivra mcp",
     "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity|gemini-cli|opencode|grok] [--profile full|core]",
+    "",
+    "Examples:",
+    "  hivra setup --dry-run --json",
+    "  hivra doctor --json",
+    "  hivra mem brief --json",
+    "  hivra sandbox ls --json",
   ].join("\n");
 }
 
@@ -553,6 +609,11 @@ const SCOPED_HELP = {
     "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--expect \"<cmd/condition>\"] [--expected-count <n>] [--expect-state <s>] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--checkpoint] [--json]",
     "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
     "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
+    "",
+    "Examples:",
+    "  hivra qa init --env local --url http://127.0.0.1:3000 --json",
+    "  hivra qa run hivra-qa.json --out qa-receipt.json --json",
+    "  hivra qa verify qa-receipt.json --json",
   ].join("\n"),
   browser: [
     "hivra browser — Isolated local CDP & Cloud Sidecar browser automation",
@@ -561,6 +622,10 @@ const SCOPED_HELP = {
     "  hivra browser status [--json]",
     "  hivra browser goto <url> [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
     "  hivra browser screenshot <url> [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
+    "",
+    "Examples:",
+    "  hivra browser status --json",
+    "  hivra browser screenshot https://hivra.cloud --out shot.png --json",
   ].join("\n"),
   mem: [
     "hivra mem — Local-first Shared Memory, verified checkpoints & encrypted Cloud Sync",
@@ -579,6 +644,28 @@ const SCOPED_HELP = {
     "  hivra mem gbrain <status|install|enable|disable|sync|doctor> [--json]",
     "  hivra mem backfill|scan [--sources <list>] [--dry-run] [--json]",
     "  hivra mem sync-cloud [--dry-run] [--json] | status [--json]",
+    "",
+    "Examples:",
+    "  hivra mem brief --json",
+    '  hivra mem remember "Deploy Rule" --slug deploy-rule --body "Run preflight first" --pinned --json',
+    '  hivra mem recall "deploy" --limit 5 --json',
+  ].join("\n"),
+  memory: [
+    "hivra memory - Local-first Shared Memory, verified checkpoints & encrypted Cloud Sync (alias for `hivra mem`)",
+    "",
+    "Usage:",
+    "  hivra memory brief [--limit <n>] [--json]",
+    "  hivra memory recall <query> [--limit <n>] [--json]",
+    "  hivra memory remember <title> --slug <slug> --body <markdown> [--mode replace|append] [--tags <a,b>] [--pinned] [--verified] [--json]",
+    "  hivra memory read <slug> [--json]",
+    "  hivra memory forget <slug> [--reason <text>] [--json]",
+    "  hivra memory list [--tag <tag>] [--pinned] [--verified] [--limit <n>] [--json]",
+    "  hivra memory status [--json]",
+    "",
+    "Examples:",
+    "  hivra memory brief --json",
+    '  hivra memory remember "API Limits" --slug api-limits --body "Keep rate limit at 15/min" --json',
+    '  hivra memory recall "rate limit" --json',
   ].join("\n"),
   peer: [
     "hivra peer — Unified Local + Cloud Agent Mesh",
@@ -601,6 +688,11 @@ const SCOPED_HELP = {
     "  hivra peer channel <ls|create|post|read|members> [args...] [--json]",
     "  hivra peer sessions [--runtime <all|claude-code|codex|antigravity>] [--json]",
     "  hivra peer invite [agent] [--name <label>] [--alias <alias>] [--json]",
+    "",
+    "Examples:",
+    "  hivra peer ls --local --json",
+    '  hivra peer send codex "Tests are green" --json',
+    "  hivra peer inbox --ack --json",
   ].join("\n"),
   move: [
     "hivra move — Local <-> Cloud Lift-and-Shift",
@@ -610,6 +702,10 @@ const SCOPED_HELP = {
     "  hivra move local [--move-id <id>] [--computer <id>] [--apply-mode branch|current] [--cwd <dir>] [--json]",
     "  hivra move status [--json]",
     "  hivra move rollback <move-id> [--json]",
+    "",
+    "Examples:",
+    "  hivra move status --json",
+    "  hivra move cloud --mode delegate --cwd . --json",
   ].join("\n"),
   cua: [
     "hivra cua — Cross-OS Computer Use (macOS / Windows / Linux)",
@@ -620,6 +716,10 @@ const SCOPED_HELP = {
     "  hivra cua see [--window-id <id>|--app <name>] [--screenshot] [--out <path>|--screenshot-path <path>] [--base64] [--json]",
     "  hivra cua action <click|double_click|right_click|click_text|fill|type|key|scroll|drag|stop> [flags...] [--json]",
     "  hivra cua run --code <js> [--window-id <id>|--app <name>] [--timeout-ms <ms>] [--json]",
+    "",
+    "Examples:",
+    "  hivra cua setup --json",
+    "  hivra cua windows --onscreen-only --json",
   ].join("\n"),
   host: [
     "hivra host — Spare-laptop Host Mode & subnet isolation",
@@ -630,6 +730,11 @@ const SCOPED_HELP = {
     "  hivra host status [--json]",
     "  hivra host bootstrap <host-name-or-id> [--egress internet-no-lan|offline] [--isolation docker-subnet|host] [--dry-run] [--json]",
     "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
+    "",
+    "Examples:",
+    "  hivra host up --name studio-mac --lid-closed --dry-run --json",
+    "  hivra host status --json",
+    "  hivra host subnet plan --json",
   ].join("\n"),
   features: [
     "hivra features — Enable, disable, or inspect local Hivra feature toggles",
@@ -639,12 +744,20 @@ const SCOPED_HELP = {
     "  hivra features enable <feature|all> [--dry-run] [--json]",
     "  hivra features disable <feature|all> [--dry-run] [--json]",
     "  hivra features reset [--dry-run] [--json]",
+    "",
+    "Examples:",
+    "  hivra features list --json",
+    "  hivra features enable shared-memory --dry-run --json",
   ].join("\n"),
   setup: [
     "hivra setup — Unified local agent setup (MCP, hooks, Shared Memory, Agent Mesh)",
     "",
     "Usage:",
     "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--no-autostart] [--tier observe|workspace-coop|fleet-operator] [--agents <csv>] [--accept-memory-consent] [--dry-run] [--json]",
+    "",
+    "Examples:",
+    "  hivra setup --dry-run --json",
+    "  hivra setup --no-mesh --tier workspace-coop --json",
   ].join("\n"),
   term: [
     "hivra term — Persistent local terminals (via hivra-sessiond)",
@@ -657,6 +770,10 @@ const SCOPED_HELP = {
     "  hivra term capture -s <session> -b <block>   Read block output",
     "  hivra term send -s <session> -b <block> <input>  Send text to a block",
     "  hivra term close -s <session> -b <block>     Close a block",
+    "",
+    "Examples:",
+    "  hivra term ls --json",
+    "  hivra term new build-loop -- npm test",
   ].join("\n"),
   contract: [
     "hivra contract — Immutable out-of-repo task contracts (default-FAIL requirements)",
@@ -665,6 +782,10 @@ const SCOPED_HELP = {
     "  hivra contract init \"<goal>\" [--req id::desc::evidence] [--allow glob] [--protect glob] [--risk tiny|normal|high] [--live-qa] [--blind-review] [--protected-suite] [--mutate] [--json]",
     "  hivra contract status [--json]",
     "  hivra contract close [--status completed|incomplete|abandoned] [--reason text] [--json]",
+    "",
+    "Examples:",
+    '  hivra contract init "Fix CLI help layering" --risk normal --json',
+    "  hivra contract status --json",
   ].join("\n"),
   verify: [
     "hivra verify — Harness-captured evidence, diff audit, protected suites, mutation probe, and completion gate",
@@ -678,6 +799,11 @@ const SCOPED_HELP = {
     "  hivra verify protected [--req <id>] [--json]",
     "  hivra verify mutate \"<test-cmd>\" [--max-mutants 5] [--json]",
     "  hivra verify root-cause \"<diagnosis>\" [--session <id>] [--json]",
+    "",
+    "Examples:",
+    "  hivra verify diff --json",
+    '  hivra verify run "node --test services/hivra-cli/test/cli.test.mjs" --json',
+    "  hivra verify gate --json",
   ].join("\n"),
   review: [
     "hivra review — Blind adversarial review packets (worker prose stripped) and signed verdicts",
@@ -686,6 +812,10 @@ const SCOPED_HELP = {
     "  hivra review packet [--json]",
     "  hivra review record --verdict APPROVE|REJECT [--model <name>] [--finding P0|P1|P2:file:detail] [--json]",
     "  hivra review status [--json]",
+    "",
+    "Examples:",
+    "  hivra review packet --json",
+    "  hivra review status --json",
   ].join("\n"),
   ledger: [
     "hivra ledger — Persistent failure pattern ledger (auto-escalates recurring mistakes into gates)",
@@ -694,6 +824,10 @@ const SCOPED_HELP = {
     "  hivra ledger record --category <cat> --reason \"<text>\" [--path glob] [--require <evidence>] [--ban <regex>] [--threshold 2] [--json]",
     "  hivra ledger list [--json]",
     "  hivra ledger rules [--json]",
+    "",
+    "Examples:",
+    "  hivra ledger list --json",
+    "  hivra ledger rules --json",
   ].join("\n"),
   computers: [
     "hivra computers — Cloud Computers / Sandboxes lifecycle",
@@ -702,9 +836,168 @@ const SCOPED_HELP = {
     "  hivra computers list [--json]",
     "  hivra computers launch --name <name> [--type linux-terminal] [--cpu <n>] [--ram <gb>] [--target <id>] [--json]",
     "  hivra computers inspect <name-or-id> [--json]",
-    "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+    "  hivra computers start|stop|resize <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+    "  hivra computers delete <name-or-id> [--dry-run] [--yes] [--json]",
     "  hivra access <grant|list|revoke|log> <id> [flags] [--json]",
     "  hivra attestation verify <id> [--type computer|sandbox | --sandbox] [--json]",
+    "",
+    "Examples:",
+    "  hivra computers list --json",
+    "  hivra computers delete dev-box --dry-run --json",
+  ].join("\n"),
+  login: [
+    "hivra login - Authenticate with a self-hosted Hivra hub or Hivra Cloud",
+    "",
+    "Usage:",
+    "  hivra login [--url <hub-url>] [--tier observe|workspace-coop|fleet-operator] [--no-agents] [--no-browser] [--json]",
+    "  hivra login --url <self-host-url> --email <email> --password-env <VAR> [--json]",
+    "",
+    "Options:",
+    "  --url <url>           Target hub URL (default: https://hivra.cloud)",
+    "  --tier <tier>         Default agent permission tier (observe, workspace-coop, fleet-operator)",
+    "  --no-agents           Skip automatic coding-agent MCP/hook wiring",
+    "  --no-browser          Print login URL instead of opening a browser",
+    "  --email <email>       Self-host local admin email (pair with --password-env)",
+    "  --password-env <VAR>  Env var holding self-host password",
+    "  --json                Output structured JSON",
+    "",
+    "Examples:",
+    "  hivra login --url http://127.0.0.1:3000 --no-browser --json",
+    "  hivra login --url https://hivra.cloud --tier workspace-coop --no-agents",
+  ].join("\n"),
+  cli: [
+    "hivra cli - Inspect, install, or uninstall the standalone hivra shim on PATH",
+    "",
+    "Usage:",
+    "  hivra cli status [--json]",
+    "  hivra cli install [--dir <path>] [--dry-run] [--json]",
+    "  hivra cli uninstall [--dir <path>] [--dry-run] [--json]",
+    "",
+    "Options:",
+    "  --dir <path>  Target bin directory for shim install/uninstall",
+    "  --dry-run     Preview shim changes without writing files",
+    "  --json        Output structured JSON",
+    "",
+    "Examples:",
+    "  hivra cli status --json",
+    "  hivra cli install --dry-run --json",
+    "  hivra cli uninstall --dry-run --json",
+  ].join("\n"),
+  uninstall: [
+    "hivra uninstall - Cleanly disable local Hivra hooks, MCP entries, and feature toggles",
+    "",
+    "Usage:",
+    "  hivra uninstall [--keep-auth] [--dry-run] [--json]",
+    "",
+    "Options:",
+    "  --keep-auth  Preserve saved hub authentication config",
+    "  --dry-run    Preview files and services that would be removed",
+    "  --json       Output structured JSON",
+    "",
+    "Examples:",
+    "  hivra uninstall --dry-run --json",
+    "  hivra uninstall --keep-auth --dry-run --json",
+  ].join("\n"),
+  doctor: [
+    "hivra doctor - End-to-end local and hub health diagnostics",
+    "",
+    "Usage:",
+    "  hivra doctor [--bundle [path]] [--json]",
+    "",
+    "Options:",
+    "  --bundle [path]  Write a redacted diagnostics support bundle to disk",
+    "  --json           Output structured JSON report",
+    "",
+    "Examples:",
+    "  hivra doctor",
+    "  hivra doctor --json",
+    "  hivra doctor --bundle ./hivra-doctor.json --json",
+  ].join("\n"),
+  mcp: [
+    "hivra mcp - Start the JSON-RPC 2.0 stdio MCP server for coding agents",
+    "",
+    "Usage:",
+    "  hivra mcp [--state-dir <dir>]",
+    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity|gemini-cli|opencode|grok] [--profile full|core]",
+    "",
+    "Options:",
+    "  --state-dir <dir>  Override local Hivra CLI state directory",
+    "",
+    "Examples:",
+    '  printf \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\\n\' | hivra mcp',
+    "  hivra mcp-config --client claude --profile core",
+  ].join("\n"),
+  agents: [
+    "hivra agents - Inspect, install, uninstall, or invite coding agents",
+    "",
+    "Usage:",
+    "  hivra agents status [--json]",
+    "  hivra agents install [--hub <url> --code <hvx_...>] [--tier workspace-coop] [--profile full|core] [--agent <list|all>] [--config <path>] [--dry-run] [--json]",
+    "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
+    "  hivra agents invite [grok-bot|devin|manus|openhands|custom] [--name <label>] [--alias <alias>] [--json]",
+    "",
+    "Options:",
+    "  --agent <list|all>  Comma-separated agent IDs to target",
+    "  --tier <tier>       Permission tier (observe, workspace-coop, fleet-operator)",
+    "  --profile <p>       MCP tool profile: full or core",
+    "  --dry-run           Preview config edits without writing files",
+    "  --json              Output structured JSON",
+    "",
+    "Examples:",
+    "  hivra agents status --json",
+    "  hivra agents install --dry-run --json",
+    "  hivra agents uninstall --dry-run --json",
+  ].join("\n"),
+  fleet: [
+    "hivra fleet - Pin services, check fleet health, and dispatch workloads across hosts",
+    "",
+    "Usage:",
+    "  hivra fleet services [--json]",
+    "  hivra fleet pin-service --host <host> --name <name> [--kind service|nas-share|runner|dashboard|database|model-server] [--port <port>] [--json]",
+    "  hivra fleet check-service <service-id> [--json]",
+    "  hivra fleet remove-service <service-id> [--json]",
+    "  hivra fleet dispatch [--role main-hub|cloud-overflow] [--gpu] [--min-ram <gb>] [--secrets-env <env>] [--project <slug>] [--] <command...>",
+    "",
+    "Examples:",
+    "  hivra fleet services --json",
+    "  hivra fleet dispatch --role main-hub -- npm test",
+  ].join("\n"),
+  sync: [
+    "hivra sync - Manage synced project workspaces across hosts",
+    "",
+    "Usage:",
+    "  hivra sync list [--json]",
+    "  hivra sync create --slug <slug> --host <host> --path <dir> [--peer user@host:/dir] [--mode two-way-safe] [--json]",
+    "  hivra sync <now|status|pause|resume|remove> <project-id-or-slug> [--json]",
+    "",
+    "Examples:",
+    "  hivra sync list --json",
+    "  hivra sync status my-project --json",
+  ].join("\n"),
+  models: [
+    "hivra models - Manage AI provider accounts and OpenAI-compatible gateway env vars",
+    "",
+    "Usage:",
+    "  hivra models list [--json]",
+    "  hivra models add --provider <openai|anthropic|openrouter|ollama-host|vllm-host> --label <name> [--api-key-env <VAR> | --host <name>] [--models <csv>] [--json]",
+    "  hivra models remove <account-id> [--json]",
+    "  hivra models env [--json]",
+    "",
+    "Examples:",
+    "  hivra models list --json",
+    "  hivra models env --json",
+  ].join("\n"),
+  secrets: [
+    "hivra secrets - Store and list encrypted fleet environment secrets (values read from local env vars)",
+    "",
+    "Usage:",
+    "  hivra secrets list [--json]",
+    "  hivra secrets set <KEY_NAME> --from-env <LOCAL_ENV_VAR> [--env default] [--project <slug>] [--json]",
+    "  hivra secrets remove <secret-id> [--json]",
+    "",
+    "Examples:",
+    "  hivra secrets list --json",
+    "  hivra secrets set STRIPE_KEY --from-env STRIPE_KEY --env staging --json",
   ].join("\n"),
   design: DESIGN_HELP_TEXT,
   sandbox: SANDBOX_HELP_TEXT,
@@ -741,6 +1034,32 @@ export async function runCli(
     return runSessionCliPassthrough(argv, { homeDir, stderr });
   }
 
+  const emitUsageError = (message, command = cmd || "parse") => {
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: false, command, error: message })}\n`);
+    } else {
+      stderr.write(`${message}\n`);
+    }
+    return 2;
+  };
+
+  if (cmd !== "mesh" && !(cmd === "verify" && sub === "run")) {
+    for (const key of Object.keys(flags)) {
+      if (!KNOWN_CLI_FLAGS.has(key)) {
+        return emitUsageError(`Unknown flag "--${key}". Run \`hivra --help\` for usage.`);
+      }
+    }
+    if (!cmd) {
+      for (const key of Object.keys(flags)) {
+        if (!ROOT_ALLOWED_FLAGS.has(key)) {
+          return emitUsageError(`Unknown or unexpected root flag "--${key}". Run \`hivra --help\` for usage.`);
+        }
+      }
+    } else if (cmd.startsWith("-") && cmd.length > 1) {
+      return emitUsageError(`Unknown flag "${cmd}". Run \`hivra --help\` for usage.`);
+    }
+  }
+
   if (cmd === "version" || flags.version) {
     const cliBuild = captureBuildStamp(path.resolve(CLI_DIRNAME, ".."));
     const commit = cliBuild.headSha && cliBuild.headSha !== "non-git" ? cliBuild.headSha.slice(0, 12) : null;
@@ -751,12 +1070,12 @@ export async function runCli(
     return 0;
   }
 
-  if (cmd === "help" && sub && SCOPED_HELP[sub]) {
+  if (cmd === "help" && sub && Object.prototype.hasOwnProperty.call(SCOPED_HELP, sub)) {
     stdout.write(`${SCOPED_HELP[sub]}\n`);
     return 0;
   }
 
-  if (flags.help && cmd && SCOPED_HELP[cmd]) {
+  if (flags.help && cmd && Object.prototype.hasOwnProperty.call(SCOPED_HELP, cmd)) {
     stdout.write(`${SCOPED_HELP[cmd]}\n`);
     return 0;
   }
@@ -1094,7 +1413,7 @@ export async function runCli(
     return result.ok ? 0 : 1;
   }
 
-  if (cmd === "mem") {
+  if (cmd === "mem" || cmd === "memory") {
     const memAction = String(sub || "brief").trim().toLowerCase();
     const memEnabled = isFeatureEnabled("shared-memory", stateDir);
     if (!memEnabled && memAction !== "status") {
@@ -3789,7 +4108,14 @@ export async function runCli(
     }
     if (sub === "start" || sub === "stop" || sub === "resize" || sub === "delete") {
       const target = positionals[2];
-      if (!target) throw new Error(`Usage: hivra computers ${sub} <name-or-id>`);
+      if (!target) throw new Error(`Usage: hivra computers ${sub} <name-or-id>${sub === "delete" ? " [--dry-run] [--yes]" : ""}`);
+      if (sub === "delete" && flagBool(flags["dry-run"])) {
+        emit(
+          { ok: true, dryRun: true, deleted: false, action: "delete", target },
+          { json, stdout, lines: [`DRY RUN  Would delete cloud computer: ${target}`] },
+        );
+        return 0;
+      }
       const res = await client.mutateCloudComputer(target, {
         action: sub,
         cpu: flags.cpu !== undefined ? Number(flags.cpu) : undefined,
@@ -4779,7 +5105,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser", "sandbox", "sandboxes", "access", "attestation", "design",
+    "login", "setup", "features", "cli", "mesh", "mem", "memory", "checkpoint", "contract", "verify", "review", "ledger", "peer", "move", "cua", "qa", "browser", "sandbox", "sandboxes", "access", "attestation", "design",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",
@@ -4809,6 +5135,11 @@ export async function runCli(
     }
   }
   const hint = best ? ` Did you mean \`hivra ${best}\`?` : "";
-  stderr.write(`Unknown command: ${positionals.join(" ")}.${hint}\nRun \`hivra help\` for usage.\n`);
-  return 1;
+  const msg = `Unknown command: ${positionals.join(" ")}.${hint} Run \`hivra help\` for usage.`;
+  if (json) {
+    stdout.write(`${JSON.stringify({ ok: false, command: cmd, error: msg })}\n`);
+  } else {
+    stderr.write(`Unknown command: ${positionals.join(" ")}.${hint}\nRun \`hivra help\` for usage.\n`);
+  }
+  return 2;
 }

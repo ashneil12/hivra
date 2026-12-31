@@ -1,9 +1,17 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  attachEpipeHandlers,
+  createHelpResolver,
+  formatActionableError,
+  formatRootHelp,
+  OSS_CLOUD_FOOTER,
+  readBoundedStdin,
+} from "../services/hivra-cli/src/cli-ergonomics.mjs";
 import {
   createCapabilityBroker,
   DEFAULT_DENIED_PATH_SEGMENTS,
@@ -16,27 +24,106 @@ import {
 } from "../services/hivra-cli/src/egress-proxy.mjs";
 import { REDACTED_MASK, SecretRedactor } from "../services/hivra-cli/src/redactor.mjs";
 
-export const VAULT_HELP_TEXT = [
-  "hivra-vault - Secret redaction, capability-scoped path broker, and egress allowlist proxy CLI",
-  "",
-  "Usage:",
-  "  hivra-vault redact [--text <str> | --file <path>] [--secret <val>]... [--secret-env <VAR>]... [--from-env] [--json]",
-  "  hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--capability <name>] [--allow-capability <list>] [--strict] [--json]",
-  "  hivra-vault check-egress <host-or-url> [--allow <domain,...>] [--strict] [--json]",
-  "  hivra-vault proxy [--host <127.0.0.1>] [--port <0..65535>] [--allow <domain,...>]",
-  "                    [--http-ports <80,...>] [--connect-ports <443,...>] [--json]",
-  "  hivra-vault --version",
-  "  hivra-vault --help",
-  "",
-  "Commands:",
-  "  redact        Scrub tokens, PEM private keys, URL credentials, headers, and known secrets from text, files, or stdin",
-  "  check-path    Evaluate a path against the capability broker (blocks .env, .ssh, .aws, .hivra credentials, and root escapes)",
-  "  check-egress  Evaluate a hostname, IP, or URL against the domain allowlist and private/loopback SSRF guard",
-  "  proxy         Start a local HTTP/CONNECT domain-allowlist egress proxy with DNS-rebinding SSRF blocks (Ctrl+C to stop)",
-  "",
-  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
-  "",
-].join("\n");
+const VAULT_HELP_RESOLVER = createHelpResolver({
+  bin: "hivra-vault",
+  aliases: {
+    scrub: "redact",
+    path: "check-path",
+    egress: "check-egress",
+  },
+  rootHelp: formatRootHelp({
+    title: "hivra-vault - Secret redaction, capability-scoped path broker, and egress allowlist proxy CLI",
+    usage: [
+      "hivra-vault redact [--text <str> | --file <path>] [--secret <val>]... [--secret-env <VAR>]... [--from-env] [--json]",
+      "hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--capability <name>] [--allow-capability <list>] [--strict] [--json]",
+      "hivra-vault check-egress <host-or-url> [--allow <domain,...>] [--strict] [--json]",
+      "hivra-vault proxy [--host <127.0.0.1>] [--port <0..65535>] [--allow <domain,...>] [--http-ports <80,...>] [--connect-ports <443,...>] [--json]",
+      "hivra-vault <command> --help",
+      "hivra-vault --version [--json]",
+    ],
+    commands: [
+      ["redact", "Scrub tokens, PEM private keys, URL credentials, headers, and known secrets from text, files, or stdin"],
+      ["check-path", "Evaluate a path against the capability broker (blocks .env, .ssh, .aws, .hivra credentials, and root escapes)"],
+      ["check-egress", "Evaluate a hostname, IP, or URL against the domain allowlist and private/loopback SSRF guard"],
+      ["proxy", "Start a local HTTP/CONNECT domain-allowlist egress proxy with DNS-rebinding SSRF blocks (Ctrl+C to stop)"],
+    ],
+    examples: [
+      'echo "Authorization: Bearer example-demo-value" | hivra-vault redact --json',
+      "hivra-vault check-path .env --root . --json",
+      "hivra-vault check-egress https://api.github.com --json",
+    ],
+    footer: OSS_CLOUD_FOOTER,
+  }),
+  subcommands: {
+    redact: {
+      summary: "Scrub tokens, PEM keys, URL credentials, and known secrets from text, files, or stdin",
+      usage: ["hivra-vault redact [--text <str> | --file <path>] [--secret <val>]... [--secret-env <VAR>]... [--from-env] [--json]"],
+      options: [
+        ["--text <str>", "Inline text to redact"],
+        ["--file <path>", "UTF-8 file path to read and redact"],
+        ["--secret <val>", "Additional literal secret (>=6 chars, repeatable)"],
+        ["--secret-env <VAR>", "Env var whose value should be redacted (repeatable)"],
+        ["--from-env", "Also scrub sensitive values found in current environment"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        'hivra-vault redact --text "Authorization: Bearer example-demo-value" --json',
+        "hivra-vault redact --file ./app.log --json",
+        'echo "Authorization: Bearer example-demo-value" | hivra-vault redact --json',
+      ],
+    },
+    "check-path": {
+      summary: "Evaluate a path against the capability broker and root jail",
+      usage: ["hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--capability <name>] [--allow-capability <list>] [--strict] [--json]"],
+      options: [
+        ["--root <dir>", "Allowed workspace root directory (repeatable)"],
+        ["--allow-env", "Permit .env files (denied by default)"],
+        ["--capability <name>", "Check a specific capability alongside the path"],
+        ["--allow-capability <list>", "Comma-separated allowlisted capabilities"],
+        ["--strict", "Exit 1 when path or capability is denied"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-vault check-path .env --root . --json",
+        "hivra-vault check-path src/index.mjs --root . --strict --json",
+      ],
+    },
+    "check-egress": {
+      summary: "Evaluate a hostname, IP, or URL against the domain allowlist and SSRF guard",
+      usage: ["hivra-vault check-egress <host-or-url> [--allow <domain,...>] [--strict] [--json]"],
+      options: [
+        ["--allow <domain,...>", "Override allowed domains (comma-separated or repeatable)"],
+        ["--strict", "Exit 1 when target is blocked"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-vault check-egress https://api.github.com --json",
+        "hivra-vault check-egress http://127.0.0.1:8080 --strict --json",
+      ],
+    },
+    proxy: {
+      summary: "Start a local HTTP/CONNECT domain-allowlist egress proxy with SSRF protection",
+      usage: [
+        "hivra-vault proxy [--host <127.0.0.1>] [--port <0..65535>] [--allow <domain,...>]",
+        "                  [--http-ports <80,...>] [--connect-ports <443,...>] [--json]",
+      ],
+      options: [
+        ["--host <addr>", "Bind address (default: 127.0.0.1)"],
+        ["--port <0..65535>", "Listening port (0 for ephemeral, default: 0)"],
+        ["--allow <domain,...>", "Allowed destination domains (repeatable or comma-separated)"],
+        ["--http-ports <list>", "Allowed HTTP ports (default: 80)"],
+        ["--connect-ports <list>", "Allowed CONNECT ports (default: 443)"],
+        ["--json", "Output structured JSON startup info"],
+      ],
+      examples: [
+        "hivra-vault proxy --host 127.0.0.1 --port 0 --allow api.github.com --json",
+        "hivra-vault proxy --port 8118 --allow github.com,registry.npmjs.org",
+      ],
+    },
+  },
+});
+
+export const VAULT_HELP_TEXT = VAULT_HELP_RESOLVER.getRootHelp();
 
 const VALUE_FLAGS = new Set([
   "text",
@@ -116,7 +203,7 @@ export function parseVaultArgs(argv) {
           ? value === "-h" || value === "-v" || /^--[a-zA-Z][a-zA-Z0-9-]*$/.test(value)
           : value.startsWith("-"));
       if (value === undefined || value.trim() === "" || looksLikeFlag) {
-        throw new Error(`Missing or empty value for "--${key}".`);
+        throw new Error(`Missing or empty value for "--${key}". Run "hivra-vault --help" for usage.`);
       }
       if (eqIdx < 0) i += 1;
       if (REPEATABLE_FLAGS.has(key)) {
@@ -132,14 +219,24 @@ export function parseVaultArgs(argv) {
   return { positionals, flags };
 }
 
-function parseIntRange(raw, label, { min = 0, max = 65535 } = {}) {
+function parseIntRange(raw, label, { min = 0, max = 65535, example } = {}) {
   const trimmed = String(raw).trim();
   if (!/^\d+$/.test(trimmed)) {
-    throw new Error(`Invalid --${label} "${raw}": expected integer between ${min} and ${max}.`);
+    throw new Error(
+      formatActionableError(
+        `Invalid --${label} "${raw}": expected integer between ${min} and ${max}.`,
+        example,
+      ),
+    );
   }
   const n = Number.parseInt(trimmed, 10);
   if (!Number.isFinite(n) || n < min || n > max) {
-    throw new Error(`Invalid --${label} "${raw}": expected integer between ${min} and ${max}.`);
+    throw new Error(
+      formatActionableError(
+        `Invalid --${label} "${raw}": expected integer between ${min} and ${max}.`,
+        example,
+      ),
+    );
   }
   return n;
 }
@@ -150,9 +247,20 @@ function parsePortList(raw, label) {
     .map((s) => s.trim())
     .filter(Boolean);
   if (parts.length === 0) {
-    throw new Error(`Invalid --${label} "${raw}": expected comma-separated port numbers (1..65535).`);
+    throw new Error(
+      formatActionableError(
+        `Invalid --${label} "${raw}": expected comma-separated port numbers (1..65535).`,
+        "hivra-vault proxy --http-ports 80,8080 --connect-ports 443 --json",
+      ),
+    );
   }
-  return parts.map((p) => parseIntRange(p, label, { min: 1, max: 65535 }));
+  return parts.map((p) =>
+    parseIntRange(p, label, {
+      min: 1,
+      max: 65535,
+      example: "hivra-vault proxy --http-ports 80 --connect-ports 443 --json",
+    }),
+  );
 }
 
 function parseCsvList(values) {
@@ -166,11 +274,14 @@ function parseCsvList(values) {
 
 function extractHostFromTarget(rawTarget) {
   const trimmed = String(rawTarget || "").trim();
+  const example = "hivra-vault check-egress https://api.github.com --json";
   if (!trimmed) {
-    throw new Error("Target host or URL cannot be empty.");
+    throw new Error(formatActionableError("Target host or URL cannot be empty.", example));
   }
   if (/[\s\0]/.test(trimmed)) {
-    throw new Error(`Invalid target "${trimmed}": whitespace and control characters are not allowed.`);
+    throw new Error(
+      formatActionableError(`Invalid target "${trimmed}": whitespace and control characters are not allowed.`, example),
+    );
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !net.isIPv6(trimmed)) {
     const schemeMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):/i);
@@ -178,44 +289,54 @@ function extractHostFromTarget(rawTarget) {
     const looksLikeHostPort = !trimmed.includes("://") && /^[^/:?#]+:\d{1,5}$/.test(trimmed);
     if (!looksLikeHostPort) {
       if (scheme !== "http:" && scheme !== "https:") {
-        throw new Error(`Unsupported URL scheme "${scheme}": only http:// and https:// targets are supported.`);
+        throw new Error(
+          formatActionableError(
+            `Unsupported URL scheme "${scheme}": only http:// and https:// targets are supported.`,
+            example,
+          ),
+        );
       }
       if (!/^https?:\/\//i.test(trimmed)) {
-        throw new Error(`Invalid URL "${trimmed}": expected http:// or https://.`);
+        throw new Error(formatActionableError(`Invalid URL "${trimmed}": expected http:// or https://.`, example));
       }
       let parsed;
       try {
         parsed = new URL(trimmed);
       } catch {
-        throw new Error(`Invalid URL "${trimmed}".`);
+        throw new Error(formatActionableError(`Invalid URL "${trimmed}".`, example));
       }
       if (!parsed.hostname) {
-        throw new Error(`URL "${trimmed}" does not contain a hostname.`);
+        throw new Error(formatActionableError(`URL "${trimmed}" does not contain a hostname.`, example));
       }
       return parsed.hostname;
     }
   }
   if (/[/?#@]/.test(trimmed)) {
-    throw new Error(`Invalid host target "${trimmed}": use a bare hostname/IP or full http(s):// URL.`);
+    throw new Error(
+      formatActionableError(
+        `Invalid host target "${trimmed}": use a bare hostname/IP or full http(s):// URL.`,
+        example,
+      ),
+    );
   }
   if (trimmed.startsWith("[")) {
     const closeIdx = trimmed.indexOf("]");
     if (closeIdx <= 1) {
-      throw new Error(`Invalid bracketed IPv6 target "${trimmed}".`);
+      throw new Error(formatActionableError(`Invalid bracketed IPv6 target "${trimmed}".`, example));
     }
     const afterBracket = trimmed.slice(closeIdx + 1);
     if (afterBracket && !/^:\d{1,5}$/.test(afterBracket)) {
-      throw new Error(`Invalid bracketed host target "${trimmed}".`);
+      throw new Error(formatActionableError(`Invalid bracketed host target "${trimmed}".`, example));
     }
     const inside = trimmed.slice(1, closeIdx);
     if (!net.isIPv6(inside)) {
-      throw new Error(`Invalid IPv6 literal "${trimmed}".`);
+      throw new Error(formatActionableError(`Invalid IPv6 literal "${trimmed}".`, example));
     }
     let parsed;
     try {
       parsed = new URL(`http://${trimmed}`);
     } catch {
-      throw new Error(`Invalid IPv6 target "${trimmed}".`);
+      throw new Error(formatActionableError(`Invalid IPv6 target "${trimmed}".`, example));
     }
     return parsed.hostname;
   }
@@ -224,7 +345,7 @@ function extractHostFromTarget(rawTarget) {
     try {
       parsed = new URL(`http://[${trimmed}]`);
     } catch {
-      throw new Error(`Invalid IPv6 target "${trimmed}".`);
+      throw new Error(formatActionableError(`Invalid IPv6 target "${trimmed}".`, example));
     }
     return parsed.hostname;
   }
@@ -232,21 +353,12 @@ function extractHostFromTarget(rawTarget) {
   try {
     parsed = new URL(`http://${trimmed}`);
   } catch {
-    throw new Error(`Invalid host target "${trimmed}".`);
+    throw new Error(formatActionableError(`Invalid host target "${trimmed}".`, example));
   }
   if (!parsed.hostname) {
-    throw new Error(`Invalid host target "${trimmed}".`);
+    throw new Error(formatActionableError(`Invalid host target "${trimmed}".`, example));
   }
   return parsed.hostname;
-}
-
-function readStreamUtf8(stream) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    stream.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8")));
-    stream.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    stream.on("error", reject);
-  });
 }
 
 function writeOut(stdout, json, payload, lines) {
@@ -308,6 +420,24 @@ export async function runVaultCli(
   }
 
   if (flags.help || cmd === "help") {
+    if (cmd === "help" && positionals[1]) {
+      const subHelp = VAULT_HELP_RESOLVER.getSubcommandHelp(positionals[1]);
+      if (!subHelp) {
+        writeErr(stdout, stderr, json, "help", `Unknown command "${positionals[1]}". Run "hivra-vault --help" for usage.`);
+        return 2;
+      }
+      stdout.write(subHelp);
+      return 0;
+    }
+    if (flags.help && positionals[0] && cmd !== "help") {
+      const subHelp = VAULT_HELP_RESOLVER.getSubcommandHelp(positionals[0]);
+      if (!subHelp) {
+        writeErr(stdout, stderr, json, cmd, `Unknown command "${positionals[0]}". Run "hivra-vault --help" for usage.`);
+        return 2;
+      }
+      stdout.write(subHelp);
+      return 0;
+    }
     stdout.write(VAULT_HELP_TEXT);
     return 0;
   }
@@ -315,30 +445,60 @@ export async function runVaultCli(
   try {
     if (cmd === "redact") {
       if (positionals.length > 1) {
-        throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Pass --text <str>, --file <path>, or pipe stdin.`);
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Pass --text <str>, --file <path>, or pipe stdin.`,
+            'hivra-vault redact --text "Authorization: Bearer example-demo-value" --json',
+          ),
+        );
       }
       if (flags.text !== undefined && flags.file !== undefined) {
-        throw new Error("Pass either --text or --file, not both.");
+        throw new Error(
+          formatActionableError(
+            "Pass either --text or --file, not both.",
+            'hivra-vault redact --text "Authorization: Bearer example-demo-value" --json',
+          ),
+        );
       }
 
       const knownSecrets = [];
       for (const s of flags.secret || []) {
         const val = String(s);
         if (val.length < 6) {
-          throw new Error("Invalid --secret value: must be at least 6 characters.");
+          throw new Error(
+            formatActionableError(
+              "Invalid --secret value: must be at least 6 characters.",
+              'hivra-vault redact --text "my-secret-value" --secret "my-secret-value" --json',
+            ),
+          );
         }
         knownSecrets.push(val);
       }
       for (const envName of flags["secret-env"] || []) {
         if (!/^[A-Z_][A-Z0-9_]*$/.test(envName)) {
-          throw new Error(`Invalid --secret-env "${envName}": expected an uppercase env variable name.`);
+          throw new Error(
+            formatActionableError(
+              `Invalid --secret-env "${envName}": expected an uppercase env variable name.`,
+              'hivra-vault redact --text "payload" --secret-env MY_API_TOKEN --json',
+            ),
+          );
         }
         const val = String(env?.[envName] || "");
         if (!val) {
-          throw new Error(`Environment variable "${envName}" is not set or empty.`);
+          throw new Error(
+            formatActionableError(
+              `Environment variable "${envName}" is not set or empty.`,
+              `export ${envName}=<secret> && hivra-vault redact --file ./app.log --secret-env ${envName} --json`,
+            ),
+          );
         }
         if (val.length < 6) {
-          throw new Error(`Environment variable "${envName}" must be at least 6 characters for --secret-env.`);
+          throw new Error(
+            formatActionableError(
+              `Environment variable "${envName}" must be at least 6 characters for --secret-env.`,
+              `hivra-vault redact --file ./app.log --secret-env ${envName} --json`,
+            ),
+          );
         }
         knownSecrets.push(val);
       }
@@ -347,11 +507,50 @@ export async function runVaultCli(
       if (flags.text !== undefined) {
         rawInput = String(flags.text);
       } else if (flags.file !== undefined) {
-        rawInput = readFileSync(path.resolve(String(flags.file)), "utf8");
+        const targetFile = path.resolve(String(flags.file));
+        const MAX_REDACT_FILE_BYTES = 16 * 1024 * 1024;
+        try {
+          const st = lstatSync(targetFile);
+          if (st.isSymbolicLink() || !st.isFile()) {
+            throw new Error(
+              formatActionableError(
+                `Refusing symlink or non-regular file for --file: ${flags.file}`,
+                "hivra-vault redact --file ./app.log --json",
+              ),
+            );
+          }
+          if (st.size > MAX_REDACT_FILE_BYTES) {
+            throw new Error(
+              formatActionableError(
+                `Input file exceeds maximum allowed size (${MAX_REDACT_FILE_BYTES} bytes): ${flags.file}`,
+                "hivra-vault redact --file ./app.log --json",
+              ),
+            );
+          }
+          rawInput = readFileSync(targetFile, "utf8");
+        } catch (err) {
+          if (err instanceof Error && (err.message.includes("Refusing symlink") || err.message.includes("exceeds maximum"))) {
+            throw err;
+          }
+          const reason =
+            err?.code === "ENOENT"
+              ? `Input file not found: ${flags.file}`
+              : err?.code === "EISDIR"
+                ? `Input path is a directory, expected a file: ${flags.file}`
+                : `Cannot read file "${flags.file}": ${err instanceof Error ? err.message : String(err)}`;
+          throw new Error(
+            formatActionableError(reason, "hivra-vault redact --file ./app.log --json"),
+          );
+        }
       } else if (stdin && !stdin.isTTY) {
-        rawInput = await readStreamUtf8(stdin);
+        rawInput = await readBoundedStdin(stdin);
       } else {
-        throw new Error('No input provided. Pass --text "<text>", --file <path>, or pipe stdin.');
+        throw new Error(
+          formatActionableError(
+            'No input provided. Pass --text "<text>", --file <path>, or pipe stdin.',
+            'echo "Authorization: Bearer example-demo-value" | hivra-vault redact --json',
+          ),
+        );
       }
 
       let redactor;
@@ -373,7 +572,12 @@ export async function runVaultCli(
 
     if (cmd === "check-path") {
       if (positionals.length !== 2) {
-        throw new Error('Usage: hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--strict] [--json]');
+        throw new Error(
+          formatActionableError(
+            "Missing required <path> argument. Usage: hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--strict] [--json]",
+            "hivra-vault check-path .env --root . --json",
+          ),
+        );
       }
       const targetPath = positionals[1];
       const allowedRoots = Array.isArray(flags.root) ? flags.root : [];
@@ -414,7 +618,12 @@ export async function runVaultCli(
 
     if (cmd === "check-egress") {
       if (positionals.length !== 2) {
-        throw new Error("Usage: hivra-vault check-egress <host-or-url> [--allow <domain,...>] [--strict] [--json]");
+        throw new Error(
+          formatActionableError(
+            "Missing required <host-or-url> argument. Usage: hivra-vault check-egress <host-or-url> [--allow <domain,...>] [--strict] [--json]",
+            "hivra-vault check-egress https://api.github.com --json",
+          ),
+        );
       }
       const rawTarget = positionals[1];
       const host = extractHostFromTarget(rawTarget);
@@ -422,7 +631,12 @@ export async function runVaultCli(
       if (flags.allow !== undefined) {
         const customAllow = parseCsvList(flags.allow);
         if (customAllow.length === 0) {
-          throw new Error("Invalid --allow: provide at least one non-empty domain pattern.");
+          throw new Error(
+            formatActionableError(
+              "Invalid --allow: provide at least one non-empty domain pattern.",
+              "hivra-vault check-egress https://api.github.com --allow api.github.com --json",
+            ),
+          );
         }
         allowedDomains = customAllow;
       } else {
@@ -459,15 +673,32 @@ export async function runVaultCli(
 
     if (cmd === "proxy") {
       if (positionals.length > 1) {
-        throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Run "hivra-vault --help" for usage.`);
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Run "hivra-vault proxy --help" for usage.`,
+            "hivra-vault proxy --host 127.0.0.1 --port 0 --allow api.github.com --json",
+          ),
+        );
       }
       const host = flags.host !== undefined ? String(flags.host).trim() : "127.0.0.1";
-      const port = flags.port !== undefined ? parseIntRange(flags.port, "port", { min: 0, max: 65535 }) : 0;
+      const port =
+        flags.port !== undefined
+          ? parseIntRange(flags.port, "port", {
+              min: 0,
+              max: 65535,
+              example: "hivra-vault proxy --host 127.0.0.1 --port 0 --json",
+            })
+          : 0;
       let allowedDomains;
       if (flags.allow !== undefined) {
         const customAllow = parseCsvList(flags.allow);
         if (customAllow.length === 0) {
-          throw new Error("Invalid --allow: provide at least one non-empty domain pattern.");
+          throw new Error(
+            formatActionableError(
+              "Invalid --allow: provide at least one non-empty domain pattern.",
+              "hivra-vault proxy --host 127.0.0.1 --port 0 --allow api.github.com --json",
+            ),
+          );
         }
         allowedDomains = customAllow;
       } else {
@@ -569,15 +800,7 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
-  const ignoreEpipe = (err) => {
-    if (err && err.code === "EPIPE") {
-      process.exitCode = 0;
-      return;
-    }
-    throw err;
-  };
-  process.stdout.on("error", ignoreEpipe);
-  process.stderr.on("error", ignoreEpipe);
+  attachEpipeHandlers(process.stdout, process.stderr);
   runVaultCli(process.argv.slice(2))
     .then((code) => {
       if (typeof code === "number" && code !== 0) {

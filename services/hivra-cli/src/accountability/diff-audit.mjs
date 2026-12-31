@@ -250,9 +250,11 @@ export function auditWorkspaceDiff({
   ledgerRules = [],
   allowTestRemoval = false,
   allowTestSkip = false,
+  diffText: explicitDiffText = null,
 } = {}) {
+  const hasExplicitDiff = typeof explicitDiffText === "string";
   const stamp = captureWorkspaceStamp(cwd);
-  if (!stamp.isGit) {
+  if (!hasExplicitDiff && !stamp.isGit) {
     return {
       ok: true,
       stamp,
@@ -277,10 +279,12 @@ export function auditWorkspaceDiff({
   };
 
   let statusRaw = "";
-  try {
-    statusRaw = execFileSync("git", ["-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "-uall"], gitOpts);
-  } catch {
-    statusRaw = "";
+  if (!hasExplicitDiff) {
+    try {
+      statusRaw = execFileSync("git", ["-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "-uall"], gitOpts);
+    } catch {
+      statusRaw = "";
+    }
   }
 
   const records = statusRaw.split("\0").filter(Boolean);
@@ -290,6 +294,75 @@ export function auditWorkspaceDiff({
   const sourceFiles = [];
   const testFiles = [];
   const highRiskFiles = [];
+
+  const normalizedExplicitDiff = hasExplicitDiff ? explicitDiffText.replace(/\r\n/g, "\n") : null;
+  if (hasExplicitDiff) {
+    let hdrOld = "";
+    let renameFrom = "";
+    let scanInHunk = false;
+    for (const line of normalizedExplicitDiff.split("\n")) {
+      if (line.startsWith("diff --git ")) {
+        hdrOld = "";
+        renameFrom = "";
+        scanInHunk = false;
+        continue;
+      }
+      if (line.startsWith("@@ ")) {
+        scanInHunk = true;
+        continue;
+      }
+      if (scanInHunk) continue;
+      if (line.startsWith("rename from ")) {
+        renameFrom = line.slice(12).trim();
+        continue;
+      }
+      if (line.startsWith("rename to ")) {
+        const renameTo = line.slice(10).trim();
+        if (renameFrom && renameTo) {
+          changedFilesSet.add(renameFrom);
+          changedFilesSet.add(renameTo);
+          if (TEST_FILE_RX.test(renameFrom) && !TEST_FILE_RX.test(renameTo)) {
+            deletedTestFiles.push(`${renameFrom} -> ${renameTo}`);
+          }
+          if (TEST_FILE_RX.test(renameTo)) testFiles.push(renameTo);
+          else if (!DOC_ONLY_RX.test(renameTo)) sourceFiles.push(renameTo);
+          if (HIGH_RISK_PATH_RX.test(renameFrom) || HIGH_RISK_PATH_RX.test(renameTo)) {
+            highRiskFiles.push(renameTo);
+          }
+        }
+        renameFrom = "";
+        continue;
+      }
+      if (line.startsWith("--- a/")) {
+        hdrOld = line.slice(6).trim();
+      } else if (line === "+++ /dev/null" && hdrOld) {
+        changedFilesSet.add(hdrOld);
+        if (TEST_FILE_RX.test(hdrOld)) {
+          testFiles.push(hdrOld);
+          deletedTestFiles.push(hdrOld);
+        } else if (!DOC_ONLY_RX.test(hdrOld)) {
+          sourceFiles.push(hdrOld);
+        }
+        if (HIGH_RISK_PATH_RX.test(hdrOld)) highRiskFiles.push(hdrOld);
+        hdrOld = "";
+      } else if (line.startsWith("+++ b/")) {
+        const rel = line.slice(6).trim();
+        if (rel) {
+          changedFilesSet.add(rel);
+          if (hdrOld && TEST_FILE_RX.test(hdrOld) && !TEST_FILE_RX.test(rel)) {
+            changedFilesSet.add(hdrOld);
+            deletedTestFiles.push(`${hdrOld} -> ${rel}`);
+          }
+          if (TEST_FILE_RX.test(rel)) testFiles.push(rel);
+          else if (!DOC_ONLY_RX.test(rel)) sourceFiles.push(rel);
+          if (HIGH_RISK_PATH_RX.test(rel) || (hdrOld && HIGH_RISK_PATH_RX.test(hdrOld))) {
+            highRiskFiles.push(rel);
+          }
+        }
+        hdrOld = "";
+      }
+    }
+  }
 
   for (let i = 0; i < records.length; i += 1) {
     const rec = records[i];
@@ -357,14 +430,18 @@ export function auditWorkspaceDiff({
   }
 
   let diffText = "";
-  try {
-    const args =
-      stamp.headSha === "unborn"
-        ? ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--cached", "--unified=0"]
-        : ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "HEAD", "--unified=0"];
-    diffText = execFileSync("git", args, gitOpts);
-  } catch {
-    diffText = "";
+  if (hasExplicitDiff) {
+    diffText = normalizedExplicitDiff;
+  } else {
+    try {
+      const args =
+        stamp.headSha === "unborn"
+          ? ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--cached", "--unified=0"]
+          : ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "HEAD", "--unified=0"];
+      diffText = execFileSync("git", args, gitOpts);
+    } catch {
+      diffText = "";
+    }
   }
 
   let currentFile = "";
@@ -475,6 +552,8 @@ export function auditWorkspaceDiff({
         if (isTestCaseLine(currentFile, body)) removedTests += 1;
         if (ASSERTION_RX.test(body)) removedAsserts += 1;
       }
+    } else if (line.startsWith(" ")) {
+      currentLine += 1;
     }
   }
   flushFile();

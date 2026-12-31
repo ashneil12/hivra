@@ -5,6 +5,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  attachEpipeHandlers,
+  formatActionableError,
+  readBoundedStdin,
+} from "../services/hivra-cli/src/cli-ergonomics.mjs";
+import { VERIFY_HELP_RESOLVER, VERIFY_HELP_TEXT } from "../services/hivra-cli/src/verify-help.mjs";
+import {
   auditWorkspaceDiff,
   createTaskContract,
   inspectCommandForCheats,
@@ -25,33 +31,7 @@ import {
   writeQaReceiptFile,
 } from "../services/hivra-cli/src/qa/index.mjs";
 
-export const VERIFY_HELP_TEXT = [
-  "hivra-verify - Goal contracts, signed QA receipts, diff audits, and anti-cheat verification CLI",
-  "",
-  "Usage:",
-  "  hivra-verify goal-check [--expect <expr>]... [--expected-count <n>] [--expected-state <str>] [--text <str>]... [--cwd <dir>] [--json]",
-  "  hivra-verify check-command <command> [--strict-verify] [--protected <glob,...>] [--json]",
-  "  hivra-verify qa-plan init [--cwd <dir>] [--env local|cloud_computer|ephemeral_vm] [--url <http-url>] [--out <file.json>] [--json]",
-  "  hivra-verify qa-plan validate <plan.json> [--json]",
-  "  hivra-verify receipt build --title <title> [--scenario <id:pass|fail>]... [--cwd <dir>] [--hmac-env <VAR>] [--out <file.json>] [--json]",
-  "  hivra-verify receipt verify <receipt.json> [--hmac-env <VAR>] [--json]",
-  "  hivra-verify diff-audit [--cwd <dir>] [--allow-test-removal] [--allow-test-skip] [--json]",
-  "  hivra-verify contract create --goal <text> [--cwd <dir>] [--risk tiny|normal|high] [--req <text>]... [--accountability-dir <dir>] [--allow-replace] [--json]",
-  "  hivra-verify contract status [--cwd <dir>] [--accountability-dir <dir>] [--json]",
-  "  hivra-verify --version",
-  "  hivra-verify --help",
-  "",
-  "Commands:",
-  "  goal-check     Evaluate machine-checkable goal contracts and detect partial-completion claims (exit 1 on RED/INCOMPLETE)",
-  "  check-command  Audit a shell command for verification cheats (--no-verify, || true, | cat, protected-path edits; exit 1 if blocked)",
-  "  qa-plan        Generate or validate deterministic QA plan JSON with SHA-256 content hashes",
-  "  receipt        Build and cryptographically verify SHA-256 / HMAC-SHA256 signed QA receipts (exit 1 on tamper/invalid)",
-  "  diff-audit     Audit git working-tree diffs for added lint suppressions, skipped tests, stubs, or silent catches",
-  "  contract       Create or inspect immutable HMAC-signed task contracts",
-  "",
-  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
-  "",
-].join("\n");
+export { VERIFY_HELP_TEXT };
 
 const VALUE_FLAGS = new Set([
   "expect",
@@ -83,6 +63,8 @@ const BOOLEAN_FLAGS = new Set([
   "allow-test-removal",
   "allow-test-skip",
   "allow-replace",
+  "force",
+  "stdin",
 ]);
 
 function readVerifyVersion() {
@@ -143,7 +125,7 @@ export function parseVerifyArgs(argv) {
           ? value === "-h" || value === "-v" || /^--[a-zA-Z][a-zA-Z0-9-]*$/.test(value)
           : value.startsWith("-"));
       if (value === undefined || value.trim() === "" || looksLikeFlag) {
-        throw new Error(`Missing or empty value for "--${key}".`);
+        throw new Error(`Missing or empty value for "--${key}". Run "hivra-verify --help" for usage.`);
       }
       if (eqIdx < 0) i += 1;
       if (REPEATABLE_FLAGS.has(key)) {
@@ -161,11 +143,21 @@ export function parseVerifyArgs(argv) {
 
 function readEnvSecret(env, envName, flagName) {
   if (!/^[A-Z_][A-Z0-9_]*$/.test(envName)) {
-    throw new Error(`Invalid --${flagName} "${envName}": expected an uppercase env variable name.`);
+    throw new Error(
+      formatActionableError(
+        `Invalid --${flagName} "${envName}": expected an uppercase env variable name.`,
+        'hivra-verify receipt build --title "Smoke" --hmac-env QA_HMAC_KEY --json',
+      ),
+    );
   }
   const value = String(env?.[envName] || "");
   if (!value) {
-    throw new Error(`Environment variable "${envName}" is not set or empty.`);
+    throw new Error(
+      formatActionableError(
+        `Environment variable "${envName}" is not set or empty.`,
+        `export ${envName}=<secret> && hivra-verify receipt build --title "Smoke" --hmac-env ${envName} --json`,
+      ),
+    );
   }
   return value;
 }
@@ -174,15 +166,30 @@ function parseScenarioSpec(raw) {
   const str = String(raw || "").trim();
   const idx = str.lastIndexOf(":");
   if (idx <= 0 || idx === str.length - 1) {
-    throw new Error(`Invalid --scenario "${raw}": expected "<id>:pass" or "<id>:fail".`);
+    throw new Error(
+      formatActionableError(
+        `Invalid --scenario "${raw}": expected "<id>:pass" or "<id>:fail".`,
+        'hivra-verify receipt build --title "Smoke" --scenario cli-help:pass --json',
+      ),
+    );
   }
   const id = str.slice(0, idx).trim();
   const status = str.slice(idx + 1).trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id)) {
-    throw new Error(`Invalid scenario id "${id}" in --scenario "${raw}".`);
+    throw new Error(
+      formatActionableError(
+        `Invalid scenario id "${id}" in --scenario "${raw}".`,
+        'hivra-verify receipt build --title "Smoke" --scenario cli-help:pass --json',
+      ),
+    );
   }
   if (status !== "pass" && status !== "fail" && status !== "blocked_env") {
-    throw new Error(`Invalid scenario status "${status}" in --scenario "${raw}": expected pass, fail, or blocked_env.`);
+    throw new Error(
+      formatActionableError(
+        `Invalid scenario status "${status}" in --scenario "${raw}": expected pass, fail, or blocked_env.`,
+        'hivra-verify receipt build --title "Smoke" --scenario cli-help:pass --json',
+      ),
+    );
   }
   return {
     id,
@@ -222,7 +229,7 @@ function writeErr(stdout, stderr, json, cmd, message) {
 
 export async function runVerifyCli(
   argv,
-  { stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
+  { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
 ) {
   const wantsJson = Array.isArray(argv) && argv.includes("--json");
   let parsed;
@@ -247,14 +254,74 @@ export async function runVerifyCli(
   }
 
   if (flags.help || cmd === "help") {
+    if (cmd === "help" && positionals[1]) {
+      const subHelp = VERIFY_HELP_RESOLVER.getSubcommandHelp(positionals[1], positionals[2]);
+      if (!subHelp) {
+        writeErr(stdout, stderr, json, "help", `Unknown command "${positionals[1]}". Run "hivra-verify --help" for usage.`);
+        return 2;
+      }
+      stdout.write(subHelp);
+      return 0;
+    }
+    if (flags.help && positionals[0] && cmd !== "help") {
+      const subHelp = VERIFY_HELP_RESOLVER.getSubcommandHelp(positionals[0], positionals[1]);
+      if (!subHelp) {
+        writeErr(stdout, stderr, json, cmd, `Unknown command "${positionals[0]}". Run "hivra-verify --help" for usage.`);
+        return 2;
+      }
+      stdout.write(subHelp);
+      return 0;
+    }
     stdout.write(VERIFY_HELP_TEXT);
     return 0;
   }
 
   try {
+    if (cmd === "status") {
+      if (positionals.length > 1) {
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`,
+            "hivra-verify status --json",
+          ),
+        );
+      }
+      const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
+      const accountabilityDir =
+        flags["accountability-dir"] !== undefined ? path.resolve(String(flags["accountability-dir"])) : undefined;
+      const active = loadActiveContract({ cwd, accountabilityDir, env });
+      const data = active.exists
+        ? {
+            exists: true,
+            valid: Boolean(active.valid),
+            tampered: Boolean(active.tampered),
+            id: active.contract?.id || null,
+            goal: active.contract?.goal || null,
+            riskTier: active.contract?.riskTier || null,
+            status: active.state?.status || null,
+          }
+        : { exists: false, valid: false, tampered: false };
+      const lines = !active.exists
+        ? ["No active task contract in this workspace."]
+        : active.tampered
+          ? ["Task contract: TAMPERED (integrity check failed)"]
+          : [
+              `Active task contract: ${data.id} (${data.status})`,
+              `  Risk tier: ${data.riskTier}`,
+              `  Goal:      ${data.goal}`,
+            ];
+      writeOut(stdout, json, { ok: !active.tampered, command: "status", data }, lines);
+      return active.tampered ? 1 : 0;
+    }
+
     if (cmd === "goal-check") {
       if (positionals.length > 1) {
-        throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`);
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`,
+            'hivra-verify goal-check --text "All tests pass" --json',
+          ),
+        );
       }
       const expectations = Array.isArray(flags.expect) ? flags.expect : [];
       const observedTexts = Array.isArray(flags.text) ? flags.text : [];
@@ -262,7 +329,12 @@ export async function runVerifyCli(
       if (flags["expected-count"] !== undefined) {
         const rawCount = String(flags["expected-count"]).trim();
         if (!/^\d+$/.test(rawCount)) {
-          throw new Error(`Invalid --expected-count "${rawCount}": expected a non-negative integer.`);
+          throw new Error(
+            formatActionableError(
+              `Invalid --expected-count "${rawCount}": expected a non-negative integer.`,
+              'hivra-verify goal-check --expected-count 3 --expect "count:3" --json',
+            ),
+          );
         }
         rawContract.expectedCount = Number.parseInt(rawCount, 10);
       }
@@ -271,7 +343,12 @@ export async function runVerifyCli(
       }
       const hasContractFields = Object.keys(rawContract).length > 0;
       if (!hasContractFields && expectations.length === 0 && observedTexts.length === 0) {
-        throw new Error("Provide at least one of --expect, --expected-count, --expected-state, or --text.");
+        throw new Error(
+          formatActionableError(
+            "Provide at least one of --expect, --expected-count, --expected-state, or --text.",
+            'hivra-verify goal-check --text "All tests pass" --json',
+          ),
+        );
       }
 
       const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
@@ -295,10 +372,44 @@ export async function runVerifyCli(
     }
 
     if (cmd === "check-command") {
-      if (positionals.length !== 2) {
-        throw new Error('Usage: hivra-verify check-command "<shell command>" [--strict-verify] [--protected <glob,...>] [--json]');
+      let command = "";
+      if (flags.stdin) {
+        if (positionals.length > 1) {
+          throw new Error(
+            formatActionableError(
+              "Pass either a positional command or --stdin, not both.",
+              'echo "git commit --no-verify" | hivra-verify check-command --stdin --json',
+            ),
+          );
+        }
+        if (!stdin || stdin.isTTY) {
+          throw new Error(
+            formatActionableError(
+              "No piped command provided on stdin for --stdin.",
+              'echo "git commit --no-verify" | hivra-verify check-command --stdin --json',
+            ),
+          );
+        }
+        command = (await readBoundedStdin(stdin, { maxBytes: 256 * 1024 })).trim();
+        if (!command) {
+          throw new Error(
+            formatActionableError(
+              "Standard input was empty for check-command --stdin.",
+              'echo "git commit --no-verify" | hivra-verify check-command --stdin --json',
+            ),
+          );
+        }
+      } else {
+        if (positionals.length !== 2) {
+          throw new Error(
+            formatActionableError(
+              'Missing shell command. Usage: hivra-verify check-command "<shell command>" [--strict-verify] [--protected <glob,...>] [--json]',
+              'hivra-verify check-command "git commit --no-verify" --json',
+            ),
+          );
+        }
+        command = positionals[1];
       }
-      const command = positionals[1];
       const protectedPaths = Array.isArray(flags.protected)
         ? flags.protected
             .flatMap((v) => String(v).split(","))
@@ -329,12 +440,22 @@ export async function runVerifyCli(
       const sub = positionals[1];
       if (sub === "init") {
         if (positionals.length > 2) {
-          throw new Error(`Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`);
+          throw new Error(
+            formatActionableError(
+              `Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`,
+              "hivra-verify qa-plan init --out ./qa-plan.json --json",
+            ),
+          );
         }
         const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
         const targetEnv = flags.env !== undefined ? String(flags.env).trim() : "local";
         if (!QA_TARGET_ENVS.includes(targetEnv)) {
-          throw new Error(`Invalid --env "${targetEnv}". Expected one of: ${QA_TARGET_ENVS.join(", ")}.`);
+          throw new Error(
+            formatActionableError(
+              `Invalid --env "${targetEnv}". Expected one of: ${QA_TARGET_ENVS.join(", ")}.`,
+              "hivra-verify qa-plan init --env local --out ./qa-plan.json --json",
+            ),
+          );
         }
         let validatedUrl;
         if (flags.url !== undefined) {
@@ -343,10 +464,20 @@ export async function runVerifyCli(
           try {
             parsedUrl = new URL(rawUrl);
           } catch {
-            throw new Error(`Invalid --url "${rawUrl}": expected a valid http:// or https:// URL.`);
+            throw new Error(
+              formatActionableError(
+                `Invalid --url "${rawUrl}": expected a valid http:// or https:// URL.`,
+                "hivra-verify qa-plan init --env local --url http://127.0.0.1:3000 --json",
+              ),
+            );
           }
           if ((parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") || !parsedUrl.hostname) {
-            throw new Error(`Invalid --url "${rawUrl}": only http:// and https:// URLs with a hostname are allowed.`);
+            throw new Error(
+              formatActionableError(
+                `Invalid --url "${rawUrl}": only http:// and https:// URLs with a hostname are allowed.`,
+                "hivra-verify qa-plan init --env local --url http://127.0.0.1:3000 --json",
+              ),
+            );
           }
           validatedUrl = parsedUrl.toString();
         }
@@ -408,10 +539,24 @@ export async function runVerifyCli(
 
       if (sub === "validate") {
         if (positionals.length !== 3) {
-          throw new Error("Usage: hivra-verify qa-plan validate <plan.json> [--json]");
+          throw new Error(
+            formatActionableError(
+              "Missing plan file path. Usage: hivra-verify qa-plan validate <plan.json> [--json]",
+              "hivra-verify qa-plan validate ./qa-plan.json --json",
+            ),
+          );
         }
         const planPath = path.resolve(positionals[2]);
-        const raw = readFileSync(planPath, "utf8");
+        let raw;
+        try {
+          raw = readFileSync(planPath, "utf8");
+        } catch (err) {
+          const reason =
+            err?.code === "ENOENT"
+              ? `QA plan file not found: ${positionals[2]}`
+              : `Cannot read QA plan "${positionals[2]}": ${err instanceof Error ? err.message : String(err)}`;
+          throw new Error(formatActionableError(reason, "hivra-verify qa-plan validate ./qa-plan.json --json"));
+        }
         let validated;
         try {
           validated = validateQaPlan(raw);
@@ -436,17 +581,32 @@ export async function runVerifyCli(
         return 0;
       }
 
-      throw new Error('Usage: hivra-verify qa-plan <init|validate> ... Run "hivra-verify --help" for flags.');
+      throw new Error(
+        formatActionableError(
+          'Usage: hivra-verify qa-plan <init|validate> ... Run "hivra-verify qa-plan --help" for flags.',
+          "hivra-verify qa-plan init --out ./qa-plan.json --json",
+        ),
+      );
     }
 
     if (cmd === "receipt") {
       const sub = positionals[1];
       if (sub === "build") {
         if (positionals.length > 2) {
-          throw new Error(`Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`);
+          throw new Error(
+            formatActionableError(
+              `Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`,
+              'hivra-verify receipt build --title "CLI Smoke" --out ./receipt.json --json',
+            ),
+          );
         }
         if (!flags.title) {
-          throw new Error("Missing required flag --title <title>.");
+          throw new Error(
+            formatActionableError(
+              "Missing required flag --title <title>.",
+              'hivra-verify receipt build --title "CLI Smoke" --scenario help:pass --out ./receipt.json --json',
+            ),
+          );
         }
         const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
         const hmacKey =
@@ -494,12 +654,27 @@ export async function runVerifyCli(
 
       if (sub === "verify") {
         if (positionals.length !== 3) {
-          throw new Error("Usage: hivra-verify receipt verify <receipt.json> [--hmac-env <VAR>] [--json]");
+          throw new Error(
+            formatActionableError(
+              "Missing receipt file path. Usage: hivra-verify receipt verify <receipt.json> [--hmac-env <VAR>] [--json]",
+              "hivra-verify receipt verify ./receipt.json --json",
+            ),
+          );
         }
         const receiptPath = path.resolve(positionals[2]);
+        let receiptRaw;
+        try {
+          receiptRaw = readFileSync(receiptPath, "utf8");
+        } catch (err) {
+          const reason =
+            err?.code === "ENOENT"
+              ? `Receipt file not found: ${positionals[2]}`
+              : `Cannot read receipt "${positionals[2]}": ${err instanceof Error ? err.message : String(err)}`;
+          throw new Error(formatActionableError(reason, "hivra-verify receipt verify ./receipt.json --json"));
+        }
         let receipt;
         try {
-          receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+          receipt = JSON.parse(receiptRaw);
         } catch (err) {
           const message = `Failed to parse receipt JSON at ${receiptPath}: ${err instanceof Error ? err.message : String(err)}`;
           writeErr(stdout, stderr, json, "receipt verify", message);
@@ -523,21 +698,46 @@ export async function runVerifyCli(
         return verified.valid ? 0 : 1;
       }
 
-      throw new Error('Usage: hivra-verify receipt <build|verify> ... Run "hivra-verify --help" for flags.');
+      throw new Error(
+        formatActionableError(
+          'Usage: hivra-verify receipt <build|verify> ... Run "hivra-verify receipt --help" for flags.',
+          'hivra-verify receipt build --title "CLI Smoke" --json',
+        ),
+      );
     }
 
     if (cmd === "diff-audit") {
       if (positionals.length > 1) {
-        throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`);
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`,
+            "hivra-verify diff-audit --json",
+          ),
+        );
+      }
+      let explicitDiffText = null;
+      if (flags.stdin) {
+        if (!stdin || stdin.isTTY) {
+          throw new Error(
+            formatActionableError(
+              "No piped diff provided on stdin for --stdin.",
+              "git diff | hivra-verify diff-audit --stdin --json",
+            ),
+          );
+        }
+        explicitDiffText = await readBoundedStdin(stdin, { maxBytes: 12 * 1024 * 1024 });
       }
       const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
       if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
-        throw new Error(`Directory not found for --cwd: ${cwd}`);
+        throw new Error(
+          formatActionableError(`Directory not found for --cwd: ${cwd}`, "hivra-verify diff-audit --cwd . --json"),
+        );
       }
       const audit = auditWorkspaceDiff({
         cwd,
         allowTestRemoval: Boolean(flags["allow-test-removal"]),
         allowTestSkip: Boolean(flags["allow-test-skip"]),
+        ...(explicitDiffText !== null ? { diffText: explicitDiffText } : {}),
       });
       const lines = audit.ok
         ? [
@@ -554,7 +754,12 @@ export async function runVerifyCli(
     if (cmd === "contract") {
       const sub = positionals[1] || "status";
       if (positionals.length > 2) {
-        throw new Error(`Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`);
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`,
+            'hivra-verify contract create --goal "Ship clean CLI fixes" --json',
+          ),
+        );
       }
       const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
       const accountabilityDir =
@@ -562,21 +767,71 @@ export async function runVerifyCli(
 
       if (sub === "create") {
         if (!flags.goal) {
-          throw new Error('Missing required flag --goal "<goal description>".');
+          throw new Error(
+            formatActionableError(
+              'Missing required flag --goal "<goal description>".',
+              'hivra-verify contract create --goal "Ship clean CLI fixes" --json',
+            ),
+          );
         }
         const riskTier = flags.risk !== undefined ? String(flags.risk).trim().toLowerCase() : "normal";
         if (!VALID_RISK_TIERS.includes(riskTier)) {
-          throw new Error(`Invalid --risk "${riskTier}". Expected one of: ${VALID_RISK_TIERS.join(", ")}.`);
+          throw new Error(
+            formatActionableError(
+              `Invalid --risk "${riskTier}". Expected one of: ${VALID_RISK_TIERS.join(", ")}.`,
+              'hivra-verify contract create --goal "Ship clean CLI fixes" --risk normal --json',
+            ),
+          );
         }
+        const cleanGoal = String(flags.goal).trim();
         const requirements = Array.isArray(flags.req)
           ? flags.req.map((desc) => ({ description: String(desc), requiredEvidence: ["test_runner"] }))
           : [];
+        const allowReplace = Boolean(flags["allow-replace"] || flags.force);
+        if (!allowReplace) {
+          const existing = loadActiveContract({ cwd, accountabilityDir, env });
+          const existingReqs = Array.isArray(existing.contract?.requirements)
+            ? existing.contract.requirements.map((r) => String(r?.description || "").trim())
+            : [];
+          const requestedReqs = requirements.map((r) => r.description.trim());
+          const riskMatches =
+            flags.risk === undefined || existing.contract?.riskTier === riskTier;
+          const reqsMatch =
+            requestedReqs.length === 0 ||
+            (requestedReqs.length === existingReqs.length &&
+              requestedReqs.every((d, i) => d === existingReqs[i]));
+          if (
+            existing.exists &&
+            existing.valid &&
+            !existing.tampered &&
+            existing.state?.status === "active" &&
+            existing.contract?.goal === cleanGoal &&
+            riskMatches &&
+            reqsMatch
+          ) {
+            const existingData = {
+              id: existing.contract.id,
+              riskTier: existing.contract.riskTier,
+              goal: existing.contract.goal,
+              requirementsCount: existingReqs.length,
+              alreadyActive: true,
+            };
+            const lines = [
+              `Task contract already active with matching goal: ${existingData.id}`,
+              `  Risk tier:    ${existingData.riskTier}`,
+              `  Goal:         ${existingData.goal}`,
+              `  Requirements: ${existingData.requirementsCount}`,
+            ];
+            writeOut(stdout, json, { ok: true, command: "contract create", data: existingData }, lines);
+            return 0;
+          }
+        }
         const created = createTaskContract({
           cwd,
-          goal: String(flags.goal),
+          goal: cleanGoal,
           riskTier,
           requirements,
-          allowReplace: Boolean(flags["allow-replace"]),
+          allowReplace,
           accountabilityDir,
           env,
         });
@@ -625,7 +880,12 @@ export async function runVerifyCli(
         return active.tampered ? 1 : 0;
       }
 
-      throw new Error(`Unknown contract subcommand "${sub}". Use "create" or "status".`);
+      throw new Error(
+        formatActionableError(
+          `Unknown contract subcommand "${sub}". Use "create" or "status".`,
+          "hivra-verify contract status --json",
+        ),
+      );
     }
 
     writeErr(stdout, stderr, json, cmd, `Unknown command "${cmd}". Run "hivra-verify --help" for usage.`);
@@ -647,15 +907,7 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
-  const ignoreEpipe = (err) => {
-    if (err && err.code === "EPIPE") {
-      process.exitCode = 0;
-      return;
-    }
-    throw err;
-  };
-  process.stdout.on("error", ignoreEpipe);
-  process.stderr.on("error", ignoreEpipe);
+  attachEpipeHandlers(process.stdout, process.stderr);
   runVerifyCli(process.argv.slice(2))
     .then((code) => {
       if (typeof code === "number" && code !== 0) {

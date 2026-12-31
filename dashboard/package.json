@@ -78,6 +78,7 @@
     "self-host:uninstall": "node scripts/hivra-self-host.mjs uninstall",
     "test:self-host-recovery": "node scripts/test-self-host-recovery-e2e.mjs",
     "test:self-host-public-source": "node scripts/test-public-source-bootstrap-e2e.mjs",
+    "test:cli-pty": "node ../scripts/release/cli-pty-harness.mjs",
     "typecheck": "node --max-old-space-size=6144 node_modules/typescript/bin/tsc --noEmit",
     "test": "NODE_OPTIONS=--experimental-vm-modules node scripts/jest-smart-run.cjs",
     "test:ci": "NODE_OPTIONS=--experimental-vm-modules node scripts/jest-smart-run.cjs --runInBand --forceExit",

@@ -44,6 +44,8 @@ const USER_FACING_COPY_FILES = new Set([
   "SECURITY.md",
   "package.json",
   "src/cli.mjs",
+  "src/help-docs.mjs",
+  "src/cli-ergonomics.mjs",
   "bin/hivra-sandbox.mjs",
 ]);
 

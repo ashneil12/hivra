@@ -9,7 +9,8 @@
   },
   "bin": {
     "hivra-agent-link": "./bin/hivra-agent-link.mjs",
-    "hivra-mem": "./bin/hivra-mem.mjs"
+    "hivra-mem": "./bin/hivra-mem.mjs",
+    "hivra-memory": "./bin/hivra-mem.mjs"
   },
   "scripts": {
     "test": "node --test test/link.test.mjs test/capture-hook.test.mjs test/local-cli-summarizer.test.mjs"

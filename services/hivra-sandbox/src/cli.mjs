@@ -15,6 +15,17 @@ import { computePublicKeySha256, extractGuestAuditChainEntries, verifyAuditChain
 import { describeTierGuarantees, verifyConfidentialReceipt } from "./crypto/attestation.mjs";
 import { verifySignedLockdownReceipt } from "./guest/accessd-bundle.mjs";
 import { assertSafeEnrollmentUrl, canonicalizeEd25519PublicKeyPem } from "./guest/cloud-init.mjs";
+import { formatActionableError } from "./cli-ergonomics.mjs";
+import {
+  CLI_HELP_TEXT,
+  formatAttestationResult,
+  formatAuditResult,
+  formatProvidersTable,
+  formatTiersTable,
+  SANDBOX_HELP_RESOLVER,
+} from "./help-docs.mjs";
+
+export { CLI_HELP_TEXT };
 
 const MAX_KEY_FILE_BYTES = 64 * 1024;
 const MAX_RECEIPT_FILE_BYTES = 2 * 1024 * 1024;
@@ -30,6 +41,9 @@ const BOOLEAN_FLAGS = new Set([
   "ephemeral-shred",
   "crypto-shred",
   "no-crypto-shred",
+  "dry-run",
+  "yes",
+  "force",
 ]);
 
 const VALUE_FLAGS = new Set([
@@ -85,7 +99,7 @@ const COMMAND_ALLOWED_FLAGS = Object.freeze({
   ]),
   "attestation:verify:tier2": new Set(["json", "receipt", "amd-root", "intel-root", "release-key"]),
   stop: new Set(["json", "provider"]),
-  destroy: new Set(["json", "provider", "crypto-shred", "no-crypto-shred"]),
+  destroy: new Set(["json", "provider", "crypto-shred", "no-crypto-shred", "dry-run", "yes", "force"]),
 });
 
 const HELP_TOP_LEVEL_COMMANDS = new Set([
@@ -118,29 +132,6 @@ function readPackageVersion() {
   }
   return "0.1.0";
 }
-
-export const CLI_HELP_TEXT = [
-  "hivra-sandbox: encrypted cloud computers and isolated cloud sandboxes with zero standing operator access",
-  "",
-  "Usage:",
-  "  hivra-sandbox providers [--json]",
-  "  hivra-sandbox tiers [--json]",
-  "  hivra-sandbox create [--provider <hivra-cloud|hetzner|aws|gcp|digitalocean|proxmox>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--cp-pubkey-file <pem>] [--enrollment-url <https://...>] [--accessd-sha256 <hex>] [--json]",
-  "  hivra-sandbox access grant <id> --scope <scopes> [--ttl 30m] --for <label> --reason <reason> [--provider hivra-cloud] [--json]",
-  "  hivra-sandbox access list <id> [--provider hivra-cloud] [--json]",
-  "  hivra-sandbox access revoke <grant-id> [--provider hivra-cloud] [--accessd-url <url>] [--json]",
-  "  hivra-sandbox access log <id> [--verify --guest-pubkey-file <pem>] [--provider hivra-cloud] [--accessd-url <url>] [--json]",
-  "  hivra-sandbox audit verify <id> --log <file> --guest-pubkey-file <pem> [--json]",
-  "  hivra-sandbox attestation verify <id> --receipt <file> [--guest-pubkey-sha256 <hex>] [--guest-pubkey-file <pem>] [--accessd-sha256 <hex>] [--amd-root <pem>] [--intel-root <pem>] [--release-key <pem>] [--json]",
-  "  hivra-sandbox stop <id> [--provider <provider>] [--json]",
-  "  hivra-sandbox destroy <id> [--provider <provider>] [--crypto-shred|--no-crypto-shred] [--json]",
-  "  hivra-sandbox --version [--json]",
-  "  hivra-sandbox --help [--json]",
-  "",
-  "Defaults: --provider defaults to hivra-cloud (HIVRA_API_KEY). BYO providers (hetzner, aws, gcp, digitalocean, proxmox) require --accessd-sha256 <64-hex> (guest /usr/local/lib/hivra/hivra-accessd.mjs digest), --cp-pubkey-file <pem> (or --control-plane-pubkey-file <pem>), plus --enrollment-url <https://...> or --ephemeral-shred, and a provider token env var (HETZNER_API_TOKEN, AWS_AUTH_HEADER, GCP_ACCESS_TOKEN, DIGITALOCEAN_API_TOKEN, PROXMOX_API_TOKEN).",
-  "",
-  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
-].join("\n");
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
@@ -350,109 +341,6 @@ function writeCliError(io, asJson, code, rawMessage) {
   }
 }
 
-function formatProvidersTable(providers) {
-  const header = [
-    "PROVIDER".padEnd(14),
-    "ENCRYPTION".padEnd(14),
-    "ZERO-ACCESS".padEnd(13),
-    "CONFIDENTIAL MODES".padEnd(26),
-    "SHRED",
-  ].join(" ");
-  const sep = "-".repeat(header.length);
-  const rows = providers.map((p) => {
-    const conf = (p.confidentialModes || []).filter((m) => m !== "none");
-    const confLabel = conf.length > 0 ? conf.join(", ") : "none (Tier 1 only)";
-    return [
-      String(p.provider).padEnd(14),
-      String(p.encryptionAtRest).padEnd(14),
-      String(p.zeroStandingAccess ? "yes" : "no").padEnd(13),
-      confLabel.padEnd(26),
-      p.supportsEphemeralShred ? "yes" : "no",
-    ].join(" ");
-  });
-  return [header, sep, ...rows];
-}
-
-function formatTiersTable(tiers) {
-  const lines = [
-    "Hivra Sandbox Security Tiers (honest hardware boundary):",
-    "",
-  ];
-  for (const t of tiers) {
-    const label =
-      t.tier === "standard-encrypted"
-        ? "Tier 1 (Default): standard-encrypted"
-        : t.tier === "confidential-sev-snp"
-          ? "Tier 2 (Opt-In):  confidential-sev-snp (AMD SEV-SNP)"
-          : "Tier 2 (Opt-In):  confidential-tdx (Intel TDX)";
-    lines.push(label);
-    lines.push(`  Disk encrypted at rest (LUKS2):          ${t.diskEncryptedAtRest ? "yes" : "no"}`);
-    lines.push(`  Zero standing operator access:           ${t.zeroStandingOperatorAccess ? "yes" : "no"}`);
-    lines.push(`  Hardware memory encryption:              ${t.hardwareMemoryEncryption ? "yes (attested)" : "no"}`);
-    lines.push(
-      `  Protects against host-root RAM readout:  ${t.protectsAgainstHostRootRamInspection ? "yes (attested)" : "no"}`,
-    );
-    lines.push("");
-  }
-  return lines.slice(0, -1);
-}
-
-function formatAttestationResult(targetId, res) {
-  if (res.valid) {
-    const tierLabel =
-      res.tier === "standard-encrypted"
-        ? res.guestPubkeyPinned
-          ? "standard-encrypted, pinned guest key"
-          : "standard-encrypted, unpinned self-signed receipt"
-        : res.tier || res.hardware || "verified";
-    const lines = [
-      `Attestation: VALID (${tierLabel})`,
-      `  Instance: ${targetId}`,
-    ];
-    if (res.payload?.guestPubkeySha256) {
-      lines.push(`  Guest pubkey SHA-256: ${res.payload.guestPubkeySha256}`);
-    }
-    if (res.payload?.accessdSha256) {
-      lines.push(`  accessd SHA-256:      ${res.payload.accessdSha256}`);
-    }
-    if (res.measurementDigest) {
-      lines.push(`  Measurement digest:   ${res.measurementDigest}`);
-    }
-    if (res.tier === "standard-encrypted" && !res.guestPubkeyPinned) {
-      lines.push(
-        "  Note:                 Guest key is unpinned; pass --guest-pubkey-sha256 <hex> or --guest-pubkey-file <pem> to pin.",
-      );
-    }
-    return lines;
-  }
-  const lines = [
-    `Attestation: INVALID (${res.reason || "verification_failed"})`,
-    `  Instance: ${targetId}`,
-  ];
-  if (res.detail) {
-    lines.push(`  Detail:   ${res.detail}`);
-  }
-  return lines;
-}
-
-function formatAuditResult(targetId, res) {
-  if (res.valid) {
-    return [
-      "Audit chain: VALID",
-      `  Instance:    ${targetId}`,
-      `  Entries:     ${res.entryCount}`,
-      `  Latest seq:  ${res.latestSeq}`,
-      `  Latest hash: ${res.latestHash}`,
-    ];
-  }
-  return [
-    `Audit chain: INVALID (${res.reason || "verification_failed"})`,
-    `  Instance:      ${targetId}`,
-    `  Broken at seq: ${res.brokenAtSeq ?? "unknown"}`,
-    `  Verified seq:  ${res.latestSeq}`,
-  ];
-}
-
 function assertNoExtraPositionals(positionals, expectedMax, usage) {
   if (positionals.length > expectedMax) {
     throw new SandboxError(
@@ -498,9 +386,20 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (!cmd || cmd === "help" || flags.help || flags.h) {
+      let helpText = CLI_HELP_TEXT;
       if (cmd === "help") {
         assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
-        assertNoExtraPositionals(positionals, 1, "hivra-sandbox --help [--json]");
+        if (positionals.length > 1) {
+          assertNoExtraPositionals(positionals, 3, "hivra-sandbox help [command] [--json]");
+          const subHelp = SANDBOX_HELP_RESOLVER.getSubcommandHelp(positionals[1], positionals[2]);
+          if (!subHelp) {
+            throw new SandboxError(
+              "invalid_request",
+              `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Usage: hivra-sandbox --help [--json]`,
+            );
+          }
+          helpText = subHelp.trimEnd();
+        }
       } else if (cmd) {
         if (!HELP_TOP_LEVEL_COMMANDS.has(cmd)) {
           throw new SandboxError(
@@ -519,10 +418,12 @@ export async function runCli(argv, deps = {}) {
         }
         const helpLabel = positionals.length === 2 ? `${cmd} ${positionals[1]} --help` : `${cmd} --help`;
         assertAllowedFlags(flags, allowedFlagsForHelp(cmd, positionals[1]), helpLabel);
+        const subHelp = SANDBOX_HELP_RESOLVER.getSubcommandHelp(cmd, positionals[1]);
+        if (subHelp) helpText = subHelp.trimEnd();
       } else {
         assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
       }
-      writeOut(io, asJson ? { ok: true, help: CLI_HELP_TEXT } : CLI_HELP_TEXT, asJson);
+      writeOut(io, asJson ? { ok: true, help: helpText } : helpText, asJson);
       return 0;
     }
 
@@ -650,18 +551,31 @@ export async function runCli(argv, deps = {}) {
       const providerName = String(flags.provider || "hivra-cloud");
 
       if (!sub) {
-        throw new SandboxError("invalid_request", "Missing access subcommand. Expected grant, list, revoke, or log.");
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            "Missing access subcommand. Expected grant, list, revoke, or log.",
+            "hivra-sandbox access list sb-123 --json",
+          ),
+        );
       }
       if (sub !== "grant" && sub !== "list" && sub !== "revoke" && sub !== "log") {
         throw new SandboxError(
           "invalid_request",
-          `Unknown access subcommand "${String(sub)}". Expected grant, list, revoke, or log.`,
+          formatActionableError(
+            `Unknown access subcommand "${String(sub)}". Expected grant, list, revoke, or log.`,
+            "hivra-sandbox access list sb-123 --json",
+          ),
         );
       }
       assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS[`access:${sub}`], `access ${sub}`);
       if (!targetId) {
         const label = sub === "revoke" ? "<grant-id>" : "<id>";
-        throw new SandboxError("invalid_request", `Usage: hivra-sandbox access ${sub} ${label}`);
+        const ex =
+          sub === "grant"
+            ? 'hivra-sandbox access grant sb-123 --scope logs:read --ttl 30m --for "Support" --reason "Debug" --json'
+            : `hivra-sandbox access ${sub} ${sub === "revoke" ? "grant-456" : "sb-123"} --json`;
+        throw new SandboxError("invalid_request", formatActionableError(`Usage: hivra-sandbox access ${sub} ${label}`, ex));
       }
 
       const driver = registry.get(providerName);
@@ -743,25 +657,49 @@ export async function runCli(argv, deps = {}) {
         "hivra-sandbox audit verify <id> --log <file> --guest-pubkey-file <pem> [--json]",
       );
       if (!sub) {
-        throw new SandboxError("invalid_request", "Missing audit subcommand. Expected verify.");
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            "Missing audit subcommand. Expected verify.",
+            "hivra-sandbox audit verify sb-123 --log ./audit.json --guest-pubkey-file ./guest.pub.pem --json",
+          ),
+        );
       }
       if (sub !== "verify") {
-        throw new SandboxError("invalid_request", `Unknown audit subcommand "${String(sub)}". Expected verify.`);
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            `Unknown audit subcommand "${String(sub)}". Expected verify.`,
+            "hivra-sandbox audit verify sb-123 --log ./audit.json --guest-pubkey-file ./guest.pub.pem --json",
+          ),
+        );
       }
       assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS["audit:verify"], "audit verify");
       if (!targetId) {
         throw new SandboxError(
           "invalid_request",
-          "Usage: hivra-sandbox audit verify <id> --log <file> --guest-pubkey-file <pem> [--json]",
+          formatActionableError(
+            "Usage: hivra-sandbox audit verify <id> --log <file> --guest-pubkey-file <pem> [--json]",
+            "hivra-sandbox audit verify sb-123 --log ./audit.json --guest-pubkey-file ./guest.pub.pem --json",
+          ),
         );
       }
       if (typeof flags.log !== "string") {
-        throw new SandboxError("invalid_request", "--log <file> is required for offline audit chain verification.");
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            "--log <file> is required for offline audit chain verification.",
+            "hivra-sandbox audit verify sb-123 --log ./audit.json --guest-pubkey-file ./guest.pub.pem --json",
+          ),
+        );
       }
       if (typeof flags["guest-pubkey-file"] !== "string") {
         throw new SandboxError(
           "invalid_request",
-          "--guest-pubkey-file <pem> is required for offline audit chain verification.",
+          formatActionableError(
+            "--guest-pubkey-file <pem> is required for offline audit chain verification.",
+            "hivra-sandbox audit verify sb-123 --log ./audit.json --guest-pubkey-file ./guest.pub.pem --json",
+          ),
         );
       }
       const rawLogText = readBoundedRegularFile(flags.log, {
@@ -794,12 +732,21 @@ export async function runCli(argv, deps = {}) {
         "hivra-sandbox attestation verify <id> --receipt <file> [--json]",
       );
       if (!sub) {
-        throw new SandboxError("invalid_request", "Missing attestation subcommand. Expected verify.");
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            "Missing attestation subcommand. Expected verify.",
+            "hivra-sandbox attestation verify sb-123 --receipt ./receipt.json --json",
+          ),
+        );
       }
       if (sub !== "verify") {
         throw new SandboxError(
           "invalid_request",
-          `Unknown attestation subcommand "${String(sub)}". Expected verify.`,
+          formatActionableError(
+            `Unknown attestation subcommand "${String(sub)}". Expected verify.`,
+            "hivra-sandbox attestation verify sb-123 --receipt ./receipt.json --json",
+          ),
         );
       }
       const hasConfidentialRoots =
@@ -814,10 +761,22 @@ export async function runCli(argv, deps = {}) {
         hasConfidentialRoots ? "attestation verify (confidential)" : "attestation verify",
       );
       if (!targetId) {
-        throw new SandboxError("invalid_request", "Usage: hivra-sandbox attestation verify <id> --receipt <file>");
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            "Usage: hivra-sandbox attestation verify <id> --receipt <file>",
+            "hivra-sandbox attestation verify sb-123 --receipt ./receipt.json --json",
+          ),
+        );
       }
       if (typeof flags.receipt !== "string") {
-        throw new SandboxError("invalid_request", "--receipt <file> is required for offline attestation verification.");
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            "--receipt <file> is required for offline attestation verification.",
+            "hivra-sandbox attestation verify sb-123 --receipt ./receipt.json --json",
+          ),
+        );
       }
       const receiptText = readBoundedRegularFile(flags.receipt, {
         label: "--receipt",
@@ -933,11 +892,40 @@ export async function runCli(argv, deps = {}) {
       const targetId = positionals[1];
       assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS[cmd], cmd);
       assertNoExtraPositionals(positionals, 2, `hivra-sandbox ${cmd} <id> [--provider <provider>]`);
-      if (!targetId) throw new SandboxError("invalid_request", `Usage: hivra-sandbox ${cmd} <id> [--provider <provider>]`);
-      if (cmd === "destroy" && flags["crypto-shred"] && flags["no-crypto-shred"]) {
-        throw new SandboxError("invalid_request", "Cannot pass both --crypto-shred and --no-crypto-shred.");
+      if (!targetId) {
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            `Usage: hivra-sandbox ${cmd} <id> [--provider <provider>]`,
+            cmd === "destroy" ? "hivra-sandbox destroy sb-123 --dry-run --json" : "hivra-sandbox stop sb-123 --json",
+          ),
+        );
       }
-      const driver = registry.get(String(flags.provider || "hivra-cloud"));
+      if (cmd === "destroy" && flags["crypto-shred"] && flags["no-crypto-shred"]) {
+        throw new SandboxError(
+          "invalid_request",
+          formatActionableError(
+            "Cannot pass both --crypto-shred and --no-crypto-shred.",
+            "hivra-sandbox destroy sb-123 --crypto-shred --dry-run --json",
+          ),
+        );
+      }
+      const providerName = String(flags.provider || "hivra-cloud");
+      const driver = registry.get(providerName);
+      if (cmd === "destroy" && flags["dry-run"]) {
+        const dryPayload = {
+          ok: true,
+          dryRun: true,
+          destroyed: false,
+          instanceId: targetId,
+          provider: providerName,
+          cryptoShred: !flags["no-crypto-shred"],
+        };
+        writeOut(io, dryPayload, asJson, [
+          `DRY RUN: Would destroy sandbox ${targetId} (provider=${providerName}, cryptoShred=${dryPayload.cryptoShred})`,
+        ]);
+        return 0;
+      }
       if (cmd === "stop") {
         await driver.stop({ instanceId: targetId, providerResourceId: targetId });
         writeOut(io, { ok: true, status: "stopped", instanceId: targetId }, asJson, [
@@ -945,11 +933,12 @@ export async function runCli(argv, deps = {}) {
         ]);
         return 0;
       }
+      const confirmed = Boolean(flags.yes || flags.force);
       const receipt = await driver.destroy(
         { instanceId: targetId, providerResourceId: targetId },
         { cryptoShred: !flags["no-crypto-shred"] },
       );
-      writeOut(io, { ok: true, destroy: receipt }, asJson);
+      writeOut(io, { ok: true, ...(confirmed ? { confirmed: true } : {}), destroy: receipt }, asJson);
       return 0;
     }
 

@@ -1088,7 +1088,7 @@ test("performance, reliability & UX: SWR memory brief cache + offline fallback, 
       stdout: { write: () => {} },
       stderr: { write: (s) => { errOut += s; } },
     });
-    assert.equal(typoCode, 1);
+    assert.equal(typoCode, 2);
     assert.ok(errOut.includes("Did you mean `hivra features`?"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
