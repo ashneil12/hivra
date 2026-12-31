@@ -17,12 +17,15 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspectPublicTree } from "./public-tree-hygiene.mjs";
@@ -30,12 +33,19 @@ import { inspectPublicTree } from "./public-tree-hygiene.mjs";
 const REPO_ROOT = realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
 const EXPECTED_APACHE_LICENSE_SHA256 =
   "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30";
+const MAX_DEMO_GIF_BYTES = 3 * 1024 * 1024;
 
 // Pinned GitHub Action SHAs matching `.github/workflows/public-release-safety.yml`
 const PINNED_CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
 const PINNED_SETUP_NODE_ACTION = "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0";
 
-const USER_FACING_COPY_FILES = new Set(["README.md", "SECURITY.md", "package.json", "src/cli.mjs"]);
+const USER_FACING_COPY_FILES = new Set([
+  "README.md",
+  "SECURITY.md",
+  "package.json",
+  "src/cli.mjs",
+  "bin/hivra-sandbox.mjs",
+]);
 
 const FORBIDDEN_STANDALONE_STRINGS = Object.freeze([
   { label: "private-managed-repo-ref", pattern: /\bashneil12\/hivra-cloud\b/i },
@@ -44,7 +54,16 @@ const FORBIDDEN_STANDALONE_STRINGS = Object.freeze([
   { label: "internal-sandbox-engine-in-copy", pattern: /\bgvisor\b|\brunsc\b|\bfirecracker\b|\bkata\b/i, onlyFiles: USER_FACING_COPY_FILES },
   { label: "em-dash-in-copy", pattern: /\u2014/, onlyFiles: USER_FACING_COPY_FILES },
   { label: "commercial-billing-route", pattern: /\/api\/billing\b|\/api\/ops\b|\/api\/webhooks\/(?:stripe|clerk|apple)\b/i },
-  { label: "license-name-in-marketing-readme", pattern: /\bApache[- ]2\.0\b/i, onlyFiles: new Set(["README.md"]) },
+  { label: "public-domain-in-copy", pattern: /\bpublic domain\b/i, onlyFiles: USER_FACING_COPY_FILES },
+  { label: "license-name-in-marketing-readme", pattern: /\bApache[- ]2\.0\b|\bApache\s+License\b/i, onlyFiles: new Set(["README.md"]) },
+  { label: "unpublished-npx-package-in-copy", pattern: /\bnpx\s+(?:-y\s+)?@hivra\/[a-z0-9-]+/i, onlyFiles: USER_FACING_COPY_FILES },
+]);
+
+const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const MEDIA_FORBIDDEN_LITERALS = Object.freeze([
+  { label: "private-repo-in-media", pattern: /ashneil12\/hivra-cloud/i },
+  { label: "hermesos-domain-in-media", pattern: /hermesos\.cloud/i },
+  { label: "private-key-in-media", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i },
 ]);
 
 function sha256(bytes) {
@@ -64,6 +83,48 @@ function pathExistsIncludingSymlink(targetPath) {
     if (err?.code === "ENOENT") return false;
     throw err;
   }
+}
+
+export function isVerifiedMediaAsset(rel, bytes) {
+  const normalized = String(rel || "").replace(/\\/g, "/");
+  const parts = normalized.split("/");
+  if (
+    !normalized.startsWith("docs/assets/") ||
+    parts.some((p) => !p || p === "." || p === "..") ||
+    !Buffer.isBuffer(bytes) ||
+    bytes.length < 12
+  ) {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  if (lower.endsWith(".gif")) {
+    const hdr = bytes.subarray(0, 6).toString("ascii");
+    return (hdr === "GIF87a" || hdr === "GIF89a") && bytes.length >= 14 && bytes[bytes.length - 1] === 0x3b;
+  }
+  if (lower.endsWith(".png")) {
+    return (
+      bytes.length >= 33 &&
+      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
+      bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
+    );
+  }
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+    return (
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff &&
+      bytes[bytes.length - 2] === 0xff &&
+      bytes[bytes.length - 1] === 0xd9
+    );
+  }
+  if (lower.endsWith(".webp")) {
+    return (
+      bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+      bytes.subarray(8, 12).toString("ascii") === "WEBP" &&
+      bytes.readUInt32LE(4) === bytes.length - 8
+    );
+  }
+  return false;
 }
 
 export function assertSafeStageDir(sourceRoot, requestedDir) {
@@ -102,6 +163,7 @@ function collectRegularFiles(baseDir, currentDir = baseDir, acc = []) {
       }
       collectRegularFiles(baseDir, abs, acc);
     } else if (lstat.isFile()) {
+      if (entry.name === ".DS_Store") continue;
       acc.push({
         rel: path.relative(baseDir, abs).replaceAll("\\", "/"),
         abs,
@@ -146,7 +208,10 @@ function buildStandaloneCiWorkflow() {
     "        run: npm test",
     "",
     "      - name: Verify CLI smoke check",
-    "        run: node bin/hivra-sandbox.mjs providers --json",
+    "        run: |",
+    "          node bin/hivra-sandbox.mjs --version --json",
+    "          node bin/hivra-sandbox.mjs providers --json",
+    "          node bin/hivra-sandbox.mjs tiers --json",
     "",
     "      - name: Verify npm package tarball",
     "        run: npm pack --dry-run",
@@ -173,7 +238,19 @@ export function scanForbiddenStandaloneContent(stageDir, relPaths) {
   for (const rel of relPaths) {
     const abs = path.join(stageDir, rel);
     const bytes = readFileSync(abs);
-    if (bytes.includes(0)) continue;
+    if (isVerifiedMediaAsset(rel, bytes)) {
+      const latin1 = bytes.toString("latin1");
+      for (const rule of MEDIA_FORBIDDEN_LITERALS) {
+        if (rule.pattern.test(latin1)) {
+          violations.push({ path: rel, rule: rule.label });
+        }
+      }
+      continue;
+    }
+    if (bytes.includes(0)) {
+      violations.push({ path: rel, rule: "unexpected-binary-file" });
+      continue;
+    }
     const text = bytes.toString("utf8");
     for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
       if (rule.onlyFiles && !rule.onlyFiles.has(rel)) continue;
@@ -230,136 +307,278 @@ export function stageHivraSandboxRepo({
   verify = true,
   runGitleaks = true,
   requireGitleaks = true,
+  requireDemoGif = true,
 } = {}) {
-  const stageDir = assertSafeStageDir(sourceRoot, outDir);
+  let ephemeralParent = null;
+  let stageDir;
+  if (outDir) {
+    stageDir = assertSafeStageDir(sourceRoot, outDir);
+  } else if (verify) {
+    ephemeralParent = mkdtempSync(path.join(os.tmpdir(), "hivra-sandbox-verify-"));
+    stageDir = assertSafeStageDir(sourceRoot, path.join(ephemeralParent, "hivra-sandbox"));
+  } else {
+    throw new Error("Stage output directory is required (--out <dir>) unless --verify is used.");
+  }
+
   const pkgRoot = path.join(sourceRoot, "services/hivra-sandbox");
   const rootLicensePath = path.join(sourceRoot, "LICENSE");
 
-  if (lstatSync(pkgRoot).isSymbolicLink() || !lstatSync(pkgRoot).isDirectory()) {
-    throw new Error("Standalone package root must be a regular directory (symlinks refused).");
-  }
-  if (lstatSync(rootLicensePath).isSymbolicLink() || !lstatSync(rootLicensePath).isFile()) {
-    throw new Error("Root LICENSE must be a regular file (symlinks refused).");
-  }
-
-  const licenseBytes = readFileSync(rootLicensePath);
-  if (sha256(licenseBytes) !== EXPECTED_APACHE_LICENSE_SHA256) {
-    throw new Error("Root LICENSE digest does not match authoritative Apache-2.0 text.");
-  }
-
-  const sourceFiles = collectRegularFiles(pkgRoot);
-  mkdirSync(stageDir, { recursive: true });
-
-  const stagedEntries = [];
-  const writeStaged = (rel, bytes, mode = 0o644) => {
-    const target = path.join(stageDir, rel);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, bytes);
-    chmodSync(target, mode);
-    stagedEntries.push({ path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
-  };
-
-  for (const file of sourceFiles) {
-    writeStaged(file.rel, readFileSync(file.abs), file.mode);
-  }
-  writeStaged("LICENSE", licenseBytes, 0o644);
-  writeStaged("SECURITY.md", Buffer.from(buildStandaloneSecurityMd(), "utf8"), 0o644);
-  writeStaged(".gitignore", Buffer.from(buildStandaloneGitignore(), "utf8"), 0o644);
-  writeStaged(".github/workflows/ci.yml", Buffer.from(buildStandaloneCiWorkflow(), "utf8"), 0o644);
-
-  stagedEntries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const manifestHash = sha256(Buffer.from(JSON.stringify(stagedEntries), "utf8"));
-
-  // Initialize local-only git index (zero remotes, zero push) so inspectPublicTree verifies exact tracked files
-  const gitEnv = {
-    ...process.env,
-    GIT_AUTHOR_NAME: "Hivra Release Staging",
-    GIT_AUTHOR_EMAIL: "noreply@hivra.cloud",
-    GIT_COMMITTER_NAME: "Hivra Release Staging",
-    GIT_COMMITTER_EMAIL: "noreply@hivra.cloud",
-  };
-  execFileSync("git", ["-C", stageDir, "init", "-b", "main"], { stdio: "pipe", env: gitEnv });
-  execFileSync("git", ["-C", stageDir, "add", "."], { stdio: "pipe", env: gitEnv });
-
-  const hygieneFindings = inspectPublicTree(stageDir, { allowPrivateManagedPaths: false });
-  if (hygieneFindings.length > 0) {
-    throw new Error(`public-tree-hygiene blocked standalone staging: ${JSON.stringify(hygieneFindings)}`);
-  }
-
-  const forbidden = scanForbiddenStandaloneContent(
-    stageDir,
-    stagedEntries.map((e) => e.path),
-  );
-  if (forbidden.length > 0) {
-    throw new Error(`Forbidden content in standalone staging: ${JSON.stringify(forbidden)}`);
-  }
-
-  const gitleaksStatus = runGitleaks
-    ? runFailClosedGitleaks(stageDir, path.join(sourceRoot, ".gitleaks.toml"), requireGitleaks)
-    : "skipped";
-
-  let testStatus = "skipped";
-  let packStatus = "skipped";
-  let cliSmokeStatus = "skipped";
-  if (verify) {
-    execFileSync("npm", ["test"], { cwd: stageDir, stdio: "pipe" });
-    testStatus = "pass";
-    const cliOut = execFileSync("node", ["bin/hivra-sandbox.mjs", "providers", "--json"], {
-      cwd: stageDir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const cliJson = JSON.parse(cliOut);
-    if (!cliJson.ok || !Array.isArray(cliJson.providers) || cliJson.providers.length !== 6) {
-      throw new Error("Standalone CLI providers smoke check failed.");
+  let succeeded = false;
+  try {
+    if (lstatSync(pkgRoot).isSymbolicLink() || !lstatSync(pkgRoot).isDirectory()) {
+      throw new Error("Standalone package root must be a regular directory (symlinks refused).");
     }
-    cliSmokeStatus = "pass";
-    execFileSync("npm", ["pack", "--dry-run"], { cwd: stageDir, stdio: "pipe" });
-    packStatus = "pass";
+    if (lstatSync(rootLicensePath).isSymbolicLink() || !lstatSync(rootLicensePath).isFile()) {
+      throw new Error("Root LICENSE must be a regular file (symlinks refused).");
+    }
+
+    const licenseBytes = readFileSync(rootLicensePath);
+    if (sha256(licenseBytes) !== EXPECTED_APACHE_LICENSE_SHA256) {
+      throw new Error("Root LICENSE digest does not match authoritative Apache-2.0 text.");
+    }
+
+    const sourceFiles = collectRegularFiles(pkgRoot);
+    mkdirSync(stageDir, { recursive: true });
+
+    const stagedEntries = [];
+    const writeStaged = (rel, bytes, mode = 0o644) => {
+      const target = path.join(stageDir, rel);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+      chmodSync(target, mode);
+      stagedEntries.push({ path: rel, bytes: bytes.length, sha256: sha256(bytes), mode: mode.toString(8) });
+    };
+
+    for (const file of sourceFiles) {
+      writeStaged(file.rel, readFileSync(file.abs), file.mode);
+    }
+    writeStaged("LICENSE", licenseBytes, 0o644);
+    writeStaged("SECURITY.md", Buffer.from(buildStandaloneSecurityMd(), "utf8"), 0o644);
+    writeStaged(".gitignore", Buffer.from(buildStandaloneGitignore(), "utf8"), 0o644);
+    writeStaged(".github/workflows/ci.yml", Buffer.from(buildStandaloneCiWorkflow(), "utf8"), 0o644);
+
+    stagedEntries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const manifestHash = sha256(Buffer.from(JSON.stringify(stagedEntries), "utf8"));
+
+    if (requireDemoGif) {
+      const demoEntry = stagedEntries.find((e) => e.path === "docs/assets/demo.gif");
+      if (!demoEntry) {
+        throw new Error("Standalone hivra-sandbox requires docs/assets/demo.gif to be staged.");
+      }
+      const demoBytes = readFileSync(path.join(stageDir, "docs/assets/demo.gif"));
+      if (!isVerifiedMediaAsset("docs/assets/demo.gif", demoBytes)) {
+        throw new Error("Staged docs/assets/demo.gif failed GIF magic-byte validation.");
+      }
+      if (demoBytes.length > MAX_DEMO_GIF_BYTES) {
+        throw new Error(`Staged docs/assets/demo.gif exceeds 3 MB limit (${demoBytes.length} bytes).`);
+      }
+      const readmeText = readFileSync(path.join(stageDir, "README.md"), "utf8");
+      if (!readmeText.includes("docs/assets/demo.gif")) {
+        throw new Error("Standalone README.md must reference docs/assets/demo.gif.");
+      }
+    }
+
+    const binEntry = stagedEntries.find((e) => e.path === "bin/hivra-sandbox.mjs");
+    if (!binEntry || binEntry.mode !== "755") {
+      throw new Error(`bin/hivra-sandbox.mjs must be staged with mode 755 (got ${binEntry?.mode || "missing"}).`);
+    }
+
+    // Initialize local-only git index (zero remotes, zero push) so inspectPublicTree verifies exact tracked files
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Hivra Release Staging",
+      GIT_AUTHOR_EMAIL: "noreply@hivra.cloud",
+      GIT_COMMITTER_NAME: "Hivra Release Staging",
+      GIT_COMMITTER_EMAIL: "noreply@hivra.cloud",
+    };
+    execFileSync("git", ["-C", stageDir, "init", "-b", "main"], { stdio: "pipe", env: gitEnv });
+    execFileSync("git", ["-C", stageDir, "add", "-f", "-A"], { stdio: "pipe", env: gitEnv });
+
+    const hygieneFindings = inspectPublicTree(stageDir, { allowPrivateManagedPaths: false });
+    if (hygieneFindings.length > 0) {
+      throw new Error(`public-tree-hygiene blocked standalone staging: ${JSON.stringify(hygieneFindings)}`);
+    }
+
+    const forbidden = scanForbiddenStandaloneContent(
+      stageDir,
+      stagedEntries.map((e) => e.path),
+    );
+    if (forbidden.length > 0) {
+      throw new Error(`Forbidden content in standalone staging: ${JSON.stringify(forbidden)}`);
+    }
+
+    const gitleaksStatus = runGitleaks
+      ? runFailClosedGitleaks(stageDir, path.join(sourceRoot, ".gitleaks.toml"), requireGitleaks)
+      : "skipped";
+
+    let testStatus = "skipped";
+    let packStatus = "skipped";
+    let cliSmokeStatus = "skipped";
+    if (verify) {
+      const cleanTestEnv = { ...process.env };
+      delete cleanTestEnv.NODE_TEST_CONTEXT;
+      execFileSync("npm", ["test"], { cwd: stageDir, stdio: "pipe", env: cleanTestEnv });
+      testStatus = "pass";
+
+      const versionJson = JSON.parse(
+        execFileSync("node", ["bin/hivra-sandbox.mjs", "--version", "--json"], {
+          cwd: stageDir,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          env: cleanTestEnv,
+        }),
+      );
+      if (!versionJson.ok || typeof versionJson.version !== "string") {
+        throw new Error("Standalone CLI --version smoke check failed.");
+      }
+
+      const cliOut = execFileSync("node", ["bin/hivra-sandbox.mjs", "providers", "--json"], {
+        cwd: stageDir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: cleanTestEnv,
+      });
+      const cliJson = JSON.parse(cliOut);
+      if (!cliJson.ok || !Array.isArray(cliJson.providers) || cliJson.providers.length !== 6) {
+        throw new Error("Standalone CLI providers smoke check failed.");
+      }
+
+      const tiersJson = JSON.parse(
+        execFileSync("node", ["bin/hivra-sandbox.mjs", "tiers", "--json"], {
+          cwd: stageDir,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          env: cleanTestEnv,
+        }),
+      );
+      if (!tiersJson.ok || !Array.isArray(tiersJson.tiers) || tiersJson.tiers.length !== 3) {
+        throw new Error("Standalone CLI tiers smoke check failed.");
+      }
+      cliSmokeStatus = "pass";
+
+      const packStdout = execFileSync("npm", ["pack", "--dry-run", "--json"], {
+        cwd: stageDir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: cleanTestEnv,
+      });
+      const packEntries = JSON.parse(packStdout);
+      if (!Array.isArray(packEntries) || packEntries.length !== 1 || !Array.isArray(packEntries[0]?.files)) {
+        throw new Error("Unexpected npm pack --dry-run --json output.");
+      }
+      const packedPaths = packEntries[0].files.map((f) => String(f.path || ""));
+      const forbiddenPackPaths = packedPaths.filter(
+        (p) =>
+          p.startsWith("docs/assets/") ||
+          p.startsWith(".github/") ||
+          /(?:^|\/)test\//.test(p) ||
+          /\.test\.[cm]?[jt]sx?$/.test(p),
+      );
+      if (forbiddenPackPaths.length > 0) {
+        throw new Error(
+          `npm pack tarball contains forbidden docs/assets, CI, or test files: ${JSON.stringify(forbiddenPackPaths)}`,
+        );
+      }
+      for (const requiredPath of ["bin/hivra-sandbox.mjs", "src/cli.mjs", "README.md", "LICENSE"]) {
+        if (!packedPaths.includes(requiredPath)) {
+          throw new Error(`npm pack tarball missing required file: ${requiredPath}`);
+        }
+      }
+      packStatus = "pass";
+    }
+
+    const manifest = {
+      schemaVersion: 1,
+      targetRepo: "ashneil12/hivra-sandbox",
+      publishHold: true,
+      remotesConfigured: 0,
+      outDir: ephemeralParent ? null : stageDir,
+      fileCount: stagedEntries.length,
+      manifestSha256: manifestHash,
+      checks: {
+        publicTreeHygiene: "pass",
+        forbiddenStrings: "pass",
+        gitleaks: gitleaksStatus,
+        demoGif: requireDemoGif ? "pass" : "skipped",
+        npmTest: testStatus,
+        cliSmoke: cliSmokeStatus,
+        npmPackDryRun: packStatus,
+      },
+      files: stagedEntries,
+    };
+
+    succeeded = true;
+    return { stageDir: ephemeralParent ? null : stageDir, manifest };
+  } finally {
+    if (ephemeralParent) {
+      rmSync(ephemeralParent, { recursive: true, force: true });
+    } else if (!succeeded) {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
   }
-
-  const manifest = {
-    schemaVersion: 1,
-    targetRepo: "ashneil12/hivra-sandbox",
-    publishHold: true,
-    remotesConfigured: 0,
-    fileCount: stagedEntries.length,
-    manifestSha256: manifestHash,
-    checks: {
-      publicTreeHygiene: "pass",
-      forbiddenStrings: "pass",
-      gitleaks: gitleaksStatus,
-      npmTest: testStatus,
-      cliSmoke: cliSmokeStatus,
-      npmPackDryRun: packStatus,
-    },
-    files: stagedEntries,
-  };
-
-  return { stageDir, manifest };
 }
 
-function main() {
-  const args = process.argv.slice(2);
+export function parseStageArgs(argv) {
   let outDir = "";
   let verify = true;
   let requireGitleaks = true;
-  for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === "--out" && args[i + 1]) {
-      outDir = args[i + 1];
+  let help = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--out") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error("Missing value for --out.");
+      }
+      outDir = next;
       i += 1;
-    } else if (args[i] === "--no-verify") {
+    } else if (arg === "--no-verify") {
       verify = false;
-    } else if (args[i] === "--verify") {
+    } else if (arg === "--verify" || arg === "--check") {
       verify = true;
-    } else if (args[i] === "--allow-missing-gitleaks") {
+    } else if (arg === "--allow-missing-gitleaks") {
       requireGitleaks = false;
+    } else if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else {
+      throw new Error(
+        `Unsupported argument "${arg}". Usage: node scripts/release/stage-hivra-sandbox-repo.mjs [--out <dir>] [--verify|--no-verify] [--allow-missing-gitleaks]`,
+      );
     }
   }
-  const result = stageHivraSandboxRepo({ outDir, verify, requireGitleaks });
-  console.log(JSON.stringify({ ok: true, ...result.manifest }, null, 2));
+
+  return { outDir, verify, requireGitleaks, help };
+}
+
+function main() {
+  const parsed = parseStageArgs(process.argv.slice(2));
+  if (parsed.help) {
+    process.stdout.write(
+      [
+        "Stage and verify standalone ashneil12/hivra-sandbox locally (STRICT PUBLISH HOLD: 0 remotes, 0 push).",
+        "",
+        "Usage:",
+        "  node scripts/release/stage-hivra-sandbox-repo.mjs --verify",
+        "  node scripts/release/stage-hivra-sandbox-repo.mjs --out <dir> [--verify|--no-verify] [--allow-missing-gitleaks]",
+        "",
+      ].join("\n"),
+    );
+    return;
+  }
+  const result = stageHivraSandboxRepo({
+    outDir: parsed.outDir || undefined,
+    verify: parsed.verify,
+    requireGitleaks: parsed.requireGitleaks,
+  });
+  process.stdout.write(`${JSON.stringify({ ok: true, ...result.manifest }, null, 2)}\n`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  main();
+  try {
+    main();
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 1;
+  }
 }

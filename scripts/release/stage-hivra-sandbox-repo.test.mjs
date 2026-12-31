@@ -7,11 +7,13 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   assertSafeStageDir,
+  parseStageArgs,
   scanForbiddenStandaloneContent,
   stageHivraSandboxRepo,
 } from "./stage-hivra-sandbox-repo.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const STAGE_SCRIPT = path.join(REPO_ROOT, "scripts/release/stage-hivra-sandbox-repo.mjs");
 const HAS_GITLEAKS = spawnSync("gitleaks", ["version"], { stdio: "ignore" }).status === 0;
 
 test("assertSafeStageDir refuses staging inside the source repository, onto existing paths, or onto dangling symlinks", () => {
@@ -27,7 +29,14 @@ test("assertSafeStageDir refuses staging inside the source repository, onto exis
   }
 });
 
-test("stageHivraSandboxRepo stages deterministically, passes hygiene + tests + npm pack, pins CI SHAs, and keeps PUBLISH HOLD (0 remotes)", () => {
+test("parseStageArgs rejects unknown flags and missing --out values", () => {
+  assert.throws(() => parseStageArgs(["--bogus"]), /Unsupported argument/);
+  assert.throws(() => parseStageArgs(["--out"]), /Missing value/);
+  assert.throws(() => parseStageArgs(["--out", "--verify"]), /Missing value/);
+  assert.equal(parseStageArgs(["--verify"]).verify, true);
+});
+
+test("stageHivraSandboxRepo stages deterministically with demo.gif excluded from npm pack, pins CI SHAs, and keeps PUBLISH HOLD (0 remotes)", () => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-sbx-stage-"));
   try {
     const out1 = path.join(parent, "stage-1");
@@ -45,6 +54,7 @@ test("stageHivraSandboxRepo stages deterministically, passes hygiene + tests + n
     assert.equal(r1.manifest.remotesConfigured, 0);
     assert.equal(r1.manifest.checks.publicTreeHygiene, "pass");
     assert.equal(r1.manifest.checks.forbiddenStrings, "pass");
+    assert.equal(r1.manifest.checks.demoGif, "pass");
     if (HAS_GITLEAKS) {
       assert.equal(r1.manifest.checks.gitleaks, "pass");
     }
@@ -53,6 +63,22 @@ test("stageHivraSandboxRepo stages deterministically, passes hygiene + tests + n
     assert.equal(r1.manifest.checks.npmPackDryRun, "pass");
     // Byte-for-byte deterministic manifest hash across two independent stage runs
     assert.equal(r1.manifest.manifestSha256, r2.manifest.manifestSha256);
+
+    // Confirm docs/assets/demo.gif is staged (<= 3 MB) and bin/hivra-sandbox.mjs is executable (755)
+    const demoEntry = r1.manifest.files.find((f) => f.path === "docs/assets/demo.gif");
+    assert.ok(demoEntry, "docs/assets/demo.gif must be staged");
+    assert.ok(demoEntry.bytes > 14 && demoEntry.bytes <= 3 * 1024 * 1024);
+    const binEntry = r1.manifest.files.find((f) => f.path === "bin/hivra-sandbox.mjs");
+    assert.equal(binEntry?.mode, "755");
+
+    // Confirm docs/assets/demo.gif is strictly excluded from npm pack tarball
+    const packOut = execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: out1, encoding: "utf8" });
+    const packedPaths = JSON.parse(packOut)[0].files.map((f) => f.path);
+    assert.equal(
+      packedPaths.some((p) => p.startsWith("docs/assets/")),
+      false,
+      "docs/assets/ must be excluded from npm tarball",
+    );
 
     // Confirm zero git remotes configured (strict Publish Hold)
     const remotes = execFileSync("git", ["-C", out1, "remote"], { encoding: "utf8" }).trim();
@@ -65,17 +91,30 @@ test("stageHivraSandboxRepo stages deterministically, passes hygiene + tests + n
     for (const line of usesLines) {
       assert.match(line, /@[0-9a-f]{40}\b/, `Unpinned GitHub Action in standalone CI: ${line}`);
     }
+
+    // Confirm CLI --verify without --out runs cleanly via ephemeral temp dir
+    const cliArgs = [STAGE_SCRIPT, "--verify"];
+    if (!HAS_GITLEAKS) cliArgs.push("--allow-missing-gitleaks");
+    const verifyRes = spawnSync(process.execPath, cliArgs, {
+      encoding: "utf8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+    });
+    assert.equal(verifyRes.status, 0, verifyRes.stderr);
+    const verifyJson = JSON.parse(verifyRes.stdout);
+    assert.equal(verifyJson.ok, true);
+    assert.equal(verifyJson.outDir, null);
+    assert.equal(verifyJson.checks.demoGif, "pass");
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }
 });
 
-test("scanForbiddenStandaloneContent blocks leaked private domains, private repo refs, em-dashes, internal sandbox engine names, and commercial routes", () => {
+test("scanForbiddenStandaloneContent blocks dead npx @hivra/* commands, leaked domains/repos, em-dashes, internal engines, license names, and smuggled media", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-sbx-forbid-"));
   try {
     fs.writeFileSync(
       path.join(tmp, "README.md"),
-      "Powered by gVisor \u2014 Apache-2.0 on hermesos.cloud from ashneil12/hivra-cloud\n",
+      "Run npx @hivra/sandbox on gVisor \u2014 Apache-2.0 public domain on hermesos.cloud from ashneil12/hivra-cloud\n",
     );
     const violations = scanForbiddenStandaloneContent(tmp, ["README.md"]);
     const rules = violations.map((v) => v.rule).sort();
@@ -85,8 +124,122 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
       "internal-sandbox-engine-in-copy",
       "license-name-in-marketing-readme",
       "private-managed-repo-ref",
+      "public-domain-in-copy",
+      "unpublished-npx-package-in-copy",
+    ]);
+
+    fs.mkdirSync(path.join(tmp, "docs/assets"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
+    const validGif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.from([1, 0, 1, 0, 0, 0, 0, 0x3b])]);
+    const smuggledGif = Buffer.concat([
+      Buffer.from("GIF89a", "ascii"),
+      Buffer.from([1, 0, 1, 0, 0, 0, 0]),
+      Buffer.from("ashneil12/hivra-cloud", "ascii"),
+      Buffer.from([0x3b]),
+    ]);
+    const keyGif = Buffer.concat([
+      Buffer.from("GIF89a", "ascii"),
+      Buffer.from([1, 0, 1, 0, 0, 0, 0]),
+      Buffer.from("-----BEGIN " + "PRIVATE KEY-----", "ascii"),
+      Buffer.from([0x3b]),
+    ]);
+    fs.writeFileSync(path.join(tmp, "docs/assets/demo.gif"), validGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/fake.gif"), Buffer.from("NOTGIF\0ashneil12/hivra-cloud"));
+    fs.writeFileSync(path.join(tmp, "docs/assets/smuggled.gif"), smuggledGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/key-smuggle.gif"), keyGif);
+    fs.writeFileSync(path.join(tmp, "src/smuggle.mjs"), Buffer.from("export const repo = 'ashneil12/hivra-cloud';\0"));
+    fs.writeFileSync(path.join(tmp, "src/disguised.gif"), validGif);
+
+    const mediaViolations = scanForbiddenStandaloneContent(tmp, [
+      "docs/assets/demo.gif",
+      "docs/assets/fake.gif",
+      "docs/assets/smuggled.gif",
+      "docs/assets/key-smuggle.gif",
+      "docs/assets/../../src/disguised.gif",
+      "src/smuggle.mjs",
+      "src/disguised.gif",
+    ]);
+    assert.deepEqual(mediaViolations, [
+      { path: "docs/assets/fake.gif", rule: "unexpected-binary-file" },
+      { path: "docs/assets/smuggled.gif", rule: "private-repo-in-media" },
+      { path: "docs/assets/key-smuggle.gif", rule: "private-key-in-media" },
+      { path: "docs/assets/../../src/disguised.gif", rule: "unexpected-binary-file" },
+      { path: "src/smuggle.mjs", rule: "unexpected-binary-file" },
+      { path: "src/disguised.gif", rule: "unexpected-binary-file" },
     ]);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("stageHivraSandboxRepo fails closed and cleans up --out if docs/assets/demo.gif is missing or tarball leaks docs/assets", () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-sbx-failclosed-"));
+  try {
+    const fakeRoot = path.join(parent, "fake-repo");
+    const fakePkg = path.join(fakeRoot, "services/hivra-sandbox");
+    fs.mkdirSync(path.join(fakePkg, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(fakePkg, "src"), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, "LICENSE"), path.join(fakeRoot, "LICENSE"));
+    fs.copyFileSync(path.join(REPO_ROOT, ".gitleaks.toml"), path.join(fakeRoot, ".gitleaks.toml"));
+    fs.writeFileSync(path.join(fakePkg, "bin/hivra-sandbox.mjs"), "#!/usr/bin/env node\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(fakePkg, "src/cli.mjs"), "export {};\n");
+    fs.writeFileSync(path.join(fakePkg, "README.md"), "# hivra-sandbox\n");
+    fs.writeFileSync(
+      path.join(fakePkg, "package.json"),
+      JSON.stringify({ name: "@hivra/sandbox", version: "0.1.0", files: ["bin/", "src/", "README.md", "LICENSE"] }),
+    );
+
+    const outMissingGif = path.join(parent, "out-missing-gif");
+    assert.throws(
+      () =>
+        stageHivraSandboxRepo({
+          sourceRoot: fakeRoot,
+          outDir: outMissingGif,
+          verify: false,
+          runGitleaks: false,
+        }),
+      /requires docs\/assets\/demo\.gif/,
+    );
+    assert.equal(fs.existsSync(outMissingGif), false, "Failed --out directory must be cleaned up");
+
+    // Now add a valid GIF and README reference, but leak docs/assets into package.json files[] -> verify rejects and cleans up --out
+    fs.mkdirSync(path.join(fakePkg, "docs/assets"), { recursive: true });
+    const validGif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.from([1, 0, 1, 0, 0, 0, 0, 0x3b])]);
+    fs.writeFileSync(path.join(fakePkg, "docs/assets/demo.gif"), validGif);
+    fs.writeFileSync(path.join(fakePkg, "README.md"), "# hivra-sandbox\n\n![Demo](docs/assets/demo.gif)\n");
+    fs.writeFileSync(
+      path.join(fakePkg, "bin/hivra-sandbox.mjs"),
+      [
+        "#!/usr/bin/env node",
+        'const a = process.argv[2];',
+        'if (a === "--version") console.log(JSON.stringify({ ok: true, version: "0.1.0" }));',
+        'else if (a === "providers") console.log(JSON.stringify({ ok: true, providers: [1,2,3,4,5,6] }));',
+        'else if (a === "tiers") console.log(JSON.stringify({ ok: true, tiers: [1,2,3] }));',
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(fakePkg, "package.json"),
+      JSON.stringify({
+        name: "@hivra/sandbox",
+        version: "0.1.0",
+        files: ["bin/", "src/", "docs/", "README.md", "LICENSE"],
+        scripts: { test: "node -e 'process.exit(0)'" },
+      }),
+    );
+    const outLeakyPack = path.join(parent, "out-leaky-pack");
+    assert.throws(
+      () =>
+        stageHivraSandboxRepo({
+          sourceRoot: fakeRoot,
+          outDir: outLeakyPack,
+          verify: true,
+          runGitleaks: false,
+        }),
+      /forbidden docs\/assets/,
+    );
+    assert.equal(fs.existsSync(outLeakyPack), false, "Failed npm pack verification must remove --out");
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
   }
 });

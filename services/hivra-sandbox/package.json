@@ -7,6 +7,14 @@
   "engines": {
     "node": ">=20.0.0"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ashneil12/hivra-sandbox.git"
+  },
+  "homepage": "https://github.com/ashneil12/hivra-sandbox#readme",
+  "bugs": {
+    "url": "https://github.com/ashneil12/hivra-sandbox/issues"
+  },
   "main": "./src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",
@@ -22,7 +30,8 @@
     "bin/",
     "src/",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "SECURITY.md"
   ],
   "scripts": {
     "test": "node --test test/driver-conformance.test.mjs test/break-glass-security.test.mjs test/audit-chain-tamper.test.mjs test/cloud-init-lockdown.test.mjs test/attestation-verify.test.mjs test/providers.test.mjs"
