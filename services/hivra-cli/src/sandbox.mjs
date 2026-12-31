@@ -1,5 +1,8 @@
 import { loadCliConfig, stripTrailingSlashes } from "./config.mjs";
 import { tryOpenBrowserUrl } from "./hub-client.mjs";
+import { SANDBOX_HELP_TEXT } from "./cli-help.mjs";
+
+export { SANDBOX_HELP_TEXT };
 
 export const DEFAULT_SANDBOX_HUB_URL = "https://hivra.cloud";
 export const DEFAULT_SANDBOX_TIMEOUT_MS = 60_000;
@@ -55,50 +58,6 @@ const BLOCKED_GIT_HOST_SUFFIXES = Object.freeze([
 const GIT_REF_REGEX = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 const ENV_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9._:-]{1,128}$/;
-
-export const SANDBOX_HELP_TEXT = [
-  "hivra sandbox — Launch, inspect, exec, attach, and manage isolated cloud sandboxes",
-  "                (alias: hivra sandboxes)",
-  "",
-  "Usage:",
-  "  hivra sandbox new [--claude | --codex | --preset <preset>]",
-  "                    [--repo <owner/repo|https://...>] [--ref <branch|tag|sha>] [--no-shallow]",
-  "                    [--size micro|small|medium|large] [--name <name>]",
-  "                    [--expose <port> | --ports <p1,p2>] [--target <uuid>]",
-  "                    [--idle-timeout <sec>] [--idempotency-key <key>] [--attach]",
-  "                    [--url <hub-url>] [--json]",
-  "  hivra sandbox ls [--status <s1,s2>] [--limit <1-100>] [--cursor <token>] [--url <hub-url>] [--json]",
-  "  hivra sandbox inspect <sandbox-id-or-name> [--no-refresh] [--url <hub-url>] [--json]",
-  "  hivra sandbox attach <sandbox-id-or-name> [--no-browser] [--url <hub-url>] [--json]",
-  "  hivra sandbox exec <sandbox-id-or-name> [--cwd <path>] [--timeout <1-60>] [--stdin <text>]",
-  "                     [--env <KEY=VALUE>]... [--command <shell-cmd>] [--url <hub-url>] [--json] [--] <cmd...>",
-  "  hivra sandbox ports <sandbox-id-or-name> [--url <hub-url>] [--json]",
-  "  hivra sandbox start <sandbox-id-or-name> [--url <hub-url>] [--json]",
-  "  hivra sandbox stop <sandbox-id-or-name> [--url <hub-url>] [--json]",
-  "  hivra sandbox rm <sandbox-id-or-name> [--url <hub-url>] [--json]",
-  "",
-  "Aliases:",
-  "  hivra sandboxes <verb>   Fully compatible alias (create -> new, list -> ls, delete -> rm)",
-  "",
-  "Presets:",
-  `  ${SANDBOX_PRESETS.join(" | ")}`,
-  "  --claude is shorthand for --preset claude-code; --codex is shorthand for --preset codex.",
-  "",
-  "Preview ports (--expose / --ports):",
-  `  Allowlisted ports: ${SANDBOX_ALLOWED_EXPOSE_PORTS.join(", ")} (up to 8 per sandbox).`,
-  "",
-  "Auth:",
-  "  - Authenticate via `hivra login` or set `HIVRA_API_KEY` (hvk_live_... with sandboxes:read / sandboxes:write / sandboxes:exec).",
-  "  - Override hub URL with `--url <https://...>` or `HIVRA_HUB_URL`.",
-  "",
-  "Examples:",
-  "  hivra sandbox new --preset ubuntu-dev --name dev-sandbox --size small",
-  "  hivra sandbox new --claude --repo owner/repo --expose 3000 --attach",
-  "  hivra sandbox ls --status running --json",
-  "  hivra sandbox exec dev-sandbox --cwd /workspace -- python3 --version",
-  "  hivra sandbox ports dev-sandbox --json",
-  "  hivra sandbox stop dev-sandbox && hivra sandbox rm dev-sandbox",
-].join("\n");
 
 function sanitizeSandboxMessage(raw) {
   if (typeof raw !== "string") return "";
@@ -1390,10 +1349,46 @@ export async function runSandboxCommand({
     }
 
     if (action === "rm") {
+      const targetRef = String(positionals[2] || "").trim();
+      if (!targetRef) {
+        throw createSandboxCliError({
+          code: "validation_error",
+          status: 400,
+          message: "Sandbox ID or name is required.",
+          nextStep: "Run `hivra sandbox rm <sandbox-id-or-name> --dry-run` to preview or `--yes` to confirm deletion.",
+        });
+      }
+      const dryRun = flagBool(flags["dry-run"], false);
+      const confirmed = flagBool(flags.yes, false) || flagBool(flags.force, false);
+      if (dryRun) {
+        let resolvedId = UUID_REGEX.test(targetRef) ? targetRef : null;
+        if (!resolvedId && hubUrl && token) {
+          resolvedId = await resolveSandboxIdOrThrow({
+            hubUrl,
+            token,
+            idOrName: targetRef,
+            fetchImpl,
+          });
+        }
+        const dryPayload = {
+          ok: true,
+          dryRun: true,
+          deleted: false,
+          action: "rm",
+          target: targetRef,
+          ...(resolvedId ? { id: resolvedId } : {}),
+        };
+        writeOut(dryPayload, {
+          json,
+          lines: [`DRY RUN  Would delete sandbox: ${resolvedId || targetRef}`],
+          stdout,
+        });
+        return 0;
+      }
       const id = await resolveSandboxIdOrThrow({
         hubUrl,
         token,
-        idOrName: positionals[2],
+        idOrName: targetRef,
         fetchImpl,
       });
       const res = await sandboxApiRequest({
@@ -1405,7 +1400,7 @@ export async function runSandboxCommand({
       });
       const result = res.data || { id, deleted: true, status: "deleted" };
       writeOut(
-        { ok: true, ...result },
+        { ok: true, ...(confirmed ? { confirmed: true } : {}), ...result },
         { json, lines: [`Sandbox deleted: ${result.id || id}`], stdout },
       );
       return 0;

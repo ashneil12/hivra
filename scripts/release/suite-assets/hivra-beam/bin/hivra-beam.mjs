@@ -1,60 +1,161 @@
 #!/usr/bin/env node
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  buildMoveBundle,
-  detectRuntimeForMove,
-  packageWorkspace,
-  unpackMoveBundle,
-} from "../services/hivra-cli/src/move-engine.mjs";
-import {
-  exportAgentBundle,
-  importAgentBundle,
-} from "../services/hivra-cli/src/portable-bundle.mjs";
-import {
-  buildMutagenSyncCreateArgs,
-  detectMutagen,
-} from "../services/hivra-cli/src/project-sync.mjs";
-import {
-  checkSessionDaemonHealth,
-  PERMISSION_TIERS,
-  readAgentPolicy,
-  resolveSessionSocketPath,
-  writeAgentPolicy,
-} from "../services/hivra-cli/src/session-bridge.mjs";
+  attachEpipeHandlers,
+  createHelpResolver,
+  formatActionableError,
+  formatRootHelp,
+  hasJsonFlagBeforeDashDash,
+  OSS_CLOUD_FOOTER,
+  readBoundedRegularFile,
+  readBoundedStdin,
+} from "../services/hivra-cli/src/cli-ergonomics.mjs";
 
-export const BEAM_HELP_TEXT = [
-  "hivra-beam - Secret-safe session move engine, portable bundles, project sync, and PTY session bridge CLI",
-  "",
-  "Usage:",
-  "  hivra-beam inspect [--cwd <dir>] [--runtime auto|claude-code|codex] [--home <dir>] [--json]  (alias: status)",
-  "  hivra-beam pack [--cwd <dir>] [--out <file>] [--runtime auto|claude-code|codex] [--move-id <id>] [--summary <text>] [--json]",
-  "  hivra-beam unpack <bundle-file> [--json]",
-  "  hivra-beam bundle export --workspace <dir> [--name <label>] [--out <file.zip>] [--secret-key <KEY,...>] [--json]",
-  "  hivra-beam bundle import --bundle <file.zip> --target <dir> [--json]",
-  "  hivra-beam sync plan --slug <slug> --alpha <dir> --peer <user@host:/path> [--mode two-way-safe|two-way-resolved|one-way-replica] [--workspace-root <dir>] [--json]",
-  "  hivra-beam policy [show | set <observe|workspace-coop|fleet-operator>] [--home <dir>] [--json]",
-  "  hivra-beam --version",
-  "  hivra-beam --help",
-  "",
-  "Commands:",
-  "  inspect  Inspect workspace git state, excluded secret paths, Mutagen status, and session daemon health",
-  "  pack     Build a secret-scrubbed gzipped session move bundle (optional --out file with mode 0600)",
-  "  unpack   Inspect a saved move bundle without applying changes or executing code",
-  "  bundle   Export or verify-and-import SHA-256-checked portable workspace ZIP bundles",
-  "  sync     Plan validated Mutagen remote project sync commands (blocks bare local targets)",
-  "  policy   Read or update the local agent permission tier (observe, workspace-coop, fleet-operator)",
-  "",
-  "Go PTY session daemon (services/hivra-sessiond, requires Go 1.24+):",
-  "  cd services/hivra-sessiond && go test ./... && go build -o bin/hivra-sessiond ./cmd/hivra-sessiond",
-  "",
-  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
-  "",
-].join("\n");
+const POLICY_TIERS_HELP = "observe|workspace-coop|fleet-operator";
+
+const BEAM_HELP_RESOLVER = createHelpResolver({
+  bin: "hivra-beam",
+  aliases: { status: "inspect" },
+  rootHelp: formatRootHelp({
+    title: "hivra-beam - Secret-safe session move engine, portable bundles, project sync, and PTY session bridge CLI",
+    usage: [
+      "hivra-beam inspect [--cwd <dir>] [--runtime auto|claude-code|codex] [--home <dir>] [--json]  (alias: status)",
+      "hivra-beam pack [--cwd <dir>] [--out <file>] [--runtime auto|claude-code|codex] [--dry-run] [--json]",
+      "hivra-beam unpack <bundle-file|--stdin> [--json]",
+      "hivra-beam bundle export --workspace <dir> [--name <label>] [--out <file.zip>] [--secret-key <KEY,...>] [--json]",
+      "hivra-beam bundle import --bundle <file.zip> --target <dir> [--dry-run] [--yes|--force] [--json]",
+      "hivra-beam sync plan --slug <slug> --alpha <dir> --peer <user@host:/path> [--mode two-way-safe|two-way-resolved|one-way-replica] [--json]",
+      "hivra-beam policy [show | set <observe|workspace-coop|fleet-operator>] [--home <dir>] [--json]",
+      "hivra-beam <command> --help",
+      "hivra-beam --version [--json]",
+    ],
+    commands: [
+      ["inspect", "Inspect workspace git state, excluded secret paths, Mutagen status, and session daemon health"],
+      ["pack", "Build a secret-scrubbed gzipped session move bundle (optional --out file with mode 0600 or --dry-run)"],
+      ["unpack", "Inspect a saved move bundle from a file or --stdin without executing code"],
+      ["bundle", "Export or verify-and-import SHA-256-checked portable workspace ZIP bundles"],
+      ["sync", "Plan validated Mutagen remote project sync commands (blocks bare local targets)"],
+      ["policy", "Read or update the local agent permission tier (observe, workspace-coop, fleet-operator)"],
+    ],
+    examples: [
+      "hivra-beam inspect --cwd . --json",
+      "hivra-beam pack --cwd . --out ./move.b64 --dry-run --json",
+      "hivra-beam policy set observe --json",
+    ],
+    notes: [
+      "Go PTY session daemon (services/hivra-sessiond, requires Go 1.24+):",
+      "  cd services/hivra-sessiond && go test ./... && go build -o bin/hivra-sessiond ./cmd/hivra-sessiond",
+    ],
+    footer: OSS_CLOUD_FOOTER,
+  }),
+  subcommands: {
+    inspect: {
+      summary: "Inspect workspace git state, excluded secret paths, Mutagen status, and session daemon health",
+      usage: ["hivra-beam inspect [--cwd <dir>] [--runtime auto|claude-code|codex] [--home <dir>] [--json]"],
+      options: [
+        ["--cwd <dir>", "Workspace directory to inspect (default: cwd)"],
+        ["--runtime <rt>", "Runtime hint: auto, claude-code, or codex"],
+        ["--home <dir>", "Override home directory"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-beam inspect --json",
+        "hivra-beam inspect --cwd ./my-repo --runtime claude-code --json",
+      ],
+    },
+    pack: {
+      summary: "Build a secret-scrubbed gzipped session move bundle",
+      usage: ["hivra-beam pack [--cwd <dir>] [--out <file>] [--runtime auto|claude-code|codex] [--move-id <id>] [--summary <text>] [--dry-run] [--json]"],
+      options: [
+        ["--cwd <dir>", "Workspace directory to package (default: cwd)"],
+        ["--out <file>", "Write base64 gzipped bundle to file (mode 0600)"],
+        ["--runtime <rt>", "Runtime hint: auto, claude-code, or codex"],
+        ["--move-id <id>", "Custom move ID (4-128 alphanumeric/-/_ chars)"],
+        ["--summary <text>", "Optional handoff summary note"],
+        ["--dry-run", "Compute bundle metadata without writing --out file"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-beam pack --cwd . --out ./move.b64 --json",
+        "hivra-beam pack --cwd . --out ./move.b64 --dry-run --json",
+      ],
+    },
+    unpack: {
+      summary: "Inspect a saved move bundle from file or stdin without applying changes",
+      usage: [
+        "hivra-beam unpack <bundle-file> [--json]",
+        "hivra-beam unpack --stdin [--json]",
+      ],
+      options: [
+        ["--stdin", "Read base64 move bundle from stdin instead of a file"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-beam unpack ./move.b64 --json",
+        "cat ./move.b64 | hivra-beam unpack --stdin --json",
+      ],
+    },
+    bundle: {
+      summary: "Export or verify-and-import SHA-256-checked portable workspace ZIP bundles",
+      usage: [
+        "hivra-beam bundle export --workspace <dir> [--name <label>] [--out <file.zip>] [--secret-key <KEY,...>] [--json]",
+        "hivra-beam bundle import --bundle <file.zip> --target <dir> [--dry-run] [--yes|--force] [--json]",
+      ],
+      options: [
+        ["--workspace <dir>", "Source workspace directory (bundle export)"],
+        ["--out <file.zip>", "Output archive path (bundle export)"],
+        ["--bundle <file.zip>", "Input archive path (bundle import)"],
+        ["--target <dir>", "Target extraction directory (bundle import)"],
+        ["--dry-run", "Preview import target without writing files"],
+        ["--yes / --force", "Confirm non-interactive overwrite when importing into existing dir"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-beam bundle export --workspace . --out ./workspace.zip --json",
+        "hivra-beam bundle import --bundle ./workspace.zip --target ./restored --dry-run --json",
+        "hivra-beam bundle import --bundle ./workspace.zip --target ./restored --yes --json",
+      ],
+    },
+    sync: {
+      summary: "Plan validated Mutagen remote project sync commands",
+      usage: ["hivra-beam sync plan --slug <slug> --alpha <dir> --peer <user@host:/path> [--mode two-way-safe|two-way-resolved|one-way-replica] [--workspace-root <dir>] [--json]"],
+      options: [
+        ["--slug <slug>", "Unique project sync slug"],
+        ["--alpha <dir>", "Local source workspace directory"],
+        ["--peer <spec>", "Remote SSH peer target (user@host:/path)"],
+        ["--mode <mode>", "Sync mode: two-way-safe (default), two-way-resolved, or one-way-replica"],
+        ["--workspace-root <dir>", "Optional allowed root jail for --alpha"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-beam sync plan --slug demo --alpha . --peer dev@box.example:/srv/demo --json",
+        "hivra-beam sync plan --slug demo --alpha . --peer dev@box.example:/srv/demo --mode one-way-replica --json",
+      ],
+    },
+    policy: {
+      summary: "Read or update the local agent permission tier",
+      usage: [
+        "hivra-beam policy show [--home <dir>] [--json]",
+        `hivra-beam policy set <${POLICY_TIERS_HELP}> [--home <dir>] [--json]`,
+      ],
+      options: [
+        ["--home <dir>", "Override home directory"],
+        ["--json", "Output structured JSON envelope"],
+      ],
+      examples: [
+        "hivra-beam policy show --json",
+        "hivra-beam policy set observe --json",
+      ],
+    },
+  },
+});
+
+export const BEAM_HELP_TEXT = BEAM_HELP_RESOLVER.getRootHelp();
 
 const VALUE_FLAGS = new Set([
   "cwd",
@@ -77,7 +178,7 @@ const VALUE_FLAGS = new Set([
 ]);
 
 const FREE_TEXT_FLAGS = new Set(["summary", "name"]);
-const BOOLEAN_FLAGS = new Set(["json", "help", "version"]);
+const BOOLEAN_FLAGS = new Set(["json", "help", "version", "dry-run", "yes", "force", "stdin"]);
 
 const VALID_RUNTIMES = new Set(["auto", "claude-code", "claude", "codex"]);
 
@@ -94,7 +195,7 @@ function readBeamVersion() {
 
 export function parseBeamArgs(argv) {
   const positionals = [];
-  const flags = {};
+  const flags = Object.create(null);
   let afterDoubleDash = false;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -115,7 +216,7 @@ export function parseBeamArgs(argv) {
       continue;
     }
     if (!token.startsWith("--")) {
-      if (token.startsWith("-")) {
+      if (token.startsWith("-") && token.length > 1) {
         throw new Error(`Unknown flag "${token}". Run "hivra-beam --help" for usage.`);
       }
       positionals.push(token);
@@ -139,7 +240,7 @@ export function parseBeamArgs(argv) {
           ? value === "-h" || value === "-v" || /^--[a-zA-Z][a-zA-Z0-9-]*$/.test(value)
           : value.startsWith("-"));
       if (value === undefined || value.trim() === "" || looksLikeFlag) {
-        throw new Error(`Missing or empty value for "--${key}".`);
+        throw new Error(`Missing or empty value for "--${key}". Run "hivra-beam --help" for usage.`);
       }
       if (eqIdx < 0) i += 1;
       flags[key] = value;
@@ -178,9 +279,9 @@ function writeErr(stdout, stderr, json, cmd, message) {
 
 export async function runBeamCli(
   argv,
-  { stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
+  { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {},
 ) {
-  const wantsJson = Array.isArray(argv) && argv.includes("--json");
+  const wantsJson = hasJsonFlagBeforeDashDash(argv);
   let parsed;
   try {
     parsed = parseBeamArgs(argv);
@@ -204,8 +305,35 @@ export async function runBeamCli(
     return 0;
   }
 
+  const writeHelpText = (text) => {
+    const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+    } else {
+      stdout.write(`${clean}\n`);
+    }
+  };
+
   if (flags.help || cmd === "help") {
-    stdout.write(BEAM_HELP_TEXT);
+    if (cmd === "help" && positionals[1]) {
+      const subHelp = BEAM_HELP_RESOLVER.getSubcommandHelp(positionals[1], positionals[2]);
+      if (!subHelp) {
+        writeErr(stdout, stderr, json, "help", `Unknown command "${positionals[1]}". Run "hivra-beam --help" for usage.`);
+        return 2;
+      }
+      writeHelpText(subHelp);
+      return 0;
+    }
+    if (flags.help && positionals[0] && cmd !== "help") {
+      const subHelp = BEAM_HELP_RESOLVER.getSubcommandHelp(positionals[0], positionals[1]);
+      if (!subHelp) {
+        writeErr(stdout, stderr, json, cmd, `Unknown command "${positionals[0]}". Run "hivra-beam --help" for usage.`);
+        return 2;
+      }
+      writeHelpText(subHelp);
+      return 0;
+    }
+    writeHelpText(BEAM_HELP_TEXT);
     return 0;
   }
 
@@ -213,13 +341,30 @@ export async function runBeamCli(
     const homeDir = flags.home !== undefined ? path.resolve(String(flags.home)) : os.homedir();
 
     if (cmd === "inspect") {
+      const { detectRuntimeForMove, packageWorkspace } = await import("../services/hivra-cli/src/move-engine.mjs");
+      const { detectMutagen } = await import("../services/hivra-cli/src/project-sync.mjs");
+      const {
+        checkSessionDaemonHealth,
+        readAgentPolicy,
+        resolveSessionSocketPath,
+      } = await import("../services/hivra-cli/src/session-bridge.mjs");
       if (positionals.length > 1) {
-        throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`);
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`,
+            "hivra-beam inspect --cwd . --json",
+          ),
+        );
       }
       const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
       const rawRuntime = flags.runtime !== undefined ? String(flags.runtime).trim().toLowerCase() : "auto";
       if (!VALID_RUNTIMES.has(rawRuntime)) {
-        throw new Error(`Invalid --runtime "${rawRuntime}". Expected one of: auto, claude-code, codex.`);
+        throw new Error(
+          formatActionableError(
+            `Invalid --runtime "${rawRuntime}". Expected one of: auto, claude-code, codex.`,
+            "hivra-beam inspect --runtime claude-code --json",
+          ),
+        );
       }
       const workspace = packageWorkspace({ cwd });
       const runtime = detectRuntimeForMove({ runtime: rawRuntime, cwd, homeDir });
@@ -259,17 +404,37 @@ export async function runBeamCli(
     }
 
     if (cmd === "pack") {
+      const {
+        buildMoveBundle,
+        detectRuntimeForMove,
+        packageWorkspace,
+      } = await import("../services/hivra-cli/src/move-engine.mjs");
       if (positionals.length > 1) {
-        throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`);
+        throw new Error(
+          formatActionableError(
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`,
+            "hivra-beam pack --cwd . --out ./move.b64 --json",
+          ),
+        );
       }
       const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
       const rawRuntime = flags.runtime !== undefined ? String(flags.runtime).trim().toLowerCase() : "auto";
       if (!VALID_RUNTIMES.has(rawRuntime)) {
-        throw new Error(`Invalid --runtime "${rawRuntime}". Expected one of: auto, claude-code, codex.`);
+        throw new Error(
+          formatActionableError(
+            `Invalid --runtime "${rawRuntime}". Expected one of: auto, claude-code, codex.`,
+            "hivra-beam pack --cwd . --runtime claude-code --json",
+          ),
+        );
       }
       const moveId = flags["move-id"] !== undefined ? String(flags["move-id"]).trim() : undefined;
       if (moveId !== undefined && !/^[A-Za-z0-9_-]{4,128}$/.test(moveId)) {
-        throw new Error(`Invalid --move-id "${moveId}": expected 4-128 alphanumeric, dash, or underscore characters.`);
+        throw new Error(
+          formatActionableError(
+            `Invalid --move-id "${moveId}": expected 4-128 alphanumeric, dash, or underscore characters.`,
+            "hivra-beam pack --cwd . --move-id move-2026 --json",
+          ),
+        );
       }
 
       const built = buildMoveBundle({
@@ -280,6 +445,7 @@ export async function runBeamCli(
         summary: flags.summary !== undefined ? String(flags.summary) : "",
       });
 
+      const dryRun = Boolean(flags["dry-run"]);
       let outPath = null;
       if (flags.out !== undefined) {
         outPath = path.resolve(String(flags.out));
@@ -294,58 +460,117 @@ export async function runBeamCli(
             throw new Error(`Refusing to write move bundle to non-regular or symlinked path: ${outPath}`);
           }
         }
-        mkdirSync(path.dirname(outPath), { recursive: true });
-        const tmp = `${outPath}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
-        try {
-          writeFileSync(tmp, `${built.bundleBase64}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+        if (!dryRun) {
+          mkdirSync(path.dirname(outPath), { recursive: true });
+          const tmp = `${outPath}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
           try {
-            chmodSync(tmp, 0o600);
-          } catch {
-            // Ignore on platforms without POSIX chmod.
+            writeFileSync(tmp, `${built.bundleBase64}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+            try {
+              chmodSync(tmp, 0o600);
+            } catch {
+              // Ignore on platforms without POSIX chmod.
+            }
+            renameSync(tmp, outPath);
+          } catch (err) {
+            try {
+              rmSync(tmp, { force: true });
+            } catch {
+              // Ignore cleanup error.
+            }
+            throw err;
           }
-          renameSync(tmp, outPath);
-        } catch (err) {
-          try {
-            rmSync(tmp, { force: true });
-          } catch {
-            // Ignore cleanup error.
-          }
-          throw err;
         }
       }
 
       const data = {
+        dryRun,
         moveId: built.moveId,
         runtime: built.runtime,
         workspaceStrategy: built.workspaceStrategy,
         sessionStrategy: built.sessionStrategy,
         bundleBytes: Buffer.byteLength(built.bundleBase64, "utf8"),
         outputPath: outPath,
+        written: Boolean(outPath && !dryRun),
         manifest: built.manifest,
       };
       const lines = [
-        `Packed move bundle: ${built.moveId}`,
+        `${dryRun ? "DRY RUN - Would pack" : "Packed"} move bundle: ${built.moveId}`,
         `  Runtime:         ${built.runtime} (${built.sessionStrategy})`,
         `  Bundle size:     ${data.bundleBytes} bytes (base64 gzip)`,
         `  SHA-256:         ${built.manifest.content_sha256}`,
         `  Files included:  ${built.manifest.included_baseline_count} baseline, ${built.manifest.included_untracked_count} untracked`,
         `  Secrets guarded: ${built.manifest.excluded_secret_paths.length} excluded, ${built.manifest.redacted_secret_matches} redacted`,
-        ...(outPath ? [`  Saved to:        ${outPath}`] : []),
+        ...(outPath ? [`  ${dryRun ? "Target path" : "Saved to"}:        ${outPath}`] : []),
       ];
       writeOut(stdout, json, { ok: true, command: "pack", data }, lines);
       return 0;
     }
 
     if (cmd === "unpack") {
-      if (positionals.length !== 2) {
-        throw new Error("Usage: hivra-beam unpack <bundle-file> [--json]");
+      const readFromStdin = Boolean(flags.stdin) || positionals[1] === "-";
+      if (
+        (flags.stdin && positionals.length > 1 && !(positionals.length === 2 && positionals[1] === "-")) ||
+        (positionals[1] === "-" && positionals.length > 2)
+      ) {
+        throw new Error(
+          formatActionableError(
+            "Pass either a bundle file path or --stdin, not both.",
+            "cat ./move.b64 | hivra-beam unpack --stdin --json",
+          ),
+        );
       }
-      const bundlePath = path.resolve(positionals[1]);
-      const rawBase64 = readFileSync(bundlePath, "utf8").trim();
+      if (!readFromStdin && positionals.length !== 2) {
+        throw new Error(
+          formatActionableError(
+            "Missing bundle file path. Usage: hivra-beam unpack <bundle-file|--stdin> [--json]",
+            "hivra-beam unpack ./move.b64 --json",
+          ),
+        );
+      }
+      let bundlePath = null;
+      let rawBase64 = "";
+      const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
+      if (readFromStdin) {
+        if (!stdin || stdin.isTTY) {
+          throw new Error(
+            formatActionableError(
+              "No piped bundle on stdin for --stdin.",
+              "cat ./move.b64 | hivra-beam unpack --stdin --json",
+            ),
+          );
+        }
+        rawBase64 = (await readBoundedStdin(stdin, { maxBytes: MAX_BUNDLE_BYTES })).trim();
+        if (!rawBase64) {
+          throw new Error(
+            formatActionableError(
+              "Standard input was empty for hivra-beam unpack --stdin.",
+              "cat ./move.b64 | hivra-beam unpack --stdin --json",
+            ),
+          );
+        }
+      } else {
+        bundlePath = path.resolve(positionals[1]);
+        try {
+          rawBase64 = readBoundedRegularFile(bundlePath, {
+            label: "Move bundle",
+            maxBytes: MAX_BUNDLE_BYTES,
+          }).trim();
+        } catch (err) {
+          const reason =
+            err?.code === "ENOENT"
+              ? `Move bundle file not found: ${positionals[1]}`
+              : err instanceof Error
+                ? err.message
+                : `Cannot read move bundle "${positionals[1]}": ${String(err)}`;
+          throw new Error(formatActionableError(reason, "hivra-beam unpack ./move.b64 --json"));
+        }
+      }
+      const { unpackMoveBundle } = await import("../services/hivra-cli/src/move-engine.mjs");
       const unpacked = unpackMoveBundle(rawBase64);
       const ws = unpacked.workspace || {};
       const data = {
         bundlePath,
+        fromStdin: readFromStdin,
         version: unpacked.version ?? null,
         moveId: unpacked.moveId ?? null,
         direction: unpacked.direction ?? null,
@@ -373,11 +598,22 @@ export async function runBeamCli(
     if (cmd === "bundle") {
       const sub = positionals[1];
       if (positionals.length !== 2 || (sub !== "export" && sub !== "import")) {
-        throw new Error('Usage: hivra-beam bundle <export|import> ... Run "hivra-beam --help" for flags.');
+        throw new Error(
+          formatActionableError(
+            'Usage: hivra-beam bundle <export|import> ... Run "hivra-beam bundle --help" for flags.',
+            "hivra-beam bundle export --workspace . --out ./workspace.zip --json",
+          ),
+        );
       }
       if (sub === "export") {
+        const { exportAgentBundle } = await import("../services/hivra-cli/src/portable-bundle.mjs");
         if (!flags.workspace) {
-          throw new Error("Missing required flag --workspace <dir>.");
+          throw new Error(
+            formatActionableError(
+              "Missing required flag --workspace <dir>.",
+              "hivra-beam bundle export --workspace . --out ./workspace.zip --json",
+            ),
+          );
         }
         const secretKeys =
           flags["secret-key"] !== undefined
@@ -404,34 +640,116 @@ export async function runBeamCli(
         return 0;
       }
       if (!flags.bundle || !flags.target) {
-        throw new Error("Missing required flags --bundle <file.zip> and --target <dir>.");
+        throw new Error(
+          formatActionableError(
+            "Missing required flags --bundle <file.zip> and --target <dir>.",
+            "hivra-beam bundle import --bundle ./workspace.zip --target ./restored --json",
+          ),
+        );
       }
+      const resolvedBundle = path.resolve(String(flags.bundle));
+      const resolvedTarget = path.resolve(String(flags.target));
+      if (flags["dry-run"]) {
+        let archiveBytes;
+        try {
+          archiveBytes = readBoundedRegularFile(resolvedBundle, {
+            label: "Bundle archive",
+            maxBytes: 40 * 1024 * 1024,
+            encoding: null,
+          });
+        } catch (err) {
+          const reason =
+            err?.code === "ENOENT"
+              ? `Bundle archive not found: ${flags.bundle}`
+              : err instanceof Error
+                ? err.message
+                : `Cannot read bundle archive "${flags.bundle}": ${String(err)}`;
+          throw new Error(
+            formatActionableError(
+              reason,
+              "hivra-beam bundle import --bundle ./workspace.zip --target ./restored --dry-run --json",
+            ),
+          );
+        }
+        const dryData = {
+          dryRun: true,
+          imported: false,
+          bundlePath: resolvedBundle,
+          bundleBytes: archiveBytes.length,
+          targetDir: resolvedTarget,
+          targetExists: existsSync(resolvedTarget),
+        };
+        writeOut(
+          stdout,
+          json,
+          { ok: true, command: "bundle import", data: dryData },
+          [
+            `DRY RUN: Would import portable bundle ${resolvedBundle} (${archiveBytes.length} bytes) into ${resolvedTarget}`,
+          ],
+        );
+        return 0;
+      }
+      const confirmed = Boolean(flags.yes || flags.force);
+      if (existsSync(resolvedTarget)) {
+        const targetStat = lstatSync(resolvedTarget);
+        const hasExistingEntries = targetStat.isDirectory() ? readdirSync(resolvedTarget).length > 0 : true;
+        if (hasExistingEntries && !confirmed) {
+          throw new Error(
+            formatActionableError(
+              `Target directory "${flags.target}" already exists and is non-empty. Pass --yes (or --force) to confirm overwriting existing files.`,
+              `hivra-beam bundle import --bundle ${flags.bundle} --target ${flags.target} --yes --json`,
+            ),
+          );
+        }
+      }
+      const { importAgentBundle } = await import("../services/hivra-cli/src/portable-bundle.mjs");
       const imported = importAgentBundle({
-        bundlePath: path.resolve(String(flags.bundle)),
-        targetDir: path.resolve(String(flags.target)),
+        bundlePath: resolvedBundle,
+        targetDir: resolvedTarget,
       });
       const lines = [
         `Imported portable bundle into ${imported.targetDir}`,
         `  Files verified & written: ${imported.importedFiles.length}`,
         `  Bundle name:              ${imported.manifest.name || "hivra-agent"}`,
       ];
-      writeOut(stdout, json, { ok: true, command: "bundle import", data: imported }, lines);
+      writeOut(
+        stdout,
+        json,
+        { ok: true, command: "bundle import", data: { ...imported, ...(confirmed ? { confirmed: true } : {}) } },
+        lines,
+      );
       return 0;
     }
 
     if (cmd === "sync") {
+      const { buildMutagenSyncCreateArgs, detectMutagen } = await import("../services/hivra-cli/src/project-sync.mjs");
       const sub = positionals[1];
       if (positionals.length !== 2 || sub !== "plan") {
-        throw new Error('Usage: hivra-beam sync plan --slug <slug> --alpha <dir> --peer <user@host:/path> [--json]');
+        throw new Error(
+          formatActionableError(
+            "Usage: hivra-beam sync plan --slug <slug> --alpha <dir> --peer <user@host:/path> [--json]",
+            "hivra-beam sync plan --slug demo --alpha . --peer dev@box.example:/srv/demo --json",
+          ),
+        );
       }
       if (!flags.slug || !flags.alpha || !flags.peer) {
-        throw new Error("Missing required flags: --slug <slug>, --alpha <dir>, and --peer <user@host:/path>.");
+        throw new Error(
+          formatActionableError(
+            "Missing required flags: --slug <slug>, --alpha <dir>, and --peer <user@host:/path>.",
+            "hivra-beam sync plan --slug demo --alpha . --peer dev@box.example:/srv/demo --json",
+          ),
+        );
       }
       let peerIndex = 0;
       if (flags["peer-index"] !== undefined) {
         const rawIdx = String(flags["peer-index"]).trim();
         if (!/^\d+$/.test(rawIdx)) {
-          throw new Error(`Invalid --peer-index "${rawIdx}": expected integer 0..9999.`);
+          throw new Error(
+            formatActionableError(
+              `Invalid --peer-index "${rawIdx}": expected integer 0..9999.`,
+              "hivra-beam sync plan --slug demo --alpha . --peer dev@box.example:/srv/demo --peer-index 0 --json",
+            ),
+          );
         }
         peerIndex = Number.parseInt(rawIdx, 10);
       }
@@ -462,10 +780,20 @@ export async function runBeamCli(
     }
 
     if (cmd === "policy") {
+      const {
+        PERMISSION_TIERS,
+        readAgentPolicy,
+        writeAgentPolicy,
+      } = await import("../services/hivra-cli/src/session-bridge.mjs");
       const sub = positionals[1] || "show";
       if (sub === "show") {
         if (positionals.length > 2) {
-          throw new Error(`Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`);
+          throw new Error(
+            formatActionableError(
+              `Unexpected extra argument(s): ${positionals.slice(2).join(" ")}.`,
+              "hivra-beam policy show --json",
+            ),
+          );
         }
         const policy = readAgentPolicy({ homeDir, env });
         const lines = [
@@ -478,7 +806,12 @@ export async function runBeamCli(
       }
       if (sub === "set") {
         if (positionals.length !== 3) {
-          throw new Error(`Usage: hivra-beam policy set <${PERMISSION_TIERS.join("|")}> [--home <dir>] [--json]`);
+          throw new Error(
+            formatActionableError(
+              `Missing tier argument. Usage: hivra-beam policy set <${PERMISSION_TIERS.join("|")}> [--home <dir>] [--json]`,
+              "hivra-beam policy set observe --json",
+            ),
+          );
         }
         const updated = writeAgentPolicy(positionals[2], { homeDir, env });
         const lines = [
@@ -488,7 +821,12 @@ export async function runBeamCli(
         writeOut(stdout, json, { ok: true, command: "policy set", data: updated }, lines);
         return 0;
       }
-      throw new Error(`Unknown policy subcommand "${sub}". Use "show" or "set <tier>".`);
+      throw new Error(
+        formatActionableError(
+          `Unknown policy subcommand "${sub}". Use "show" or "set <tier>".`,
+          "hivra-beam policy set observe --json",
+        ),
+      );
     }
 
     writeErr(stdout, stderr, json, cmd, `Unknown command "${cmd}". Run "hivra-beam --help" for usage.`);
@@ -510,15 +848,7 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
-  const ignoreEpipe = (err) => {
-    if (err && err.code === "EPIPE") {
-      process.exitCode = 0;
-      return;
-    }
-    throw err;
-  };
-  process.stdout.on("error", ignoreEpipe);
-  process.stderr.on("error", ignoreEpipe);
+  attachEpipeHandlers(process.stdout, process.stderr);
   runBeamCli(process.argv.slice(2))
     .then((code) => {
       if (typeof code === "number" && code !== 0) {

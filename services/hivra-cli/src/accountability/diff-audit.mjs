@@ -185,6 +185,85 @@ function isCodeFile(filePath) {
   return /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|sh)$/i.test(filePath);
 }
 
+const GIT_DIFF_SINGLE_CHAR_PREFIXES = new Set(["a", "b", "i", "w", "c", "o", "1", "2"]);
+
+function unquoteGitPath(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (!trimmed.startsWith('"')) {
+    const tabIdx = trimmed.indexOf("\t");
+    return (tabIdx === -1 ? trimmed : trimmed.slice(0, tabIdx)).trim();
+  }
+  const bytes = [];
+  for (let i = 1; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '"') break;
+    if (ch === "\\" && i + 1 < trimmed.length) {
+      const next = trimmed[i + 1];
+      if (next >= "0" && next <= "7") {
+        let oct = next;
+        if (i + 2 < trimmed.length && trimmed[i + 2] >= "0" && trimmed[i + 2] <= "7") {
+          oct += trimmed[i + 2];
+          if (i + 3 < trimmed.length && trimmed[i + 3] >= "0" && trimmed[i + 3] <= "7") {
+            oct += trimmed[i + 3];
+          }
+        }
+        bytes.push(Number.parseInt(oct, 8) & 0xff);
+        i += oct.length;
+        continue;
+      }
+      const escMap = { '"': 0x22, "\\": 0x5c, n: 0x0a, r: 0x0d, t: 0x09, a: 0x07, b: 0x08, f: 0x0c, v: 0x0b };
+      if (Object.prototype.hasOwnProperty.call(escMap, next)) {
+        bytes.push(escMap[next]);
+        i += 1;
+        continue;
+      }
+      for (const b of Buffer.from(next, "utf8")) bytes.push(b);
+      i += 1;
+      continue;
+    }
+    for (const b of Buffer.from(ch, "utf8")) bytes.push(b);
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+function normalizeDiffHeaderPair(rawOld, rawNew) {
+  let oldPath = unquoteGitPath(rawOld);
+  let newPath = unquoteGitPath(rawNew);
+  const oldIsNull = oldPath === "/dev/null" || oldPath === "dev/null";
+  const newIsNull = newPath === "/dev/null" || newPath === "dev/null";
+
+  const oldPrefix = !oldIsNull && oldPath.length > 2 && oldPath[1] === "/" && GIT_DIFF_SINGLE_CHAR_PREFIXES.has(oldPath[0]) ? oldPath[0] : null;
+  const newPrefix = !newIsNull && newPath.length > 2 && newPath[1] === "/" && GIT_DIFF_SINGLE_CHAR_PREFIXES.has(newPath[0]) ? newPath[0] : null;
+
+  const stripPrefixes =
+    (oldPrefix && newPrefix && oldPrefix !== newPrefix) ||
+    (oldPrefix && newIsNull) ||
+    (oldIsNull && newPrefix);
+
+  if (stripPrefixes) {
+    if (oldPrefix) oldPath = oldPath.slice(2);
+    if (newPrefix) newPath = newPath.slice(2);
+  }
+  if (!oldIsNull && oldPath.startsWith("./")) oldPath = oldPath.slice(2);
+  if (!newIsNull && newPath.startsWith("./")) newPath = newPath.slice(2);
+
+  return {
+    oldPath: oldIsNull ? null : oldPath,
+    newPath: newIsNull ? null : newPath,
+  };
+}
+
+function isUnifiedFileHeaderStart(lines, idx, inHunk) {
+  const line = lines[idx];
+  const next = lines[idx + 1];
+  if (typeof line !== "string" || typeof next !== "string") return false;
+  if (!line.startsWith("--- ") || !next.startsWith("+++ ")) return false;
+  if (!inHunk) return true;
+  const after = lines[idx + 2];
+  return typeof after === "string" && after.startsWith("@@ ");
+}
+
 function isTestCaseLine(filePath, line) {
   if (/\.[cm]?[jt]sx?$/i.test(filePath)) return JS_TEST_RX.test(line);
   if (/\.py$/i.test(filePath)) return PY_TEST_RX.test(line);
@@ -250,9 +329,11 @@ export function auditWorkspaceDiff({
   ledgerRules = [],
   allowTestRemoval = false,
   allowTestSkip = false,
+  diffText: explicitDiffText = null,
 } = {}) {
+  const hasExplicitDiff = typeof explicitDiffText === "string";
   const stamp = captureWorkspaceStamp(cwd);
-  if (!stamp.isGit) {
+  if (!hasExplicitDiff && !stamp.isGit) {
     return {
       ok: true,
       stamp,
@@ -277,19 +358,89 @@ export function auditWorkspaceDiff({
   };
 
   let statusRaw = "";
-  try {
-    statusRaw = execFileSync("git", ["-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "-uall"], gitOpts);
-  } catch {
-    statusRaw = "";
+  if (!hasExplicitDiff) {
+    try {
+      statusRaw = execFileSync("git", ["-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "-uall"], gitOpts);
+    } catch {
+      statusRaw = "";
+    }
   }
 
   const records = statusRaw.split("\0").filter(Boolean);
-  const deletedTestFiles = [];
+  const deletedTestFilesSet = new Set();
   const untrackedFiles = [];
   const changedFilesSet = new Set();
-  const sourceFiles = [];
-  const testFiles = [];
-  const highRiskFiles = [];
+  const sourceFilesSet = new Set();
+  const testFilesSet = new Set();
+  const highRiskFilesSet = new Set();
+
+  const normalizedExplicitDiff = hasExplicitDiff ? explicitDiffText.replace(/\r\n/g, "\n") : null;
+  if (hasExplicitDiff) {
+    const explicitLines = normalizedExplicitDiff.split("\n");
+    let renameFrom = "";
+    let scanInHunk = false;
+    for (let i = 0; i < explicitLines.length; i += 1) {
+      const line = explicitLines[i];
+      if (line.startsWith("diff --git ")) {
+        renameFrom = "";
+        scanInHunk = false;
+        continue;
+      }
+      if (isUnifiedFileHeaderStart(explicitLines, i, scanInHunk)) {
+        scanInHunk = false;
+        const { oldPath, newPath } = normalizeDiffHeaderPair(line.slice(4), explicitLines[i + 1].slice(4));
+        i += 1;
+        if (oldPath && !newPath) {
+          changedFilesSet.add(oldPath);
+          if (TEST_FILE_RX.test(oldPath)) {
+            testFilesSet.add(oldPath);
+            deletedTestFilesSet.add(oldPath);
+          } else if (!DOC_ONLY_RX.test(oldPath)) {
+            sourceFilesSet.add(oldPath);
+          }
+          if (HIGH_RISK_PATH_RX.test(oldPath)) highRiskFilesSet.add(oldPath);
+        } else if (newPath) {
+          changedFilesSet.add(newPath);
+          if (oldPath && oldPath !== newPath && TEST_FILE_RX.test(oldPath) && !TEST_FILE_RX.test(newPath)) {
+            changedFilesSet.add(oldPath);
+            deletedTestFilesSet.add(`${oldPath} -> ${newPath}`);
+          }
+          if (TEST_FILE_RX.test(newPath)) testFilesSet.add(newPath);
+          else if (!DOC_ONLY_RX.test(newPath)) sourceFilesSet.add(newPath);
+          if (HIGH_RISK_PATH_RX.test(newPath) || (oldPath && HIGH_RISK_PATH_RX.test(oldPath))) {
+            highRiskFilesSet.add(newPath);
+          }
+        }
+        continue;
+      }
+      if (line.startsWith("@@ ")) {
+        scanInHunk = true;
+        continue;
+      }
+      if (scanInHunk) continue;
+      if (line.startsWith("rename from ")) {
+        renameFrom = unquoteGitPath(line.slice(12));
+        continue;
+      }
+      if (line.startsWith("rename to ")) {
+        const renameTo = unquoteGitPath(line.slice(10));
+        if (renameFrom && renameTo) {
+          changedFilesSet.add(renameFrom);
+          changedFilesSet.add(renameTo);
+          if (TEST_FILE_RX.test(renameFrom) && !TEST_FILE_RX.test(renameTo)) {
+            deletedTestFilesSet.add(`${renameFrom} -> ${renameTo}`);
+          }
+          if (TEST_FILE_RX.test(renameTo)) testFilesSet.add(renameTo);
+          else if (!DOC_ONLY_RX.test(renameTo)) sourceFilesSet.add(renameTo);
+          if (HIGH_RISK_PATH_RX.test(renameFrom) || HIGH_RISK_PATH_RX.test(renameTo)) {
+            highRiskFilesSet.add(renameTo);
+          }
+        }
+        renameFrom = "";
+        continue;
+      }
+    }
+  }
 
   for (let i = 0; i < records.length; i += 1) {
     const rec = records[i];
@@ -305,21 +456,25 @@ export function auditWorkspaceDiff({
     if (oldRel) changedFilesSet.add(oldRel);
 
     if (oldRel && TEST_FILE_RX.test(oldRel) && !TEST_FILE_RX.test(rel)) {
-      deletedTestFiles.push(`${oldRel} -> ${rel}`);
+      deletedTestFilesSet.add(`${oldRel} -> ${rel}`);
     }
     if (TEST_FILE_RX.test(rel)) {
-      testFiles.push(rel);
-      if (code.includes("D")) deletedTestFiles.push(rel);
+      testFilesSet.add(rel);
+      if (code.includes("D")) deletedTestFilesSet.add(rel);
     } else if (!DOC_ONLY_RX.test(rel)) {
-      sourceFiles.push(rel);
+      sourceFilesSet.add(rel);
     }
     if (HIGH_RISK_PATH_RX.test(rel) || (oldRel && HIGH_RISK_PATH_RX.test(oldRel))) {
-      highRiskFiles.push(rel);
+      highRiskFilesSet.add(rel);
     }
     if (code === "??") untrackedFiles.push(rel);
   }
 
   const changedFiles = Array.from(changedFilesSet);
+  const sourceFiles = Array.from(sourceFilesSet);
+  const testFiles = Array.from(testFilesSet);
+  const highRiskFiles = Array.from(highRiskFilesSet);
+  const deletedTestFiles = Array.from(deletedTestFilesSet);
   const violations = [];
   const ledgerBanRegexes = [];
   for (const rule of Array.isArray(ledgerRules) ? ledgerRules : []) {
@@ -357,20 +512,25 @@ export function auditWorkspaceDiff({
   }
 
   let diffText = "";
-  try {
-    const args =
-      stamp.headSha === "unborn"
-        ? ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--cached", "--unified=0"]
-        : ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "HEAD", "--unified=0"];
-    diffText = execFileSync("git", args, gitOpts);
-  } catch {
-    diffText = "";
+  if (hasExplicitDiff) {
+    diffText = normalizedExplicitDiff;
+  } else {
+    try {
+      const args =
+        stamp.headSha === "unborn"
+          ? ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--cached", "--unified=0"]
+          : ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "HEAD", "--unified=0"];
+      diffText = execFileSync("git", args, gitOpts);
+    } catch {
+      diffText = "";
+    }
   }
 
   let currentFile = "";
-  let prevFileHeader = "";
   let currentLine = 0;
   let inHunk = false;
+  let sawHunkHeader = false;
+  let recognizedFileHeaders = 0;
   let addedLines = 0;
   let removedLines = 0;
   let removedTests = 0;
@@ -414,34 +574,28 @@ export function auditWorkspaceDiff({
     addedAsserts = 0;
   };
 
-  for (const line of diffText.split("\n")) {
+  const diffLines = diffText.split("\n");
+  for (let i = 0; i < diffLines.length; i += 1) {
+    const line = diffLines[i];
     if (line.startsWith("diff --git ")) {
       flushFile();
       currentFile = "";
-      prevFileHeader = "";
       inHunk = false;
       continue;
     }
-    if (!inHunk) {
-      if (line.startsWith("--- a/")) {
-        prevFileHeader = line.slice(6).trim();
-        continue;
-      }
-      if (line === "+++ /dev/null") {
-        flushFile();
-        // Keep deleted file path so removed test cases and assertions are still counted!
-        currentFile = prevFileHeader;
-        currentLine = 0;
-        continue;
-      }
-      if (line.startsWith("+++ b/")) {
-        flushFile();
-        currentFile = line.slice(6).trim();
-        currentLine = 0;
-        continue;
-      }
+    if (isUnifiedFileHeaderStart(diffLines, i, inHunk)) {
+      flushFile();
+      const { oldPath, newPath } = normalizeDiffHeaderPair(line.slice(4), diffLines[i + 1].slice(4));
+      i += 1;
+      // Keep deleted file path so removed test cases and assertions are still counted.
+      currentFile = newPath || oldPath || "";
+      if (currentFile) recognizedFileHeaders += 1;
+      currentLine = 0;
+      inHunk = false;
+      continue;
     }
     if (line.startsWith("@@ ")) {
+      sawHunkHeader = true;
       const m = line.match(/\+(\d+)/);
       if (m) currentLine = Number(m[1]) - 1;
       inHunk = true;
@@ -475,9 +629,21 @@ export function auditWorkspaceDiff({
         if (isTestCaseLine(currentFile, body)) removedTests += 1;
         if (ASSERTION_RX.test(body)) removedAsserts += 1;
       }
+    } else if (line.startsWith(" ")) {
+      currentLine += 1;
     }
   }
   flushFile();
+
+  if (hasExplicitDiff && sawHunkHeader && recognizedFileHeaders === 0) {
+    violations.push({
+      code: "UNPARSEABLE_DIFF_HEADERS",
+      severity: "error",
+      file: "(stdin)",
+      line: 0,
+      detail: "Explicit diff contained hunk headers (@@) with zero recognized file headers; refusing to fail open.",
+    });
+  }
 
   // Scan untracked files safely (lstatSync prevents symlink follow; read up to 256KB even on larger files)
   let untrackedAddedTests = 0;

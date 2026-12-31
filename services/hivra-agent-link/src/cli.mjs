@@ -21,6 +21,7 @@ import {
   loadLocalMemoryModule,
   resolveFallbackLocalMemoryDir,
 } from "./local-fallback.mjs";
+import { MEMORY_ROOT_HELP, MEMORY_SUBCOMMAND_HELP, resolveMemoryHelp } from "./help-docs.mjs";
 import { resolveCanonicalProjectSlug } from "./project-scope.mjs";
 import {
   formatGroupedPeerRoster,
@@ -70,12 +71,25 @@ const VALUE_FLAGS = new Set([
   "to",
   "message",
   "name",
+  "title",
   "out",
   "kind",
   "alias",
   "project",
   "scope",
   "before",
+  "offset",
+]);
+
+const FREE_TEXT_VALUE_FLAGS = new Set([
+  "reason",
+  "note",
+  "summary",
+  "rationale",
+  "message",
+  "title",
+  "query",
+  "q",
 ]);
 
 const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
@@ -83,6 +97,7 @@ const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
 const BOOLEAN_FLAGS = new Set([
   "pinned",
   "stdin-json",
+  "stdin",
   "help",
   "version",
   "remove",
@@ -97,6 +112,13 @@ const BOOLEAN_FLAGS = new Set([
   "self",
   "global",
 ]);
+
+class CliUsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.exitCode = 2;
+  }
+}
 
 function readCliVersion() {
   try {
@@ -186,30 +208,91 @@ function parseArgs(argv) {
     }
     if (arg.startsWith("--")) {
       const eqIdx = arg.indexOf("=");
-      if (eqIdx !== -1) {
-        const key = arg.slice(2, eqIdx);
-        flags[key] = arg.slice(eqIdx + 1);
-      } else {
-        const key = arg.slice(2);
-        if (BOOLEAN_FLAGS.has(key)) {
-          flags[key] = true;
-        } else if (VALUE_FLAGS.has(key) && i + 1 < argv.length) {
-          flags[key] = argv[i + 1];
-          i += 1;
+      const key = eqIdx !== -1 ? arg.slice(2, eqIdx) : arg.slice(2);
+      if (!key) {
+        throw new CliUsageError(`Unknown flag "${arg}". Run "hivra-memory --help".`);
+      }
+      if (BOOLEAN_FLAGS.has(key)) {
+        if (eqIdx !== -1) {
+          const val = arg.slice(eqIdx + 1).trim().toLowerCase();
+          if (val === "true" || val === "1") flags[key] = true;
+          else if (val === "false" || val === "0") flags[key] = false;
+          else {
+            throw new CliUsageError(`Flag "--${key}" does not take value "${arg.slice(eqIdx + 1)}". Run "hivra-memory --help".`);
+          }
         } else {
           flags[key] = true;
         }
+        continue;
       }
+      if (VALUE_FLAGS.has(key)) {
+        const value = eqIdx !== -1 ? arg.slice(eqIdx + 1) : argv[i + 1];
+        const looksLikeFlag =
+          eqIdx === -1 &&
+          typeof value === "string" &&
+          (FREE_TEXT_VALUE_FLAGS.has(key)
+            ? value === "-h" || value === "-v" || /^--[a-zA-Z][a-zA-Z0-9-]*$/.test(value)
+            : value.startsWith("-"));
+        if (value === undefined || value.trim() === "" || looksLikeFlag) {
+          throw new CliUsageError(`Missing or empty value for "--${key}". Run "hivra-memory --help".`);
+        }
+        if (eqIdx === -1) i += 1;
+        flags[key] = value;
+        continue;
+      }
+      throw new CliUsageError(`Unknown flag "--${key}". Run "hivra-memory --help".`);
     } else if (arg === "-h") {
       flags.help = true;
     } else if (arg === "-v") {
       flags.version = true;
+    } else if (/^-[a-zA-Z?][a-zA-Z0-9-]*$/.test(arg)) {
+      throw new CliUsageError(`Unknown flag "${arg}". Run "hivra-memory --help".`);
     } else {
       positionals.push(arg);
     }
   }
 
   return { positionals, flags };
+}
+
+function readBoundedStdinSyncOrStream(stream = process.stdin, maxBytes = 2 * 1024 * 1024) {
+  if (!stream || stream.isTTY) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const finish = (err, text) => {
+      if (settled) return;
+      settled = true;
+      stream.removeListener("data", onData);
+      stream.removeListener("end", onEnd);
+      stream.removeListener("error", onError);
+      if (typeof stream.pause === "function") stream.pause();
+      if (err) {
+        if (typeof stream.on === "function") stream.on("error", () => {});
+        if (typeof stream.destroy === "function") stream.destroy();
+        else if (typeof stream.unref === "function") stream.unref();
+        reject(err);
+      } else {
+        resolve(text);
+      }
+    };
+    const onData = (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      total += buf.length;
+      if (total > maxBytes) {
+        finish(new CliUsageError(`Standard input exceeds maximum allowed size (${maxBytes} bytes).`));
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => finish(null, Buffer.concat(chunks, total).toString("utf8"));
+    const onError = (err) => finish(err);
+    stream.on("data", onData);
+    stream.on("end", onEnd);
+    stream.on("error", onError);
+    if (typeof stream.resume === "function") stream.resume();
+  });
 }
 
 function extractTextFromMcpResponse(resp) {
@@ -233,59 +316,26 @@ function extractTextFromMcpResponse(resp) {
 }
 
 function parseIntFlag(value, name, min = 1) {
-  const n = Number.parseInt(String(value), 10);
+  const raw = String(value).trim();
+  if (!/^\d+$/.test(raw)) {
+    throw new CliUsageError(`Invalid --${name} "${value}": expected an integer >= ${min}.`);
+  }
+  const n = Number.parseInt(raw, 10);
   if (!Number.isFinite(n) || n < min) {
-    throw new Error(`Invalid --${name}: expected an integer >= ${min}`);
+    throw new CliUsageError(`Invalid --${name} "${value}": expected an integer >= ${min}.`);
   }
   return n;
 }
 
 export function formatUsage() {
-  return [
-    "Usage: hivra-mem <command> [args] [options]",
-    "",
-    "Commands:",
-    "  brief                                                 Show compact shared memory wake-up brief",
-    "  recall <query> [--limit N] [--source S]               Search shared memory",
-    "  remember <title> <content> [--tags a,b] [--pinned]    Save or append a shared memory page",
-    "           [--slug s] [--mode replace|append] [--expected-revision N] [--source S]",
-    "  read <slug> [--source S]                              Read a full memory page",
-    "  forget <slug> [--reason R] [--source S]               Archive (soft-delete) a memory page",
-    "  list [--tag T] [--pinned] [--limit N]                 List memory pages",
-    "  handoff <title> <content> [--slug s] [--status S]     Create or update a workflow handoff page",
-    "          [--assigned-to A] [--from F] [--artifacts a,b] [--expected-revision N] [--source S]",
-    "  claim <slug> --expected-revision N --status S         Atomically claim or update a workflow handoff",
-    "        [--note text] [--actor-label L] [--source S]",
-    "  episode <content> [--summary S] [--tags a,b]          Log an episodic memory event",
-    "  zoom [node_id] [--limit N]                            View episodic zoom tree or drill into a node",
-    "  propose-lesson <title> <lesson> [--rationale R]       Propose a lesson for human review",
-    "                 [--slug s] [--tags a,b] [--evidence id1,id2] [--source S]",
-    "  init --gateway <url> --org <id> --principal <id> --nonce <n>",
-    "                                                        Generate keypair and join Shared Memory",
-    "  join [--name N] [--runtime R] [--alias A] [--gateway U] Self-join the mesh (zero-click local or 1-click cloud link)",
-    "  peer join [--name N] [--runtime R] [--alias A]        Alias for join",
-    "  peer ls [--local|--cloud] [--json]                    List online peers on the Unified Agent Mesh",
-    "  peer remove <peer|--self> [--no-revoke] [--reason R]  Remove and revoke a peer from the mesh",
-    "  peer send <peer> <msg> [--wake] [--thread id]         Send a peer message (optionally waking idle target)",
-    "  peer ask <peer> <question> [--wake] [--timeout ms]    Ask a peer, wake if idle, and wait for its reply",
-    "  peer inbox [--ack] [--peer id] [--json]               Read unread peer inbox messages",
-    "  peer history [--peer id] [--thread id] [--query q]    Read durable mesh history (30-day retention)",
-    "  peer thread <thread_id> [--limit N] [--json]          Read chronological messages in a thread",
-    "  peer share <file_path> [--to peer] [--wake]           Upload any file or video (up to 500 MB) to the mesh",
-    "  peer fetch <artifact_id> [--out path] [--json]        Download a shared mesh file/video or print text",
-    "  peer artifacts [--thread id] [--limit N] [--json]     List shared files and videos on the mesh",
-    "  install-hooks [--runtime claude-code|codex|auto] [--remove]  Install automatic capture hooks",
-    "  status                                                Show local link & offline memory status",
-    "  --version, -v                                         Print CLI version",
-    "",
-    "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
-  ].join("\n");
+  return MEMORY_ROOT_HELP;
 }
 
 export async function runCli(
   argv,
   {
     stateDir,
+    stdin = process.stdin,
     stdout = process.stdout,
     stderr = process.stderr,
     fetchImpl = globalThis.fetch,
@@ -293,12 +343,38 @@ export async function runCli(
     executeLocalMemoryToolImpl = executeLocalMemoryTool,
   } = {},
 ) {
-  const { positionals, flags } = parseArgs(argv);
+  const rawArgv = Array.isArray(argv) ? argv : [];
+  const ddIdx = rawArgv.indexOf("--");
+  const flagScan = ddIdx === -1 ? rawArgv : rawArgv.slice(0, ddIdx);
+  const preJson = flagScan.includes("--json");
+
+  const emitError = (command, message, exitCode = 2, asJson = preJson) => {
+    try {
+      if (asJson) {
+        stdout.write(`${JSON.stringify({ ok: false, command, error: message })}\n`);
+      } else {
+        stderr.write(`${message}\n`);
+      }
+    } catch {
+      // Ignore broken pipe.
+    }
+    return exitCode;
+  };
+
+  let positionals;
+  let flags;
+  try {
+    ({ positionals, flags } = parseArgs(rawArgv));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return emitError("parse", message, 2, preJson);
+  }
   const cmd = positionals[0];
+  const asJson = Boolean(flags.json);
 
   if (flags.version || cmd === "version") {
     const version = readCliVersion();
-    if (flags.json) {
+    if (asJson) {
       stdout.write(`${JSON.stringify({ ok: true, name: "hivra-mem", version })}\n`);
     } else {
       stdout.write(`hivra-mem v${version}\n`);
@@ -306,9 +382,45 @@ export async function runCli(
     return 0;
   }
 
-  if (!cmd || flags.help || cmd === "help") {
-    stdout.write(formatUsage() + "\n");
+  const writeHelpText = (text) => {
+    const clean = text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (asJson) {
+      stdout.write(`${JSON.stringify({ ok: true, help: clean })}\n`);
+    } else {
+      stdout.write(`${clean}\n`);
+    }
+  };
+
+  if (!cmd) {
+    writeHelpText(formatUsage());
     return 0;
+  }
+
+  if (cmd === "help") {
+    const target = positionals[1];
+    if (target) {
+      const norm = String(target).trim().toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(MEMORY_SUBCOMMAND_HELP, norm)) {
+        return emitError("help", `Unknown command "${target}". Run "hivra-memory --help".`, 2, asJson);
+      }
+      writeHelpText(resolveMemoryHelp([norm]));
+      return 0;
+    }
+    writeHelpText(formatUsage());
+    return 0;
+  }
+
+  if (flags.help) {
+    const norm = String(cmd).trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(MEMORY_SUBCOMMAND_HELP, norm)) {
+      writeHelpText(resolveMemoryHelp([norm]));
+      return 0;
+    }
+    if (norm === "presence") {
+      writeHelpText(resolveMemoryHelp(["peer"]));
+      return 0;
+    }
+    return emitError(cmd, `Unknown command "${cmd}". Run "hivra-memory --help".`, 2, asJson);
   }
 
   const trimmedStateDirFlag = typeof flags["state-dir"] === "string" ? flags["state-dir"].trim() : "";
@@ -587,15 +699,28 @@ export async function runCli(
       let nonce = typeof flags.nonce === "string" ? flags.nonce : "";
 
       if (flags["stdin-json"]) {
-        const raw = fs.readFileSync(0, "utf8").trim();
+        const rawStdin = await readBoundedStdinSyncOrStream(stdin);
+        if (rawStdin === null || !rawStdin.trim()) {
+          return emitError(
+            "init",
+            'Missing JSON payload on stdin for --stdin-json.\n  Example: echo \'{"gatewayUrl":"https://hivra.cloud","orgId":"org_1","principalId":"prn_1","nonce":"n"}\' | hivra-mem init --stdin-json',
+            2,
+            asJson,
+          );
+        }
+        const raw = rawStdin.trim();
         let decoded;
         try {
           decoded = raw.startsWith("{")
             ? JSON.parse(raw)
             : JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
         } catch {
-          stderr.write("Error: invalid JSON or base64 payload on stdin for --stdin-json\n");
-          return 1;
+          return emitError(
+            "init",
+            'Invalid JSON or base64 payload on stdin for --stdin-json.\n  Example: echo \'{"gatewayUrl":"https://hivra.cloud","orgId":"org_1","principalId":"prn_1","nonce":"n"}\' | hivra-mem init --stdin-json',
+            2,
+            asJson,
+          );
         }
         gatewayUrl = gatewayUrl || (typeof decoded?.gatewayUrl === "string" ? decoded.gatewayUrl : "");
         orgId = orgId || (typeof decoded?.orgId === "string" ? decoded.orgId : "");
@@ -604,10 +729,12 @@ export async function runCli(
       }
 
       if (!gatewayUrl || !orgId || !principalId || !nonce) {
-        stderr.write(
-          "Usage: hivra-mem init --gateway <url> --org <id> --principal <id> --nonce <n>\n",
+        return emitError(
+          "init",
+          "Usage: hivra-mem init --gateway <url> --org <id> --principal <id> --nonce <n>\n  Example: hivra-mem init --gateway https://hivra.cloud --org org_123 --principal prn_456 --nonce <one-time-nonce>",
+          2,
+          asJson,
         );
-        return 1;
       }
 
       const result = await joinWithNonce({
@@ -647,8 +774,12 @@ export async function runCli(
     } else if (cmd === "recall") {
       const query = positionals.slice(1).join(" ").trim();
       if (!query) {
-        stderr.write("Usage: hivra-mem recall <query> [--project P] [--scope auto|current|all|global] [--limit N] [--source S]\n");
-        return 1;
+        return emitError(
+          "recall",
+          'Missing query. Usage: hivra-mem recall <query> [--project P] [--scope auto|current|all|global] [--limit N] [--source S] [--json]\n  Example: hivra-mem recall "rate limit" --limit 5 --json',
+          2,
+          asJson,
+        );
       }
       toolName = "memory_recall";
       toolArgs = { query };
@@ -657,13 +788,76 @@ export async function runCli(
       if (flags.limit !== undefined) toolArgs.limit = parseIntFlag(flags.limit, "limit");
       if (typeof flags.source === "string") toolArgs.source = flags.source;
     } else if (cmd === "remember") {
-      const title = positionals[1];
-      const content = positionals.slice(2).join(" ");
-      if (!title || !content) {
-        stderr.write(
-          "Usage: hivra-mem remember <title> <content> [--tags a,b] [--pinned] [--slug s] [--mode replace|append] [--source S]\n",
+      let stdinPayload = null;
+      let rawStdinContent = null;
+      if (flags["stdin-json"] && flags.stdin) {
+        return emitError(
+          "remember",
+          'Pass either --stdin-json or --stdin, not both.\n  Example: echo \'{"title":"Note","content":"Body"}\' | hivra-mem remember --stdin-json --json',
+          2,
+          asJson,
         );
-        return 1;
+      }
+      if (flags["stdin-json"]) {
+        const raw = await readBoundedStdinSyncOrStream(stdin);
+        if (raw === null || !raw.trim()) {
+          return emitError(
+            "remember",
+            'Missing JSON payload on stdin for --stdin-json.\n  Example: echo \'{"title":"Note","content":"Body"}\' | hivra-mem remember --stdin-json --json',
+            2,
+            asJson,
+          );
+        }
+        try {
+          const parsedJson = JSON.parse(raw.trim());
+          if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+            throw new Error("Expected JSON object");
+          }
+          stdinPayload = parsedJson;
+        } catch {
+          return emitError(
+            "remember",
+            'Invalid JSON object on stdin for --stdin-json.\n  Example: echo \'{"title":"Note","content":"Body"}\' | hivra-mem remember --stdin-json --json',
+            2,
+            asJson,
+          );
+        }
+      } else if (flags.stdin) {
+        const raw = await readBoundedStdinSyncOrStream(stdin);
+        if (raw === null || !raw.trim()) {
+          return emitError(
+            "remember",
+            'Missing content on stdin for --stdin.\n  Example: printf "Line 1\\n" | hivra-mem remember "Runbook" --stdin --json',
+            2,
+            asJson,
+          );
+        }
+        rawStdinContent = raw.trim();
+      }
+
+      const explicitFlagTitle = typeof flags.title === "string" && flags.title.trim() ? flags.title.trim() : "";
+      const title =
+        explicitFlagTitle ||
+        (typeof positionals[1] === "string" && positionals[1].trim()) ||
+        (typeof stdinPayload?.title === "string" && stdinPayload.title.trim()) ||
+        "";
+      const positionalContent = (explicitFlagTitle ? positionals.slice(1) : positionals.slice(2)).join(" ").trim();
+      const content =
+        positionalContent ||
+        rawStdinContent ||
+        (typeof stdinPayload?.content === "string"
+          ? stdinPayload.content.trim()
+          : typeof stdinPayload?.body === "string"
+            ? stdinPayload.body.trim()
+            : "");
+
+      if (!title || !content) {
+        return emitError(
+          "remember",
+          'Usage: hivra-mem remember <title> <content> [--tags a,b] [--pinned] [--slug s] [--mode replace|append] [--json]\n  Example: hivra-mem remember "API Limits" "Keep rate limit at 15/min" --tags api,security --json',
+          2,
+          asJson,
+        );
       }
       toolName = "memory_remember";
       toolArgs = { title, content };
@@ -672,19 +866,42 @@ export async function runCli(
           .split(",")
           .map((t) => t.trim())
           .filter(Boolean);
+      } else if (Array.isArray(stdinPayload?.tags)) {
+        toolArgs.tags = stdinPayload.tags.map((t) => String(t).trim()).filter(Boolean);
+      } else if (typeof stdinPayload?.tags === "string") {
+        toolArgs.tags = stdinPayload.tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
       }
-      if (flags.pinned === true || flags.pinned === "true") toolArgs.pinned = true;
+      if (flags.pinned === true || flags.pinned === "true" || stdinPayload?.pinned === true) {
+        toolArgs.pinned = true;
+      }
       if (typeof flags.slug === "string") toolArgs.slug = flags.slug;
-      if (typeof flags.mode === "string") {
-        if (flags.mode !== "replace" && flags.mode !== "append") {
-          stderr.write("Invalid --mode: expected replace or append\n");
-          return 1;
+      else if (typeof stdinPayload?.slug === "string" && stdinPayload.slug.trim()) toolArgs.slug = stdinPayload.slug.trim();
+      const effectiveMode =
+        typeof flags.mode === "string"
+          ? flags.mode
+          : typeof stdinPayload?.mode === "string"
+            ? stdinPayload.mode
+            : undefined;
+      if (effectiveMode !== undefined) {
+        if (effectiveMode !== "replace" && effectiveMode !== "append") {
+          return emitError(
+            "remember",
+            'Invalid --mode: expected replace or append.\n  Example: hivra-mem remember "Notes" "Updated body" --mode append --json',
+            2,
+            asJson,
+          );
         }
-        toolArgs.mode = flags.mode;
+        toolArgs.mode = effectiveMode;
       }
       if (typeof flags.source === "string") toolArgs.source = flags.source;
+      else if (typeof stdinPayload?.source === "string") toolArgs.source = stdinPayload.source;
       if (flags["expected-revision"] !== undefined) {
         toolArgs.expected_revision = parseIntFlag(flags["expected-revision"], "expected-revision", 0);
+      } else if (stdinPayload?.expected_revision !== undefined) {
+        toolArgs.expected_revision = parseIntFlag(stdinPayload.expected_revision, "expected-revision", 0);
       }
       if (typeof flags["source-node-id"] === "string") {
         toolArgs.source_node_id = flags["source-node-id"];
@@ -693,19 +910,30 @@ export async function runCli(
         toolArgs.memory_scope = "global";
       } else if (typeof flags["memory-scope"] === "string" && flags["memory-scope"].trim()) {
         toolArgs.memory_scope = flags["memory-scope"].trim().toLowerCase();
+      } else if (typeof stdinPayload?.memory_scope === "string" && stdinPayload.memory_scope.trim()) {
+        toolArgs.memory_scope = stdinPayload.memory_scope.trim().toLowerCase();
       }
       if (toolArgs.memory_scope !== "global") {
         const resolvedProject = resolveCanonicalProjectSlug({
           cwd: process.cwd(),
-          explicitProject: typeof flags.project === "string" ? flags.project : null,
+          explicitProject:
+            typeof flags.project === "string"
+              ? flags.project
+              : typeof stdinPayload?.project === "string"
+                ? stdinPayload.project
+                : null,
         });
         if (resolvedProject) toolArgs.project = resolvedProject;
       }
     } else if (cmd === "episode") {
       const content = positionals.slice(1).join(" ").trim();
       if (!content) {
-        stderr.write("Usage: hivra-mem episode <content> [--summary S] [--tags a,b]\n");
-        return 1;
+        return emitError(
+          "episode",
+          'Usage: hivra-mem episode <content> [--summary S] [--tags a,b] [--json]\n  Example: hivra-mem episode "Deployed v2.1 to staging" --tags release --json',
+          2,
+          asJson,
+        );
       }
       toolName = "memory_log_episode";
       toolArgs = { content };
@@ -731,10 +959,12 @@ export async function runCli(
       const title = positionals[1];
       const lesson = positionals.slice(2).join(" ").trim();
       if (!title || !lesson) {
-        stderr.write(
-          "Usage: hivra-mem propose-lesson <title> <lesson> [--rationale R] [--slug s] [--tags a,b] [--evidence id1,id2] [--source S]\n",
+        return emitError(
+          "propose-lesson",
+          'Usage: hivra-mem propose-lesson <title> <lesson> [--rationale R] [--slug s] [--tags a,b] [--evidence id1,id2] [--json]\n  Example: hivra-mem propose-lesson "Validate CIDRs" "Reject malformed subnet flags with exit 2" --json',
+          2,
+          asJson,
         );
-        return 1;
       }
       toolName = "memory_propose_lesson";
       toolArgs = { title, lesson };
@@ -757,18 +987,24 @@ export async function runCli(
       const title = positionals[1];
       const content = positionals.slice(2).join(" ");
       if (!title || !content) {
-        stderr.write(
-          "Usage: hivra-mem handoff <title> <content> [--slug s] [--status open|in_progress|blocked|done] [--assigned-to A] [--from F] [--artifacts a,b] [--expected-revision N] [--source S]\n",
+        return emitError(
+          "handoff",
+          'Usage: hivra-mem handoff <title> <content> [--slug s] [--status open|in_progress|blocked|done] [--assigned-to A] [--json]\n  Example: hivra-mem handoff "PR Review" "Ready for security pass" --slug pr-review --status open --json',
+          2,
+          asJson,
         );
-        return 1;
       }
       toolName = "memory_handoff";
       toolArgs = { title, content };
       if (typeof flags.slug === "string") toolArgs.slug = flags.slug;
       if (typeof flags.status === "string") {
         if (!WORKFLOW_STATUSES.has(flags.status)) {
-          stderr.write("Invalid --status: expected open, in_progress, blocked, or done\n");
-          return 1;
+          return emitError(
+            "handoff",
+            'Invalid --status: expected open, in_progress, blocked, or done.\n  Example: hivra-mem handoff "PR Review" "Ready" --status open --json',
+            2,
+            asJson,
+          );
         }
         toolArgs.status = flags.status;
       }
@@ -806,14 +1042,20 @@ export async function runCli(
       const slug = positionals[1];
       const status = typeof flags.status === "string" ? flags.status : "";
       if (!slug || flags["expected-revision"] === undefined || !status) {
-        stderr.write(
-          "Usage: hivra-mem claim <slug> --expected-revision N --status open|in_progress|blocked|done [--note text] [--actor-label L] [--source S]\n",
+        return emitError(
+          "claim",
+          'Usage: hivra-mem claim <slug> --expected-revision N --status open|in_progress|blocked|done [--note text] [--json]\n  Example: hivra-mem claim pr-review --expected-revision 1 --status in_progress --json',
+          2,
+          asJson,
         );
-        return 1;
       }
       if (!WORKFLOW_STATUSES.has(status)) {
-        stderr.write("Invalid --status: expected open, in_progress, blocked, or done\n");
-        return 1;
+        return emitError(
+          "claim",
+          'Invalid --status: expected open, in_progress, blocked, or done.\n  Example: hivra-mem claim pr-review --expected-revision 1 --status in_progress --json',
+          2,
+          asJson,
+        );
       }
       toolName = "memory_claim";
       toolArgs = {
@@ -827,8 +1069,12 @@ export async function runCli(
     } else if (cmd === "read") {
       const slug = positionals[1];
       if (!slug) {
-        stderr.write("Usage: hivra-mem read <slug> [--source S]\n");
-        return 1;
+        return emitError(
+          "read",
+          "Usage: hivra-mem read <slug> [--source S] [--json]\n  Example: hivra-mem read api-limits --json",
+          2,
+          asJson,
+        );
       }
       toolName = "memory_read";
       toolArgs = { slug };
@@ -836,8 +1082,12 @@ export async function runCli(
     } else if (cmd === "forget") {
       const slug = positionals[1];
       if (!slug) {
-        stderr.write("Usage: hivra-mem forget <slug> [--reason R] [--source S]\n");
-        return 1;
+        return emitError(
+          "forget",
+          'Usage: hivra-mem forget <slug> [--reason R] [--source S] [--json]\n  Example: hivra-mem forget api-limits --reason "superseded" --json',
+          2,
+          asJson,
+        );
       }
       toolName = "memory_forget";
       toolArgs = { slug };
@@ -1549,18 +1799,46 @@ export async function runCli(
       stderr.write("Usage: hivra-mem peer <join|ls|send|ask|inbox|history|thread|convos|convo|share|fetch|artifacts|remove>\n");
       return 1;
     } else {
-      stderr.write(`Unknown command: ${cmd}\n${formatUsage()}\n`);
-      return 1;
+      return emitError(cmd, `Unknown command "${cmd}". Run "hivra-memory --help".`, 2, asJson);
     }
+
+    const emitToolOutcome = ({ text, isError, mode }) => {
+      let effectiveError = Boolean(isError);
+      let effectiveText = String(text || "");
+      if (
+        toolName === "memory_forget" &&
+        effectiveError &&
+        /^(?:page not found:|local memory page .+ (?:not found|is already archived)|memory page .+ (?:not found|is already archived))/i.test(
+          effectiveText.trim(),
+        )
+      ) {
+        effectiveError = false;
+        effectiveText = `Memory page "${toolArgs.slug}" is already archived.`;
+      }
+      if (asJson) {
+        if (effectiveError) {
+          stdout.write(
+            `${JSON.stringify({ ok: false, command: cmd, tool: toolName, mode, error: effectiveText || "Shared memory tool error" })}\n`,
+          );
+          return 1;
+        }
+        stdout.write(
+          `${JSON.stringify({ ok: true, command: cmd, tool: toolName, mode, text: effectiveText })}\n`,
+        );
+        return 0;
+      }
+      if (effectiveText) {
+        (effectiveError ? stderr : stdout).write(effectiveText + "\n");
+      }
+      return effectiveError ? 1 : 0;
+    };
 
     const cfgInfo = inspectConfig(effectiveStateDir);
     if (cfgInfo.status === "error" && (cfgInfo.stateDirError || !flags.local)) {
-      stderr.write(
-        cfgInfo.stateDirError
-          ? `Gateway state directory error (${effectiveStateDir}): ${cfgInfo.error}\n`
-          : `Gateway config error (${cfgInfo.configPath}): ${cfgInfo.error} Fix or remove config.json, or pass --local to force local offline memory.\n`,
-      );
-      return 1;
+      const msg = cfgInfo.stateDirError
+        ? `Gateway state directory error (${effectiveStateDir}): ${cfgInfo.error}`
+        : `Gateway config error (${cfgInfo.configPath}): ${cfgInfo.error} Fix or remove config.json, or pass --local to force local offline memory.`;
+      return emitError(cmd, msg, 1, asJson);
     }
     if (cfgInfo.status === "missing" || flags.local) {
       const localResult = await executeLocalMemoryToolImpl({
@@ -1574,16 +1852,15 @@ export async function runCli(
           .filter((item) => item && item.type === "text" && typeof item.text === "string")
           .map((item) => item.text)
           .join("\n");
-        if (text) {
-          (localResult.isError ? stderr : stdout).write(text + "\n");
-        }
-        return localResult.isError ? 1 : 0;
+        return emitToolOutcome({ text, isError: localResult.isError, mode: "local-offline" });
       }
       if (flags.local) {
-        stderr.write(
-          "Local offline memory module is unavailable in this installation; refusing to fall back to the remote gateway when --local is set.\n",
+        return emitError(
+          cmd,
+          "Local offline memory module is unavailable in this installation; refusing to fall back to the remote gateway when --local is set.",
+          1,
+          asJson,
         );
-        return 1;
       }
     }
 
@@ -1596,12 +1873,10 @@ export async function runCli(
     });
 
     const { text, isError } = extractTextFromMcpResponse(resp);
-    if (text) {
-      (isError ? stderr : stdout).write(text + "\n");
-    }
-    return isError ? 1 : 0;
+    return emitToolOutcome({ text, isError, mode: "gateway" });
   } catch (err) {
-    stderr.write((err instanceof Error ? err.message : String(err)) + "\n");
-    return 1;
+    const code = err instanceof CliUsageError || err?.exitCode === 2 ? 2 : 1;
+    const message = err instanceof Error ? err.message : String(err);
+    return emitError(cmd || "error", message, code, asJson);
   }
 }

@@ -85,6 +85,7 @@ export const SUITE_SPECS = Object.freeze({
       "services/gbrain-self-host",
     ],
     cliEntryFiles: [
+      "cli-ergonomics.mjs",
       "local-memory.mjs",
       "local-gbrain.mjs",
       "memory-bridge.mjs",
@@ -98,6 +99,7 @@ export const SUITE_SPECS = Object.freeze({
     },
     bin: {
       "hivra-mem": "./services/hivra-agent-link/bin/hivra-mem.mjs",
+      "hivra-memory": "./services/hivra-agent-link/bin/hivra-mem.mjs",
       "hivra-agent-link": "./services/hivra-agent-link/bin/hivra-agent-link.mjs",
     },
     extraFiles: [
@@ -133,6 +135,7 @@ export const SUITE_SPECS = Object.freeze({
     description: "Spare-laptop and server pooled Host Mode daemon, LAN discovery, tailnet detection, and outbound NAT-friendly connector.",
     serviceDirs: ["services/host-connector"],
     cliEntryFiles: [
+      "cli-ergonomics.mjs",
       "host-daemon.mjs",
       "host-bootstrap.mjs",
       "lan-discovery.mjs",
@@ -176,6 +179,7 @@ export const SUITE_SPECS = Object.freeze({
     description: "Secret redaction, capability-scoped path broker, and egress allowlist proxy for AI agents.",
     serviceDirs: [],
     cliEntryFiles: [
+      "cli-ergonomics.mjs",
       "capability-broker.mjs",
       "egress-proxy.mjs",
       "redactor.mjs",
@@ -255,6 +259,7 @@ export const SUITE_SPECS = Object.freeze({
     description: "Local-to-cloud agent session move engine, portable bundles, project sync, and PTY session daemon.",
     serviceDirs: ["services/hivra-sessiond"],
     cliEntryFiles: [
+      "cli-ergonomics.mjs",
       "move-engine.mjs",
       "portable-bundle.mjs",
       "project-sync.mjs",
@@ -300,6 +305,8 @@ export const SUITE_SPECS = Object.freeze({
     description: "Immutable goal contracts, signed test and browser QA receipts, and accountability gates for autonomous agents.",
     serviceDirs: [],
     cliEntryFiles: [
+      "cli-ergonomics.mjs",
+      "verify-help.mjs",
       "goal-contract.mjs",
       "qa/index.mjs",
       "qa/browser-cdp.mjs",

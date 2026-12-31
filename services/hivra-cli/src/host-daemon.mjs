@@ -1670,10 +1670,18 @@ export async function startHostDaemon({
   }
 
   if (probeCapabilitiesOnStart) {
-    await Promise.race([
-      refreshCapabilitiesAsync({ reuseBase: true }),
-      new Promise((resolve) => setTimeout(resolve, 1500)),
-    ]);
+    let probeTimeoutId = null;
+    try {
+      await Promise.race([
+        refreshCapabilitiesAsync({ reuseBase: true }),
+        new Promise((resolve) => {
+          probeTimeoutId = setTimeout(resolve, 1500);
+          probeTimeoutId.unref?.();
+        }),
+      ]);
+    } finally {
+      if (probeTimeoutId !== null) clearTimeout(probeTimeoutId);
+    }
   }
 
   let initialClaimResult = null;

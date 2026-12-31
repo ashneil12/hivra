@@ -207,8 +207,8 @@ describe("local-cli-summarizer", () => {
         stdout: { write() {} },
         stderr: { write(s) { stderr += s; } },
       });
-      assert.equal(rc, 1);
-      assert.match(stderr, /Usage: hivra-mem init/);
+      assert.equal(rc, 2);
+      assert.match(stderr, /Missing or empty value for "--gateway"|Usage: hivra-mem init/);
 
       // Configure valid stateDir to test peer inbox scrubbing & signal timeout
       const { saveConfig, ensureAgentKeyPair } = await import("../src/key-store.mjs");

@@ -1185,20 +1185,19 @@ it("hivra-mem CLI, --version, and mcp-stdio default to local-first offline markd
       assert.match(memHelpRes.stdout, framingRe);
     }
     const memBogusRes = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "bogus-subcommand"], { env, encoding: "utf8" });
-    assert.equal(memBogusRes.status, 1);
-    assert.match(memBogusRes.stderr, framingRe);
-    for (const helpArgs of [["--help"], ["-h"], ["help"]]) {
+    assert.equal(memBogusRes.status, 2);
+    assert.match(memBogusRes.stderr, /hivra-memory --help/);
+    assert.ok(memBogusRes.stderr.trim().split("\n").length <= 3, "Unknown command should print concise error, not 37-line dump");
+    for (const helpArgs of [["--help"], ["-h"], ["help"], []]) {
       const linkHelpRes = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, ...helpArgs], { env, encoding: "utf8" });
       assert.equal(linkHelpRes.status, 0);
       assert.equal(linkHelpRes.stderr, "");
       assert.match(linkHelpRes.stdout, framingRe);
     }
-    for (const errArgs of [[], ["bogus-subcommand"]]) {
-      const linkErrRes = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, ...errArgs], { env, encoding: "utf8" });
-      assert.equal(linkErrRes.status, 1);
-      assert.equal(linkErrRes.stdout, "");
-      assert.match(linkErrRes.stderr, framingRe);
-    }
+    const linkErrRes = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, "bogus-subcommand"], { env, encoding: "utf8" });
+    assert.equal(linkErrRes.status, 2);
+    assert.equal(linkErrRes.stdout, "");
+    assert.match(linkErrRes.stderr, /hivra-agent-link --help/);
 
     const runClosed = (binPath, args, { closeStdout = false, closeStderr = false } = {}) =>
       new Promise((resolve, reject) => {
@@ -1216,10 +1215,10 @@ it("hivra-mem CLI, --version, and mcp-stdio default to local-first offline markd
 
     for (const binPath of [MEM_BIN, LINK_BIN]) {
       assert.deepEqual(await runClosed(binPath, ["--help"], { closeStdout: true }), { code: 0, signal: null });
-      assert.deepEqual(await runClosed(binPath, ["bogus-subcommand"], { closeStderr: true }), { code: 1, signal: null });
+      assert.deepEqual(await runClosed(binPath, ["bogus-subcommand"], { closeStderr: true }), { code: 2, signal: null });
       assert.deepEqual(
         await runClosed(binPath, ["bogus-subcommand"], { closeStdout: true, closeStderr: true }),
-        { code: 1, signal: null },
+        { code: 2, signal: null },
       );
     }
 
@@ -2507,4 +2506,121 @@ it("#1741 peer-roster signal-vs-noise classifier, human thread table, relative a
   assert.match(ambig, /1\./);
   assert.match(ambig, /2\./);
   assert.match(ambig, /hivra mesh ask 1/);
+});
+
+it("#1620 AC 3: agent-link --help short-circuit, layered memory help, --json on 11 core commands, --stdin-json/--stdin, idempotent forget, strict exit 2", async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-1620-link-"));
+  const env = {
+    ...process.env,
+    HOME: tmpHome,
+    XDG_CONFIG_HOME: path.join(tmpHome, ".config"),
+    XDG_DATA_HOME: path.join(tmpHome, ".local", "share"),
+    XDG_STATE_HOME: path.join(tmpHome, ".local", "state"),
+  };
+  delete env.HIVRA_BRAIN_LINK_DIR;
+  delete env.HIVRA_LOCAL_MEMORY_DIR;
+
+  try {
+    // 1. hivra-agent-link mcp/install-hooks/hook --help short-circuit without hang or mutation
+    const rootLinkHelp = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, "--help"], { env, encoding: "utf8" });
+    assert.equal(rootLinkHelp.status, 0);
+    assert.match(rootLinkHelp.stdout, /Examples:/);
+
+    for (const sub of ["mcp", "install-hooks", "hook", "init", "status", "cli"]) {
+      const res = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, sub, "--help"], {
+        env,
+        encoding: "utf8",
+        timeout: 3000,
+      });
+      assert.equal(res.status, 0, `${sub} --help must exit 0`);
+      assert.notEqual(res.stdout.trim(), rootLinkHelp.stdout.trim(), `${sub} --help must be layered`);
+      assert.match(res.stdout, /Examples:/, `${sub} --help must include Examples:`);
+    }
+    // Verify install-hooks --help created ZERO files in ~/.claude
+    assert.equal(fs.existsSync(path.join(tmpHome, ".claude")), false, "install-hooks --help must not create ~/.claude");
+
+    // 2. hivra-agent-link invalid args/flags return exit 2 + --json envelope
+    const badLinkFlag = spawnSync(process.execPath, ["--no-warnings", LINK_BIN, "install-hooks", "--bogus", "--json"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(badLinkFlag.status, 2);
+    assert.equal(JSON.parse(badLinkFlag.stdout).ok, false);
+
+    // 3. hivra-mem root help strips peer * subcommands, adds Examples:, and package.json exposes hivra-memory bin alias
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+    assert.equal(pkg.bin["hivra-memory"], "./bin/hivra-mem.mjs");
+
+    const rootMemHelp = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "--help"], { env, encoding: "utf8" });
+    assert.equal(rootMemHelp.status, 0);
+    assert.match(rootMemHelp.stdout, /Examples:/);
+    assert.doesNotMatch(rootMemHelp.stdout, /\bpeer\s+(?:ls|send|ask|inbox|history|thread|share|fetch|artifacts|remove)\b/);
+
+    for (const sub of ["brief", "recall", "remember", "read", "forget", "list", "handoff", "claim", "episode", "zoom", "propose-lesson"]) {
+      const sr = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, sub, "--help"], { env, encoding: "utf8" });
+      assert.equal(sr.status, 0);
+      assert.notEqual(sr.stdout.trim(), rootMemHelp.stdout.trim(), `${sub} --help must be layered`);
+      assert.match(sr.stdout, /Examples:/);
+    }
+
+    // 4. Unknown flags and unknown subcommands exit 2 with concise error + JSON envelope
+    const unkFlag = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "brief", "--bogus-flag", "--json"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(unkFlag.status, 2);
+    assert.equal(JSON.parse(unkFlag.stdout).ok, false);
+
+    const unkCmd = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "bogus-cmd", "--json"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(unkCmd.status, 2);
+    assert.equal(JSON.parse(unkCmd.stdout).ok, false);
+
+    // 5. remember --stdin-json and --stdin parsed BEFORE positional args
+    const stdinJsonRes = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "remember", "--stdin-json", "--json"], {
+      env,
+      encoding: "utf8",
+      input: JSON.stringify({ title: "Pipe Test", content: "hello from stdin-json", slug: "pipe-test", pinned: true }),
+    });
+    assert.equal(stdinJsonRes.status, 0, stdinJsonRes.stderr);
+    const stdinJsonOut = JSON.parse(stdinJsonRes.stdout);
+    assert.equal(stdinJsonOut.ok, true);
+    assert.equal(stdinJsonOut.command, "remember");
+
+    const stdinRawRes = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "remember", "Raw Pipe", "--stdin", "--slug", "raw-pipe", "--json"], {
+      env,
+      encoding: "utf8",
+      input: "body line from --stdin\n",
+    });
+    assert.equal(stdinRawRes.status, 0, stdinRawRes.stderr);
+    assert.equal(JSON.parse(stdinRawRes.stdout).ok, true);
+
+    // 6. All 11 core memory commands honor --json cleanly
+    const runJson = (args) => {
+      const r = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, ...args, "--json"], { env, encoding: "utf8" });
+      assert.equal(r.status, 0, `Expected exit 0 for ${args.join(" ")}: ${r.stdout} ${r.stderr}`);
+      const parsed = JSON.parse(r.stdout);
+      assert.equal(parsed.ok, true);
+      return parsed;
+    };
+    runJson(["brief"]);
+    runJson(["recall", "stdin-json"]);
+    runJson(["read", "pipe-test"]);
+    runJson(["list", "--pinned"]);
+    runJson(["handoff", "Handoff Title", "Handoff body", "--slug", "ho-1", "--status", "open"]);
+    runJson(["claim", "ho-1", "--expected-revision", "1", "--status", "in_progress", "--note", "taking"]);
+    runJson(["episode", "Completed AC 3 verification"]);
+    runJson(["zoom", "--limit", "5"]);
+    runJson(["propose-lesson", "Check flags", "Fail fast with exit 2", "--rationale", "Agent ergonomics"]);
+
+    // 7. forget <slug> is idempotent on repeat calls (exit 0 + "already archived")
+    const forget1 = runJson(["forget", "pipe-test", "--reason", "done"]);
+    assert.match(forget1.text, /Archived/);
+    const forget2 = runJson(["forget", "pipe-test", "--reason", "done"]);
+    assert.match(forget2.text, /already archived/i);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
 });

@@ -546,6 +546,7 @@ const AGENT_LINK_RUNTIME_REL_PATHS: ReadonlyArray<{ relPath: string; executable?
   { relPath: "src/peer-roster.mjs" },
   { relPath: "src/large-file-transfer.mjs" },
   { relPath: "src/project-scope.mjs" },
+  { relPath: "src/help-docs.mjs" },
   { relPath: "src/local-fallback.mjs" },
   { relPath: "src/cli.mjs" },
 ];
@@ -669,6 +670,7 @@ export function buildBrainLinkSeedScript(input: BrainLinkSeedInput): string {
       lines.push(
         '  run_as_agent ln -sf "$RUNTIME_DIR/bin/hivra-agent-link.mjs" "$LOCAL_BIN/hivra-agent-link"',
         '  run_as_agent ln -sf "$RUNTIME_DIR/bin/hivra-mem.mjs" "$LOCAL_BIN/hivra-mem"',
+        '  run_as_agent ln -sf "$RUNTIME_DIR/bin/hivra-mem.mjs" "$LOCAL_BIN/hivra-memory"',
         "fi",
       );
     }

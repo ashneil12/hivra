@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { readBoundedRegularFile } from "./cli-ergonomics.mjs";
 import { createZipBuffer } from "./zip.mjs";
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".next", "dist", "build", ".venv", "__pycache__", ".ssh", ".aws", ".gnupg", ".kube"]);
@@ -243,19 +244,20 @@ function assertDestinationWithinRealRoot(realRoot, destPath) {
 }
 
 export function importAgentBundle({ bundlePath, targetDir } = {}) {
-  if (!bundlePath || !existsSync(bundlePath)) {
+  if (!bundlePath) {
     throw new Error(`Bundle file not found: ${bundlePath}`);
   }
-  const archiveSize = statSync(bundlePath).size;
-  if (archiveSize > MAX_BUNDLE_ARCHIVE_BYTES) {
-    throw new Error("Bundle archive exceeds maximum allowed size.");
-  }
+  const archiveBytes = readBoundedRegularFile(bundlePath, {
+    label: "Bundle archive",
+    maxBytes: MAX_BUNDLE_ARCHIVE_BYTES,
+    encoding: null,
+  });
 
   const absTarget = path.resolve(targetDir || process.cwd());
   mkdirSync(absTarget, { recursive: true });
   const realTarget = realpathSync(absTarget);
 
-  const entries = readZipEntriesBounded(readFileSync(bundlePath));
+  const entries = readZipEntriesBounded(archiveBytes);
   const manifestEntry = entries.find((e) => e.name === "manifest.json");
   if (!manifestEntry) {
     throw new Error("Invalid Hivra portable bundle: missing manifest.json.");

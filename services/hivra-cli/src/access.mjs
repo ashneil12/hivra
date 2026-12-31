@@ -1,6 +1,9 @@
 import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { loadCliConfig, stripTrailingSlashes } from "./config.mjs";
 import { tryOpenBrowserUrl } from "./hub-client.mjs";
+import { ACCESS_HELP_TEXT, ATTESTATION_HELP_TEXT } from "./cli-help.mjs";
+
+export { ACCESS_HELP_TEXT, ATTESTATION_HELP_TEXT };
 
 export const DEFAULT_ACCESS_HUB_URL = "https://hivra.cloud";
 export const DEFAULT_ACCESS_TIMEOUT_MS = 30_000;
@@ -28,42 +31,6 @@ const ACCESS_GRANTEE_TYPE_SET = new Set(ACCESS_GRANTEE_TYPES);
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
 const LOCKDOWN_RECEIPT_DOMAIN = "hivra-lockdown-receipt-v1\0";
-
-export const ACCESS_HELP_TEXT = [
-  "hivra access - Manage temporary break-glass access grants and tamper-evident access logs",
-  "",
-  "Usage:",
-  "  hivra access grant <id> --scope <s1,s2> [--ttl 30m] --for <label> --reason <text>",
-  "                     [--grantee-type hivra_support|team_member|external_auditor|owner_debug]",
-  "                     [--type computer|sandbox | --sandbox] [--no-browser] [--url <hub-url>] [--json]",
-  "  hivra access list <id> [--type computer|sandbox | --sandbox] [--limit <1-100>] [--url <hub-url>] [--json]",
-  "  hivra access revoke <grant-id> [--url <hub-url>] [--json]",
-  "  hivra access log <id> [--verify] [--actor <class>] [--limit <1-1000>]",
-  "                   [--type computer|sandbox | --sandbox] [--url <hub-url>] [--json]",
-  "",
-  "Allowed scopes:",
-  `  ${ACCESS_SCOPES.join(", ")}`,
-  "",
-  "TTL bounds:",
-  "  5m (300s) to 4h (14400s). Default: 30m.",
-  "",
-  "Examples:",
-  '  hivra access grant 11111111-1111-4111-8111-111111111111 --scope logs:read,shell:interactive --ttl 30m --for "Hivra Support" --reason "Debug failing build"',
-  "  hivra access list 11111111-1111-4111-8111-111111111111 --json",
-  "  hivra access revoke 22222222-2222-4222-8222-222222222222 --json",
-  "  hivra access log 11111111-1111-4111-8111-111111111111 --verify --json",
-].join("\n");
-
-export const ATTESTATION_HELP_TEXT = [
-  "hivra attestation - Verify encryption posture, lockdown receipts, and hardware attestation quotes",
-  "",
-  "Usage:",
-  "  hivra attestation verify <id> [--type computer|sandbox | --sandbox] [--url <hub-url>] [--json]",
-  "",
-  "Examples:",
-  "  hivra attestation verify 11111111-1111-4111-8111-111111111111",
-  "  hivra attestation verify 11111111-1111-4111-8111-111111111111 --sandbox --json",
-].join("\n");
 
 function canonicalJson(value) {
   if (value === null || typeof value !== "object") {

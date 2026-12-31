@@ -3,6 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadCliConfig, stripTrailingSlashes } from "./config.mjs";
 import { isReservedOrPrivateAddress } from "./egress-proxy.mjs";
+import { DESIGN_HELP_TEXT } from "./cli-help.mjs";
+
+export { DESIGN_HELP_TEXT };
 
 export const DEFAULT_DESIGN_HUB_URL = "https://hivra.cloud";
 export const DEFAULT_DESIGN_TIMEOUT_MS = 30_000;
@@ -32,48 +35,6 @@ export const DEFAULT_WATCH_UNTIL_PHASES = Object.freeze([
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SAFE_ENTITY_ID_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CHECKPOINT_ID_REGEX = /^cp_[a-z0-9_]{2,40}$/;
-
-export const DESIGN_HELP_TEXT = [
-  "hivra design — Create, watch, select concepts, steer, and export Hivra Design website builds",
-  "",
-  "Usage:",
-  "  hivra design create <brief> [--mode standard|redesign|artistic] [--selection-mode manual|auto]",
-  "                      [--pitch-count 1-3] [--site-type <slug>] [--redesign-url <url>]",
-  "                      [--brief-file <path>] [--constraints <text>] [--billing auto|credits|byo_model]",
-  "                      [--include-video] [--video-source api|manual]",
-  "                      [--video-provider openrouter|fal|grok|imagerouter] [--video-model <slug>]",
-  "                      [--idempotency-key <key>] [--watch] [--url <hub-url>] [--json]",
-  "  hivra design list [--phase <phase>] [--limit <1-50>] [--cursor <token>] [--url <hub-url>] [--json]",
-  "  hivra design status <job-id> [--refresh] [--url <hub-url>] [--json]",
-  "  hivra design watch <job-id> [--until <phases>] [--interval <sec>] [--timeout <sec>] [--url <hub-url>] [--json]",
-  "  hivra design select <job-id> <pitch-id> [--scope theme|section|feature] [--idempotency-key <key>] [--watch] [--url <hub-url>] [--json]",
-  "  hivra design iterate <job-id> [--feedback <text>] [--count 1-3] [--scope theme|section|feature]",
-  "                       [--target <slug>] [--parent <pitch-id>] [--idempotency-key <key>] [--url <hub-url>] [--json]",
-  "  hivra design steer <job-id> <instruction> [--idempotency-key <key>] [--url <hub-url>] [--json]",
-  "  hivra design rollback <job-id> <checkpoint-id> [--idempotency-key <key>] [--url <hub-url>] [--json]",
-  "  hivra design resume <job-id> [--idempotency-key <key>] [--url <hub-url>] [--json]",
-  "  hivra design export <job-id> [--out <path>] [--refresh] [--idempotency-key <key>] [--url <hub-url>] [--json]",
-  "  hivra design cancel <job-id> [--idempotency-key <key>] [--url <hub-url>] [--json]",
-  "",
-  "Auth & prerequisites:",
-  "  - Authenticate via `hivra login` or set `HIVRA_API_KEY` (hvk_live_... with design:read / design:write).",
-  "  - Requires Hivra Prime ($19/mo) or higher plus an active AI provider key in Hivra Vault.",
-  "  - Global hub override: pass `--url <https://...>` on any subcommand or set `HIVRA_HUB_URL`.",
-  "",
-  "Watch & exit codes:",
-  "  - `watch` / `--watch` pauses and exits 0 on `ready`, `cancelled`, and actionable pause states",
-  "    (`concepts_ready`, `awaiting_videos`, `paused_quota`).",
-  "  - Exits 1 on terminal `failed` jobs (or `cancelled` when `--until` excludes `cancelled`), watch",
-  "    timeouts, validation errors, or API errors (in `--json` mode: `ok: false`, structured `error`,",
-  "    plus `job` and `reachedPhase` on terminal watch stops).",
-  "  - `--json` writes exactly one JSON object to stdout with zero progress text.",
-  "",
-  "Examples:",
-  '  hivra design create "Editorial landing page for a boutique architecture studio" --watch',
-  "  hivra design select <job-id> pitch_1 --watch",
-  "  hivra design export <job-id> --out ./studio-site.zip",
-  '  hivra design create "B2B analytics SaaS site" --selection-mode auto --watch --json',
-].join("\n");
 
 function optionalStringFlag(flags, key) {
   const value = flags[key];
