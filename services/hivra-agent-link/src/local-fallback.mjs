@@ -25,11 +25,56 @@ export function resolveFallbackLocalMemoryDir({
   return localMem.resolveLocalMemoryDir(undefined, { env });
 }
 
+const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
+const FORBIDDEN_SLUG_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
+function deriveFallbackSlug(prefix, rawTitle, localMem) {
+  const titleText = String(rawTitle || "").trim();
+  const cleaned = titleText
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\.\.+/g, "-")
+    .replace(/[\\/]+/g, "-")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  const segment =
+    cleaned && cleaned !== "." && cleaned !== ".." && !FORBIDDEN_SLUG_SEGMENTS.has(cleaned)
+      ? cleaned
+      : `note-${crypto.createHash("sha256").update(titleText, "utf8").digest("hex").slice(0, 12)}`;
+  const candidate = prefix ? `${prefix}/${segment}` : segment;
+  return localMem.sanitizeMemorySlug(candidate);
+}
+
+function parseValidatedExpectedRevision(value, { required = false, min = 0 } = {}) {
+  if (value === undefined) {
+    if (required) {
+      return { ok: false, error: `expected_revision is required (integer >= ${min}).` };
+    }
+    return { ok: true, value: undefined };
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
+    return {
+      ok: false,
+      error: `Invalid expected_revision "${String(value)}": expected an integer >= ${min}.`,
+    };
+  }
+  return { ok: true, value };
+}
+
 export const LOCAL_MEMORY_MCP_TOOLS = Object.freeze([
   {
     name: "memory_brief",
     description: "Return a compact wake-up brief from local markdown memory.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 50 },
+      },
+      additionalProperties: true,
+    },
   },
   {
     name: "memory_recall",
@@ -208,7 +253,13 @@ export async function executeLocalMemoryTool({
 
   try {
     if (name === "memory_brief") {
-      const brief = localMem.buildLocalMemoryBrief({ cwd, localMemoryDir, env });
+      const brief = localMem.buildLocalMemoryBrief({
+        cwd,
+        project: typeof args.project === "string" && args.project.trim() ? args.project.trim() : null,
+        limit: Number.isInteger(args.limit) ? args.limit : undefined,
+        localMemoryDir,
+        env,
+      });
       if (!brief) {
         return textResult(
           `[HIVRA LOCAL MEMORY] No memory pages saved yet (${localMemoryDir}).\nSave your first note with: hivra-mem remember "Title" "Content"`,
@@ -223,10 +274,12 @@ export async function executeLocalMemoryTool({
       if (!title || !content) {
         return textResult("Both title and content are required.", true);
       }
+      const expCheck = parseValidatedExpectedRevision(args.expected_revision, { required: false, min: 0 });
+      if (!expCheck.ok) return textResult(expCheck.error, true);
       const slug =
         typeof args.slug === "string" && args.slug.trim()
           ? localMem.sanitizeMemorySlug(args.slug)
-          : localMem.sanitizeMemorySlug(title);
+          : deriveFallbackSlug(null, title, localMem);
       const saved = localMem.rememberLocalMemory({
         title,
         slug,
@@ -235,7 +288,12 @@ export async function executeLocalMemoryTool({
         pinned: Boolean(args.pinned),
         tags: Array.isArray(args.tags) ? args.tags : [],
         source: typeof args.source === "string" && args.source.trim() ? args.source : "local",
-        expectedRevision: args.expected_revision,
+        project: typeof args.project === "string" && args.project.trim() ? args.project.trim() : null,
+        memoryScope:
+          typeof args.memory_scope === "string" && args.memory_scope.trim()
+            ? args.memory_scope.trim().toLowerCase()
+            : null,
+        expectedRevision: expCheck.value,
         localMemoryDir,
         env,
       });
@@ -248,6 +306,10 @@ export async function executeLocalMemoryTool({
       const matches = localMem.recallLocalMemory({
         query,
         limit: Number(args.limit) || 8,
+        project: typeof args.project === "string" && args.project.trim() ? args.project.trim() : null,
+        scope: typeof args.scope === "string" && args.scope.trim() ? args.scope.trim().toLowerCase() : "auto",
+        source: typeof args.source === "string" && args.source.trim() ? args.source.trim().toLowerCase() : undefined,
+        cwd,
         localMemoryDir,
         env,
       });
@@ -279,15 +341,21 @@ export async function executeLocalMemoryTool({
     }
 
     if (name === "memory_list") {
+      const tag = typeof args.tag === "string" && args.tag.trim() ? args.tag.trim() : undefined;
+      const pinned = Boolean(args.pinned);
+      const source = typeof args.source === "string" && args.source.trim() ? args.source.trim() : undefined;
       const pages = localMem.listLocalMemoryPages({
-        tag: typeof args.tag === "string" ? args.tag : undefined,
-        pinned: Boolean(args.pinned),
+        tag,
+        pinned,
         limit: Number(args.limit) || 50,
-        source: typeof args.source === "string" ? args.source : undefined,
+        source,
         localMemoryDir,
         env,
       });
       if (pages.length === 0) {
+        if (tag || pinned || source) {
+          return textResult("No local memory pages matched the specified filters.");
+        }
         return textResult(
           'No local memory pages saved yet. Save one with: hivra-mem remember "Title" "Content"',
         );
@@ -302,11 +370,19 @@ export async function executeLocalMemoryTool({
       const title = String(args.title || "").trim();
       const content = String(args.content || "").trim();
       if (!title || !content) return textResult("Both title and content are required.", true);
-      const status = typeof args.status === "string" ? args.status : "open";
+      const status = args.status === undefined ? "open" : String(args.status).trim();
+      if (!WORKFLOW_STATUSES.has(status)) {
+        return textResult(
+          `Invalid handoff status "${status}": expected one of open, in_progress, blocked, done.`,
+          true,
+        );
+      }
+      const expCheck = parseValidatedExpectedRevision(args.expected_revision, { required: false, min: 0 });
+      if (!expCheck.ok) return textResult(expCheck.error, true);
       const slug =
         typeof args.slug === "string" && args.slug.trim()
           ? localMem.sanitizeMemorySlug(args.slug)
-          : localMem.sanitizeMemorySlug(`handoff/${title}`);
+          : deriveFallbackSlug("handoff", title, localMem);
       const metaLines = [`Status: ${status}`];
       if (typeof args.assigned_to === "string" && args.assigned_to.trim()) {
         metaLines.push(`Assigned to: ${args.assigned_to.trim()}`);
@@ -318,18 +394,23 @@ export async function executeLocalMemoryTool({
         metaLines.push(`Artifacts: ${args.artifacts.join(", ")}`);
       }
       const body = `${metaLines.join("\n")}\n\n${content}`;
-      const tags = [
-        "handoff",
-        `status-${status}`,
-        ...(Array.isArray(args.tags) ? args.tags : []),
-      ];
+      const baseTags = (Array.isArray(args.tags) ? args.tags : []).filter(
+        (t) => !String(t).startsWith("status-") && String(t) !== "claimed",
+      );
+      const tags = ["handoff", `status-${status}`, ...baseTags];
+      if (status === "in_progress" || status === "done") tags.push("claimed");
       const saved = localMem.rememberLocalMemory({
         title,
         slug,
         content: body,
         tags,
         source: "handoff",
-        expectedRevision: args.expected_revision,
+        project: typeof args.project === "string" && args.project.trim() ? args.project.trim() : null,
+        memoryScope:
+          typeof args.memory_scope === "string" && args.memory_scope.trim()
+            ? args.memory_scope.trim().toLowerCase()
+            : null,
+        expectedRevision: expCheck.value,
         localMemoryDir,
         env,
       });
@@ -338,10 +419,18 @@ export async function executeLocalMemoryTool({
 
     if (name === "memory_claim") {
       const rawSlug = String(args.slug || "").trim();
-      const status = String(args.status || "").trim();
-      if (!rawSlug || !status || args.expected_revision === undefined) {
+      const status = typeof args.status === "string" ? args.status.trim() : "";
+      if (!rawSlug || !status) {
         return textResult("slug, expected_revision, and status are required.", true);
       }
+      if (!WORKFLOW_STATUSES.has(status)) {
+        return textResult(
+          `Invalid handoff status "${status}": expected one of open, in_progress, blocked, done.`,
+          true,
+        );
+      }
+      const expCheck = parseValidatedExpectedRevision(args.expected_revision, { required: true, min: 1 });
+      if (!expCheck.ok) return textResult(expCheck.error, true);
       let page = localMem.readLocalMemoryPage({ slug: rawSlug, localMemoryDir, env });
       if (!page && !rawSlug.startsWith("handoff/")) {
         page = localMem.readLocalMemoryPage({ slug: `handoff/${rawSlug}`, localMemoryDir, env });
@@ -349,9 +438,18 @@ export async function executeLocalMemoryTool({
       if (!page) {
         return textResult(`Local handoff "${rawSlug}" not found.`, true);
       }
+      const isHandoffPage =
+        page.source === "handoff" ||
+        String(page.slug || "").startsWith("handoff/") ||
+        (Array.isArray(page.tags) && page.tags.includes("handoff"));
+      if (!isHandoffPage) {
+        return textResult(`Local memory page "${page.slug}" is not a handoff and cannot be claimed.`, true);
+      }
       const actor = typeof args.actor_label === "string" && args.actor_label.trim() ? args.actor_label.trim() : "local-agent";
       const note = typeof args.note === "string" && args.note.trim() ? ` - ${args.note.trim()}` : "";
-      const filteredTags = (page.tags || []).filter((t) => !String(t).startsWith("status-"));
+      const filteredTags = (page.tags || []).filter(
+        (t) => !String(t).startsWith("status-") && String(t) !== "claimed",
+      );
       filteredTags.push("handoff", `status-${status}`);
       if (status === "in_progress" || status === "done") filteredTags.push("claimed");
       const updated = localMem.rememberLocalMemory({
@@ -362,7 +460,9 @@ export async function executeLocalMemoryTool({
         pinned: page.pinned,
         tags: filteredTags,
         source: "handoff",
-        expectedRevision: args.expected_revision,
+        memoryScope: page.memoryScope ?? null,
+        projectSlug: page.projectSlug ?? null,
+        expectedRevision: expCheck.value,
         localMemoryDir,
         env,
       });
@@ -384,6 +484,7 @@ export async function executeLocalMemoryTool({
         content,
         tags: ["episode", ...(Array.isArray(args.tags) ? args.tags : [])],
         source: "episode",
+        project: typeof args.project === "string" && args.project.trim() ? args.project.trim() : null,
         localMemoryDir,
         env,
       });
@@ -416,7 +517,7 @@ export async function executeLocalMemoryTool({
       const slug =
         typeof args.slug === "string" && args.slug.trim()
           ? localMem.sanitizeMemorySlug(args.slug)
-          : localMem.sanitizeMemorySlug(`lessons/${title}`);
+          : deriveFallbackSlug("lessons", title, localMem);
       const parts = [lesson];
       if (typeof args.rationale === "string" && args.rationale.trim()) {
         parts.push(`Rationale: ${args.rationale.trim()}`);
@@ -430,6 +531,7 @@ export async function executeLocalMemoryTool({
         content: parts.join("\n\n"),
         tags: ["lesson", ...(Array.isArray(args.tags) ? args.tags : [])],
         source: "lesson",
+        project: typeof args.project === "string" && args.project.trim() ? args.project.trim() : null,
         localMemoryDir,
         env,
       });

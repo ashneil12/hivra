@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { installRuntimeHooks, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, getAccessToken, joinWithNonce } from "./gateway-client.mjs";
 import { uploadFileToMeshGrant } from "./large-file-transfer.mjs";
-import { getConfigPath, getKeyPath, loadConfig, resolveStateDir } from "./key-store.mjs";
+import { getConfigPath, getKeyPath, inspectConfig, loadConfig, resolveStateDir } from "./key-store.mjs";
 import {
   executeLocalMemoryTool,
   loadLocalMemoryModule,
@@ -301,12 +301,12 @@ export async function runCli(
     return 0;
   }
 
-  const explicitStateDir = Boolean(
-    typeof flags["state-dir"] === "string" || stateDir || process.env.HIVRA_BRAIN_LINK_DIR,
-  );
-  const effectiveStateDir = resolveStateDir(
-    typeof flags["state-dir"] === "string" ? flags["state-dir"] : stateDir,
-  );
+  const trimmedStateDirFlag = typeof flags["state-dir"] === "string" ? flags["state-dir"].trim() : "";
+  const trimmedStateDirOpt = typeof stateDir === "string" ? stateDir.trim() : "";
+  const trimmedStateDirEnv =
+    typeof process.env.HIVRA_BRAIN_LINK_DIR === "string" ? process.env.HIVRA_BRAIN_LINK_DIR.trim() : "";
+  const explicitStateDir = Boolean(trimmedStateDirFlag || trimmedStateDirOpt || trimmedStateDirEnv);
+  const effectiveStateDir = resolveStateDir(trimmedStateDirFlag || trimmedStateDirOpt || undefined);
 
   try {
     if (cmd === "install-hooks") {
@@ -320,9 +320,9 @@ export async function runCli(
     }
 
     if (cmd === "status") {
-      const cfg = loadConfig(effectiveStateDir);
+      const cfgInfo = inspectConfig(effectiveStateDir);
       const keyPath = getKeyPath(effectiveStateDir);
-      const configPath = getConfigPath(effectiveStateDir);
+      const configPath = cfgInfo.configPath || getConfigPath(effectiveStateDir);
       const keyExists = fs.existsSync(keyPath);
       const localMem = await loadLocalMemoryModule();
       const localMemoryDir = localMem
@@ -336,7 +336,25 @@ export async function runCli(
         localMem && localMemoryDir
           ? localMem.getLocalMemoryStats({ localMemoryDir })
           : null;
-      if (!cfg) {
+      if (cfgInfo.status === "error") {
+        stdout.write(
+          JSON.stringify(
+            {
+              configured: false,
+              mode: "config-error",
+              error: cfgInfo.error,
+              stateDir: effectiveStateDir,
+              configPath,
+              keyPresent: keyExists,
+              ...(localMemoryDir ? { localMemoryDir, localPageCount: localStats?.pageCount ?? 0 } : {}),
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return 1;
+      }
+      if (cfgInfo.status === "missing") {
         stdout.write(
           JSON.stringify(
             {
@@ -352,6 +370,7 @@ export async function runCli(
         );
         return 0;
       }
+      const cfg = cfgInfo.config;
       stdout.write(
         JSON.stringify(
           {
@@ -1526,8 +1545,14 @@ export async function runCli(
       return 1;
     }
 
-    const activeCfg = loadConfig(effectiveStateDir);
-    if (!activeCfg || flags.local) {
+    const cfgInfo = inspectConfig(effectiveStateDir);
+    if (cfgInfo.status === "error" && !flags.local) {
+      stderr.write(
+        `Gateway config error (${cfgInfo.configPath}): ${cfgInfo.error} Fix or remove config.json, or pass --local to force local offline memory.\n`,
+      );
+      return 1;
+    }
+    if (cfgInfo.status === "missing" || flags.local) {
       const localResult = await executeLocalMemoryTool({
         name: toolName,
         arguments: toolArgs,

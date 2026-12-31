@@ -125,30 +125,82 @@ export function getKeyPath(stateDir) {
   return path.join(resolveStateDir(stateDir), "agent.key");
 }
 
-export function loadConfig(stateDir) {
+export function inspectConfig(stateDir) {
   const configPath = getConfigPath(stateDir);
-  if (!fs.existsSync(configPath)) {
-    return null;
+  let st;
+  try {
+    st = fs.lstatSync(configPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { status: "missing", config: null, configPath, error: null };
+    }
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: `Unable to stat gateway config: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (st.isSymbolicLink()) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json must not be a symlink.",
+    };
+  }
+  if (!st.isFile()) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json is not a regular file.",
+    };
   }
   let parsed;
   try {
     const raw = fs.readFileSync(configPath, "utf8");
     parsed = JSON.parse(raw);
   } catch {
-    return null;
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json is unreadable or contains invalid JSON.",
+    };
   }
-  if (!parsed || typeof parsed !== "object") {
-    return null;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json must be a JSON object.",
+    };
   }
   if (!parsed.gatewayUrl || !parsed.orgId || !parsed.principalId || !parsed.publicKey) {
-    return null;
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json is missing required fields (gatewayUrl, orgId, principalId, publicKey).",
+    };
   }
   return {
-    gatewayUrl: (() => { let u = String(parsed.gatewayUrl).trim(); while (u.endsWith("/")) u = u.slice(0, -1); return u; })(),
-    orgId: String(parsed.orgId),
-    principalId: String(parsed.principalId),
-    publicKey: String(parsed.publicKey),
+    status: "configured",
+    configPath,
+    error: null,
+    config: {
+      gatewayUrl: (() => { let u = String(parsed.gatewayUrl).trim(); while (u.endsWith("/")) u = u.slice(0, -1); return u; })(),
+      orgId: String(parsed.orgId),
+      principalId: String(parsed.principalId),
+      publicKey: String(parsed.publicKey),
+    },
   };
+}
+
+export function loadConfig(stateDir) {
+  const inspected = inspectConfig(stateDir);
+  return inspected.status === "configured" ? inspected.config : null;
 }
 
 /**

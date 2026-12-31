@@ -1,6 +1,6 @@
 import readline from "node:readline";
 import { callMcp, DEFAULT_TIMEOUT_MS } from "./gateway-client.mjs";
-import { loadConfig, resolveStateDir } from "./key-store.mjs";
+import { inspectConfig, resolveStateDir } from "./key-store.mjs";
 import {
   executeLocalMemoryTool,
   loadLocalMemoryModule,
@@ -65,8 +65,19 @@ export async function handleJsonRpcMessage(
 
   if (msg.method === "tools/list" || msg.method === "tools/call") {
     const effectiveStateDir = resolveStateDir(stateDir);
-    const cfg = loadConfig(effectiveStateDir);
-    if (!cfg && allowLocalFallback) {
+    const cfgInfo = inspectConfig(effectiveStateDir);
+    if (cfgInfo.status === "error") {
+      if (isNotification) return null;
+      return {
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: {
+          code: -32000,
+          message: `Gateway config error (${cfgInfo.configPath}): ${cfgInfo.error}`,
+        },
+      };
+    }
+    if (cfgInfo.status === "missing" && allowLocalFallback) {
       const localMem = await loadLocalMemoryModule();
       if (localMem) {
         if (isNotification) return null;
@@ -77,11 +88,15 @@ export async function handleJsonRpcMessage(
             result: { tools: LOCAL_MEMORY_MCP_TOOLS },
           };
         }
+        const explicitStateDir = Boolean(
+          (typeof stateDir === "string" && stateDir.trim()) ||
+            (typeof process.env.HIVRA_BRAIN_LINK_DIR === "string" && process.env.HIVRA_BRAIN_LINK_DIR.trim()),
+        );
         const toolResult = await executeLocalMemoryTool({
           name: msg.params?.name,
           arguments: msg.params?.arguments || {},
           stateDir: effectiveStateDir,
-          explicitStateDir: Boolean(stateDir || process.env.HIVRA_BRAIN_LINK_DIR),
+          explicitStateDir,
         });
         if (toolResult) {
           return {

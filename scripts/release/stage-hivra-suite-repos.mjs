@@ -1312,24 +1312,51 @@ test("hivra-verify signs and verifies QA receipts and detects accountability che
   }
 }
 
+const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const MEDIA_FORBIDDEN_LITERALS = [
+  { label: "private-repo-in-media", pattern: /ashneil12\/hivra-cloud/i },
+  { label: "hermesos-domain-in-media", pattern: /hermesos\.cloud/i },
+  { label: "private-key-in-media", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+];
+
 function isVerifiedMediaAsset(rel, bytes) {
   const normalized = String(rel || "").replace(/\\/g, "/");
-  if (!normalized.startsWith("docs/assets/") || !Buffer.isBuffer(bytes) || bytes.length < 12) {
+  const parts = normalized.split("/");
+  if (
+    !normalized.startsWith("docs/assets/") ||
+    parts.some((p) => !p || p === "." || p === "..") ||
+    !Buffer.isBuffer(bytes) ||
+    bytes.length < 12
+  ) {
     return false;
   }
   const lower = normalized.toLowerCase();
   if (lower.endsWith(".gif")) {
     const hdr = bytes.subarray(0, 6).toString("ascii");
-    return hdr === "GIF87a" || hdr === "GIF89a";
+    return (hdr === "GIF87a" || hdr === "GIF89a") && bytes.length >= 14 && bytes[bytes.length - 1] === 0x3b;
   }
   if (lower.endsWith(".png")) {
-    return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    return (
+      bytes.length >= 33 &&
+      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
+      bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
+    );
   }
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
-    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    return (
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff &&
+      bytes[bytes.length - 2] === 0xff &&
+      bytes[bytes.length - 1] === 0xd9
+    );
   }
   if (lower.endsWith(".webp")) {
-    return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+    return (
+      bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+      bytes.subarray(8, 12).toString("ascii") === "WEBP" &&
+      bytes.readUInt32LE(4) === bytes.length - 8
+    );
   }
   return false;
 }
@@ -1340,6 +1367,12 @@ export function scanForbiddenStandaloneContent(stageDir, relPaths) {
     const abs = path.join(stageDir, rel);
     const bytes = readFileSync(abs);
     if (isVerifiedMediaAsset(rel, bytes)) {
+      const latin1 = bytes.toString("latin1");
+      for (const rule of MEDIA_FORBIDDEN_LITERALS) {
+        if (rule.pattern.test(latin1)) {
+          violations.push({ path: rel, rule: rule.label });
+        }
+      }
       continue;
     }
     if (bytes.includes(0)) {
@@ -1722,12 +1755,21 @@ export function stageSingleSuiteRepo(
         throw new Error(`Extra staged file escaped source root: ${extra.src}`);
       }
       const destNorm = String(extra.dest || "").replace(/\\/g, "/");
+      const destParts = destNorm.split("/");
+      if (
+        !destNorm ||
+        path.isAbsolute(destNorm) ||
+        destParts.some((p) => !p || p === "." || p === "..")
+      ) {
+        throw new Error(`Invalid extra staged destination path: ${extra.dest}`);
+      }
       const destAbs = path.resolve(realStageDir, destNorm);
-      if (!destNorm || path.isAbsolute(destNorm) || destAbs === realStageDir || !isInside(realStageDir, destAbs)) {
+      if (destAbs === realStageDir || !isInside(realStageDir, destAbs)) {
         throw new Error(`Extra staged destination escaped stage root: ${extra.dest}`);
       }
+      const canonicalDestRel = path.relative(realStageDir, destAbs).replace(/\\/g, "/");
       const mode = typeof extra.mode === "number" ? extra.mode : lstat.mode & 0o111 ? 0o755 : 0o644;
-      writeStaged(destNorm, readFileSync(absExtra), mode);
+      writeStaged(canonicalDestRel, readFileSync(absExtra), mode);
     }
 
     // 3. Emit standalone repository scaffolding & runnable standalone test

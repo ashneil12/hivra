@@ -17,6 +17,10 @@ const INDEX_FILENAME = "index.json";
 const SESSION_HEALTH_FILENAME = "session-health.json";
 const PAGES_DIRNAME = "pages";
 const MAX_PAGE_BYTES = 128 * 1024;
+const MAX_READ_FILE_BYTES = MAX_PAGE_BYTES + 16 * 1024;
+const MAX_TAGS = 64;
+const MAX_SOURCE_CHARS = 64;
+const FORBIDDEN_SLUG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_TRACKED_SESSIONS = 100;
 const TRIVIAL_NOISE_RE =
   /^(ok|okay|k|thanks|thank you|thx|done|yes|no|sure|got it|sounds good|cool|nice|great|yep|nope|ack)[.!\s]*$/i;
@@ -113,7 +117,10 @@ export function sanitizeMemorySlug(rawSlug) {
   }
   const sliced = trimEdgeChar(parts.join("/").slice(0, 120), "/");
   const finalParts = sliced.split("/").filter((p) => p && p !== "." && p !== "..");
-  if (finalParts.length === 0) {
+  if (
+    finalParts.length === 0 ||
+    finalParts.some((p) => FORBIDDEN_SLUG_KEYS.has(p))
+  ) {
     throw new Error(`Invalid memory slug "${rawSlug}".`);
   }
   return finalParts.join("/");
@@ -144,11 +151,21 @@ function sessionHealthFilePath(baseDir) {
   return path.join(baseDir, SESSION_HEALTH_FILENAME);
 }
 
+function sanitizeMemorySource(rawSource, fallback = "org") {
+  const cleaned = scrubSecretsFromText(String(rawSource || ""))
+    .replace(/[\x00-\x1f\x7f\r\n]+/g, " ")
+    .trim()
+    .slice(0, MAX_SOURCE_CHARS)
+    .trim();
+  return cleaned || fallback;
+}
+
 function sanitizeTags(tags) {
   if (!Array.isArray(tags)) return [];
   const seen = new Set();
   const out = [];
   for (const raw of tags) {
+    if (out.length >= MAX_TAGS) break;
     const cleaned = trimEdgeChar(
       scrubSecretsFromText(String(raw || ""))
         .trim()
@@ -251,12 +268,14 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
 
 function scanPagesIndexFromDisk(baseDir) {
   const pDir = pagesDirPath(baseDir);
-  const pages = {};
+  const pages = Object.create(null);
   if (fs.existsSync(pDir)) {
     for (const entry of fs.readdirSync(pDir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
       try {
         const full = path.join(pDir, entry.name);
+        const st = fs.lstatSync(full);
+        if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_READ_FILE_BYTES) continue;
         const raw = fs.readFileSync(full, "utf8");
         const parsed = parseGbrainMarkdownPage(raw);
         if (!parsed.meta.slug) continue;
@@ -348,7 +367,12 @@ function loadIndex(baseDir) {
     try {
       const parsed = JSON.parse(fs.readFileSync(idxPath, "utf8"));
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.pages && typeof parsed.pages === "object" && !Array.isArray(parsed.pages)) {
-        return parsed;
+        const safePages = Object.create(null);
+        for (const [k, v] of Object.entries(parsed.pages)) {
+          if (FORBIDDEN_SLUG_KEYS.has(k)) continue;
+          safePages[k] = v;
+        }
+        return { ...parsed, pages: safePages };
       }
     } catch {
       // Rebuild below.
@@ -548,7 +572,19 @@ export function readLocalMemoryPage({ slug, localMemoryDir, homeDir = os.homedir
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const safeSlug = sanitizeMemorySlug(slug);
   const filePath = path.join(pagesDirPath(dir), slugToFilename(safeSlug));
-  if (!fs.existsSync(filePath)) return null;
+  let st;
+  try {
+    st = fs.lstatSync(filePath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return null;
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Refusing to read non-regular or symlinked local memory page "${safeSlug}".`);
+  }
+  if (st.size > MAX_READ_FILE_BYTES) {
+    throw new Error(`Local memory page "${safeSlug}" exceeds maximum allowed size (${MAX_READ_FILE_BYTES} bytes).`);
+  }
   const raw = fs.readFileSync(filePath, "utf8");
   const parsed = parseGbrainMarkdownPage(raw);
   return {
@@ -638,7 +674,7 @@ export function rememberLocalMemory({
     const nextMeta = {
       slug: safeSlug,
       title: cleanTitle,
-      source: String(source || existing?.source || "org").trim() || "org",
+      source: sanitizeMemorySource(source || existing?.source || "org"),
       trust: trust === "verified" && source !== "checkpoint" && /^checkpoint\//i.test(safeSlug) ? "self_reported" : trust === "verified" ? "verified" : trust === "self_reported" ? "self_reported" : "note",
       pinned: Boolean(pinned || (isAppend && existing?.pinned)),
       tags: nextTags,
@@ -756,6 +792,7 @@ export function recallLocalMemory({
   query,
   limit = 8,
   trust,
+  source,
   project = null,
   scope = "auto",
   cwd = null,
@@ -773,7 +810,7 @@ export function recallLocalMemory({
   const effectiveScope = ["auto", "current", "all", "global"].includes(String(scope || "auto").toLowerCase())
     ? String(scope || "auto").toLowerCase()
     : "auto";
-  const candidates = listLocalMemoryPages({ trust, limit: 5000, localMemoryDir: dir, homeDir, env });
+  const candidates = listLocalMemoryPages({ trust, source, limit: 5000, localMemoryDir: dir, homeDir, env });
   const enriched = candidates.map((meta) => ({
     meta,
     ...inferLocalPageScopeAndProject(meta, aliases),

@@ -365,6 +365,7 @@ export async function runFleetCli(
         lanDiscoverable: !flags["no-lan"],
         pairingCodeMasked: maskPairingCode(livePairingCode),
       };
+      let cleanupShutdownListeners = () => {};
       const waitForShutdown = new Promise((resolve) => {
         let stopping = false;
         const shutdown = () => {
@@ -377,22 +378,34 @@ export async function runFleetCli(
             .catch(() => {})
             .finally(() => resolve());
         };
+        cleanupShutdownListeners = () => {
+          process.off("SIGINT", shutdown);
+          process.off("SIGTERM", shutdown);
+        };
         process.on("SIGINT", shutdown);
         process.on("SIGTERM", shutdown);
       });
 
-      writeOut(
-        stdout,
-        json,
-        { ok: true, command: "daemon", status: "running", data: info },
-        [
-          `Hivra Fleet daemon running for "${info.name}" (${info.nodeId || "local"})`,
-          `  HTTP API:    http://${bindHost}:${info.daemonPort}`,
-          `  LAN beacons: ${info.lanDiscoverable ? `enabled (UDP ${info.discoveryPort})` : "disabled"}`,
-          `  Pair code:   ${livePairingCode || info.pairingCodeMasked}`,
-          `Press Ctrl+C to stop.`,
-        ],
-      );
+      try {
+        writeOut(
+          stdout,
+          json,
+          { ok: true, command: "daemon", status: "running", data: info },
+          [
+            `Hivra Fleet daemon running for "${info.name}" (${info.nodeId || "local"})`,
+            `  HTTP API:    http://${bindHost}:${info.daemonPort}`,
+            `  LAN beacons: ${info.lanDiscoverable ? `enabled (UDP ${info.discoveryPort})` : "disabled"}`,
+            `  Pair code:   ${livePairingCode || info.pairingCodeMasked}`,
+            `Press Ctrl+C to stop.`,
+          ],
+        );
+      } catch (writeErr) {
+        cleanupShutdownListeners();
+        await Promise.resolve()
+          .then(() => (typeof daemon.stop === "function" ? daemon.stop({ restorePower: false }) : undefined))
+          .catch(() => {});
+        throw writeErr;
+      }
 
       await waitForShutdown;
       return 0;

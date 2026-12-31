@@ -1252,6 +1252,302 @@ it("hivra-mem CLI, --version, and mcp-stdio default to local-first offline markd
   }
 });
 
+it("Stage 2 Pass 2 security regressions (@theo P1-1, P1-2, P1-4, P2): config-error fail-closed, secret/symlink/__proto__ guards, Unicode/scoping/handoff state machine", async () => {
+  const { handleJsonRpcMessage } = await import("../src/mcp-stdio.mjs");
+  const { runCli } = await import("../src/cli.mjs");
+  const { executeLocalMemoryTool } = await import("../src/local-fallback.mjs");
+  const localMem = await import("../../hivra-cli/src/local-memory.mjs");
+  const dir = makeTempDir();
+  const secretHostFile = path.join(dir, "host-secret.txt");
+  fs.writeFileSync(secretHostFile, "TOP_SECRET_HOST_CONTENT_DO_NOT_READ\n");
+  const env = { ...process.env, HIVRA_BRAIN_LINK_DIR: dir };
+  delete env.HIVRA_LOCAL_MEMORY_DIR;
+
+  const captureCli = async (argv, stateDir = dir) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(argv, {
+      stateDir,
+      stdout: { write: (s) => { out += String(s); } },
+      stderr: { write: (s) => { err += String(s); } },
+    });
+    return { code, out, err };
+  };
+
+  try {
+    // P2-2: hivra-agent-link --json --version works regardless of flag order
+    const linkJsonVer = JSON.parse(await runNodeBin(LINK_BIN, ["--json", "--version"], env));
+    assert.equal(linkJsonVer.ok, true);
+    assert.equal(linkJsonVer.name, "hivra-agent-link");
+    assert.match(linkJsonVer.version, /^\d+\.\d+\.\d+/);
+
+    // P1-1: Corrupt config.json fails closed in CLI and MCP (unless --local is explicitly passed)
+    const corruptDir = makeTempDir();
+    try {
+      fs.writeFileSync(path.join(corruptDir, "config.json"), "{truncated json", { mode: 0o600 });
+      const statusRes = await captureCli(["status"], corruptDir);
+      assert.equal(statusRes.code, 1);
+      const parsedStatus = JSON.parse(statusRes.out);
+      assert.equal(parsedStatus.configured, false);
+      assert.equal(parsedStatus.mode, "config-error");
+
+      const failBrief = await captureCli(["brief"], corruptDir);
+      assert.equal(failBrief.code, 1);
+      assert.match(failBrief.err, /Gateway config error/);
+
+      const explicitLocalBrief = await captureCli(["brief", "--local"], corruptDir);
+      assert.equal(explicitLocalBrief.code, 0);
+      assert.match(explicitLocalBrief.out, /HIVRA LOCAL MEMORY/);
+
+      const mcpCorruptList = await handleJsonRpcMessage(
+        { jsonrpc: "2.0", id: 101, method: "tools/list", params: {} },
+        { stateDir: corruptDir },
+      );
+      assert.equal(mcpCorruptList.error?.code, -32000);
+      assert.match(mcpCorruptList.error?.message || "", /Gateway config error/);
+
+      // Broken symlink config.json also fails closed
+      fs.unlinkSync(path.join(corruptDir, "config.json"));
+      fs.symlinkSync("/nonexistent/broken-config.json", path.join(corruptDir, "config.json"));
+      const symlinkStatus = await captureCli(["status"], corruptDir);
+      assert.equal(symlinkStatus.code, 1);
+      assert.equal(JSON.parse(symlinkStatus.out).mode, "config-error");
+    } finally {
+      fs.rmSync(corruptDir, { recursive: true, force: true });
+    }
+
+    // P1-2: Unscrubbed/unbounded source + tags cap + __proto__ slug + symlink read refusal
+    assert.throws(() => localMem.sanitizeMemorySlug("__proto__"), /Invalid memory slug/);
+    const protoRes = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Proto", content: "Body", slug: "__proto__" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(protoRes.isError, true);
+
+    const syntheticBearer = "Bearer " + "x".repeat(40);
+    const bigTags = Array.from({ length: 100 }, (_, i) => `tag-${i}`);
+    const scrubbedRes = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: {
+        title: "Secret Source Test",
+        content: "Safe note",
+        source: `${syntheticBearer}-${"a".repeat(200)}`,
+        tags: bigTags,
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(scrubbedRes.isError, false);
+    const localMemDir = path.join(dir, "local-memory");
+    const savedPage = localMem.readLocalMemoryPage({ slug: "secret-source-test", localMemoryDir: localMemDir, env });
+    assert.ok(savedPage.source.length <= 64, `Expected source <= 64 chars, got ${savedPage.source.length}`);
+    assert.doesNotMatch(savedPage.source, new RegExp("x".repeat(20)));
+    assert.equal(savedPage.tags.length, 64);
+
+    // Symlink placed inside pages/ must be refused by readLocalMemoryPage / MCP memory_read
+    const symlinkPage = path.join(localMemDir, "pages", "evil-link.md");
+    fs.symlinkSync(secretHostFile, symlinkPage);
+    assert.throws(
+      () => localMem.readLocalMemoryPage({ slug: "evil-link", localMemoryDir: localMemDir, env }),
+      /symlink/i,
+    );
+    const mcpSymlinkRead = await executeLocalMemoryTool({
+      name: "memory_read",
+      arguments: { slug: "evil-link" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(mcpSymlinkRead.isError, true);
+    assert.doesNotMatch(mcpSymlinkRead.content[0].text, /TOP_SECRET_HOST_CONTENT/);
+    fs.unlinkSync(symlinkPage);
+
+    // P1-4a: Non-ASCII titles do not collide/overwrite; ".." in title succeeds safely
+    const jp1 = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "日本語の引き継ぎ", content: "Task one" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    const jp2 = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "別のタスク", content: "Task two" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(jp1.isError, false);
+    assert.equal(jp2.isError, false);
+    const slug1 = jp1.content[0].text.match(/"([^"]+)"/)?.[1];
+    const slug2 = jp2.content[0].text.match(/"([^"]+)"/)?.[1];
+    assert.ok(slug1 && slug2 && slug1 !== slug2, `Expected distinct non-ASCII handoff slugs, got ${slug1} vs ${slug2}`);
+
+    const dotDotTitle = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Migration 1.0..2.0", content: "Upgrade steps" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(dotDotTitle.isError, false);
+    assert.match(dotDotTitle.content[0].text, /migration-1\.0-2\.0/);
+
+    // P1-4b: Project scoping, --global, source filtering on recall, and brief project/limit
+    await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Alpha Fact", content: "Shared keyword omega", project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Beta Fact", content: "Shared keyword omega", project: "beta" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Global Rule", content: "Shared keyword omega", memory_scope: "global" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+
+    const alphaOnly = await executeLocalMemoryTool({
+      name: "memory_recall",
+      arguments: { query: "omega", project: "alpha", scope: "current" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.match(alphaOnly.content[0].text, /alpha-fact/);
+    assert.doesNotMatch(alphaOnly.content[0].text, /beta-fact/);
+
+    const globalOnly = await executeLocalMemoryTool({
+      name: "memory_recall",
+      arguments: { query: "omega", scope: "global" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.match(globalOnly.content[0].text, /global-rule/);
+    assert.doesNotMatch(globalOnly.content[0].text, /alpha-fact/);
+
+    const briefAlpha = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "alpha", limit: 3 },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(briefAlpha.isError, false);
+    assert.match(briefAlpha.content[0].text, /Active project scope: `alpha`/);
+
+    // P1-4c: memory_claim/handoff state-machine, non-handoff refusal, status & integer expected_revision validation
+    const claimRegular = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "alpha-fact", expected_revision: 1, status: "in_progress" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(claimRegular.isError, true);
+    assert.match(claimRegular.content[0].text, /not a handoff/i);
+
+    const badStatusHandoff = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "Bad Status", content: "Body", status: "bogus" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(badStatusHandoff.isError, true);
+
+    const boolRevRemember = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Bool Rev", content: "Body", expected_revision: true },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(boolRevRemember.isError, true);
+
+    await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "Reopenable Task", content: "Initial handoff", status: "open", project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    const boolRevClaim = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "handoff/reopenable-task", expected_revision: true, status: "in_progress" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(boolRevClaim.isError, true);
+
+    const extractOpenHandoffs = (briefText) => {
+      const m = String(briefText || "").match(/## Open Handoffs\n([\s\S]*?)(?:\n## |\nOther projects|$)/);
+      return m ? m[1] : "";
+    };
+    const claimedRes = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "handoff/reopenable-task", expected_revision: 1, status: "in_progress" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(claimedRes.isError, false);
+    const briefWhileClaimed = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.doesNotMatch(extractOpenHandoffs(briefWhileClaimed.content[0].text), /Reopenable Task/);
+
+    const reopenedRes = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "handoff/reopenable-task", expected_revision: 2, status: "open" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(reopenedRes.isError, false);
+    const briefAfterReopen = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.match(extractOpenHandoffs(briefAfterReopen.content[0].text), /Reopenable Task/);
+
+    // P2-4: Filtered-empty message distinct from empty-store message
+    const filteredEmpty = await executeLocalMemoryTool({
+      name: "memory_list",
+      arguments: { tag: "definitely-no-such-tag" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(filteredEmpty.isError, false);
+    assert.match(filteredEmpty.content[0].text, /matched the specified filters/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 it("agent-link CLI supports peer history, thread, ask --wake, share video, fetch --out, and artifacts", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-link-mesh-"));

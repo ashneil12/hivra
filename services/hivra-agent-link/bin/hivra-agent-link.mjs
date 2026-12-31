@@ -21,7 +21,12 @@ function readAgentLinkVersion() {
 }
 
 async function main() {
-  if (sub === "--version" || sub === "-v" || sub === "version") {
+  const isVersionCmd =
+    sub === "--version" ||
+    sub === "-v" ||
+    sub === "version" ||
+    (sub === "--json" && (argv.includes("--version") || argv.includes("-v") || argv.includes("version")));
+  if (isVersionCmd) {
     const version = readAgentLinkVersion();
     if (argv.includes("--json")) {
       process.stdout.write(`${JSON.stringify({ ok: true, name: "hivra-agent-link", version })}\n`);
