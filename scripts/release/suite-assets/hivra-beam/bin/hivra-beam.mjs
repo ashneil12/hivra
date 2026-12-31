@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +51,8 @@ export const BEAM_HELP_TEXT = [
   "Go PTY session daemon (services/hivra-sessiond, requires Go 1.24+):",
   "  cd services/hivra-sessiond && go test ./... && go build -o bin/hivra-sessiond ./cmd/hivra-sessiond",
   "",
+  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
+  "",
 ].join("\n");
 
 const VALUE_FLAGS = new Set([
@@ -73,6 +75,7 @@ const VALUE_FLAGS = new Set([
   "peer-index",
 ]);
 
+const FREE_TEXT_FLAGS = new Set(["summary", "name"]);
 const BOOLEAN_FLAGS = new Set(["json", "help", "version"]);
 
 const VALID_RUNTIMES = new Set(["auto", "claude-code", "claude", "codex"]);
@@ -128,7 +131,13 @@ export function parseBeamArgs(argv) {
     }
     if (VALUE_FLAGS.has(key)) {
       const value = eqIdx >= 0 ? token.slice(eqIdx + 1) : argv[i + 1];
-      if (value === undefined || value.trim() === "" || (eqIdx < 0 && value.startsWith("-"))) {
+      const looksLikeFlag =
+        eqIdx < 0 &&
+        typeof value === "string" &&
+        (FREE_TEXT_FLAGS.has(key)
+          ? value === "-h" || value === "-v" || /^--[a-zA-Z][a-zA-Z0-9-]*$/.test(value)
+          : value.startsWith("-"));
+      if (value === undefined || value.trim() === "" || looksLikeFlag) {
         throw new Error(`Missing or empty value for "--${key}".`);
       }
       if (eqIdx < 0) i += 1;
@@ -273,8 +282,20 @@ export async function runBeamCli(
       let outPath = null;
       if (flags.out !== undefined) {
         outPath = path.resolve(String(flags.out));
+        let existingStat = null;
+        try {
+          existingStat = lstatSync(outPath);
+        } catch (err) {
+          if (err?.code !== "ENOENT") throw err;
+        }
+        if (existingStat) {
+          if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+            throw new Error(`Refusing to write move bundle to non-regular or symlinked path: ${outPath}`);
+          }
+        }
         mkdirSync(path.dirname(outPath), { recursive: true });
         writeFileSync(outPath, `${built.bundleBase64}\n`, { encoding: "utf8", mode: 0o600 });
+        chmodSync(outPath, 0o600);
       }
 
       const data = {

@@ -33,6 +33,8 @@ export const VAULT_HELP_TEXT = [
   "  check-egress  Evaluate a hostname, IP, or URL against the domain allowlist and private/loopback SSRF guard",
   "  proxy         Start a local HTTP/CONNECT domain-allowlist egress proxy with DNS-rebinding SSRF blocks (Ctrl+C to stop)",
   "",
+  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
+  "",
 ].join("\n");
 
 const VALUE_FLAGS = new Set([
@@ -424,10 +426,11 @@ export async function runVaultCli(
       });
 
       const bound = await proxy.listen(port, host);
+      const urlHost = bound.host.includes(":") && !bound.host.startsWith("[") ? `[${bound.host}]` : bound.host;
       const info = {
         host: bound.host,
         port: bound.port,
-        proxyUrl: `http://${bound.host}:${bound.port}`,
+        proxyUrl: `http://${urlHost}:${bound.port}`,
         allowedDomains,
         allowedHttpPorts,
         allowedConnectPorts,

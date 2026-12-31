@@ -52,6 +52,8 @@ export const MESH_HELP_TEXT = [
   "  serve      Start the local mesh HTTP daemon over a Unix socket (Ctrl+C to stop cleanly; alias: daemon)",
   "  stop       Gracefully shut down a running local mesh daemon",
   "",
+  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
+  "",
 ].join("\n");
 
 const VALUE_FLAGS = new Set([
@@ -433,11 +435,19 @@ export async function runMeshCli(
       let cleanupShutdownListeners = () => {};
       const waitForShutdown = new Promise((resolve) => {
         let stopping = false;
+        const onServerClose = () => {
+          if (stopping) return;
+          stopping = true;
+          process.off("SIGINT", shutdown);
+          process.off("SIGTERM", shutdown);
+          resolve();
+        };
         const shutdown = () => {
           if (stopping) return;
           stopping = true;
           process.off("SIGINT", shutdown);
           process.off("SIGTERM", shutdown);
+          daemon.server?.off("close", onServerClose);
           Promise.resolve()
             .then(() => daemon.stop())
             .catch(() => {})
@@ -446,9 +456,11 @@ export async function runMeshCli(
         cleanupShutdownListeners = () => {
           process.off("SIGINT", shutdown);
           process.off("SIGTERM", shutdown);
+          daemon.server?.off("close", onServerClose);
         };
         process.on("SIGINT", shutdown);
         process.on("SIGTERM", shutdown);
+        daemon.server?.once("close", onServerClose);
       });
 
       try {

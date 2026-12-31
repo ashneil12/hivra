@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import crypto from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +48,8 @@ export const VERIFY_HELP_TEXT = [
   "  receipt        Build and cryptographically verify SHA-256 / HMAC-SHA256 signed QA receipts (exit 1 on tamper/invalid)",
   "  diff-audit     Audit git working-tree diffs for added lint suppressions, skipped tests, stubs, or silent catches",
   "  contract       Create or inspect immutable HMAC-signed task contracts",
+  "",
+  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
   "",
 ].join("\n");
 
@@ -334,17 +336,43 @@ export async function runVerifyCli(
         if (!QA_TARGET_ENVS.includes(targetEnv)) {
           throw new Error(`Invalid --env "${targetEnv}". Expected one of: ${QA_TARGET_ENVS.join(", ")}.`);
         }
+        let validatedUrl;
+        if (flags.url !== undefined) {
+          const rawUrl = String(flags.url).trim();
+          let parsedUrl;
+          try {
+            parsedUrl = new URL(rawUrl);
+          } catch {
+            throw new Error(`Invalid --url "${rawUrl}": expected a valid http:// or https:// URL.`);
+          }
+          if ((parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") || !parsedUrl.hostname) {
+            throw new Error(`Invalid --url "${rawUrl}": only http:// and https:// URLs with a hostname are allowed.`);
+          }
+          validatedUrl = parsedUrl.toString();
+        }
         const starter = buildStarterQaPlan({
           cwd,
           env: targetEnv,
-          url: flags.url !== undefined ? String(flags.url) : undefined,
+          url: validatedUrl,
         });
         const validated = validateQaPlan(starter);
         let outPath = null;
         if (flags.out !== undefined) {
           outPath = path.resolve(String(flags.out));
+          let existingStat = null;
+          try {
+            existingStat = lstatSync(outPath);
+          } catch (err) {
+            if (err?.code !== "ENOENT") throw err;
+          }
+          if (existingStat) {
+            if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+              throw new Error(`Refusing to write QA plan to non-regular or symlinked path: ${outPath}`);
+            }
+          }
           mkdirSync(path.dirname(outPath), { recursive: true });
           writeFileSync(outPath, `${JSON.stringify(validated.plan, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+          chmodSync(outPath, 0o600);
         }
         const data = {
           planSha256: validated.planSha256,

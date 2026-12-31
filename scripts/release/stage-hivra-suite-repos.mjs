@@ -194,6 +194,11 @@ export const SUITE_SPECS = Object.freeze({
         dest: "bin/hivra-vault.mjs",
         mode: 0o755,
       },
+      {
+        src: "docs/assets/suite/hivra-vault/demo.gif",
+        dest: "docs/assets/demo.gif",
+        mode: 0o644,
+      },
     ],
     testCommand: "node --test test/standalone-vault.test.mjs",
     extraCiSteps: [],
@@ -228,6 +233,11 @@ export const SUITE_SPECS = Object.freeze({
         dest: "bin/hivra-mesh.mjs",
         mode: 0o755,
       },
+      {
+        src: "docs/assets/suite/hivra-mesh/demo.gif",
+        dest: "docs/assets/demo.gif",
+        mode: 0o644,
+      },
     ],
     testCommand: "node --test test/standalone-mesh.test.mjs",
     extraCiSteps: [],
@@ -259,6 +269,11 @@ export const SUITE_SPECS = Object.freeze({
         src: "scripts/release/suite-assets/hivra-beam/bin/hivra-beam.mjs",
         dest: "bin/hivra-beam.mjs",
         mode: 0o755,
+      },
+      {
+        src: "docs/assets/suite/hivra-beam/demo.gif",
+        dest: "docs/assets/demo.gif",
+        mode: 0o644,
       },
     ],
     testCommand: "node --test test/standalone-beam.test.mjs",
@@ -312,6 +327,11 @@ export const SUITE_SPECS = Object.freeze({
         src: "scripts/release/suite-assets/hivra-verify/bin/hivra-verify.mjs",
         dest: "bin/hivra-verify.mjs",
         mode: 0o755,
+      },
+      {
+        src: "docs/assets/suite/hivra-verify/demo.gif",
+        dest: "docs/assets/demo.gif",
+        mode: 0o644,
       },
     ],
     testCommand: "node --test test/standalone-verify.test.mjs",
@@ -787,6 +807,12 @@ function buildStandaloneReadme(spec) {
       "```",
     ],
     "hivra-vault": [
+      '<p align="center">',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Vault CLI secret redaction, capability path broker, and SSRF egress guard demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution: <code>hivra-vault redact</code>, <code>check-path README.md</code>, <code>check-path .env</code> (DENIED), <code>check-egress 169.254.169.254</code> (BLOCKED), and <code>check-egress api.github.com</code> (ALLOWED).</sub>",
+      "</p>",
+      "",
       "Protect AI coding agents and automation runs with deterministic secret redaction, a capability-scoped filesystem path broker that blocks credential leaks, and a domain-allowlist HTTP/CONNECT egress proxy with DNS-rebinding SSRF protection.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
@@ -810,7 +836,7 @@ function buildStandaloneReadme(spec) {
       "",
       "```bash",
       'hivra-vault redact [--text <str> | --file <path>] [--secret <val>]... [--secret-env <VAR>]... [--from-env] [--json]',
-      "hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--capability <cap>] [--strict] [--json]",
+      "hivra-vault check-path <path> [--root <dir>]... [--allow-env] [--capability <cap>] [--allow-capability <list>] [--strict] [--json]",
       "hivra-vault check-egress <host-or-url> [--allow <domain,...>] [--strict] [--json]",
       "hivra-vault proxy [--host 127.0.0.1] [--port 8080] [--allow api.github.com,registry.npmjs.org] [--json]",
       "hivra-vault --version",
@@ -847,6 +873,12 @@ function buildStandaloneReadme(spec) {
       "```",
     ],
     "hivra-mesh": [
+      '<p align="center">',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Mesh CLI peer ID, live Unix-socket daemon, session discovery, and autostart preview demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution: <code>hivra-mesh peer-id</code>, live <code>serve --no-cloud</code> daemon, <code>status</code>, <code>sessions</code>, <code>autostart preview</code>, and clean <code>stop</code>.</sub>",
+      "</p>",
+      "",
       "Connect local and cloud coding-agent sessions over a zero-dependency Unix-socket HTTP mesh daemon with deterministic peer IDs, bounded hop depth, presence TTLs, wake queues, local session discovery, and OS login autostart.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
@@ -908,6 +940,12 @@ function buildStandaloneReadme(spec) {
       "```",
     ],
     "hivra-beam": [
+      '<p align="center">',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Beam CLI workspace inspect, secret-scrubbed move bundle pack and unpack, Mutagen sync plan, and policy demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution: <code>hivra-beam inspect</code>, secret-scrubbed <code>pack</code> and <code>unpack</code>, <code>sync plan</code>, and <code>policy show</code>.</sub>",
+      "</p>",
+      "",
       "Move active coding-agent workspaces and sessions cleanly between local laptops and remote cloud computers with secret-scrubbed move bundles, SHA-256-verified portable ZIP bundles, validated Mutagen sync plans, and a zero-dependency Go PTY session daemon.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+ & Go 1.24+)",
@@ -985,6 +1023,12 @@ function buildStandaloneReadme(spec) {
       "```",
     ],
     "hivra-verify": [
+      '<p align="center">',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Verify CLI goal-contract check, command anti-cheat guard, QA plan, and signed receipt verification demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution: <code>hivra-verify goal-check</code>, <code>check-command</code> anti-cheat guard, <code>qa-plan init</code>, and signed <code>receipt build</code> and <code>receipt verify</code>.</sub>",
+      "</p>",
+      "",
       "Hold autonomous coding agents to verifiable proof with machine-checkable goal contracts, partial-claim detection, cryptographically signed QA receipts, git diff anti-cheat audits, and immutable task contracts.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
@@ -1051,6 +1095,21 @@ function buildStandaloneReadme(spec) {
     ],
   };
 
+  const suiteCrossLinks = [
+    ["hivra", "Self-hostable control plane, local-first CLI, desktop app, and full suite monorepo"],
+    ["hivra-drive", "Agent-native file drive, local sync, and MCP server"],
+    ["hivra-memory", "Cross-agent persistent memory, local knowledge graph, and MCP bridge"],
+    ["hivra-fleet", "Spare-laptop Host Mode daemon, LAN/tailnet discovery, and NAT-friendly host connector"],
+    ["hivra-sandbox", "Multi-provider isolated agent sandboxes, attestation verification, and audit chains"],
+    ["hivra-vault", "Deterministic secret redaction, capability file broker, and SSRF-safe egress proxy"],
+    ["hivra-mesh", "Local multi-agent peer discovery, presence, wake queueing, and artifact relay"],
+    ["hivra-beam", "Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY daemon"],
+    ["hivra-verify", "Machine-checkable goal contracts, diff audits, browser QA receipts, and failure ledgers"],
+  ].map(([repo, summary]) => {
+    const marker = repo === spec.repoName ? " **(this repo)**" : "";
+    return `| [\`ashneil12/${repo}\`](https://github.com/ashneil12/${repo})${marker} | ${summary} |`;
+  });
+
   return [
     `# ${spec.repoName}`,
     "",
@@ -1058,13 +1117,20 @@ function buildStandaloneReadme(spec) {
     "",
     ...(usageByRepo[spec.repoName] || []),
     "",
-    "## Use the Full Hivra Suite Together",
+    "## Self-Host Free vs. Hivra Cloud",
     "",
-    `${spec.repoName} is an open-source, self-hostable module from the Hivra suite.`,
-    "You can run it standalone here or use all Hivra tools together in one unified control plane and CLI:",
+    "| Path | Best for | Setup |",
+    "| --- | --- | --- |",
+    "| **Self-host free (this repo)** | Full local ownership on your own machine, server, or keys with zero Hivra account required | Clone this repo and run locally in under 60 seconds |",
+    "| **1-click managed ([Hivra Cloud](https://hivra.cloud))** | Skipping infra, key wiring, and server maintenance while running the full Hivra stack together | Sign in at [hivra.cloud](https://hivra.cloud) for managed cloud computers, sandboxes, and hosted tools |",
     "",
-    "- Open-source monorepo: https://github.com/ashneil12/hivra",
-    "- Hivra web app: https://hivra.cloud",
+    "## Hivra Open-Source Suite",
+    "",
+    "Every Hivra module works standalone with zero account required, or together inside the full control plane ([`ashneil12/hivra`](https://github.com/ashneil12/hivra)):",
+    "",
+    "| Repo | What it does |",
+    "| --- | --- |",
+    ...suiteCrossLinks,
     "",
     "## License",
     "",
@@ -1734,13 +1800,17 @@ test("hivra-mesh serve starts live Unix-socket daemon, answers status/peers, and
     const exitRes = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
-        reject(new Error("Mesh daemon did not exit cleanly on SIGINT"));
+        reject(new Error("Mesh daemon did not exit cleanly after hivra-mesh stop"));
       }, 8_000);
       child.once("exit", (code, signal) => {
         clearTimeout(timer);
         resolve({ code, signal });
       });
-      child.kill("SIGINT");
+      const stopOut = JSON.parse(
+        execFileSync(process.execPath, [MESH_BIN, "stop", "--socket", sockPath, "--json"], { encoding: "utf8" }),
+      );
+      assert.equal(stopOut.ok, true);
+      assert.equal(stopOut.data.stopped, true);
     });
     assert.equal(exitRes.code, 0);
   } finally {
@@ -1895,6 +1965,22 @@ test("hivra-beam standalone CLI runs --help, --version, inspect, pack/unpack, bu
       execFileSync(process.execPath, [BEAM_BIN, "policy", "show", "--home", homeDir, "--json"], { encoding: "utf8" }),
     );
     assert.equal(showPol.data.tier, "workspace-coop");
+
+    // Leading-dash --summary, 0600 overwrite enforcement, and symlink refusal on pack --out
+    const overwritePath = path.join(tmp, "overwrite.bundle.b64");
+    fs.writeFileSync(overwritePath, "stale\\n", { mode: 0o644 });
+    fs.chmodSync(overwritePath, 0o644);
+    const dashSummary = JSON.parse(
+      execFileSync(process.execPath, [BEAM_BIN, "pack", "--cwd", tmp, "--out", overwritePath, "--summary", "- wip fix", "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(dashSummary.ok, true);
+    assert.equal(fs.statSync(overwritePath).mode & 0o777, 0o600);
+
+    const symlinkOut = path.join(tmp, "symlink.bundle.b64");
+    fs.symlinkSync(overwritePath, symlinkOut);
+    const symlinkRes = spawnSync(process.execPath, [BEAM_BIN, "pack", "--cwd", tmp, "--out", symlinkOut, "--json"], { encoding: "utf8" });
+    assert.equal(symlinkRes.status, 2);
+    assert.equal(JSON.parse(symlinkRes.stdout).ok, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -2115,6 +2201,8 @@ test("hivra-verify standalone CLI runs --help, --version, goal-check, check-comm
     ["goal-check", "--expected-count", "abc"],
     ["check-command"],
     ["qa-plan", "bogus"],
+    ["qa-plan", "init", "--url", "javascript:alert(1)"],
+    ["qa-plan", "init", "--url", "file:///etc/passwd"],
     ["receipt", "build"],
     ["receipt", "build", "--title", "x", "--scenario", "bad-format"],
     ["contract", "create", "--goal", "x", "--risk", "extreme"],
@@ -2123,6 +2211,33 @@ test("hivra-verify standalone CLI runs --help, --version, goal-check, check-comm
     const res = spawnSync(process.execPath, [VERIFY_BIN, ...badArgs, "--json"], { encoding: "utf8" });
     assert.equal(res.status, 2, \`Expected exit 2 for \${badArgs.join(" ")}\`);
     assert.equal(JSON.parse(res.stdout).ok, false);
+  }
+
+  // diff-audit invocation + qa-plan init --out 0600 overwrite & symlink refusal
+  const auditTmp = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-verify-audit-"));
+  try {
+    const diffOut = JSON.parse(
+      execFileSync(process.execPath, [VERIFY_BIN, "diff-audit", "--cwd", auditTmp, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(diffOut.ok, true);
+    assert.equal(diffOut.command, "diff-audit");
+
+    const planOut = path.join(auditTmp, "plan.json");
+    fs.writeFileSync(planOut, "{}\\n", { mode: 0o644 });
+    fs.chmodSync(planOut, 0o644);
+    const initRes = JSON.parse(
+      execFileSync(process.execPath, [VERIFY_BIN, "qa-plan", "init", "--cwd", auditTmp, "--url", "https://example.test", "--out", planOut, "--json"], { encoding: "utf8" }),
+    );
+    assert.equal(initRes.ok, true);
+    assert.equal(fs.statSync(planOut).mode & 0o777, 0o600);
+
+    const planLink = path.join(auditTmp, "plan-link.json");
+    fs.symlinkSync(planOut, planLink);
+    const symPlanRes = spawnSync(process.execPath, [VERIFY_BIN, "qa-plan", "init", "--cwd", auditTmp, "--out", planLink, "--json"], { encoding: "utf8" });
+    assert.equal(symPlanRes.status, 2);
+    assert.equal(JSON.parse(symPlanRes.stdout).ok, false);
+  } finally {
+    fs.rmSync(auditTmp, { recursive: true, force: true });
   }
 });
 `,
@@ -2554,7 +2669,7 @@ export function stageSingleSuiteRepo(
           const coveredByServiceDir = (spec.serviceDirs || []).some((d) => file.rel.startsWith(`${d}/`));
           if (!coveredByServiceDir) {
             const match = file.rel.match(/^(services\/[^/]+\/src\/)/);
-            if (match) extraClosureDirsSet.add(match[1]);
+            extraClosureDirsSet.add(match ? match[1] : file.rel);
           }
         }
       }
