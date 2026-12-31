@@ -118,7 +118,7 @@
     "@xterm/xterm": "^6.0.0",
     "expo-server-sdk": "3.15.0",
     "framer-motion": "12.37.0",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "lucide-react": "^1.6.0",
     "next": "16.4.6",
     "next-themes": "^0.4.6",
@@ -176,15 +176,15 @@
     "brace-expansion@^5": "5.0.12",
     "dompurify": "3.5.1",
     "js-cookie": "3.0.7",
-    "js-yaml@^3": "3.15.2",
-    "js-yaml@^4": "4.3.2",
+    "js-yaml@^3": "3.15.3",
+    "js-yaml@^4": "4.3.3",
     "nanoid@^3": "3.3.18",
     "parse5": "8.1.1",
     "postcss": "8.5.26",
     "semver@^6": "6.3.2",
     "semver@^7": "7.8.6",
     "uuid@^10.0.0": "11.1.1",
-    "ws": "8.23.0",
+    "ws": "8.23.2",
     "eslint-plugin-react-hooks": "7.0.1"
   }
 }
