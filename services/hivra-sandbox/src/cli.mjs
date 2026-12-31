@@ -9,9 +9,17 @@ import {
   redactSecrets,
   validateScopes,
 } from "./crypto/break-glass.mjs";
-import { computePublicKeySha256, verifyAuditChain } from "./crypto/audit-chain.mjs";
+import {
+  AUDIT_CHAIN_GENESIS_PREV_HASH,
+  computePublicKeySha256,
+  verifyAuditChain,
+} from "./crypto/audit-chain.mjs";
 import { describeTierGuarantees, verifyConfidentialReceipt } from "./crypto/attestation.mjs";
 import { verifySignedLockdownReceipt } from "./guest/accessd-bundle.mjs";
+
+const MAX_KEY_FILE_BYTES = 64 * 1024;
+const MAX_RECEIPT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_AUDIT_LOG_FILE_BYTES = 16 * 1024 * 1024;
 
 const BOOLEAN_FLAGS = new Set([
   "json",
@@ -47,6 +55,38 @@ const VALUE_FLAGS = new Set([
   "log",
 ]);
 
+const COMMAND_ALLOWED_FLAGS = Object.freeze({
+  version: new Set(["json", "version", "v"]),
+  help: new Set(["json", "help", "h"]),
+  providers: new Set(["json"]),
+  tiers: new Set(["json"]),
+  create: new Set([
+    "json",
+    "provider",
+    "confidential",
+    "ephemeral-shred",
+    "name",
+    "accessd-sha256",
+    "cp-pubkey-file",
+    "enrollment-url",
+  ]),
+  "access:grant": new Set(["json", "provider", "scope", "ttl", "for", "reason"]),
+  "access:list": new Set(["json", "provider"]),
+  "access:revoke": new Set(["json", "provider", "accessd-url"]),
+  "access:log": new Set(["json", "provider", "accessd-url", "verify", "guest-pubkey-file", "token"]),
+  "audit:verify": new Set(["json", "log", "guest-pubkey-file"]),
+  "attestation:verify:tier1": new Set([
+    "json",
+    "receipt",
+    "guest-pubkey-sha256",
+    "guest-pubkey-file",
+    "accessd-sha256",
+  ]),
+  "attestation:verify:tier2": new Set(["json", "receipt", "amd-root", "intel-root", "release-key"]),
+  stop: new Set(["json", "provider"]),
+  destroy: new Set(["json", "provider", "crypto-shred", "no-crypto-shred"]),
+});
+
 function readPackageVersion() {
   try {
     const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
@@ -66,22 +106,84 @@ export const CLI_HELP_TEXT = [
   "Usage:",
   "  hivra-sandbox providers [--json]",
   "  hivra-sandbox tiers [--json]",
-  "  hivra-sandbox create --provider <hetzner|aws|gcp|digitalocean|proxmox|hivra-cloud> [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--json]",
+  "  hivra-sandbox create [--provider <hetzner|aws|gcp|digitalocean|proxmox|hivra-cloud>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--json]",
   "  hivra-sandbox access grant <id> --scope <scopes> [--ttl 30m] --for <label> --reason <reason> [--provider hivra-cloud] [--json]",
   "  hivra-sandbox access list <id> [--provider hivra-cloud] [--json]",
   "  hivra-sandbox access revoke <grant-id> [--provider hivra-cloud] [--accessd-url <url>] [--json]",
   "  hivra-sandbox access log <id> [--verify --guest-pubkey-file <pem>] [--provider hivra-cloud] [--accessd-url <url>] [--json]",
   "  hivra-sandbox audit verify <id> --log <file> --guest-pubkey-file <pem> [--json]",
-  "  hivra-sandbox attestation verify <id> --receipt <file> [--guest-pubkey-sha256 <hex>] [--accessd-sha256 <hex>] [--amd-root <pem>] [--intel-root <pem>] [--release-key <pem>] [--json]",
-  "  hivra-sandbox stop <id> --provider <provider> [--json]",
-  "  hivra-sandbox destroy <id> --provider <provider> [--crypto-shred|--no-crypto-shred] [--json]",
-  "  hivra-sandbox --version",
-  "  hivra-sandbox --help",
+  "  hivra-sandbox attestation verify <id> --receipt <file> [--guest-pubkey-sha256 <hex>] [--guest-pubkey-file <pem>] [--accessd-sha256 <hex>] [--amd-root <pem>] [--intel-root <pem>] [--release-key <pem>] [--json]",
+  "  hivra-sandbox stop <id> [--provider <provider>] [--json]",
+  "  hivra-sandbox destroy <id> [--provider <provider>] [--crypto-shred|--no-crypto-shred] [--json]",
+  "  hivra-sandbox --version [--json]",
+  "  hivra-sandbox --help [--json]",
+  "",
+  "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
 ].join("\n");
+
+export function readBoundedRegularFile(filePath, { label = "file", maxBytes = MAX_KEY_FILE_BYTES } = {}) {
+  const target = String(filePath ?? "").trim();
+  if (!target) {
+    throw new SandboxError("invalid_request", `Invalid empty path for ${label}.`);
+  }
+  const openFlags =
+    fs.constants.O_RDONLY |
+    (typeof fs.constants.O_NONBLOCK === "number" ? fs.constants.O_NONBLOCK : 0) |
+    (typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0);
+
+  let fd;
+  try {
+    fd = fs.openSync(target, openFlags);
+  } catch (err) {
+    if (err?.code === "ELOOP") {
+      throw new SandboxError("invalid_request", `Refusing symlink for ${label}: ${target}`);
+    }
+    throw new SandboxError(
+      "invalid_request",
+      `Cannot open ${label} "${target}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new SandboxError("invalid_request", `${label} must be a regular file: ${target}`);
+    }
+    if (stat.size > maxBytes) {
+      throw new SandboxError(
+        "invalid_request",
+        `${label} exceeds maximum allowed size (${maxBytes} bytes): ${target}`,
+      );
+    }
+
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(Math.min(65536, maxBytes + 1));
+    while (true) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      total += n;
+      if (total > maxBytes) {
+        throw new SandboxError(
+          "invalid_request",
+          `${label} exceeds maximum allowed size (${maxBytes} bytes): ${target}`,
+        );
+      }
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // Ignore close error.
+    }
+  }
+}
 
 export function parseArgv(argv) {
   const positionals = [];
-  const flags = {};
+  const flags = Object.create(null);
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === "--") {
@@ -128,15 +230,47 @@ export function parseArgv(argv) {
   return { positionals, flags };
 }
 
+function assertAllowedFlags(flags, allowedSet, commandLabel) {
+  for (const key of Object.keys(flags)) {
+    if (!allowedSet.has(key)) {
+      const display = key.length === 1 ? `-${key}` : `--${key}`;
+      throw new SandboxError(
+        "invalid_request",
+        `Flag "${display}" is not supported for "${commandLabel}". Run "hivra-sandbox --help".`,
+      );
+    }
+  }
+}
+
+function safeWrite(writeFn, text) {
+  try {
+    writeFn(text);
+  } catch (err) {
+    if (err && err.code === "EPIPE") {
+      return;
+    }
+    throw err;
+  }
+}
+
 function writeOut(io, payload, asJson, humanLines = null) {
   if (asJson) {
-    io.stdout(`${JSON.stringify(payload)}\n`);
+    safeWrite(io.stdout, `${JSON.stringify(payload)}\n`);
   } else if (Array.isArray(humanLines)) {
-    io.stdout(`${humanLines.join("\n")}\n`);
+    safeWrite(io.stdout, `${humanLines.join("\n")}\n`);
   } else if (typeof payload === "string") {
-    io.stdout(`${payload}\n`);
+    safeWrite(io.stdout, `${payload}\n`);
   } else {
-    io.stdout(`${JSON.stringify(payload, null, 2)}\n`);
+    safeWrite(io.stdout, `${JSON.stringify(payload, null, 2)}\n`);
+  }
+}
+
+function writeCliError(io, asJson, code, rawMessage) {
+  const message = redactSecrets(rawMessage);
+  if (asJson) {
+    safeWrite(io.stdout, `${JSON.stringify({ ok: false, code, error: message })}\n`);
+  } else {
+    safeWrite(io.stderr, `${code}: ${message}\n`);
   }
 }
 
@@ -189,8 +323,14 @@ function formatTiersTable(tiers) {
 
 function formatAttestationResult(targetId, res) {
   if (res.valid) {
+    const tierLabel =
+      res.tier === "standard-encrypted"
+        ? res.guestPubkeyPinned
+          ? "standard-encrypted, pinned guest key"
+          : "standard-encrypted, unpinned self-signed receipt"
+        : res.tier || res.hardware || "verified";
     const lines = [
-      `Attestation: VALID (${res.tier || res.hardware || "verified"})`,
+      `Attestation: VALID (${tierLabel})`,
       `  Instance: ${targetId}`,
     ];
     if (res.payload?.guestPubkeySha256) {
@@ -201,6 +341,11 @@ function formatAttestationResult(targetId, res) {
     }
     if (res.measurementDigest) {
       lines.push(`  Measurement digest:   ${res.measurementDigest}`);
+    }
+    if (res.tier === "standard-encrypted" && !res.guestPubkeyPinned) {
+      lines.push(
+        "  Note:                 Guest key is unpinned; pass --guest-pubkey-sha256 <hex> or --guest-pubkey-file <pem> to pin.",
+      );
     }
     return lines;
   }
@@ -248,19 +393,17 @@ export async function runCli(argv, deps = {}) {
   };
   const env = deps.env || process.env;
   const rawArgv = Array.isArray(argv) ? argv : [];
-  const wantsJson = rawArgv.includes("--json");
+  const ddIdx = rawArgv.indexOf("--");
+  const flagScanSlice = ddIdx === -1 ? rawArgv : rawArgv.slice(0, ddIdx);
+  const wantsJson = flagScanSlice.includes("--json");
 
   let parsed;
   try {
     parsed = parseArgv(rawArgv);
   } catch (err) {
     const code = err instanceof SandboxError ? err.code : "invalid_request";
-    const message = redactSecrets(err instanceof Error ? err.message : String(err));
-    if (wantsJson) {
-      io.stdout(`${JSON.stringify({ ok: false, code, error: message })}\n`);
-    } else {
-      io.stderr(`${code}: ${message}\n`);
-    }
+    const message = err instanceof Error ? err.message : String(err);
+    writeCliError(io, wantsJson, code, message);
     return 2;
   }
 
@@ -268,37 +411,35 @@ export async function runCli(argv, deps = {}) {
   const asJson = Boolean(flags.json);
   const cmd = positionals[0];
 
-  if (flags.version || flags.v || cmd === "version") {
-    if (cmd === "version" && positionals.length > 1) {
-      const message = `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Usage: hivra-sandbox --version [--json]`;
-      if (asJson) {
-        io.stdout(`${JSON.stringify({ ok: false, code: "invalid_request", error: message })}\n`);
-      } else {
-        io.stderr(`invalid_request: ${message}\n`);
-      }
-      return 2;
-    }
-    const version = readPackageVersion();
-    writeOut(io, { ok: true, name: "hivra-sandbox", version }, asJson, [`hivra-sandbox v${version}`]);
-    return 0;
-  }
-
-  if (!cmd || cmd === "help" || flags.help || flags.h) {
-    writeOut(io, asJson ? { ok: true, help: CLI_HELP_TEXT } : CLI_HELP_TEXT, asJson);
-    return 0;
-  }
-
-  const registry = deps.registry || createDefaultProviderRegistry({
-    hetzner: { apiToken: env.HETZNER_API_TOKEN },
-    aws: { authHeader: env.AWS_AUTH_HEADER, region: env.AWS_REGION },
-    gcp: { accessToken: env.GCP_ACCESS_TOKEN, project: env.GCP_PROJECT, zone: env.GCP_ZONE },
-    digitalocean: { apiToken: env.DIGITALOCEAN_API_TOKEN },
-    proxmox: { apiToken: env.PROXMOX_API_TOKEN, baseUrl: env.PROXMOX_BASE_URL, node: env.PROXMOX_NODE },
-    "hivra-cloud": { apiKey: env.HIVRA_API_KEY, baseUrl: env.HIVRA_API_URL },
-  });
-
   try {
+    if (flags.version || flags.v || cmd === "version") {
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.version, "version");
+      const maxPos = cmd === "version" ? 1 : 0;
+      assertNoExtraPositionals(positionals, maxPos, "hivra-sandbox --version [--json]");
+      const version = readPackageVersion();
+      writeOut(io, { ok: true, name: "hivra-sandbox", version }, asJson, [`hivra-sandbox v${version}`]);
+      return 0;
+    }
+
+    if (!cmd || cmd === "help" || flags.help || flags.h) {
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
+      const maxPos = cmd === "help" ? 1 : 0;
+      assertNoExtraPositionals(positionals, maxPos, "hivra-sandbox --help [--json]");
+      writeOut(io, asJson ? { ok: true, help: CLI_HELP_TEXT } : CLI_HELP_TEXT, asJson);
+      return 0;
+    }
+
+    const registry = deps.registry || createDefaultProviderRegistry({
+      hetzner: { apiToken: env.HETZNER_API_TOKEN },
+      aws: { authHeader: env.AWS_AUTH_HEADER, region: env.AWS_REGION },
+      gcp: { accessToken: env.GCP_ACCESS_TOKEN, project: env.GCP_PROJECT, zone: env.GCP_ZONE },
+      digitalocean: { apiToken: env.DIGITALOCEAN_API_TOKEN },
+      proxmox: { apiToken: env.PROXMOX_API_TOKEN, baseUrl: env.PROXMOX_BASE_URL, node: env.PROXMOX_NODE },
+      "hivra-cloud": { apiKey: env.HIVRA_API_KEY, baseUrl: env.HIVRA_API_URL },
+    });
+
     if (cmd === "providers") {
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.providers, "providers");
       assertNoExtraPositionals(positionals, 1, "hivra-sandbox providers [--json]");
       const providers = registry.list();
       writeOut(io, { ok: true, providers }, asJson, formatProvidersTable(providers));
@@ -306,6 +447,7 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (cmd === "tiers") {
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.tiers, "tiers");
       assertNoExtraPositionals(positionals, 1, "hivra-sandbox tiers [--json]");
       const tiers = [
         describeTierGuarantees("standard-encrypted"),
@@ -317,10 +459,11 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (cmd === "create") {
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.create, "create");
       assertNoExtraPositionals(
         positionals,
         1,
-        "hivra-sandbox create --provider <provider> [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--json]",
+        "hivra-sandbox create [--provider <provider>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--json]",
       );
       const providerName = String(flags.provider || "hivra-cloud");
       const driver = registry.get(providerName);
@@ -332,7 +475,10 @@ export async function runCli(argv, deps = {}) {
         accessdSha256: typeof flags["accessd-sha256"] === "string" ? flags["accessd-sha256"] : undefined,
         controlPlanePublicKeyPem:
           typeof flags["cp-pubkey-file"] === "string"
-            ? fs.readFileSync(flags["cp-pubkey-file"], "utf8")
+            ? readBoundedRegularFile(flags["cp-pubkey-file"], {
+                label: "--cp-pubkey-file",
+                maxBytes: MAX_KEY_FILE_BYTES,
+              })
             : undefined,
         enrollmentUrl: typeof flags["enrollment-url"] === "string" ? flags["enrollment-url"] : undefined,
       });
@@ -352,6 +498,7 @@ export async function runCli(argv, deps = {}) {
           `Unknown access subcommand "${String(sub)}". Expected grant, list, revoke, or log.`,
         );
       }
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS[`access:${sub}`], `access ${sub}`);
       if (!targetId) {
         const label = sub === "revoke" ? "<grant-id>" : "<id>";
         throw new SandboxError("invalid_request", `Usage: hivra-sandbox access ${sub} ${label}`);
@@ -364,13 +511,22 @@ export async function runCli(argv, deps = {}) {
         accessdUrl: typeof flags["accessd-url"] === "string" ? flags["accessd-url"] : undefined,
         guestPublicKeyPem:
           typeof flags["guest-pubkey-file"] === "string"
-            ? fs.readFileSync(flags["guest-pubkey-file"], "utf8")
+            ? readBoundedRegularFile(flags["guest-pubkey-file"], {
+                label: "--guest-pubkey-file",
+                maxBytes: MAX_KEY_FILE_BYTES,
+              })
             : undefined,
       };
 
       if (sub === "grant") {
-        const scopes = validateScopes(String(flags.scope || "").split(",").filter(Boolean));
-        const ttlSeconds = parseDurationSeconds(flags.ttl ?? BREAK_GLASS_DEFAULT_TTL_SECONDS);
+        let scopes;
+        let ttlSeconds;
+        try {
+          scopes = validateScopes(String(flags.scope || "").split(",").filter(Boolean));
+          ttlSeconds = parseDurationSeconds(flags.ttl ?? BREAK_GLASS_DEFAULT_TTL_SECONDS);
+        } catch (err) {
+          throw new SandboxError("invalid_request", err instanceof Error ? err.message : String(err));
+        }
         const reason = String(flags.reason || "").trim();
         if (!reason) throw new SandboxError("invalid_request", "--reason <reason> is required.");
         const result = await driver.issueBreakGlass(handle, {
@@ -419,6 +575,7 @@ export async function runCli(argv, deps = {}) {
       if (sub !== "verify") {
         throw new SandboxError("invalid_request", `Unknown audit subcommand "${String(sub)}". Expected verify.`);
       }
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS["audit:verify"], "audit verify");
       if (!targetId) {
         throw new SandboxError(
           "invalid_request",
@@ -434,10 +591,27 @@ export async function runCli(argv, deps = {}) {
           "--guest-pubkey-file <pem> is required for offline audit chain verification.",
         );
       }
-      const rawLog = JSON.parse(fs.readFileSync(flags.log, "utf8"));
+      const rawLogText = readBoundedRegularFile(flags.log, {
+        label: "--log",
+        maxBytes: MAX_AUDIT_LOG_FILE_BYTES,
+      });
+      const rawLog = JSON.parse(rawLogText);
       const entries = Array.isArray(rawLog) ? rawLog : rawLog?.entries;
-      const guestPubkeyPem = fs.readFileSync(flags["guest-pubkey-file"], "utf8");
-      const res = verifyAuditChain(entries, guestPubkeyPem, targetId);
+      const guestPubkeyPem = readBoundedRegularFile(flags["guest-pubkey-file"], {
+        label: "--guest-pubkey-file",
+        maxBytes: MAX_KEY_FILE_BYTES,
+      });
+      let res = verifyAuditChain(entries, guestPubkeyPem, targetId);
+      if (res.valid && res.entryCount === 0) {
+        res = {
+          valid: false,
+          entryCount: 0,
+          latestSeq: 0,
+          latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH,
+          brokenAtSeq: 1,
+          reason: "empty_audit_chain",
+        };
+      }
       const payload = { ok: res.valid, instanceId: targetId, ...res };
       writeOut(io, payload, asJson, formatAuditResult(targetId, res));
       return res.valid ? 0 : 1;
@@ -457,29 +631,78 @@ export async function runCli(argv, deps = {}) {
           `Unknown attestation subcommand "${String(sub)}". Expected verify.`,
         );
       }
+      const hasConfidentialRoots =
+        typeof flags["amd-root"] === "string" ||
+        typeof flags["intel-root"] === "string" ||
+        typeof flags["release-key"] === "string";
+      assertAllowedFlags(
+        flags,
+        hasConfidentialRoots
+          ? COMMAND_ALLOWED_FLAGS["attestation:verify:tier2"]
+          : COMMAND_ALLOWED_FLAGS["attestation:verify:tier1"],
+        hasConfidentialRoots ? "attestation verify (confidential)" : "attestation verify",
+      );
       if (!targetId) {
         throw new SandboxError("invalid_request", "Usage: hivra-sandbox attestation verify <id> --receipt <file>");
       }
       if (typeof flags.receipt !== "string") {
         throw new SandboxError("invalid_request", "--receipt <file> is required for offline attestation verification.");
       }
-      const doc = JSON.parse(fs.readFileSync(flags.receipt, "utf8"));
-      const hasConfidentialRoots =
-        typeof flags["amd-root"] === "string" ||
-        typeof flags["intel-root"] === "string" ||
-        typeof flags["release-key"] === "string";
+      const receiptText = readBoundedRegularFile(flags.receipt, {
+        label: "--receipt",
+        maxBytes: MAX_RECEIPT_FILE_BYTES,
+      });
+      const doc = JSON.parse(receiptText);
 
       const lockdownReceipt = doc?.receipt ?? doc?.lockdownReceipt;
       if (!hasConfidentialRoots && lockdownReceipt?.payload?.lockdownVersion === 1 && doc?.guestPublicKeyPem) {
         const expectedGuestSha =
           typeof flags["guest-pubkey-sha256"] === "string" ? flags["guest-pubkey-sha256"].trim().toLowerCase() : null;
-        if (expectedGuestSha) {
-          const actualSha = computePublicKeySha256(doc.guestPublicKeyPem);
-          if (actualSha !== expectedGuestSha) {
+        let pinnedFileSha = null;
+        if (typeof flags["guest-pubkey-file"] === "string") {
+          const pinnedPem = readBoundedRegularFile(flags["guest-pubkey-file"], {
+            label: "--guest-pubkey-file",
+            maxBytes: MAX_KEY_FILE_BYTES,
+          });
+          try {
+            pinnedFileSha = computePublicKeySha256(pinnedPem);
+          } catch {
+            const invalidPin = {
+              ok: false,
+              tier: "standard-encrypted",
+              valid: false,
+              guestPubkeyPinned: true,
+              reason: "invalid_pinned_guest_key",
+            };
+            writeOut(io, invalidPin, asJson, formatAttestationResult(targetId, invalidPin));
+            return 1;
+          }
+        }
+        const guestPubkeyPinned = Boolean(expectedGuestSha || pinnedFileSha);
+        if (guestPubkeyPinned) {
+          let actualSha;
+          try {
+            actualSha = computePublicKeySha256(doc.guestPublicKeyPem);
+          } catch {
+            const badKey = {
+              ok: false,
+              tier: "standard-encrypted",
+              valid: false,
+              guestPubkeyPinned,
+              reason: "invalid_guest_key",
+            };
+            writeOut(io, badKey, asJson, formatAttestationResult(targetId, badKey));
+            return 1;
+          }
+          if (
+            (expectedGuestSha && actualSha !== expectedGuestSha) ||
+            (pinnedFileSha && actualSha !== pinnedFileSha)
+          ) {
             const mismatch = {
               ok: false,
               tier: "standard-encrypted",
               valid: false,
+              guestPubkeyPinned,
               reason: "guest_pubkey_pin_mismatch",
             };
             writeOut(io, mismatch, asJson, formatAttestationResult(targetId, mismatch));
@@ -490,14 +713,23 @@ export async function runCli(argv, deps = {}) {
           instanceId: targetId,
           accessdSha256: typeof flags["accessd-sha256"] === "string" ? flags["accessd-sha256"].trim().toLowerCase() : undefined,
         });
-        const payload = { ok: res.valid, tier: "standard-encrypted", ...res };
+        const payload = { ok: res.valid, tier: "standard-encrypted", guestPubkeyPinned, ...res };
         writeOut(io, payload, asJson, formatAttestationResult(targetId, payload));
         return res.valid ? 0 : 1;
       }
 
-      const amdRoots = typeof flags["amd-root"] === "string" ? [fs.readFileSync(flags["amd-root"], "utf8")] : [];
-      const intelRoots = typeof flags["intel-root"] === "string" ? [fs.readFileSync(flags["intel-root"], "utf8")] : [];
-      const releaseKeys = typeof flags["release-key"] === "string" ? [fs.readFileSync(flags["release-key"], "utf8")] : [];
+      const amdRoots =
+        typeof flags["amd-root"] === "string"
+          ? [readBoundedRegularFile(flags["amd-root"], { label: "--amd-root", maxBytes: MAX_KEY_FILE_BYTES })]
+          : [];
+      const intelRoots =
+        typeof flags["intel-root"] === "string"
+          ? [readBoundedRegularFile(flags["intel-root"], { label: "--intel-root", maxBytes: MAX_KEY_FILE_BYTES })]
+          : [];
+      const releaseKeys =
+        typeof flags["release-key"] === "string"
+          ? [readBoundedRegularFile(flags["release-key"], { label: "--release-key", maxBytes: MAX_KEY_FILE_BYTES })]
+          : [];
       const res = verifyConfidentialReceipt({
         receipt: doc,
         trustedAmdRootsPem: amdRoots,
@@ -512,8 +744,9 @@ export async function runCli(argv, deps = {}) {
 
     if (cmd === "stop" || cmd === "destroy") {
       const targetId = positionals[1];
-      assertNoExtraPositionals(positionals, 2, `hivra-sandbox ${cmd} <id> --provider <provider>`);
-      if (!targetId) throw new SandboxError("invalid_request", `Usage: hivra-sandbox ${cmd} <id> --provider <provider>`);
+      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS[cmd], cmd);
+      assertNoExtraPositionals(positionals, 2, `hivra-sandbox ${cmd} <id> [--provider <provider>]`);
+      if (!targetId) throw new SandboxError("invalid_request", `Usage: hivra-sandbox ${cmd} <id> [--provider <provider>]`);
       if (cmd === "destroy" && flags["crypto-shred"] && flags["no-crypto-shred"]) {
         throw new SandboxError("invalid_request", "Cannot pass both --crypto-shred and --no-crypto-shred.");
       }
@@ -536,12 +769,8 @@ export async function runCli(argv, deps = {}) {
     throw new SandboxError("unknown_command", `Unknown command "${cmd}". Run "hivra-sandbox --help".`);
   } catch (err) {
     const code = err instanceof SandboxError ? err.code : "cli_error";
-    const message = redactSecrets(err instanceof Error ? err.message : String(err));
-    if (asJson) {
-      io.stdout(`${JSON.stringify({ ok: false, code, error: message })}\n`);
-    } else {
-      io.stderr(`${code}: ${message}\n`);
-    }
+    const message = err instanceof Error ? err.message : String(err);
+    writeCliError(io, asJson, code, message);
     return code === "invalid_request" || code === "unknown_command" ? 2 : 1;
   }
 }

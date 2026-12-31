@@ -29,10 +29,13 @@ test("assertSafeStageDir refuses staging inside the source repository, onto exis
   }
 });
 
-test("parseStageArgs rejects unknown flags and missing --out values", () => {
+test("parseStageArgs rejects unknown flags and missing --out values and accepts --out=<dir>", () => {
   assert.throws(() => parseStageArgs(["--bogus"]), /Unsupported argument/);
   assert.throws(() => parseStageArgs(["--out"]), /Missing value/);
   assert.throws(() => parseStageArgs(["--out", "--verify"]), /Missing value/);
+  assert.throws(() => parseStageArgs(["--out="]), /Missing value/);
+  assert.throws(() => parseStageArgs(["--out=   "]), /Missing value/);
+  assert.equal(parseStageArgs(["--out=/tmp/example"]).outDir, "/tmp/example");
   assert.equal(parseStageArgs(["--verify"]).verify, true);
 });
 
@@ -114,7 +117,7 @@ test("scanForbiddenStandaloneContent blocks dead npx @hivra/* commands, leaked d
   try {
     fs.writeFileSync(
       path.join(tmp, "README.md"),
-      "Run npx @hivra/sandbox on gVisor \u2014 Apache-2.0 public domain on hermesos.cloud from ashneil12/hivra-cloud\n",
+      "Run npm install -g @hivra/sandbox or npx --yes @hivra/sandbox on gVisor \u2014 MIT / Apache public domain on hermesos.cloud from ashneil12/hivra-cloud\n",
     );
     const violations = scanForbiddenStandaloneContent(tmp, ["README.md"]);
     const rules = violations.map((v) => v.rule).sort();

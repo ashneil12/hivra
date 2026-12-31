@@ -77,9 +77,6 @@ export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId)
   if (!Array.isArray(entries)) {
     return { valid: false, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "entries_not_array" };
   }
-  if (entries.length === 0) {
-    return { valid: true, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: null, reason: null };
-  }
   let pubKey;
   try {
     pubKey = createPublicKey(guestPublicKeyPem);
@@ -88,6 +85,9 @@ export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId)
     }
   } catch {
     return { valid: false, entryCount: entries.length, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "invalid_guest_key" };
+  }
+  if (entries.length === 0) {
+    return { valid: true, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: null, reason: null };
   }
 
   let expectedPrevHash = AUDIT_CHAIN_GENESIS_PREV_HASH;

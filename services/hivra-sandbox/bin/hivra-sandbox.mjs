@@ -18,7 +18,9 @@ function isExecutedDirectly() {
 if (isExecutedDirectly()) {
   const ignoreEpipe = (err) => {
     if (err && err.code === "EPIPE") {
-      process.exitCode = 0;
+      if (process.exitCode == null) {
+        process.exitCode = 0;
+      }
       return;
     }
     throw err;
@@ -33,6 +35,12 @@ if (isExecutedDirectly()) {
       }
     })
     .catch((err) => {
+      if (err && err.code === "EPIPE") {
+        if (process.exitCode == null) {
+          process.exitCode = 0;
+        }
+        return;
+      }
       try {
         const message = redactSecrets(err instanceof Error ? err.message : String(err));
         process.stderr.write(`cli_error: ${message}\n`);

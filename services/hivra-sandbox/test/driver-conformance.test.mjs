@@ -16,6 +16,7 @@ import {
   createSignedLockdownReceipt,
   runCli,
   signReferenceManifest,
+  verifyAuditChain,
   verifyReferenceManifest,
   verifySignedLockdownReceipt,
 } from "../src/index.mjs";
@@ -370,25 +371,235 @@ test("CLI ergonomics: --version, --help, tiers, offline audit verify, strict exi
     assert.equal(symProviders.status, 0, symProviders.stderr);
     assert.equal(JSON.parse(symProviders.stdout).providers.length, 6);
 
-    // 6. EPIPE safety when downstream consumer closes stdout early
-    const epipeResult = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [BIN_PATH, "--help"], {
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, NODE_NO_WARNINGS: "1" },
-      });
-      let errBuf = "";
-      child.stderr.on("data", (chunk) => {
-        errBuf += chunk.toString("utf8");
-      });
-      child.stdout.once("data", () => {
+    // 6. EPIPE safety: closed stdout preserves exit 0 on --help and preserves non-zero exit codes on errors/failures
+    const runClosedPipe = (args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [BIN_PATH, ...args], {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, NODE_NO_WARNINGS: "1" },
+        });
+        let errBuf = "";
+        child.stderr.on("data", (chunk) => {
+          errBuf += chunk.toString("utf8");
+        });
         child.stdout.destroy();
+        child.on("error", reject);
+        child.on("close", (code, signal) => resolve({ code, signal, stderr: errBuf }));
       });
-      child.on("error", reject);
-      child.on("close", (code, signal) => resolve({ code, signal, stderr: errBuf }));
-    });
-    assert.equal(epipeResult.code, 0, `expected clean exit 0 on EPIPE, got code=${epipeResult.code} signal=${epipeResult.signal} stderr=${epipeResult.stderr}`);
-    assert.equal(epipeResult.signal, null);
-    assert.ok(!/EPIPE|Unhandled|Error:/i.test(epipeResult.stderr), `unexpected EPIPE stderr: ${epipeResult.stderr}`);
+
+    const epipeOk = await runClosedPipe(["--help"]);
+    assert.equal(epipeOk.code, 0, `expected clean exit 0 on EPIPE, got code=${epipeOk.code} stderr=${epipeOk.stderr}`);
+    assert.equal(epipeOk.signal, null);
+    assert.ok(!/EPIPE|Unhandled|cli_error:/i.test(epipeOk.stderr), `unexpected EPIPE stderr: ${epipeOk.stderr}`);
+
+    const epipeInvalid = await runClosedPipe(["--unknown-flag", "--json"]);
+    assert.equal(epipeInvalid.code, 2, `expected exit 2 preserved on closed pipe, got ${epipeInvalid.code}`);
+    assert.equal(epipeInvalid.signal, null);
+
+    const epipeFailVerify = await runClosedPipe([
+      "audit",
+      "verify",
+      instanceId,
+      "--log",
+      tamperedLogPath,
+      "--guest-pubkey-file",
+      pubPath,
+      "--json",
+    ]);
+    assert.equal(epipeFailVerify.code, 1, `expected exit 1 preserved on closed pipe, got ${epipeFailVerify.code}`);
+    assert.equal(epipeFailVerify.signal, null);
+
+    // 7. Per-command flag allowlist, Tier 1 pinning vs unpinned notice, Tier 2 rejection of Tier 1 pin flags
+    {
+      let out = "";
+      let err = "";
+      const c = await runCli(["providers", "--provider", "hetzner"], {
+        io: { stdout: (s) => { out += s; }, stderr: (s) => { err += s; } },
+      });
+      assert.equal(c, 2);
+      assert.match(err, /not supported for "providers"/);
+    }
+    const lockdownSigned = createSignedLockdownReceipt(
+      {
+        instanceId,
+        luksActive: true,
+        luksUuid: "22222222-2222-4222-8222-222222222222",
+        sshKeysPurged: true,
+        cloudInitDisabled: true,
+        qgaExecDisabled: true,
+        serialConsoleDisabled: true,
+        accessdSha256: "a".repeat(64),
+      },
+      guestPriv,
+    );
+    const lockdownPath = path.join(tmp, "lockdown-pin.json");
+    const otherKeys = generateKeyPairSync("ed25519");
+    const otherPubPath = path.join(tmp, "other.pub.pem");
+    fs.writeFileSync(lockdownPath, JSON.stringify(lockdownSigned));
+    fs.writeFileSync(otherPubPath, otherKeys.publicKey.export({ type: "spki", format: "pem" }).toString());
+
+    // Passing --guest-pubkey-file with wrong key fails closed (never silently ignored)
+    {
+      let out = "";
+      const c = await runCli(
+        ["attestation", "verify", instanceId, "--receipt", lockdownPath, "--guest-pubkey-file", otherPubPath, "--json"],
+        { io: { stdout: (s) => { out += s; }, stderr: () => {} } },
+      );
+      assert.equal(c, 1);
+      const parsed = JSON.parse(out);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, "guest_pubkey_pin_mismatch");
+      assert.equal(parsed.guestPubkeyPinned, true);
+    }
+    // Passing --guest-pubkey-file with matching key succeeds and marks guestPubkeyPinned: true
+    {
+      let out = "";
+      const c = await runCli(
+        ["attestation", "verify", instanceId, "--receipt", lockdownPath, "--guest-pubkey-file", pubPath, "--json"],
+        { io: { stdout: (s) => { out += s; }, stderr: () => {} } },
+      );
+      assert.equal(c, 0);
+      const parsed = JSON.parse(out);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.guestPubkeyPinned, true);
+    }
+    // Unpinned Tier 1 attestation explicitly reports unpinned status in JSON and plain output
+    {
+      let out = "";
+      const c = await runCli(["attestation", "verify", instanceId, "--receipt", lockdownPath], {
+        io: { stdout: (s) => { out += s; }, stderr: () => {} },
+      });
+      assert.equal(c, 0);
+      assert.match(out, /unpinned self-signed receipt/);
+      assert.match(out, /--guest-pubkey-sha256/);
+    }
+    // Tier 2 flags reject Tier 1 pin flags loudly with exit 2
+    {
+      let err = "";
+      const c = await runCli(
+        [
+          "attestation",
+          "verify",
+          instanceId,
+          "--receipt",
+          lockdownPath,
+          "--release-key",
+          pubPath,
+          "--guest-pubkey-sha256",
+          "a".repeat(64),
+        ],
+        { io: { stdout: () => {}, stderr: (s) => { err += s; } } },
+      );
+      assert.equal(c, 2);
+      assert.match(err, /not supported/);
+    }
+    // Malformed guestPublicKeyPem in receipt returns structured invalid_guest_key (exit 1), not cli_error
+    {
+      const badPemReceipt = path.join(tmp, "bad-pem-receipt.json");
+      fs.writeFileSync(badPemReceipt, JSON.stringify({ ...lockdownSigned, guestPublicKeyPem: "not-a-pem" }));
+      let out = "";
+      const c = await runCli(
+        [
+          "attestation",
+          "verify",
+          instanceId,
+          "--receipt",
+          badPemReceipt,
+          "--guest-pubkey-sha256",
+          lockdownSigned.guestPubkeySha256,
+          "--json",
+        ],
+        { io: { stdout: (s) => { out += s; }, stderr: () => {} } },
+      );
+      assert.equal(c, 1);
+      const parsed = JSON.parse(out);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, "invalid_guest_key");
+    }
+
+    // 8. Bounded regular-file reads refuse symlinks, directories, and oversized files with exit 2
+    {
+      const receiptLink = path.join(tmp, "receipt-link.json");
+      fs.symlinkSync(lockdownPath, receiptLink);
+      let err = "";
+      const cLink = await runCli(["attestation", "verify", instanceId, "--receipt", receiptLink], {
+        io: { stdout: () => {}, stderr: (s) => { err += s; } },
+      });
+      assert.equal(cLink, 2);
+      assert.match(err, /symlink/i);
+
+      let errDir = "";
+      const cDir = await runCli(["attestation", "verify", instanceId, "--receipt", tmp], {
+        io: { stdout: () => {}, stderr: (s) => { errDir += s; } },
+      });
+      assert.equal(cDir, 2);
+      assert.match(errDir, /regular file/i);
+
+      const hugeKeyPath = path.join(tmp, "huge.pem");
+      fs.writeFileSync(hugeKeyPath, "A".repeat(70 * 1024));
+      let errHuge = "";
+      const cHuge = await runCli(
+        ["audit", "verify", instanceId, "--log", validLogPath, "--guest-pubkey-file", hugeKeyPath],
+        { io: { stdout: () => {}, stderr: (s) => { errHuge += s; } } },
+      );
+      assert.equal(cHuge, 2);
+      assert.match(errHuge, /maximum allowed size/i);
+    }
+
+    // 9. Empty offline audit log fails closed and invalid guest key fails even on empty array
+    {
+      assert.equal(verifyAuditChain([], "not-a-valid-pem", instanceId).reason, "invalid_guest_key");
+      const emptyLogPath = path.join(tmp, "audit-empty.json");
+      fs.writeFileSync(emptyLogPath, JSON.stringify({ entries: [] }));
+      let out = "";
+      const c = await runCli(
+        ["audit", "verify", instanceId, "--log", emptyLogPath, "--guest-pubkey-file", pubPath, "--json"],
+        { io: { stdout: (s) => { out += s; }, stderr: () => {} } },
+      );
+      assert.equal(c, 1);
+      const parsed = JSON.parse(out);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, "empty_audit_chain");
+    }
+
+    // 10. Extra args on --version / --help rejected with exit 2 and redacted; access grant invalid scope/ttl -> exit 2; --json after -- ignored; help includes hivra.cloud
+    {
+      let err = "";
+      const cVer = await runCli(["--version", "Bearer secret123456789"], {
+        io: { stdout: () => {}, stderr: (s) => { err += s; } },
+      });
+      assert.equal(cVer, 2);
+      assert.ok(!err.includes("secret123456789"));
+      assert.match(err, /Bearer \[redacted\]/);
+
+      let errHelp = "";
+      const cHelp = await runCli(["help", "extra"], {
+        io: { stdout: () => {}, stderr: (s) => { errHelp += s; } },
+      });
+      assert.equal(cHelp, 2);
+      assert.match(errHelp, /Unexpected extra/);
+
+      let errScope = "";
+      const cScope = await runCli(
+        ["access", "grant", instanceId, "--scope", "root:all", "--reason", "test"],
+        { io: { stdout: () => {}, stderr: (s) => { errScope += s; } } },
+      );
+      assert.equal(cScope, 2);
+      assert.match(errScope, /Invalid scope/);
+
+      let outDash = "";
+      let errDash = "";
+      const cDash = await runCli(["providers", "--", "--json"], {
+        io: { stdout: (s) => { outDash += s; }, stderr: (s) => { errDash += s; } },
+      });
+      assert.equal(cDash, 2);
+      assert.equal(outDash, "");
+      assert.match(errDash, /Unexpected extra/);
+
+      let helpOut = "";
+      assert.equal(await runCli(["--help"], { io: { stdout: (s) => { helpOut += s; }, stderr: () => {} } }), 0);
+      assert.match(helpOut, /https:\/\/hivra\.cloud/);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

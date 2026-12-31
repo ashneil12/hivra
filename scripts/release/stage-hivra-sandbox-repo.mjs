@@ -55,8 +55,12 @@ const FORBIDDEN_STANDALONE_STRINGS = Object.freeze([
   { label: "em-dash-in-copy", pattern: /\u2014/, onlyFiles: USER_FACING_COPY_FILES },
   { label: "commercial-billing-route", pattern: /\/api\/billing\b|\/api\/ops\b|\/api\/webhooks\/(?:stripe|clerk|apple)\b/i },
   { label: "public-domain-in-copy", pattern: /\bpublic domain\b/i, onlyFiles: USER_FACING_COPY_FILES },
-  { label: "license-name-in-marketing-readme", pattern: /\bApache[- ]2\.0\b|\bApache\s+License\b/i, onlyFiles: new Set(["README.md"]) },
-  { label: "unpublished-npx-package-in-copy", pattern: /\bnpx\s+(?:-y\s+)?@hivra\/[a-z0-9-]+/i, onlyFiles: USER_FACING_COPY_FILES },
+  { label: "license-name-in-marketing-readme", pattern: /\bApache[- ]2\.0\b|\bApache\s+License\b|\bApache\b|\bMIT\b/i, onlyFiles: new Set(["README.md"]) },
+  {
+    label: "unpublished-npx-package-in-copy",
+    pattern: /\b(?:npx\s+(?:(?:-y|--yes)\s+)?|npm\s+(?:i|install)\s+(?:-g|--global)\s+)@hivra\/[a-z0-9-]+/i,
+    onlyFiles: USER_FACING_COPY_FILES,
+  },
 ]);
 
 const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
@@ -234,11 +238,26 @@ function buildStandaloneGitignore() {
 }
 
 export function scanForbiddenStandaloneContent(stageDir, relPaths) {
+  const realStageDir = realpathSync(stageDir);
   const violations = [];
   for (const rel of relPaths) {
-    const abs = path.join(stageDir, rel);
+    const normalizedRel = String(rel || "").replace(/\\/g, "/");
+    const relParts = normalizedRel.split("/");
+    if (
+      !normalizedRel ||
+      path.isAbsolute(normalizedRel) ||
+      relParts.some((p) => !p || p === "." || p === "..")
+    ) {
+      violations.push({ path: rel, rule: "unexpected-binary-file" });
+      continue;
+    }
+    const abs = path.resolve(realStageDir, normalizedRel);
+    if (!isInside(realStageDir, abs) || !isInside(realStageDir, realpathSync(abs))) {
+      violations.push({ path: rel, rule: "unexpected-binary-file" });
+      continue;
+    }
     const bytes = readFileSync(abs);
-    if (isVerifiedMediaAsset(rel, bytes)) {
+    if (isVerifiedMediaAsset(normalizedRel, bytes)) {
       const latin1 = bytes.toString("latin1");
       for (const rule of MEDIA_FORBIDDEN_LITERALS) {
         if (rule.pattern.test(latin1)) {
@@ -253,8 +272,8 @@ export function scanForbiddenStandaloneContent(stageDir, relPaths) {
     }
     const text = bytes.toString("utf8");
     for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
-      if (rule.onlyFiles && !rule.onlyFiles.has(rel)) continue;
-      if (rule.exemptFiles && rule.exemptFiles.has(rel)) continue;
+      if (rule.onlyFiles && !rule.onlyFiles.has(normalizedRel)) continue;
+      if (rule.exemptFiles && rule.exemptFiles.has(normalizedRel)) continue;
       if (rule.pattern.test(text)) {
         violations.push({ path: rel, rule: rule.label });
       }
@@ -310,21 +329,23 @@ export function stageHivraSandboxRepo({
   requireDemoGif = true,
 } = {}) {
   let ephemeralParent = null;
-  let stageDir;
-  if (outDir) {
-    stageDir = assertSafeStageDir(sourceRoot, outDir);
-  } else if (verify) {
-    ephemeralParent = mkdtempSync(path.join(os.tmpdir(), "hivra-sandbox-verify-"));
-    stageDir = assertSafeStageDir(sourceRoot, path.join(ephemeralParent, "hivra-sandbox"));
-  } else {
-    throw new Error("Stage output directory is required (--out <dir>) unless --verify is used.");
-  }
-
-  const pkgRoot = path.join(sourceRoot, "services/hivra-sandbox");
-  const rootLicensePath = path.join(sourceRoot, "LICENSE");
-
+  let stageDir = null;
+  let createdStageDir = false;
   let succeeded = false;
+
   try {
+    if (outDir) {
+      stageDir = assertSafeStageDir(sourceRoot, outDir);
+    } else if (verify) {
+      ephemeralParent = mkdtempSync(path.join(os.tmpdir(), "hivra-sandbox-verify-"));
+      stageDir = assertSafeStageDir(sourceRoot, path.join(ephemeralParent, "hivra-sandbox"));
+    } else {
+      throw new Error("Stage output directory is required (--out <dir>) unless --verify is used.");
+    }
+
+    const pkgRoot = path.join(sourceRoot, "services/hivra-sandbox");
+    const rootLicensePath = path.join(sourceRoot, "LICENSE");
+
     if (lstatSync(pkgRoot).isSymbolicLink() || !lstatSync(pkgRoot).isDirectory()) {
       throw new Error("Standalone package root must be a regular directory (symlinks refused).");
     }
@@ -338,7 +359,8 @@ export function stageHivraSandboxRepo({
     }
 
     const sourceFiles = collectRegularFiles(pkgRoot);
-    mkdirSync(stageDir, { recursive: true });
+    mkdirSync(stageDir);
+    createdStageDir = true;
 
     const stagedEntries = [];
     const writeStaged = (rel, bytes, mode = 0o644) => {
@@ -512,7 +534,7 @@ export function stageHivraSandboxRepo({
   } finally {
     if (ephemeralParent) {
       rmSync(ephemeralParent, { recursive: true, force: true });
-    } else if (!succeeded) {
+    } else if (!succeeded && createdStageDir && stageDir) {
       rmSync(stageDir, { recursive: true, force: true });
     }
   }
@@ -528,11 +550,17 @@ export function parseStageArgs(argv) {
     const arg = argv[i];
     if (arg === "--out") {
       const next = argv[i + 1];
-      if (!next || next.startsWith("-")) {
+      if (!next || next.trim() === "" || next.startsWith("-")) {
         throw new Error("Missing value for --out.");
       }
       outDir = next;
       i += 1;
+    } else if (arg.startsWith("--out=")) {
+      const val = arg.slice("--out=".length);
+      if (!val || val.trim() === "" || val.startsWith("-")) {
+        throw new Error("Missing value for --out.");
+      }
+      outDir = val;
     } else if (arg === "--no-verify") {
       verify = false;
     } else if (arg === "--verify" || arg === "--check") {
