@@ -1200,6 +1200,29 @@ it("hivra-mem CLI, --version, and mcp-stdio default to local-first offline markd
       assert.match(linkErrRes.stderr, framingRe);
     }
 
+    const runClosed = (binPath, args, { closeStdout = false, closeStderr = false } = {}) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ["--no-warnings", binPath, ...args], {
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        if (closeStdout) child.stdout.destroy();
+        else child.stdout.resume();
+        if (closeStderr) child.stderr.destroy();
+        else child.stderr.resume();
+        child.on("error", reject);
+        child.on("close", (code, signal) => resolve({ code, signal }));
+      });
+
+    for (const binPath of [MEM_BIN, LINK_BIN]) {
+      assert.deepEqual(await runClosed(binPath, ["--help"], { closeStdout: true }), { code: 0, signal: null });
+      assert.deepEqual(await runClosed(binPath, ["bogus-subcommand"], { closeStderr: true }), { code: 1, signal: null });
+      assert.deepEqual(
+        await runClosed(binPath, ["bogus-subcommand"], { closeStdout: true, closeStderr: true }),
+        { code: 1, signal: null },
+      );
+    }
+
     const statusOut = JSON.parse(await runNodeBin(MEM_BIN, ["status"], env));
     assert.equal(statusOut.configured, false);
     assert.equal(statusOut.mode, "local-offline");

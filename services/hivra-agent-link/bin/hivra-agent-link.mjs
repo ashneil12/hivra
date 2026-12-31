@@ -11,12 +11,17 @@ import { runSessionStartHook } from "../src/session-hook.mjs";
 const argv = process.argv.slice(2);
 const sub = argv[0];
 
-for (const stream of [process.stdout, process.stderr]) {
-  stream.on("error", (err) => {
-    if (err?.code === "EPIPE") process.exit(0);
-    throw err;
-  });
-}
+process.stdout.on("error", (err) => {
+  if (err?.code === "EPIPE") {
+    if (process.exitCode == null) process.exitCode = 0;
+    return;
+  }
+  throw err;
+});
+process.stderr.on("error", (err) => {
+  if (err?.code === "EPIPE") return;
+  throw err;
+});
 
 function readAgentLinkVersion() {
   try {

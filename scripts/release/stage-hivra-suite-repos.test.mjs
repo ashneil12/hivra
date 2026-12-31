@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,7 +42,7 @@ test("parseCliArgs parses --repo, --out, --check, rejects unknown flags and flag
   assert.throws(() => parseCliArgs(["--out"]), /Missing value for --out/);
 });
 
-test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, passes hygiene/tests/pack, pins CI SHAs, and enforces PUBLISH HOLD", () => {
+test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, passes hygiene/tests/pack, pins CI SHAs, and enforces PUBLISH HOLD", async () => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-suite-stage-"));
   try {
     const out1 = path.join(parent, "run-1");
@@ -211,6 +211,28 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.ok(
           fleetHelpOut.includes("Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud"),
           "hivra-fleet --help must include the exact https://hivra.cloud framing line",
+        );
+        const runClosedFleet = (args, { closeStdout = false, closeStderr = false } = {}) =>
+          new Promise((resolve, reject) => {
+            const child = spawn(process.execPath, ["--no-warnings", fleetBinPath, ...args], {
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            if (closeStdout) child.stdout.destroy();
+            else child.stdout.resume();
+            if (closeStderr) child.stderr.destroy();
+            else child.stderr.resume();
+            child.on("error", reject);
+            child.on("close", (code, signal) => resolve({ code, signal }));
+          });
+        assert.deepEqual(await runClosedFleet(["--help"], { closeStdout: true }), { code: 0, signal: null });
+        assert.deepEqual(await runClosedFleet(["bogus-cmd"], { closeStderr: true }), { code: 2, signal: null });
+        assert.deepEqual(
+          await runClosedFleet(["bogus-cmd"], { closeStdout: true, closeStderr: true }),
+          { code: 2, signal: null },
+        );
+        assert.deepEqual(
+          await runClosedFleet(["bogus-cmd", "--json"], { closeStdout: true, closeStderr: true }),
+          { code: 2, signal: null },
         );
         assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
 

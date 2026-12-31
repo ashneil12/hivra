@@ -442,15 +442,17 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
-  const ignoreEpipe = (err) => {
-    if (err && err.code === "EPIPE") {
-      process.exitCode = 0;
+  process.stdout.on("error", (err) => {
+    if (err?.code === "EPIPE") {
+      if (process.exitCode == null) process.exitCode = 0;
       return;
     }
     throw err;
-  };
-  process.stdout.on("error", ignoreEpipe);
-  process.stderr.on("error", ignoreEpipe);
+  });
+  process.stderr.on("error", (err) => {
+    if (err?.code === "EPIPE") return;
+    throw err;
+  });
   runFleetCli(process.argv.slice(2))
     .then((code) => {
       if (typeof code === "number" && code !== 0) {
