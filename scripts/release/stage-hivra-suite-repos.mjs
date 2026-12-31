@@ -1316,7 +1316,7 @@ const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x
 const MEDIA_FORBIDDEN_LITERALS = [
   { label: "private-repo-in-media", pattern: /ashneil12\/hivra-cloud/i },
   { label: "hermesos-domain-in-media", pattern: /hermesos\.cloud/i },
-  { label: "private-key-in-media", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { label: "private-key-in-media", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i },
 ];
 
 function isVerifiedMediaAsset(rel, bytes) {
@@ -1524,7 +1524,7 @@ function finalizeAndVerifyStage({
     GIT_COMMITTER_EMAIL: "noreply@hivra.cloud",
   };
   execFileSync("git", ["-C", stageDir, "init", "-b", "main"], { stdio: "pipe", env: gitEnv });
-  execFileSync("git", ["-C", stageDir, "add", "."], { stdio: "pipe", env: gitEnv });
+  execFileSync("git", ["-C", stageDir, "add", "-f", "-A"], { stdio: "pipe", env: gitEnv });
 
   const hygieneFindings = inspectPublicTree(stageDir, { allowPrivateManagedPaths: false });
   if (hygieneFindings.length > 0) {

@@ -281,6 +281,7 @@ export async function runCli(
     stderr = process.stderr,
     fetchImpl = globalThis.fetch,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    executeLocalMemoryToolImpl = executeLocalMemoryTool,
   } = {},
 ) {
   const { positionals, flags } = parseArgs(argv);
@@ -1553,7 +1554,7 @@ export async function runCli(
       return 1;
     }
     if (cfgInfo.status === "missing" || flags.local) {
-      const localResult = await executeLocalMemoryTool({
+      const localResult = await executeLocalMemoryToolImpl({
         name: toolName,
         arguments: toolArgs,
         stateDir: effectiveStateDir,
@@ -1568,6 +1569,12 @@ export async function runCli(
           (localResult.isError ? stderr : stdout).write(text + "\n");
         }
         return localResult.isError ? 1 : 0;
+      }
+      if (flags.local) {
+        stderr.write(
+          "Local offline memory module is unavailable in this installation; refusing to fall back to the remote gateway when --local is set.\n",
+        );
+        return 1;
       }
     }
 

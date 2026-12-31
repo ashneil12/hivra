@@ -269,12 +269,19 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
       Buffer.from("-----BEGIN " + "PRIVATE KEY-----", "ascii"),
       Buffer.from([0x3b]),
     ]);
+    const lowerKeyGif = Buffer.concat([
+      Buffer.from("GIF89a", "ascii"),
+      Buffer.from([1, 0, 1, 0, 0, 0, 0]),
+      Buffer.from("-----begin " + "rsa private key-----", "ascii"),
+      Buffer.from([0x3b]),
+    ]);
     fs.writeFileSync(path.join(tmp, "docs/assets/demo.gif"), validGif);
     fs.writeFileSync(path.join(tmp, "docs/assets/fake.gif"), Buffer.from("NOTGIF\0ashneil12/hivra-cloud"));
     fs.writeFileSync(path.join(tmp, "docs/assets/fake-text.gif"), "ashneil12/hivra-cloud\n");
     fs.writeFileSync(path.join(tmp, "docs/assets/truncated.gif"), truncatedGif);
     fs.writeFileSync(path.join(tmp, "docs/assets/smuggled.gif"), smuggledGif);
     fs.writeFileSync(path.join(tmp, "docs/assets/key-smuggle.gif"), keyGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/lower-key-smuggle.gif"), lowerKeyGif);
     fs.writeFileSync(path.join(tmp, "src/smuggle.mjs"), Buffer.from("export const repo = 'ashneil12/hivra-cloud';\0"));
     fs.writeFileSync(path.join(tmp, "src/disguised.gif"), validGif);
 
@@ -285,6 +292,7 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
       "docs/assets/truncated.gif",
       "docs/assets/smuggled.gif",
       "docs/assets/key-smuggle.gif",
+      "docs/assets/lower-key-smuggle.gif",
       "docs/assets/../../src/disguised.gif",
       "src/smuggle.mjs",
       "src/disguised.gif",
@@ -295,6 +303,7 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
       { path: "docs/assets/truncated.gif", rule: "private-managed-repo-ref" },
       { path: "docs/assets/smuggled.gif", rule: "private-repo-in-media" },
       { path: "docs/assets/key-smuggle.gif", rule: "private-key-in-media" },
+      { path: "docs/assets/lower-key-smuggle.gif", rule: "private-key-in-media" },
       { path: "docs/assets/../../src/disguised.gif", rule: "unexpected-binary-file" },
       { path: "src/smuggle.mjs", rule: "unexpected-binary-file" },
       { path: "src/disguised.gif", rule: "unexpected-binary-file" },

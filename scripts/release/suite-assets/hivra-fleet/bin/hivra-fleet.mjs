@@ -145,10 +145,20 @@ function writeOut(stdout, json, payload, lines) {
 }
 
 function writeErr(stdout, stderr, json, cmd, message) {
-  if (json) {
-    stdout.write(`${JSON.stringify({ ok: false, command: cmd, error: message }, null, 2)}\n`);
-  } else {
-    stderr.write(`Error: ${message}\n`);
+  try {
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: false, command: cmd, error: message }, null, 2)}\n`);
+    } else {
+      stderr.write(`Error: ${message}\n`);
+    }
+  } catch {
+    if (json) {
+      try {
+        stderr.write(`Error: ${message}\n`);
+      } catch {
+        // Ignore broken pipe on stderr.
+      }
+    }
   }
 }
 
@@ -430,9 +440,18 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
-  runFleetCli(process.argv.slice(2)).then((code) => {
-    if (typeof code === "number" && code !== 0) {
-      process.exitCode = code;
-    }
-  });
+  runFleetCli(process.argv.slice(2))
+    .then((code) => {
+      if (typeof code === "number" && code !== 0) {
+        process.exitCode = code;
+      }
+    })
+    .catch((err) => {
+      try {
+        process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      } catch {
+        // Ignore broken pipe on stderr.
+      }
+      process.exitCode = 2;
+    });
 }

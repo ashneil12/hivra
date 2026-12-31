@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
+import { scrubSecretsFromText } from "./capture-hook.mjs";
+
 let cachedLocalMemoryModulePromise = null;
 
 export async function loadLocalMemoryModule() {
@@ -28,8 +30,13 @@ export function resolveFallbackLocalMemoryDir({
 const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
 const FORBIDDEN_SLUG_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
+function isManagedWorkflowTag(tag) {
+  const norm = String(tag || "").trim().toLowerCase();
+  return norm.startsWith("status-") || norm === "claimed";
+}
+
 function deriveFallbackSlug(prefix, rawTitle, localMem) {
-  const titleText = String(rawTitle || "").trim();
+  const titleText = scrubSecretsFromText(String(rawTitle || "").trim());
   const cleaned = titleText
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -395,7 +402,7 @@ export async function executeLocalMemoryTool({
       }
       const body = `${metaLines.join("\n")}\n\n${content}`;
       const baseTags = (Array.isArray(args.tags) ? args.tags : []).filter(
-        (t) => !String(t).startsWith("status-") && String(t) !== "claimed",
+        (t) => !isManagedWorkflowTag(t),
       );
       const tags = ["handoff", `status-${status}`, ...baseTags];
       if (status === "in_progress" || status === "done") tags.push("claimed");
@@ -447,9 +454,7 @@ export async function executeLocalMemoryTool({
       }
       const actor = typeof args.actor_label === "string" && args.actor_label.trim() ? args.actor_label.trim() : "local-agent";
       const note = typeof args.note === "string" && args.note.trim() ? ` - ${args.note.trim()}` : "";
-      const filteredTags = (page.tags || []).filter(
-        (t) => !String(t).startsWith("status-") && String(t) !== "claimed",
-      );
+      const filteredTags = (page.tags || []).filter((t) => !isManagedWorkflowTag(t));
       filteredTags.push("handoff", `status-${status}`);
       if (status === "in_progress" || status === "done") filteredTags.push("claimed");
       const updated = localMem.rememberLocalMemory({

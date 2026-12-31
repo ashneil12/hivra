@@ -18,7 +18,9 @@ const SESSION_HEALTH_FILENAME = "session-health.json";
 const PAGES_DIRNAME = "pages";
 const MAX_PAGE_BYTES = 128 * 1024;
 const MAX_READ_FILE_BYTES = MAX_PAGE_BYTES + 16 * 1024;
+const MAX_INDEX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TAGS = 64;
+const MAX_RAW_TAGS = 256;
 const MAX_SOURCE_CHARS = 64;
 const FORBIDDEN_SLUG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_TRACKED_SESSIONS = 100;
@@ -69,6 +71,47 @@ function sha256Hex(text) {
   return crypto.createHash("sha256").update(String(text ?? ""), "utf8").digest("hex");
 }
 
+function truncateUtf8Head(text, maxBytes) {
+  const str = String(text || "");
+  if (maxBytes <= 0 || !str) return "";
+  if (Buffer.byteLength(str, "utf8") <= maxBytes) return str;
+  let bytes = 0;
+  let end = 0;
+  while (end < str.length) {
+    const cp = str.codePointAt(end);
+    const charLen = cp > 0xffff ? 2 : 1;
+    const byteLen = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (bytes + byteLen > maxBytes) break;
+    bytes += byteLen;
+    end += charLen;
+  }
+  return str.slice(0, end);
+}
+
+function truncateUtf8Tail(text, maxBytes) {
+  const str = String(text || "");
+  if (maxBytes <= 0 || !str) return "";
+  if (Buffer.byteLength(str, "utf8") <= maxBytes) return str;
+  let bytes = 0;
+  let start = str.length;
+  while (start > 0) {
+    let charLen = 1;
+    let cp = str.charCodeAt(start - 1);
+    if (cp >= 0xdc00 && cp <= 0xdfff && start >= 2) {
+      const high = str.charCodeAt(start - 2);
+      if (high >= 0xd800 && high <= 0xdbff) {
+        charLen = 2;
+        cp = ((high - 0xd800) << 10) + (cp - 0xdc00) + 0x10000;
+      }
+    }
+    const byteLen = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (bytes + byteLen > maxBytes) break;
+    bytes += byteLen;
+    start -= charLen;
+  }
+  return str.slice(start);
+}
+
 function ensureDirSecure(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
@@ -95,9 +138,14 @@ export function resolveLocalMemoryDir(localMemoryDir, { homeDir = os.homedir(), 
 }
 
 export function sanitizeMemorySlug(rawSlug) {
-  const raw = String(rawSlug || "").trim().toLowerCase();
+  const rawInput = String(rawSlug || "").trim();
+  const safeLabel = scrubSecretsFromText(rawInput);
+  if (!rawInput || rawInput.includes("..") || rawInput.includes("\\")) {
+    throw new Error(`Invalid memory slug "${safeLabel}".`);
+  }
+  const raw = safeLabel.trim().toLowerCase();
   if (!raw || raw.includes("..") || raw.includes("\\")) {
-    throw new Error(`Invalid memory slug "${rawSlug}".`);
+    throw new Error(`Invalid memory slug "${safeLabel}".`);
   }
   const parts = raw
     .split("/")
@@ -113,7 +161,7 @@ export function sanitizeMemorySlug(rawSlug) {
     )
     .filter(Boolean);
   if (parts.length === 0 || parts.some((p) => p === "." || p === "..")) {
-    throw new Error(`Invalid memory slug "${rawSlug}".`);
+    throw new Error(`Invalid memory slug "${safeLabel}".`);
   }
   const sliced = trimEdgeChar(parts.join("/").slice(0, 120), "/");
   const finalParts = sliced.split("/").filter((p) => p && p !== "." && p !== "..");
@@ -121,7 +169,7 @@ export function sanitizeMemorySlug(rawSlug) {
     finalParts.length === 0 ||
     finalParts.some((p) => FORBIDDEN_SLUG_KEYS.has(p))
   ) {
-    throw new Error(`Invalid memory slug "${rawSlug}".`);
+    throw new Error(`Invalid memory slug "${safeLabel}".`);
   }
   return finalParts.join("/");
 }
@@ -164,8 +212,10 @@ function sanitizeTags(tags) {
   if (!Array.isArray(tags)) return [];
   const seen = new Set();
   const out = [];
-  for (const raw of tags) {
+  const limit = Math.min(tags.length, MAX_RAW_TAGS);
+  for (let i = 0; i < limit; i += 1) {
     if (out.length >= MAX_TAGS) break;
+    const raw = tags[i];
     const cleaned = trimEdgeChar(
       scrubSecretsFromText(String(raw || ""))
         .trim()
@@ -224,7 +274,7 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
   }
   const header = text.slice(4, endIdx);
   const body = text.slice(bodyStart).trim();
-  const meta = {};
+  const meta = Object.create(null);
   for (const line of header.split("\n")) {
     const colon = line.indexOf(":");
     if (colon <= 0) continue;
@@ -269,7 +319,13 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
 function scanPagesIndexFromDisk(baseDir) {
   const pDir = pagesDirPath(baseDir);
   const pages = Object.create(null);
-  if (fs.existsSync(pDir)) {
+  let pDirSt = null;
+  try {
+    pDirSt = fs.lstatSync(pDir);
+  } catch {
+    pDirSt = null;
+  }
+  if (pDirSt && !pDirSt.isSymbolicLink() && pDirSt.isDirectory()) {
     for (const entry of fs.readdirSync(pDir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
       try {
@@ -363,7 +419,13 @@ function withLocalMemoryLock(baseDir, fn, { timeoutMs = 2000 } = {}) {
 
 function loadIndex(baseDir) {
   const idxPath = indexFilePath(baseDir);
-  if (fs.existsSync(idxPath)) {
+  let st = null;
+  try {
+    st = fs.lstatSync(idxPath);
+  } catch {
+    st = null;
+  }
+  if (st && !st.isSymbolicLink() && st.isFile() && st.size <= MAX_INDEX_FILE_BYTES) {
     try {
       const parsed = JSON.parse(fs.readFileSync(idxPath, "utf8"));
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.pages && typeof parsed.pages === "object" && !Array.isArray(parsed.pages)) {
@@ -571,7 +633,18 @@ export function getLocalMemoryStats({ localMemoryDir, homeDir = os.homedir(), en
 export function readLocalMemoryPage({ slug, localMemoryDir, homeDir = os.homedir(), env = process.env } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const safeSlug = sanitizeMemorySlug(slug);
-  const filePath = path.join(pagesDirPath(dir), slugToFilename(safeSlug));
+  const pDir = pagesDirPath(dir);
+  let pDirSt;
+  try {
+    pDirSt = fs.lstatSync(pDir);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return null;
+    throw err;
+  }
+  if (pDirSt.isSymbolicLink() || !pDirSt.isDirectory()) {
+    throw new Error(`Refusing to read local memory page "${safeSlug}" from non-directory or symlinked pages directory.`);
+  }
+  const filePath = path.join(pDir, slugToFilename(safeSlug));
   let st;
   try {
     st = fs.lstatSync(filePath);
@@ -595,7 +668,7 @@ export function readLocalMemoryPage({ slug, localMemoryDir, homeDir = os.homedir
   };
 }
 
-export function inferLocalPageScopeAndProject(page, aliases = {}) {
+export function inferLocalPageScopeAndProject(page, aliases = Object.create(null)) {
   const slug = String(page?.slug || "").toLowerCase();
   const tags = Array.isArray(page?.tags) ? page.tags.map((t) => String(t).toLowerCase()) : [];
   const rawScope = page?.memoryScope || null;
@@ -614,7 +687,8 @@ export function inferLocalPageScopeAndProject(page, aliases = {}) {
     if (!rawProj && slug.startsWith("checkpoint/")) rawProj = slug.slice("checkpoint/".length);
     if (!rawProj && slug.startsWith("sessions/precompact-")) rawProj = slug.slice("sessions/precompact-".length);
     const norm = normalizeProjectSlug(rawProj);
-    projectSlug = norm ? (aliases[norm] || norm) : null;
+    projectSlug =
+      norm && aliases && Object.prototype.hasOwnProperty.call(aliases, norm) ? aliases[norm] || norm : norm;
   }
   const expiresAt = typeof page?.expiresAt === "string" && page.expiresAt.trim() ? page.expiresAt.trim() : null;
   const expired = Boolean(expiresAt && Number.isFinite(Date.parse(expiresAt)) && Date.parse(expiresAt) <= Date.now());
@@ -642,8 +716,8 @@ export function rememberLocalMemory({
 } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const safeSlug = sanitizeMemorySlug(slug);
-  const cleanTitle = scrubSecretsFromText(String(title || "").trim()).slice(0, 200);
-  const cleanBody = scrubSecretsFromText(String(content || "").trim()).slice(0, MAX_PAGE_BYTES);
+  const cleanTitle = truncateUtf8Head(scrubSecretsFromText(String(title || "").trim()), 200).trim();
+  const cleanBody = truncateUtf8Head(scrubSecretsFromText(String(content || "").trim()), MAX_PAGE_BYTES).trim();
   if (!cleanTitle || !cleanBody) {
     throw new Error("Both title and body are required to save a local memory page.");
   }
@@ -666,7 +740,7 @@ export function rememberLocalMemory({
     let nextBody = cleanBody;
     if (isAppend && existing?.content) {
       const combined = `${existing.content}\n\n${cleanBody}`;
-      nextBody = combined.length > MAX_PAGE_BYTES ? combined.slice(combined.length - MAX_PAGE_BYTES) : combined;
+      nextBody = truncateUtf8Tail(combined, MAX_PAGE_BYTES).trim();
     }
     const nextTags = sanitizeTags(isAppend ? [...(existing?.tags || []), ...(tags || [])] : (tags || []));
     const rawReceipt = evidence?.receiptDigest ?? (isAppend ? existing?.receiptDigest : null) ?? null;

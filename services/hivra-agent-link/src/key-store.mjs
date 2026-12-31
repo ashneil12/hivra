@@ -126,7 +126,38 @@ export function getKeyPath(stateDir) {
 }
 
 export function inspectConfig(stateDir) {
-  const configPath = getConfigPath(stateDir);
+  const dir = resolveStateDir(stateDir);
+  const configPath = path.join(dir, "config.json");
+  let dirSt;
+  try {
+    dirSt = fs.lstatSync(dir);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { status: "missing", config: null, configPath, error: null };
+    }
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: `Unable to stat gateway state directory: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (dirSt.isSymbolicLink()) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway state directory must not be a symlink.",
+    };
+  }
+  if (!dirSt.isDirectory()) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway state path is not a directory.",
+    };
+  }
   let st;
   try {
     st = fs.lstatSync(configPath);
@@ -177,12 +208,27 @@ export function inspectConfig(stateDir) {
       error: "Gateway config.json must be a JSON object.",
     };
   }
-  if (!parsed.gatewayUrl || !parsed.orgId || !parsed.principalId || !parsed.publicKey) {
+  const gatewayUrlRaw = typeof parsed.gatewayUrl === "string" ? parsed.gatewayUrl.trim() : "";
+  const orgId = typeof parsed.orgId === "string" ? parsed.orgId.trim() : "";
+  const principalId = typeof parsed.principalId === "string" ? parsed.principalId.trim() : "";
+  const publicKey = typeof parsed.publicKey === "string" ? parsed.publicKey.trim() : "";
+  if (!gatewayUrlRaw || !orgId || !principalId || !publicKey) {
     return {
       status: "error",
       config: null,
       configPath,
-      error: "Gateway config.json is missing required fields (gatewayUrl, orgId, principalId, publicKey).",
+      error: "Gateway config.json is missing required non-empty string fields (gatewayUrl, orgId, principalId, publicKey).",
+    };
+  }
+  let normalizedGatewayUrl;
+  try {
+    normalizedGatewayUrl = validateGatewayUrl(gatewayUrlRaw);
+  } catch (err) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
   return {
@@ -190,10 +236,10 @@ export function inspectConfig(stateDir) {
     configPath,
     error: null,
     config: {
-      gatewayUrl: (() => { let u = String(parsed.gatewayUrl).trim(); while (u.endsWith("/")) u = u.slice(0, -1); return u; })(),
-      orgId: String(parsed.orgId),
-      principalId: String(parsed.principalId),
-      publicKey: String(parsed.publicKey),
+      gatewayUrl: normalizedGatewayUrl,
+      orgId,
+      principalId,
+      publicKey,
     },
   };
 }
