@@ -519,12 +519,18 @@ describe("brain-link-seed — buildBrainLinkSeedScript", () => {
       const expectedBin = path.join(home, ".local", "bin", "hivra-agent-link");
       expect(fs.existsSync(expectedBin)).toBe(true);
       expect(fs.existsSync(path.join(home, ".hivra", "brain-link", "runtime", "src", "peer-roster.mjs"))).toBe(true);
+      expect(fs.existsSync(path.join(home, ".hivra", "brain-link", "runtime", "src", "local-fallback.mjs"))).toBe(true);
       const cfg = fs.readFileSync(cfgPath, "utf8");
       expect(cfg).toContain(`command: ${JSON.stringify(expectedBin)}`);
       // Verify the self-installed CLI loads cleanly (proves no ERR_MODULE_NOT_FOUND)
       const helpRes = spawnSync(process.execPath, [expectedBin, "--help"], { encoding: "utf8" });
       if (helpRes.status !== 0) {
         throw new Error(`self-installed CLI --help failed (${helpRes.status}): ${helpRes.stderr}`);
+      }
+      const memBin = path.join(home, ".local", "bin", "hivra-mem");
+      const memHelpRes = spawnSync(process.execPath, [memBin, "--help"], { encoding: "utf8" });
+      if (memHelpRes.status !== 0) {
+        throw new Error(`self-installed hivra-mem --help failed (${memHelpRes.status}): ${memHelpRes.stderr}`);
       }
     } finally {
       fs.rmSync(home, { recursive: true, force: true });

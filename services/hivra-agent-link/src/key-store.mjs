@@ -19,7 +19,19 @@ export function resolveStateDir(stateDir) {
 }
 
 function ensureStateDir(dir) {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let st = null;
+  try {
+    st = fs.lstatSync(dir);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+  if (st) {
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error("Gateway state directory must not be a symlink or non-directory.");
+    }
+  } else {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
   try {
     fs.chmodSync(dir, 0o700);
   } catch {
@@ -125,30 +137,131 @@ export function getKeyPath(stateDir) {
   return path.join(resolveStateDir(stateDir), "agent.key");
 }
 
-export function loadConfig(stateDir) {
-  const configPath = getConfigPath(stateDir);
-  if (!fs.existsSync(configPath)) {
-    return null;
+export function inspectConfig(stateDir) {
+  const dir = resolveStateDir(stateDir);
+  const configPath = path.join(dir, "config.json");
+  let dirSt;
+  try {
+    dirSt = fs.lstatSync(dir);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { status: "missing", config: null, configPath, error: null };
+    }
+    return {
+      status: "error",
+      stateDirError: true,
+      config: null,
+      configPath,
+      error: `Unable to stat gateway state directory: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (dirSt.isSymbolicLink()) {
+    return {
+      status: "error",
+      stateDirError: true,
+      config: null,
+      configPath,
+      error: "Gateway state directory must not be a symlink.",
+    };
+  }
+  if (!dirSt.isDirectory()) {
+    return {
+      status: "error",
+      stateDirError: true,
+      config: null,
+      configPath,
+      error: "Gateway state path is not a directory.",
+    };
+  }
+  let st;
+  try {
+    st = fs.lstatSync(configPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { status: "missing", config: null, configPath, error: null };
+    }
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: `Unable to stat gateway config: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (st.isSymbolicLink()) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json must not be a symlink.",
+    };
+  }
+  if (!st.isFile()) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json is not a regular file.",
+    };
   }
   let parsed;
   try {
     const raw = fs.readFileSync(configPath, "utf8");
     parsed = JSON.parse(raw);
   } catch {
-    return null;
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json is unreadable or contains invalid JSON.",
+    };
   }
-  if (!parsed || typeof parsed !== "object") {
-    return null;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json must be a JSON object.",
+    };
   }
-  if (!parsed.gatewayUrl || !parsed.orgId || !parsed.principalId || !parsed.publicKey) {
-    return null;
+  const gatewayUrlRaw = typeof parsed.gatewayUrl === "string" ? parsed.gatewayUrl.trim() : "";
+  const orgId = typeof parsed.orgId === "string" ? parsed.orgId.trim() : "";
+  const principalId = typeof parsed.principalId === "string" ? parsed.principalId.trim() : "";
+  const publicKey = typeof parsed.publicKey === "string" ? parsed.publicKey.trim() : "";
+  if (!gatewayUrlRaw || !orgId || !principalId || !publicKey) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: "Gateway config.json is missing required non-empty string fields (gatewayUrl, orgId, principalId, publicKey).",
+    };
+  }
+  let normalizedGatewayUrl;
+  try {
+    normalizedGatewayUrl = validateGatewayUrl(gatewayUrlRaw);
+  } catch (err) {
+    return {
+      status: "error",
+      config: null,
+      configPath,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
   return {
-    gatewayUrl: (() => { let u = String(parsed.gatewayUrl).trim(); while (u.endsWith("/")) u = u.slice(0, -1); return u; })(),
-    orgId: String(parsed.orgId),
-    principalId: String(parsed.principalId),
-    publicKey: String(parsed.publicKey),
+    status: "configured",
+    configPath,
+    error: null,
+    config: {
+      gatewayUrl: normalizedGatewayUrl,
+      orgId,
+      principalId,
+      publicKey,
+    },
   };
+}
+
+export function loadConfig(stateDir) {
+  const inspected = inspectConfig(stateDir);
+  return inspected.status === "configured" ? inspected.config : null;
 }
 
 /**
@@ -156,7 +269,10 @@ export function loadConfig(stateDir) {
  * into <stateDir>/config.json with mode 0600. Never writes private keys, nonces, or tokens.
  */
 export function validateGatewayUrl(rawUrl) {
-  let trimmed = String(rawUrl || "").trim();
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || /[?#@]/.test(trimmed)) {
+    throw new Error("gatewayUrl must not contain credentials, query parameters, or fragments.");
+  }
   let parsed;
   try {
     parsed = new URL(trimmed);
@@ -171,8 +287,9 @@ export function validateGatewayUrl(rawUrl) {
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
     throw new Error(`Refusing insecure gatewayUrl scheme "${parsed.protocol}" for non-loopback host "${host}".`);
   }
-  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
-  return trimmed;
+  let canonical = `${parsed.origin}${parsed.pathname}`;
+  while (canonical.endsWith("/")) canonical = canonical.slice(0, -1);
+  return canonical;
 }
 
 export function saveConfig(stateDir, cfg) {
@@ -189,6 +306,15 @@ export function saveConfig(stateDir, cfg) {
     publicKey: String(cfg.publicKey),
   };
   const configPath = path.join(dir, "config.json");
+  let existingSt = null;
+  try {
+    existingSt = fs.lstatSync(configPath);
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+  if (existingSt && (existingSt.isSymbolicLink() || !existingSt.isFile())) {
+    throw new Error("Gateway config.json must not be a symlink or non-regular file.");
+  }
   const tmpPath = `${configPath}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + "\n", { mode: 0o600 });
   try { fs.chmodSync(tmpPath, 0o600); } catch {}

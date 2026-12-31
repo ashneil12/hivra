@@ -108,6 +108,66 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
 
       const pkgJson = JSON.parse(fs.readFileSync(path.join(stagedRepoDir, "package.json"), "utf8"));
       assert.ok(Array.isArray(pkgJson.files) && pkgJson.files.length > 0, `Missing files allowlist in ${entry1.repoName}`);
+
+      if (entry1.repoName === "hivra-memory") {
+        const readme = fs.readFileSync(path.join(stagedRepoDir, "README.md"), "utf8");
+        assert.match(readme, /docs\/assets\/demo\.gif/);
+        assert.match(readme, /hivra-mem/);
+        assert.match(readme, /hivra-agent-link/);
+        assert.match(
+          readme,
+          /hivra-agent-link init --gateway https:\/\/hivra\.cloud --org <org-id> --principal <principal-id> --nonce/,
+        );
+        assert.doesNotMatch(readme, /hivra-agent-link init[^\n]*--name/);
+        assert.match(readme, /work locally offline out of the box/i);
+        const connectSection = readme.slice(readme.indexOf("### Connect Coding Agents"));
+        const codeStart = connectSection.indexOf("```bash");
+        const codeEnd = connectSection.indexOf("\n```", codeStart);
+        const connectCode = connectSection.slice(codeStart, codeEnd);
+        const installIdx = connectCode.indexOf("npm install -g .");
+        const initIdx = connectCode.indexOf("hivra-agent-link init ");
+        const hooksIdx = connectCode.indexOf("hivra-agent-link install-hooks");
+        const mcpIdx = connectCode.indexOf("hivra-agent-link mcp");
+        assert.ok(installIdx > 0 && initIdx > installIdx && hooksIdx > initIdx && mcpIdx > hooksIdx, "hivra-memory Connect Coding Agents must order global install & gateway init before install-hooks and mcp");
+        assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
+        assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
+
+        const nestedReadme = fs.readFileSync(path.join(stagedRepoDir, "services/hivra-agent-link/README.md"), "utf8");
+        assert.doesNotMatch(nestedReadme, /canary\.hermesos\.cloud/);
+        assert.doesNotMatch(nestedReadme, /npx\s+-y\s+@hivra\/agent-link/);
+        assert.doesNotMatch(nestedReadme, /\u2014/);
+
+        const packFiles = JSON.parse(
+          execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: stagedRepoDir, encoding: "utf8" }),
+        )[0].files.map((f) => f.path);
+        assert.equal(packFiles.includes("docs/assets/demo.gif"), false, "docs/assets/demo.gif must stay out of npm tarball");
+      }
+
+      if (entry1.repoName === "hivra-fleet") {
+        const readme = fs.readFileSync(path.join(stagedRepoDir, "README.md"), "utf8");
+        assert.match(readme, /docs\/assets\/demo\.gif/);
+        assert.match(readme, /bin\/hivra-fleet\.mjs/);
+        assert.match(readme, /hivra_connector\.py/);
+        assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
+        assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
+        const connectorReadme = fs.readFileSync(path.join(stagedRepoDir, "services/host-connector/README.md"), "utf8");
+        assert.doesNotMatch(connectorReadme, /\(\.\.\/host-relay-worker\/\)/);
+        assert.doesNotMatch(connectorReadme, /`dashboard\/bootstrap\/home-connector\/`/);
+        assert.doesNotMatch(connectorReadme, /`dashboard\/bootstrap\/local-bridge\/`/);
+        assert.equal(pkgJson.bin?.["hivra-fleet"], "./bin/hivra-fleet.mjs");
+        assert.equal(pkgJson.files.includes("bin/"), true);
+        const fleetBinPath = path.join(stagedRepoDir, "bin/hivra-fleet.mjs");
+        assert.equal(fs.existsSync(fleetBinPath), true);
+        assert.notEqual(fs.statSync(fleetBinPath).mode & 0o111, 0, "bin/hivra-fleet.mjs must be executable");
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
+
+        const packFiles = JSON.parse(
+          execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: stagedRepoDir, encoding: "utf8" }),
+        )[0].files.map((f) => f.path);
+        assert.equal(packFiles.includes("bin/hivra-fleet.mjs"), true, "bin/hivra-fleet.mjs must be packed");
+        assert.equal(packFiles.includes("docs/assets/demo.gif"), false, "docs/assets/demo.gif must stay out of npm tarball");
+      }
     }
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
@@ -191,6 +251,63 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
     ]);
     const nestedRules = violations.filter((v) => v.path === "services/demo/README.md").map((v) => v.rule);
     assert.deepEqual(nestedRules, ["license-name-in-marketing-readme"]);
+
+    // Verify magic-byte-scoped docs/assets/ media allowlist and NUL-byte smuggling detection
+    fs.mkdirSync(path.join(tmp, "docs/assets"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
+    const validGif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.from([1, 0, 1, 0, 0, 0, 0, 0x3b])]);
+    const truncatedGif = Buffer.from("GIF89a123456\nashneil12/hivra-cloud\n", "ascii");
+    const smuggledGif = Buffer.concat([
+      Buffer.from("GIF89a", "ascii"),
+      Buffer.from([1, 0, 1, 0, 0, 0, 0]),
+      Buffer.from("ashneil12/hivra-cloud", "ascii"),
+      Buffer.from([0x3b]),
+    ]);
+    const keyGif = Buffer.concat([
+      Buffer.from("GIF89a", "ascii"),
+      Buffer.from([1, 0, 1, 0, 0, 0, 0]),
+      Buffer.from("-----BEGIN " + "PRIVATE KEY-----", "ascii"),
+      Buffer.from([0x3b]),
+    ]);
+    const lowerKeyGif = Buffer.concat([
+      Buffer.from("GIF89a", "ascii"),
+      Buffer.from([1, 0, 1, 0, 0, 0, 0]),
+      Buffer.from("-----begin " + "rsa private key-----", "ascii"),
+      Buffer.from([0x3b]),
+    ]);
+    fs.writeFileSync(path.join(tmp, "docs/assets/demo.gif"), validGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/fake.gif"), Buffer.from("NOTGIF\0ashneil12/hivra-cloud"));
+    fs.writeFileSync(path.join(tmp, "docs/assets/fake-text.gif"), "ashneil12/hivra-cloud\n");
+    fs.writeFileSync(path.join(tmp, "docs/assets/truncated.gif"), truncatedGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/smuggled.gif"), smuggledGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/key-smuggle.gif"), keyGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/lower-key-smuggle.gif"), lowerKeyGif);
+    fs.writeFileSync(path.join(tmp, "src/smuggle.mjs"), Buffer.from("export const repo = 'ashneil12/hivra-cloud';\0"));
+    fs.writeFileSync(path.join(tmp, "src/disguised.gif"), validGif);
+
+    const mediaViolations = scanForbiddenStandaloneContent(tmp, [
+      "docs/assets/demo.gif",
+      "docs/assets/fake.gif",
+      "docs/assets/fake-text.gif",
+      "docs/assets/truncated.gif",
+      "docs/assets/smuggled.gif",
+      "docs/assets/key-smuggle.gif",
+      "docs/assets/lower-key-smuggle.gif",
+      "docs/assets/../../src/disguised.gif",
+      "src/smuggle.mjs",
+      "src/disguised.gif",
+    ]);
+    assert.deepEqual(mediaViolations, [
+      { path: "docs/assets/fake.gif", rule: "unexpected-binary-file" },
+      { path: "docs/assets/fake-text.gif", rule: "private-managed-repo-ref" },
+      { path: "docs/assets/truncated.gif", rule: "private-managed-repo-ref" },
+      { path: "docs/assets/smuggled.gif", rule: "private-repo-in-media" },
+      { path: "docs/assets/key-smuggle.gif", rule: "private-key-in-media" },
+      { path: "docs/assets/lower-key-smuggle.gif", rule: "private-key-in-media" },
+      { path: "docs/assets/../../src/disguised.gif", rule: "unexpected-binary-file" },
+      { path: "src/smuggle.mjs", rule: "unexpected-binary-file" },
+      { path: "src/disguised.gif", rule: "unexpected-binary-file" },
+    ]);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

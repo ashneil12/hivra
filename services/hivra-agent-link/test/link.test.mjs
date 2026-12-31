@@ -1148,7 +1148,7 @@ it("cloud session-hook and hivra-mem peer CLI group LOCAL vs CLOUD agents and fa
   }
 });
 
-it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call shape when unconfigured", async () => {
+it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call shape when gateway is unavailable", async () => {
   const { handleJsonRpcMessage } = await import("../src/mcp-stdio.mjs");
   const osMod = await import("node:os");
   const fsMod = await import("node:fs");
@@ -1157,13 +1157,769 @@ it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call sh
   try {
     const res = await handleJsonRpcMessage(
       { jsonrpc: "2.0", id: 42, method: "tools/list", params: {} },
-      { stateDir: emptyDir },
+      { stateDir: emptyDir, allowLocalFallback: false },
     );
     assert.equal(res.id, 42);
     assert.ok(res.error && typeof res.error.code === "number");
     assert.equal(res.result, undefined);
   } finally {
     fsMod.rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+it("hivra-mem CLI, --version, and mcp-stdio default to local-first offline markdown memory when unconfigured", async () => {
+  const { handleJsonRpcMessage } = await import("../src/mcp-stdio.mjs");
+  const dir = makeTempDir();
+  const env = { ...process.env, HIVRA_BRAIN_LINK_DIR: dir };
+  delete env.HIVRA_LOCAL_MEMORY_DIR;
+  try {
+    const memVer = await runNodeBin(MEM_BIN, ["--version"], env);
+    assert.match(memVer.trim(), /^hivra-mem v\d+\.\d+\.\d+/);
+    const linkVer = await runNodeBin(LINK_BIN, ["-v"], env);
+    assert.match(linkVer.trim(), /^hivra-agent-link v\d+\.\d+\.\d+/);
+
+    const statusOut = JSON.parse(await runNodeBin(MEM_BIN, ["status"], env));
+    assert.equal(statusOut.configured, false);
+    assert.equal(statusOut.mode, "local-offline");
+
+    const emptyBrief = await runNodeBin(MEM_BIN, ["brief"], env);
+    assert.match(emptyBrief, /HIVRA LOCAL MEMORY/);
+
+    const remOut = await runNodeBin(
+      MEM_BIN,
+      ["remember", "API Limits", "Keep rate limit at 15/min", "--tags", "api,security", "--pinned"],
+      env,
+    );
+    assert.match(remOut, /Saved local memory page "api-limits"/);
+
+    const recallOut = await runNodeBin(MEM_BIN, ["recall", "rate limit", "--limit", "5"], env);
+    assert.match(recallOut, /api-limits/);
+
+    const readOut = await runNodeBin(MEM_BIN, ["read", "api-limits"], env);
+    assert.match(readOut, /Keep rate limit at 15\/min/);
+
+    const listOut = await runNodeBin(MEM_BIN, ["list", "--pinned"], env);
+    assert.match(listOut, /api-limits/);
+
+    const briefOut = await runNodeBin(MEM_BIN, ["brief"], env);
+    assert.match(briefOut, /API Limits/);
+
+    const handoffOut = await runNodeBin(
+      MEM_BIN,
+      ["handoff", "Release PR", "Ready for QA", "--status", "open"],
+      env,
+    );
+    assert.match(handoffOut, /Published local handoff "handoff\/release-pr"/);
+
+    const claimOut = await runNodeBin(
+      MEM_BIN,
+      ["claim", "handoff/release-pr", "--expected-revision", "1", "--status", "in_progress", "--note", "Testing"],
+      env,
+    );
+    assert.match(claimOut, /Claimed local handoff "handoff\/release-pr" -> in_progress \(revision 2\)/);
+
+    const epOut = await runNodeBin(MEM_BIN, ["episode", "Deployed v1.4 cleanly", "--tags", "deploy"], env);
+    assert.match(epOut, /Logged local episode "episodes\//);
+
+    const zoomOut = await runNodeBin(MEM_BIN, ["zoom"], env);
+    assert.match(zoomOut, /episodes\//);
+
+    // Unconfigured mcp-stdio serves local-first memory tools cleanly with zero -32000 error
+    const toolsRes = await handleJsonRpcMessage(
+      { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} },
+      { stateDir: dir },
+    );
+    assert.equal(toolsRes.error, undefined);
+    assert.ok(Array.isArray(toolsRes.result?.tools) && toolsRes.result.tools.length === 11);
+
+    const callRes = await handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 8,
+        method: "tools/call",
+        params: { name: "memory_recall", arguments: { query: "rate limit" } },
+      },
+      { stateDir: dir },
+    );
+    assert.equal(callRes.error, undefined);
+    assert.equal(callRes.result?.isError, false);
+    assert.match(callRes.result?.content?.[0]?.text || "", /api-limits/);
+
+    const forgetOut = await runNodeBin(MEM_BIN, ["forget", "api-limits"], env);
+    assert.match(forgetOut, /Archived local memory page "api-limits"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("Stage 2 Pass 2 security regressions (@theo P1-1, P1-2, P1-4, P2): config-error fail-closed, secret/symlink/__proto__ guards, Unicode/scoping/handoff state machine", async () => {
+  const { handleJsonRpcMessage } = await import("../src/mcp-stdio.mjs");
+  const { runCli } = await import("../src/cli.mjs");
+  const { executeLocalMemoryTool } = await import("../src/local-fallback.mjs");
+  const localMem = await import("../../hivra-cli/src/local-memory.mjs");
+  const dir = makeTempDir();
+  const secretHostFile = path.join(dir, "host-secret.txt");
+  fs.writeFileSync(secretHostFile, "TOP_SECRET_HOST_CONTENT_DO_NOT_READ\n");
+  const env = { ...process.env, HIVRA_BRAIN_LINK_DIR: dir };
+  delete env.HIVRA_LOCAL_MEMORY_DIR;
+
+  const captureCli = async (argv, stateDir = dir) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(argv, {
+      stateDir,
+      stdout: { write: (s) => { out += String(s); } },
+      stderr: { write: (s) => { err += String(s); } },
+    });
+    return { code, out, err };
+  };
+
+  try {
+    // P2-2: hivra-agent-link --json --version works regardless of flag order
+    const linkJsonVer = JSON.parse(await runNodeBin(LINK_BIN, ["--json", "--version"], env));
+    assert.equal(linkJsonVer.ok, true);
+    assert.equal(linkJsonVer.name, "hivra-agent-link");
+    assert.match(linkJsonVer.version, /^\d+\.\d+\.\d+/);
+
+    // P1-1: Corrupt config.json fails closed in CLI and MCP (unless --local is explicitly passed)
+    const corruptDir = makeTempDir();
+    try {
+      fs.writeFileSync(path.join(corruptDir, "config.json"), "{truncated json", { mode: 0o600 });
+      const statusRes = await captureCli(["status"], corruptDir);
+      assert.equal(statusRes.code, 1);
+      const parsedStatus = JSON.parse(statusRes.out);
+      assert.equal(parsedStatus.configured, false);
+      assert.equal(parsedStatus.mode, "config-error");
+
+      const failBrief = await captureCli(["brief"], corruptDir);
+      assert.equal(failBrief.code, 1);
+      assert.match(failBrief.err, /Gateway config error/);
+
+      const explicitLocalBrief = await captureCli(["brief", "--local"], corruptDir);
+      assert.equal(explicitLocalBrief.code, 0);
+      assert.match(explicitLocalBrief.out, /HIVRA LOCAL MEMORY/);
+
+      const mcpCorruptList = await handleJsonRpcMessage(
+        { jsonrpc: "2.0", id: 101, method: "tools/list", params: {} },
+        { stateDir: corruptDir },
+      );
+      assert.equal(mcpCorruptList.error?.code, -32000);
+      assert.match(mcpCorruptList.error?.message || "", /Gateway config error/);
+
+      // Broken symlink config.json also fails closed
+      fs.unlinkSync(path.join(corruptDir, "config.json"));
+      fs.symlinkSync("/nonexistent/broken-config.json", path.join(corruptDir, "config.json"));
+      const symlinkStatus = await captureCli(["status"], corruptDir);
+      assert.equal(symlinkStatus.code, 1);
+      assert.equal(JSON.parse(symlinkStatus.out).mode, "config-error");
+    } finally {
+      fs.rmSync(corruptDir, { recursive: true, force: true });
+    }
+
+    // P1-2: Unscrubbed/unbounded source + tags cap + __proto__ slug + symlink read refusal
+    assert.throws(() => localMem.sanitizeMemorySlug("__proto__"), /Invalid memory slug/);
+    const protoRes = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Proto", content: "Body", slug: "__proto__" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(protoRes.isError, true);
+
+    const syntheticBearer = "Bearer " + "x".repeat(40);
+    const bigTags = Array.from({ length: 100 }, (_, i) => `tag-${i}`);
+    const scrubbedRes = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: {
+        title: "Secret Source Test",
+        content: "Safe note",
+        source: `${syntheticBearer}-${"a".repeat(200)}`,
+        tags: bigTags,
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(scrubbedRes.isError, false);
+    const localMemDir = path.join(dir, "local-memory");
+    const savedPage = localMem.readLocalMemoryPage({ slug: "secret-source-test", localMemoryDir: localMemDir, env });
+    assert.ok(savedPage.source.length <= 64, `Expected source <= 64 chars, got ${savedPage.source.length}`);
+    assert.doesNotMatch(savedPage.source, new RegExp("x".repeat(20)));
+    assert.equal(savedPage.tags.length, 64);
+
+    // Symlink placed inside pages/ must be refused by readLocalMemoryPage / MCP memory_read
+    const symlinkPage = path.join(localMemDir, "pages", "evil-link.md");
+    fs.symlinkSync(secretHostFile, symlinkPage);
+    assert.throws(
+      () => localMem.readLocalMemoryPage({ slug: "evil-link", localMemoryDir: localMemDir, env }),
+      /symlink/i,
+    );
+    const mcpSymlinkRead = await executeLocalMemoryTool({
+      name: "memory_read",
+      arguments: { slug: "evil-link" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(mcpSymlinkRead.isError, true);
+    assert.doesNotMatch(mcpSymlinkRead.content[0].text, /TOP_SECRET_HOST_CONTENT/);
+    fs.unlinkSync(symlinkPage);
+
+    // P1-4a: Non-ASCII titles do not collide/overwrite; ".." in title succeeds safely
+    const jp1 = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "日本語の引き継ぎ", content: "Task one" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    const jp2 = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "別のタスク", content: "Task two" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(jp1.isError, false);
+    assert.equal(jp2.isError, false);
+    const slug1 = jp1.content[0].text.match(/"([^"]+)"/)?.[1];
+    const slug2 = jp2.content[0].text.match(/"([^"]+)"/)?.[1];
+    assert.ok(slug1 && slug2 && slug1 !== slug2, `Expected distinct non-ASCII handoff slugs, got ${slug1} vs ${slug2}`);
+
+    const dotDotTitle = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Migration 1.0..2.0", content: "Upgrade steps" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(dotDotTitle.isError, false);
+    assert.match(dotDotTitle.content[0].text, /migration-1\.0-2\.0/);
+
+    // P1-4b: Project scoping, --global, source filtering on recall, and brief project/limit
+    await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Alpha Fact", content: "Shared keyword omega", project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Beta Fact", content: "Shared keyword omega", project: "beta" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Global Rule", content: "Shared keyword omega", memory_scope: "global" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+
+    const alphaOnly = await executeLocalMemoryTool({
+      name: "memory_recall",
+      arguments: { query: "omega", project: "alpha", scope: "current" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.match(alphaOnly.content[0].text, /alpha-fact/);
+    assert.doesNotMatch(alphaOnly.content[0].text, /beta-fact/);
+
+    const globalOnly = await executeLocalMemoryTool({
+      name: "memory_recall",
+      arguments: { query: "omega", scope: "global" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.match(globalOnly.content[0].text, /global-rule/);
+    assert.doesNotMatch(globalOnly.content[0].text, /alpha-fact/);
+
+    const briefAlpha = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "alpha", limit: 3 },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(briefAlpha.isError, false);
+    assert.match(briefAlpha.content[0].text, /Active project scope: `alpha`/);
+
+    // P1-4c: memory_claim/handoff state-machine, non-handoff refusal, status & integer expected_revision validation
+    const claimRegular = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "alpha-fact", expected_revision: 1, status: "in_progress" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(claimRegular.isError, true);
+    assert.match(claimRegular.content[0].text, /not a handoff/i);
+
+    const badStatusHandoff = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "Bad Status", content: "Body", status: "bogus" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(badStatusHandoff.isError, true);
+
+    const boolRevRemember = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: "Bool Rev", content: "Body", expected_revision: true },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(boolRevRemember.isError, true);
+
+    await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: { title: "Reopenable Task", content: "Initial handoff", status: "open", project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    const boolRevClaim = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "handoff/reopenable-task", expected_revision: true, status: "in_progress" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(boolRevClaim.isError, true);
+
+    const extractOpenHandoffs = (briefText) => {
+      const m = String(briefText || "").match(/## Open Handoffs\n([\s\S]*?)(?:\n## |\nOther projects|$)/);
+      return m ? m[1] : "";
+    };
+    const claimedRes = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "handoff/reopenable-task", expected_revision: 1, status: "in_progress" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(claimedRes.isError, false);
+    const briefWhileClaimed = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.doesNotMatch(extractOpenHandoffs(briefWhileClaimed.content[0].text), /Reopenable Task/);
+
+    const reopenedRes = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: { slug: "handoff/reopenable-task", expected_revision: 2, status: "open" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(reopenedRes.isError, false);
+    const briefAfterReopen = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.match(extractOpenHandoffs(briefAfterReopen.content[0].text), /Reopenable Task/);
+
+    // P2-4: Filtered-empty message distinct from empty-store message
+    const filteredEmpty = await executeLocalMemoryTool({
+      name: "memory_list",
+      arguments: { tag: "definitely-no-such-tag" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(filteredEmpty.isError, false);
+    assert.match(filteredEmpty.content[0].text, /matched the specified filters/i);
+
+    // Pass 3 P1-1: Explicit --local MUST fail closed (never fall through to remote fetch) when local module is absent
+    const remoteStateDir = path.join(dir, "configured-remote");
+    fs.mkdirSync(remoteStateDir, { recursive: true });
+    const { ensureAgentKeyPair, saveConfig, inspectConfig, loadConfig } = await import("../src/key-store.mjs");
+    const { publicKey } = ensureAgentKeyPair(remoteStateDir);
+    saveConfig(remoteStateDir, {
+      gatewayUrl: "https://hivra.cloud",
+      orgId: "00000000-0000-4000-8000-000000000010",
+      principalId: "00000000-0000-4000-8000-000000000021",
+      publicKey,
+    });
+    let remoteFetchCalled = false;
+    let localOutBuf = "";
+    let localErrBuf = "";
+    const localFailCode = await runCli(["remember", "Offline Secret", "Do not upload", "--local"], {
+      stateDir: remoteStateDir,
+      stdout: { write(chunk) { localOutBuf += String(chunk); return true; } },
+      stderr: { write(chunk) { localErrBuf += String(chunk); return true; } },
+      fetchImpl: async () => {
+        remoteFetchCalled = true;
+        throw new Error("remote gateway must not be called when --local is set");
+      },
+      executeLocalMemoryToolImpl: async () => null,
+    });
+    assert.equal(localFailCode, 1);
+    assert.equal(remoteFetchCalled, false);
+    assert.equal(localOutBuf, "");
+    assert.match(localErrBuf, /refusing to fall back to the remote gateway/i);
+
+    // Pass 3 P1-2: Multi-byte CJK & 4-byte emoji pages truncate by UTF-8 byte length (never bricking read/append/replace)
+    const cjkSaved = localMem.rememberLocalMemory({
+      title: "CJK Note",
+      slug: "notes/cjk-byte-cap",
+      content: "あ".repeat(55000),
+      localMemoryDir: localMemDir,
+      env,
+    });
+    assert.ok(Buffer.byteLength(cjkSaved.content, "utf8") <= 128 * 1024);
+    const cjkRead = localMem.readLocalMemoryPage({ slug: "notes/cjk-byte-cap", localMemoryDir: localMemDir, env });
+    assert.ok(cjkRead && cjkRead.content.length > 0);
+    const assertValidSurrogates = (text, label) => {
+      assert.equal(text.includes("\uFFFD"), false, `${label}: must not contain replacement char`);
+      for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = text.charCodeAt(i + 1);
+          assert.ok(next >= 0xdc00 && next <= 0xdfff, `${label}: High surrogate must be paired`);
+          i += 1;
+        } else {
+          assert.ok(code < 0xdc00 || code > 0xdfff, `${label}: Unpaired low surrogate detected`);
+        }
+      }
+    };
+    const cjkReplaced = localMem.rememberLocalMemory({
+      title: "CJK Note",
+      slug: "notes/cjk-byte-cap",
+      content: "a" + "🚀".repeat(40000),
+      mode: "replace",
+      localMemoryDir: localMemDir,
+      env,
+    });
+    assert.ok(Buffer.byteLength(cjkReplaced.content, "utf8") <= 128 * 1024);
+    assertValidSurrogates(cjkReplaced.content, "misaligned-head-emoji");
+    const emojiAppended = localMem.rememberLocalMemory({
+      title: "CJK Note",
+      slug: "notes/cjk-byte-cap",
+      content: "🔥".repeat(20000),
+      mode: "append",
+      localMemoryDir: localMemDir,
+      env,
+    });
+    assert.ok(Buffer.byteLength(emojiAppended.content, "utf8") <= 128 * 1024);
+    assertValidSurrogates(emojiAppended.content, "appended-tail-emoji");
+    const emojiRead = localMem.readLocalMemoryPage({ slug: "notes/cjk-byte-cap", localMemoryDir: localMemDir, env });
+    assert.ok(emojiRead && emojiRead.revision === 3);
+
+    // Pass 3 P1-3: Secrets in title or explicit slug are scrubbed before slugifying/writing/printing
+    const fakeToken = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+    const secretTitleRes = await executeLocalMemoryTool({
+      name: "memory_remember",
+      arguments: { title: `Rotate ${fakeToken}`, content: "Rotation instructions" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(secretTitleRes.isError, false);
+    assert.doesNotMatch(secretTitleRes.content[0].text, new RegExp(fakeToken, "i"));
+    const scrubbedExplicitSlug = localMem.sanitizeMemorySlug(`secrets/${fakeToken}`);
+    assert.doesNotMatch(scrubbedExplicitSlug, new RegExp(fakeToken, "i"));
+    const pageFiles = fs.readdirSync(path.join(localMemDir, "pages"));
+    for (const f of pageFiles) {
+      assert.doesNotMatch(f, new RegExp(fakeToken, "i"));
+    }
+    const idxRaw = fs.readFileSync(path.join(localMemDir, "index.json"), "utf8");
+    assert.doesNotMatch(idxRaw, new RegExp(fakeToken, "i"));
+
+    // Pass 3 P1-4: inspectConfig validates gatewayUrl scheme, non-empty trimmed strings, and symlinked stateDir
+    const evilHttpDir = path.join(dir, "evil-http");
+    fs.mkdirSync(evilHttpDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(evilHttpDir, "config.json"),
+      JSON.stringify({
+        gatewayUrl: "http://evil.example",
+        orgId: "org-1",
+        principalId: "principal-1",
+        publicKey: "pub-1",
+      }),
+    );
+    assert.equal(inspectConfig(evilHttpDir).status, "error");
+    assert.equal(loadConfig(evilHttpDir), null);
+
+    const blankUrlDir = path.join(dir, "blank-url");
+    fs.mkdirSync(blankUrlDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(blankUrlDir, "config.json"),
+      JSON.stringify({
+        gatewayUrl: "   ",
+        orgId: "org-1",
+        principalId: "principal-1",
+        publicKey: "pub-1",
+      }),
+    );
+    assert.equal(inspectConfig(blankUrlDir).status, "error");
+
+    const symlinkStateDir = path.join(dir, "symlink-state-dir");
+    fs.symlinkSync(remoteStateDir, symlinkStateDir);
+    const symStateCheck = inspectConfig(symlinkStateDir);
+    assert.equal(symStateCheck.status, "error");
+    assert.match(symStateCheck.error, /symlink/i);
+
+    // Pass 3 P2: Uppercase managed workflow tags ("CLAIMED", "STATUS-DONE") cannot hide an open handoff
+    const upperTagHandoff = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Case Tag Open Task",
+        content: "Must remain visible as open",
+        status: "open",
+        project: "alpha",
+        tags: ["CLAIMED", "STATUS-DONE", "  status-blocked  ", "urgent"],
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(upperTagHandoff.isError, false);
+    const briefAfterUpperTags = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "alpha" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.match(extractOpenHandoffs(briefAfterUpperTags.content[0].text), /Case Tag Open Task/);
+
+    // Pass 3 P2 + Pass 4 P1-2/P2-1: Symlinked pages/ & baseDir refused across read/forget/status/--local, and constructor key safe
+    const symPagesRoot = path.join(dir, "sym-pages-mem");
+    const symPagesTarget = path.join(dir, "outside-pages");
+    fs.mkdirSync(symPagesRoot, { recursive: true });
+    fs.mkdirSync(symPagesTarget, { recursive: true });
+    const victimFile = path.join(symPagesTarget, "victim-note.md");
+    fs.writeFileSync(victimFile, "# Do not delete\n");
+    fs.symlinkSync(symPagesTarget, path.join(symPagesRoot, "pages"));
+    assert.throws(
+      () => localMem.readLocalMemoryPage({ slug: "victim-note", localMemoryDir: symPagesRoot, env }),
+      /symlink/i,
+    );
+    assert.throws(
+      () => localMem.forgetLocalMemory({ slug: "victim-note", localMemoryDir: symPagesRoot, env }),
+      /symlink/i,
+    );
+    assert.equal(fs.existsSync(victimFile), true, "forgetLocalMemory must never delete through symlinked pages/");
+
+    const symBaseDir = path.join(dir, "sym-base-mem");
+    fs.symlinkSync(symPagesTarget, symBaseDir);
+    assert.throws(
+      () => localMem.getLocalMemoryStats({ localMemoryDir: symBaseDir, env }),
+      /symlink/i,
+    );
+    assert.throws(
+      () => localMem.rememberLocalMemory({ title: "Nope", slug: "notes/nope", content: "x", localMemoryDir: symBaseDir, env }),
+      /symlink/i,
+    );
+
+    // Symlinked effectiveStateDir refused even for --local and status (before touching localMemoryDir)
+    let symLocalErr = "";
+    const symLocalCode = await runCli(["remember", "Symlink Test", "Should fail", "--local"], {
+      stateDir: symlinkStateDir,
+      stdout: { write() { return true; } },
+      stderr: { write(chunk) { symLocalErr += String(chunk); return true; } },
+    });
+    assert.equal(symLocalCode, 1);
+    assert.match(symLocalErr, /symlink/i);
+    assert.equal(fs.existsSync(path.join(remoteStateDir, "local-memory")), false);
+
+    let symStatusOut = "";
+    const symStatusCode = await runCli(["status"], {
+      stateDir: symlinkStateDir,
+      stdout: { write(chunk) { symStatusOut += String(chunk); return true; } },
+      stderr: { write() { return true; } },
+    });
+    assert.equal(symStatusCode, 1);
+    const symStatusJson = JSON.parse(symStatusOut);
+    assert.equal(symStatusJson.mode, "config-error");
+    assert.match(symStatusJson.error, /symlink/i);
+
+    const protoScope = localMem.inferLocalPageScopeAndProject({ slug: "notes/x", projectSlug: "constructor" }, {});
+    assert.equal(protoScope.projectSlug, "constructor");
+
+    // Pass 4 P1-1: Done handoff with >256 duplicate tags or >=62 unique tags keeps "claimed" & stays out of Open Handoffs;
+    // punctuation-disguised managed tags ("!claimed!", "status:done") cannot hide an open handoff
+    const doneDupRes = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Done Dup Tags",
+        content: "Already finished",
+        status: "done",
+        project: "gamma",
+        tags: Array(260).fill("dup"),
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(doneDupRes.isError, false);
+    const doneManyRes = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Done Many Tags",
+        content: "Finished with 70 tags",
+        status: "done",
+        project: "gamma",
+        tags: Array.from({ length: 70 }, (_, i) => `tag-${i}`),
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(doneManyRes.isError, false);
+    const bypassOpenRes = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Bypass Open Task",
+        content: "Must stay open despite spoofed punctuation tags",
+        status: "open",
+        project: "gamma",
+        tags: ["!claimed!", "status:done", "---claimed---", "legit"],
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(bypassOpenRes.isError, false);
+    const gammaBrief = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "gamma" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    const gammaOpenSection = extractOpenHandoffs(gammaBrief.content[0].text);
+    assert.doesNotMatch(gammaOpenSection, /Done Dup Tags/);
+    assert.doesNotMatch(gammaOpenSection, /Done Many Tags/);
+    assert.match(gammaOpenSection, /Bypass Open Task/);
+
+    // Claiming a handoff that already has 63 user tags still keeps "claimed" & "status-done"
+    const heavyOpen = await executeLocalMemoryTool({
+      name: "memory_handoff",
+      arguments: {
+        title: "Heavy Claim Task",
+        content: "Has many tags",
+        status: "open",
+        project: "gamma",
+        tags: Array.from({ length: 63 }, (_, i) => `user-${i}`),
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(heavyOpen.isError, false);
+    const heavyClaim = await executeLocalMemoryTool({
+      name: "memory_claim",
+      arguments: {
+        slug: "handoff/heavy-claim-task",
+        expected_revision: 1,
+        status: "done",
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(heavyClaim.isError, false);
+    const gammaBriefAfterClaim = await executeLocalMemoryTool({
+      name: "memory_brief",
+      arguments: { project: "gamma" },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.doesNotMatch(extractOpenHandoffs(gammaBriefAfterClaim.content[0].text), /Heavy Claim Task/);
+
+    // Pass 4 P1-3: memory_log_episode scrubs secrets BEFORE slicing content to 80 chars
+    const straddleToken = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+    const epRes = await executeLocalMemoryTool({
+      name: "memory_log_episode",
+      arguments: {
+        content: `${"a".repeat(64)} ${straddleToken} rotated`,
+      },
+      stateDir: dir,
+      explicitStateDir: true,
+      env,
+    });
+    assert.equal(epRes.isError, false);
+    const epSlugMatch = epRes.content[0].text.match(/"(episodes\/[^"]+)"/);
+    assert.ok(epSlugMatch);
+    const epPage = localMem.readLocalMemoryPage({ slug: epSlugMatch[1], localMemoryDir: localMemDir, env });
+    assert.ok(epPage);
+    assert.doesNotMatch(epPage.title, /ghp_Z9y8/i);
+    assert.doesNotMatch(fs.readFileSync(path.join(localMemDir, "index.json"), "utf8"), /ghp_Z9y8/i);
+
+    // Pass 4 P1-2: forgetLocalMemory also refuses deleting a symlinked page file inside a real pages/ dir
+    const symPageTarget = path.join(dir, "victim-individual.md");
+    fs.writeFileSync(symPageTarget, "# Individual Victim\n");
+    fs.symlinkSync(symPageTarget, path.join(localMemDir, "pages", "sym-individual.md"));
+    assert.throws(
+      () => localMem.forgetLocalMemory({ slug: "sym-individual", localMemoryDir: localMemDir, env }),
+      /symlink/i,
+    );
+    assert.equal(fs.existsSync(symPageTarget), true);
+    fs.unlinkSync(path.join(localMemDir, "pages", "sym-individual.md"));
+
+    // Pass 4 P2-3 & P2-4: validateGatewayUrl canonicalization + join rejection + saveConfig symlink refusal + metadata caps
+    const { validateGatewayUrl } = await import("../src/key-store.mjs");
+    assert.equal(validateGatewayUrl("https://hivra.cloud/"), "https://hivra.cloud");
+    assert.throws(() => validateGatewayUrl("https://hivra.cloud/?"), /query/i);
+    assert.throws(() => validateGatewayUrl("https://hivra.cloud/#"), /fragment/i);
+    assert.throws(() => validateGatewayUrl("https://@hivra.cloud"), /credentials/i);
+    let joinErr = "";
+    let joinFetchCalled = false;
+    const badJoinCode = await runCli(["join", "--gateway", "http://evil.example", "--no-wait"], {
+      stateDir: dir,
+      stdout: { write() { return true; } },
+      stderr: { write(chunk) { joinErr += String(chunk); return true; } },
+      fetchImpl: async () => {
+        joinFetchCalled = true;
+        throw new Error("should not fetch insecure gateway");
+      },
+    });
+    assert.equal(badJoinCode, 1);
+    assert.equal(joinFetchCalled, false);
+    assert.match(joinErr, /insecure gatewayUrl/i);
+    assert.throws(
+      () =>
+        saveConfig(symlinkStateDir, {
+          gatewayUrl: "https://hivra.cloud",
+          orgId: "org-1",
+          principalId: "p-1",
+          publicKey,
+        }),
+      /symlink/i,
+    );
+    const cappedMetaPage = localMem.rememberLocalMemory({
+      title: "Meta Cap Test",
+      slug: "notes/meta-cap",
+      content: "body",
+      project: `proj-${straddleToken}`,
+      expiresAt: "x".repeat(200),
+      evidence: { repo: "r".repeat(300), verdict: "v".repeat(300) },
+      localMemoryDir: localMemDir,
+      env,
+    });
+    assert.ok(cappedMetaPage.expiresAt.length <= 64);
+    assert.ok(cappedMetaPage.repo.length <= 128);
+    assert.ok(cappedMetaPage.verdict.length <= 128);
+    assert.doesNotMatch(String(cappedMetaPage.projectSlug || ""), /ghp_z9y8/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

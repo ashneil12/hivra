@@ -4,10 +4,23 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import { installRuntimeHooks, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, getAccessToken, joinWithNonce } from "./gateway-client.mjs";
 import { uploadFileToMeshGrant } from "./large-file-transfer.mjs";
-import { getConfigPath, getKeyPath, loadConfig, resolveStateDir } from "./key-store.mjs";
+import {
+  getConfigPath,
+  getKeyPath,
+  inspectConfig,
+  loadConfig,
+  resolveStateDir,
+  validateGatewayUrl,
+} from "./key-store.mjs";
+import {
+  executeLocalMemoryTool,
+  loadLocalMemoryModule,
+  resolveFallbackLocalMemoryDir,
+} from "./local-fallback.mjs";
 import { resolveCanonicalProjectSlug } from "./project-scope.mjs";
 import {
   formatGroupedPeerRoster,
@@ -71,6 +84,7 @@ const BOOLEAN_FLAGS = new Set([
   "pinned",
   "stdin-json",
   "help",
+  "version",
   "remove",
   "ack",
   "json",
@@ -83,6 +97,15 @@ const BOOLEAN_FLAGS = new Set([
   "self",
   "global",
 ]);
+
+function readCliVersion() {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    if (typeof pkg?.version === "string" && pkg.version.trim()) return pkg.version.trim();
+  } catch {}
+  return "0.1.0";
+}
 
 const MAX_CLOUD_ARTIFACT_BYTES = 50 * 1024 * 1024 * 1024;
 const MAX_INLINE_TEXT_BYTES = 240 * 1024;
@@ -179,6 +202,8 @@ function parseArgs(argv) {
       }
     } else if (arg === "-h") {
       flags.help = true;
+    } else if (arg === "-v") {
+      flags.version = true;
     } else {
       positionals.push(arg);
     }
@@ -250,7 +275,8 @@ export function formatUsage() {
     "  peer fetch <artifact_id> [--out path] [--json]        Download a shared mesh file/video or print text",
     "  peer artifacts [--thread id] [--limit N] [--json]     List shared files and videos on the mesh",
     "  install-hooks [--runtime claude-code|codex|auto] [--remove]  Install automatic capture hooks",
-    "  status                                                Show local link configuration status",
+    "  status                                                Show local link & offline memory status",
+    "  --version, -v                                         Print CLI version",
   ].join("\n");
 }
 
@@ -262,19 +288,33 @@ export async function runCli(
     stderr = process.stderr,
     fetchImpl = globalThis.fetch,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    executeLocalMemoryToolImpl = executeLocalMemoryTool,
   } = {},
 ) {
   const { positionals, flags } = parseArgs(argv);
   const cmd = positionals[0];
+
+  if (flags.version || cmd === "version") {
+    const version = readCliVersion();
+    if (flags.json) {
+      stdout.write(`${JSON.stringify({ ok: true, name: "hivra-mem", version })}\n`);
+    } else {
+      stdout.write(`hivra-mem v${version}\n`);
+    }
+    return 0;
+  }
 
   if (!cmd || flags.help || cmd === "help") {
     stdout.write(formatUsage() + "\n");
     return 0;
   }
 
-  const effectiveStateDir = resolveStateDir(
-    typeof flags["state-dir"] === "string" ? flags["state-dir"] : stateDir,
-  );
+  const trimmedStateDirFlag = typeof flags["state-dir"] === "string" ? flags["state-dir"].trim() : "";
+  const trimmedStateDirOpt = typeof stateDir === "string" ? stateDir.trim() : "";
+  const trimmedStateDirEnv =
+    typeof process.env.HIVRA_BRAIN_LINK_DIR === "string" ? process.env.HIVRA_BRAIN_LINK_DIR.trim() : "";
+  const explicitStateDir = Boolean(trimmedStateDirFlag || trimmedStateDirOpt || trimmedStateDirEnv);
+  const effectiveStateDir = resolveStateDir(trimmedStateDirFlag || trimmedStateDirOpt || undefined);
 
   try {
     if (cmd === "install-hooks") {
@@ -288,17 +328,49 @@ export async function runCli(
     }
 
     if (cmd === "status") {
-      const cfg = loadConfig(effectiveStateDir);
+      const cfgInfo = inspectConfig(effectiveStateDir);
       const keyPath = getKeyPath(effectiveStateDir);
-      const configPath = getConfigPath(effectiveStateDir);
-      const keyExists = fs.existsSync(keyPath);
-      if (!cfg) {
+      const configPath = cfgInfo.configPath || getConfigPath(effectiveStateDir);
+      if (cfgInfo.status === "error") {
+        const keyExists = cfgInfo.stateDirError ? false : fs.existsSync(keyPath);
         stdout.write(
           JSON.stringify(
             {
               configured: false,
+              mode: "config-error",
+              error: cfgInfo.error,
+              stateDir: effectiveStateDir,
+              configPath,
+              keyPresent: keyExists,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return 1;
+      }
+      const keyExists = fs.existsSync(keyPath);
+      const localMem = await loadLocalMemoryModule();
+      const localMemoryDir = localMem
+        ? resolveFallbackLocalMemoryDir({
+            stateDir: effectiveStateDir,
+            explicitStateDir,
+            localMem,
+          })
+        : null;
+      const localStats =
+        localMem && localMemoryDir
+          ? localMem.getLocalMemoryStats({ localMemoryDir })
+          : null;
+      if (cfgInfo.status === "missing") {
+        stdout.write(
+          JSON.stringify(
+            {
+              configured: false,
+              mode: localMem ? "local-offline" : "unconfigured",
               stateDir: effectiveStateDir,
               keyPresent: keyExists,
+              ...(localMemoryDir ? { localMemoryDir, localPageCount: localStats?.pageCount ?? 0 } : {}),
             },
             null,
             2,
@@ -306,10 +378,12 @@ export async function runCli(
         );
         return 0;
       }
+      const cfg = cfgInfo.config;
       stdout.write(
         JSON.stringify(
           {
             configured: true,
+            mode: "gateway",
             stateDir: effectiveStateDir,
             configPath,
             keyPresent: keyExists,
@@ -317,6 +391,7 @@ export async function runCli(
             orgId: cfg.orgId,
             principalId: cfg.principalId,
             publicKey: cfg.publicKey,
+            ...(localMemoryDir ? { localMemoryDir, localPageCount: localStats?.pageCount ?? 0 } : {}),
           },
           null,
           2,
@@ -329,8 +404,7 @@ export async function runCli(
       const rawGateway = typeof flags.gateway === "string" && flags.gateway.trim()
         ? flags.gateway.trim()
         : "https://hivra.cloud";
-      let base = rawGateway;
-      while (base.endsWith("/")) base = base.slice(0, -1);
+      const base = validateGatewayUrl(rawGateway);
       const name = typeof flags.name === "string" && flags.name.trim()
         ? flags.name.trim()
         : (positionals[cmd === "join" ? 1 : 2] || os.hostname() || "Agent");
@@ -348,8 +422,7 @@ export async function runCli(
           if (fs.existsSync(localCliConfigPath)) {
             const localCfg = JSON.parse(fs.readFileSync(localCliConfigPath, "utf8"));
             if (localCfg?.token && localCfg?.url) {
-              let localBase = String(localCfg.url).trim();
-              while (localBase.endsWith("/")) localBase = localBase.slice(0, -1);
+              const localBase = validateGatewayUrl(localCfg.url);
               const enrollRes = await fetchImpl(`${localBase}/api/account/shared-memory/clients/auto-enroll`, {
                 method: "POST",
                 headers: {
@@ -1476,6 +1549,40 @@ export async function runCli(
     } else {
       stderr.write(`Unknown command: ${cmd}\n${formatUsage()}\n`);
       return 1;
+    }
+
+    const cfgInfo = inspectConfig(effectiveStateDir);
+    if (cfgInfo.status === "error" && (cfgInfo.stateDirError || !flags.local)) {
+      stderr.write(
+        cfgInfo.stateDirError
+          ? `Gateway state directory error (${effectiveStateDir}): ${cfgInfo.error}\n`
+          : `Gateway config error (${cfgInfo.configPath}): ${cfgInfo.error} Fix or remove config.json, or pass --local to force local offline memory.\n`,
+      );
+      return 1;
+    }
+    if (cfgInfo.status === "missing" || flags.local) {
+      const localResult = await executeLocalMemoryToolImpl({
+        name: toolName,
+        arguments: toolArgs,
+        stateDir: effectiveStateDir,
+        explicitStateDir,
+      });
+      if (localResult) {
+        const text = (localResult.content || [])
+          .filter((item) => item && item.type === "text" && typeof item.text === "string")
+          .map((item) => item.text)
+          .join("\n");
+        if (text) {
+          (localResult.isError ? stderr : stdout).write(text + "\n");
+        }
+        return localResult.isError ? 1 : 0;
+      }
+      if (flags.local) {
+        stderr.write(
+          "Local offline memory module is unavailable in this installation; refusing to fall back to the remote gateway when --local is set.\n",
+        );
+        return 1;
+      }
     }
 
     const resp = await callTool({

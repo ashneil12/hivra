@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { installRuntimeHooks, runCaptureHook, scrubSecretsFromText } from "../src/capture-hook.mjs";
 import { runSummarizeWorkerFile } from "../src/local-cli-summarizer.mjs";
 import { runCli } from "../src/cli.mjs";
@@ -8,7 +11,31 @@ import { runSessionStartHook } from "../src/session-hook.mjs";
 const argv = process.argv.slice(2);
 const sub = argv[0];
 
+function readAgentLinkVersion() {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    if (typeof pkg?.version === "string" && pkg.version.trim()) return pkg.version.trim();
+  } catch {}
+  return "0.1.0";
+}
+
 async function main() {
+  const isVersionCmd =
+    sub === "--version" ||
+    sub === "-v" ||
+    sub === "version" ||
+    (sub === "--json" && (argv.includes("--version") || argv.includes("-v") || argv.includes("version")));
+  if (isVersionCmd) {
+    const version = readAgentLinkVersion();
+    if (argv.includes("--json")) {
+      process.stdout.write(`${JSON.stringify({ ok: true, name: "hivra-agent-link", version })}\n`);
+    } else {
+      process.stdout.write(`hivra-agent-link v${version}\n`);
+    }
+    return 0;
+  }
+
   if (sub === "mcp") {
     await startMcpStdio();
     return 0;
@@ -106,6 +133,7 @@ async function main() {
       "  init ...              Generate keypair and join Shared Memory",
       "  status                Show local link status",
       "  cli <cmd> ...         Run hivra-mem CLI command",
+      "  --version, -v         Print CLI version",
     ].join("\n") + "\n",
   );
   return sub === "--help" || sub === "-h" ? 0 : 1;

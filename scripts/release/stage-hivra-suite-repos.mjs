@@ -100,6 +100,13 @@ export const SUITE_SPECS = Object.freeze({
       "hivra-mem": "./services/hivra-agent-link/bin/hivra-mem.mjs",
       "hivra-agent-link": "./services/hivra-agent-link/bin/hivra-agent-link.mjs",
     },
+    extraFiles: [
+      {
+        src: "docs/assets/suite/hivra-memory/demo.gif",
+        dest: "docs/assets/demo.gif",
+        mode: 0o644,
+      },
+    ],
     testCommand:
       "node --test test/standalone-memory.test.mjs services/hivra-agent-link/test/capture-hook.test.mjs services/hivra-agent-link/test/link.test.mjs services/hivra-agent-link/test/local-cli-summarizer.test.mjs",
     extraCiSteps: [],
@@ -137,7 +144,21 @@ export const SUITE_SPECS = Object.freeze({
       "./lan-discovery": "./services/hivra-cli/src/lan-discovery.mjs",
       "./tailnet": "./services/hivra-cli/src/tailnet.mjs",
     },
-    bin: {},
+    bin: {
+      "hivra-fleet": "./bin/hivra-fleet.mjs",
+    },
+    extraFiles: [
+      {
+        src: "scripts/release/suite-assets/hivra-fleet/bin/hivra-fleet.mjs",
+        dest: "bin/hivra-fleet.mjs",
+        mode: 0o755,
+      },
+      {
+        src: "docs/assets/suite/hivra-fleet/demo.gif",
+        dest: "docs/assets/demo.gif",
+        mode: 0o644,
+      },
+    ],
     testCommand: "node --test test/standalone-fleet.test.mjs",
     pythonTestArgs: ["-I", "-B", "-m", "unittest", "discover", "-s", "services/host-connector", "-p", "test_*.py"],
     extraCiSteps: [
@@ -388,15 +409,34 @@ function sanitizeStagedBytes(relPath, bytes) {
   const text = bytes.toString("utf8");
   let next = text;
 
-  // Strip managed-canary domain references from staged open-source copies while
-  // keeping the monorepo runtime files untouched.
-  if (relPath === "services/hivra-agent-link/README.md" || relPath === "services/hivra-agent-link/test/link.test.mjs") {
+  // Strip managed-canary domain references and unpublished npx hints from
+  // staged open-source copies while keeping the monorepo runtime files untouched.
+  if (relPath === "services/hivra-agent-link/README.md") {
+    next = next
+      .replace(/https:\/\/canary\.hermesos\.cloud/g, "https://hivra.cloud")
+      .replace(/npx -y @hivra\/agent-link\b/g, "hivra-agent-link")
+      .replace(/\u2014/g, " - ");
+  } else if (relPath === "services/hivra-agent-link/test/link.test.mjs") {
     next = next.replace(/https:\/\/canary\.hermesos\.cloud/g, "https://hivra.cloud");
   } else if (relPath === "services/hivra-cli/src/redactor.mjs") {
     next = next.replace(
       /host !== "hivra\.cloud" && host !== "canary\.hermesos\.cloud"/g,
       'host !== "hivra.cloud" && host !== "canary.hivra.cloud"',
     );
+  } else if (relPath === "services/host-connector/README.md") {
+    next = next
+      .replace(
+        /\[relay\]\(\.\.\/host-relay-worker\/\)/g,
+        "[relay](https://github.com/ashneil12/hivra/tree/main/services/host-relay-worker)",
+      )
+      .replace(
+        /`dashboard\/bootstrap\/home-connector\/`/g,
+        "[the Hivra control plane (`home-connector`)](https://github.com/ashneil12/hivra/tree/main/dashboard/bootstrap/home-connector)",
+      )
+      .replace(
+        /`dashboard\/bootstrap\/local-bridge\/`/g,
+        "[the Hivra control plane (`local-bridge`)](https://github.com/ashneil12/hivra/tree/main/dashboard/bootstrap/local-bridge)",
+      );
   } else if (relPath === "services/hivra-cli/src/host-daemon.mjs") {
     next = next.replace(
       /\n  "https:\/\/canary\.hermesos\.cloud": \{\n    origin: "https:\/\/canary\.hermesos\.cloud",\n    claimUrl: "https:\/\/canary\.hermesos\.cloud\/api\/infrastructure\/lan-hosts\/claim",\n  \},/g,
@@ -474,6 +514,12 @@ function buildStandaloneGitignore() {
 
 function buildStandalonePackageJson(spec) {
   const files = ["LICENSE", "README.md", "SECURITY.md"];
+  if (
+    spec.bin &&
+    Object.values(spec.bin).some((target) => typeof target === "string" && target.startsWith("./bin/"))
+  ) {
+    files.push("bin/");
+  }
   if (spec.cliEntryFiles && spec.cliEntryFiles.length > 0) {
     files.push("services/hivra-cli/src/");
   }
@@ -516,38 +562,181 @@ function buildStandalonePackageJson(spec) {
 function buildStandaloneReadme(spec) {
   const usageByRepo = {
     "hivra-memory": [
-      "## Quick Start",
+      '<p align="center">',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Memory cross-agent Ed25519 sync and recall demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution showing the cross-agent Ed25519 sync workflow (<code>hivra-agent-link init</code>, <code>hivra-mem remember</code>, <code>recall</code>, <code>brief</code>, <code>status</code>) alongside zero-config local-first markdown memory below.</sub>",
+      "</p>",
+      "",
+      "Give every AI coding agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, or custom agents) durable, cross-session memory, episodic zoom timelines, workflow handoffs, and a self-hostable knowledge graph with zero vendor lock-in.",
+      "",
+      "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
       "```bash",
-      "# Run the standalone memory and agent-link test suite",
-      "npm test",
+      "git clone https://github.com/ashneil12/hivra-memory.git",
+      "cd hivra-memory",
       "",
-      "# Run the local CLI memory helper",
-      "node services/hivra-agent-link/bin/hivra-mem.mjs --help",
+      "# Option A: run the CLI binaries directly from the checkout (works offline with zero account)",
+      "node services/hivra-agent-link/bin/hivra-mem.mjs --version",
+      'node services/hivra-agent-link/bin/hivra-mem.mjs remember "Auth Architecture" "Use local operator auth for self-host installs." --tags auth,self-host --pinned',
+      'node services/hivra-agent-link/bin/hivra-mem.mjs recall "operator auth"',
+      "node services/hivra-agent-link/bin/hivra-mem.mjs brief",
+      "",
+      "# Option B: install `hivra-mem` and `hivra-agent-link` globally from source",
+      "npm install -g .",
+      "hivra-mem --version",
+      "hivra-agent-link --version",
       "```",
+      "",
+      "### Programmatic Offline Markdown Memory (ESM)",
+      "",
+      "```bash",
+      'node --input-type=module -e \'',
+      '  import { rememberLocalMemory, recallLocalMemory, buildLocalMemoryBrief } from "./services/hivra-cli/src/local-memory.mjs";',
+      '  const dir = "/tmp/hivra-memory-demo";',
+      '  rememberLocalMemory({ localMemoryDir: dir, slug: "stack/auth", title: "Auth Architecture", content: "Use local operator auth for self-host installs.", trust: "decision", tags: ["auth", "self-host"] });',
+      '  console.log("Recall:", recallLocalMemory({ localMemoryDir: dir, query: "operator auth" }).map((m) => m.slug));',
+      '  console.log(buildLocalMemoryBrief({ localMemoryDir: dir }));',
+      "'",
+      "```",
+      "",
+      "### Connect Coding Agents (Hooks, Ed25519 Sync & Stdio MCP)",
+      "",
+      "`hivra-mem` and `hivra-agent-link mcp` default to local-first offline markdown memory (`~/.config/hivra/local-memory`) with zero account required. Install globally on `PATH`, optionally link an Ed25519 gateway for cross-machine sync, then install hooks or start the stdio MCP server:",
+      "",
+      "```bash",
+      "# 1. Install `hivra-mem` and `hivra-agent-link` globally from this checkout",
+      "npm install -g .",
+      "",
+      "# 2. Optional: pair an agent with Ed25519 challenge-response against a Hivra Memory gateway",
+      'hivra-agent-link init --gateway https://hivra.cloud --org <org-id> --principal <principal-id> --nonce "<one-time-nonce>"',
+      "",
+      "#    Or self-join a Hivra Shared Memory & Agent Mesh gateway",
+      'hivra-mem join --name "Code Reviewer" --runtime claude-code --alias reviewer',
+      "",
+      "# 3. Wire automatic Claude Code / Codex session-start and turn-capture hooks",
+      "hivra-agent-link install-hooks --runtime auto",
+      "",
+      "# 4. Run the JSON-RPC 2.0 stdio MCP server (local offline by default, gateway-backed once linked)",
+      "hivra-agent-link mcp",
+      "```",
+      "",
+      "### Core `hivra-mem` CLI Commands",
+      "",
+      "All commands below work locally offline out of the box and switch automatically to your linked gateway once configured via `hivra-agent-link init` or `hivra-mem join`:",
+      "",
+      "```bash",
+      "hivra-mem brief                                              # Compact wake-up memory brief",
+      'hivra-mem remember "API Limits" "Keep rate limit at 15/min" --tags api,security',
+      'hivra-mem recall "rate limit" --limit 5                      # Search memory',
+      "hivra-mem read api-limits                                    # Read full memory page",
+      "hivra-mem list --pinned                                      # List pinned pages",
+      'hivra-mem episode "Deployed v1.4 cleanly" --tags deploy      # Append episodic event',
+      "hivra-mem zoom                                               # Inspect episodic zoom tree",
+      'hivra-mem handoff "Release PR" "Ready for QA" --status open  # Multi-agent workflow handoff',
+      "hivra-mem status                                             # Check local offline & gateway link state",
+      "hivra-mem --version                                          # Print CLI version",
+      "```",
+      "",
+      "### Self-Host the Knowledge Graph or Edge Worker",
+      "",
+      "- **Docker Compose Knowledge Graph (`services/gbrain-self-host/`):** Run PostgreSQL + `gbrain` locally with `cd services/gbrain-self-host && docker compose up -d` (see [`services/gbrain-self-host/README.md`](services/gbrain-self-host/README.md)).",
+      "- **Cloudflare Durable Object SQLite Worker (`services/memory-worker/`):** Per-user SQLite FTS5 + vector embeddings over HTTP MCP (`POST /mcp`) and `/v1/*` API (see [`services/memory-worker/README.md`](services/memory-worker/README.md)).",
       "",
       "### Included Components",
       "",
-      "- `services/hivra-agent-link/`: Zero-dependency agent link CLI, `hivra-mem` binary, capture hooks, and stdio MCP server.",
-      "- `services/memory-worker/`: Cloudflare Durable Object SQLite memory sync worker.",
-      "- `services/gbrain-self-host/`: Self-hostable Docker Compose stack for local knowledge-graph memory.",
-      "- `services/hivra-cli/src/`: Local markdown memory, backfill, GBrain bridge, and cloud sync modules.",
-    ],
-    "hivra-fleet": [
-      "## Quick Start",
+      "| Component | Path | What it provides |",
+      "| --- | --- | --- |",
+      "| **Agent Link CLI & MCP** | `services/hivra-agent-link/` | Zero-dep `hivra-mem` and `hivra-agent-link` binaries, lifecycle capture hooks, and stdio MCP bridge |",
+      "| **Local Memory Engine** | `services/hivra-cli/src/local-memory.mjs` | Local markdown knowledge graph, recall search, checkpoints, and wake-up briefs |",
+      "| **Self-Hosted Graph Stack** | `services/gbrain-self-host/` | Docker Compose stack for self-hosted PostgreSQL + markdown graph memory |",
+      "| **Edge Sync Worker** | `services/memory-worker/` | Cloudflare Durable Object SQLite + FTS5 + vector memory worker |",
+      "",
+      "### Development & Tests",
       "",
       "```bash",
-      "# Run the Node standalone tests",
       "npm test",
+      "```",
+    ],
+    "hivra-fleet": [
+      '<p align="center">',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Fleet CLI hardware inspection, subnet, daemon, and UDP discovery demo" width="860" />',
+      "  <br />",
+      "  <sub>Real CLI execution: <code>hivra-fleet inspect</code>, <code>subnet</code>, live <code>daemon</code>, UDP LAN <code>discover</code>, <code>pair-code</code>, and <code>python3 services/host-connector/hivra_connector.py version</code>.</sub>",
+      "</p>",
       "",
-      "# Run the Python host-connector unit tests",
+      "Turn spare laptops, desktops, and home/office Linux servers into pooled agent-compute hosts with LAN multicast auto-discovery, Tailscale detection, non-colliding Docker subnets, and an outbound NAT-friendly Python connector that needs zero open inbound ports.",
+      "",
+      "## 60-Second Quick Start (Fresh Clone, Node 22+ & Python 3.8+)",
+      "",
+      "```bash",
+      "git clone https://github.com/ashneil12/hivra-fleet.git",
+      "cd hivra-fleet",
+      "",
+      "# Option A: run the standalone CLI directly from the checkout",
+      "node bin/hivra-fleet.mjs inspect",
+      "node bin/hivra-fleet.mjs pair-code",
+      "node bin/hivra-fleet.mjs subnet",
+      "",
+      "# Option B: install the `hivra-fleet` command globally from source",
+      "npm install -g .",
+      "hivra-fleet inspect --json",
+      "```",
+      "",
+      "### CLI Commands (`hivra-fleet`)",
+      "",
+      "```bash",
+      "hivra-fleet inspect [--json]                          # CPU, RAM, GPU, Docker, LAN IPs, tailnet & tools (alias: status)",
+      "hivra-fleet tailnet [--json]                          # Detect active Tailscale CGNAT IPv4 & DNS",
+      "hivra-fleet discover [--timeout 1500] [--json]        # UDP multicast LAN discovery for nearby hosts",
+      "hivra-fleet pair-code [--json]                        # Generate one-time 8-char host pairing code (alias: pairing-code)",
+      "hivra-fleet subnet [--existing 10.0.0.0/24] [--json]  # Pick non-colliding Docker agent subnet (supports: subnet plan)",
+      'hivra-fleet daemon --name "lab-box" --port 41235      # Start Host Mode HTTP + LAN beacon daemon (alias: up)',
+      "hivra-fleet --version                                 # Print CLI version",
+      "```",
+      "",
+      "### Outbound NAT-Friendly Python Connector (`services/host-connector/`)",
+      "",
+      "Connect a home server or laptop behind NAT without opening any inbound firewall ports (Python 3.8+ standard library only):",
+      "",
+      "```bash",
+      "# Inspect connector options",
+      "python3 services/host-connector/hivra_connector.py --help",
+      "",
+      "# Run the local folder bridge manually with a mode-0600 config",
+      "python3 services/host-connector/hivra_bridge.py run --config ~/.config/hivra-bridge/config.json",
+      "",
+      "# Run the Python connector & bridge unit tests",
       'python3 -I -B -m unittest discover -s services/host-connector -p "test_*.py"',
       "```",
       "",
+      "See [`services/host-connector/README.md`](services/host-connector/README.md) for systemd, launchd, and config details.",
+      "",
+      "### Programmatic Node ESM Exports",
+      "",
+      "```js",
+      'import { collectLocalCapabilitiesAsync, generatePairingCode } from "./services/hivra-cli/src/lan-discovery.mjs";',
+      'import { detectTailnetStatusAsync } from "./services/hivra-cli/src/tailnet.mjs";',
+      'import { chooseRemoteNonCollidingSubnet } from "./services/hivra-cli/src/host-bootstrap.mjs";',
+      "```",
+      "",
       "### Included Components",
       "",
-      "- `services/host-connector/`: Outbound NAT-friendly Python connector and local bridge for home or office servers.",
-      "- `services/hivra-cli/src/`: Host Mode daemon, bootstrap helpers, LAN auto-discovery, and tailnet detection.",
+      "| Component | Path | What it provides |",
+      "| --- | --- | --- |",
+      "| **Fleet CLI** | `bin/hivra-fleet.mjs` | Zero-dep CLI for host inspection, tailnet check, LAN discovery, pairing codes, subnets, and daemon startup |",
+      "| **Host Mode Core** | `services/hivra-cli/src/` | `host-daemon.mjs`, `host-bootstrap.mjs`, `lan-discovery.mjs`, and `tailnet.mjs` |",
+      "| **Python Host Connector** | `services/host-connector/` | Stdlib-only outbound WebSocket SSH/bridge connector (`hivra_connector.py`, `hivra_bridge.py`, systemd/launchd templates) |",
+      "",
+      "### Development & Tests",
+      "",
+      "```bash",
+      "# Node CLI and module tests",
+      "npm test",
+      "",
+      "# Python host-connector unit tests",
+      'python3 -I -B -m unittest discover -s services/host-connector -p "test_*.py"',
+      "```",
     ],
     "hivra-vault": [
       "## Quick Start",
@@ -699,6 +888,11 @@ test("hivra-memory backfill slug helpers and engine config path resolve cleanly"
       return {
         rel: "test/standalone-fleet.test.mjs",
         content: `import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   formatDiscoverProbe,
@@ -709,6 +903,9 @@ import {
 import { isTailscaleCgnatIpv4, parseTailscaleStatusJson } from "../services/hivra-cli/src/tailnet.mjs";
 import { chooseRemoteNonCollidingSubnet } from "../services/hivra-cli/src/host-bootstrap.mjs";
 import { assertSafeHubUrl, parseTelemetryMarkersFromStdout } from "../services/hivra-cli/src/host-daemon.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const FLEET_BIN = path.join(REPO_ROOT, "bin", "hivra-fleet.mjs");
 
 test("hivra-fleet pairing codes, LAN beacons, and tailnet parsers work standalone", () => {
   const code = generatePairingCode();
@@ -731,12 +928,163 @@ test("hivra-fleet pairing codes, LAN beacons, and tailnet parsers work standalon
 });
 
 test("hivra-fleet bootstrap subnet selection and hub URL safety enforce guardrails", () => {
-  const subnet = chooseRemoteNonCollidingSubnet(["10.0.0.0/24"]);
+  const subnet = chooseRemoteNonCollidingSubnet({ existingSubnets: ["10.0.0.0/24"] });
   assert.match(subnet, /^\\d+\\.\\d+\\.\\d+\\.\\d+\\/\\d+$/);
   assert.equal(assertSafeHubUrl("https://hivra.cloud"), "https://hivra.cloud");
   assert.throws(() => assertSafeHubUrl("javascript:alert(1)"));
   const markers = parseTelemetryMarkersFromStdout("hello\\n");
   assert.equal(markers, null);
+});
+
+test("hivra-fleet standalone CLI binary runs --help, inspect, tailnet, pair-code, subnet, symlinked invocation, and rejects invalid args", () => {
+  const helpOut = execFileSync(process.execPath, [FLEET_BIN, "--help"], { encoding: "utf8" });
+  assert.match(helpOut, /hivra-fleet inspect/);
+  assert.match(helpOut, /hivra-fleet daemon/);
+
+  // Simulate npm install -g . symlinked binary invocation
+  const linkDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-fleet-symlink-"));
+  try {
+    const symlinkBin = path.join(linkDir, "hivra-fleet");
+    fs.symlinkSync(FLEET_BIN, symlinkBin);
+    const symOut = execFileSync(process.execPath, [symlinkBin, "pair-code", "--json"], { encoding: "utf8" });
+    const symParsed = JSON.parse(symOut);
+    assert.equal(symParsed.ok, true);
+    assert.match(symParsed.data.pairingCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  } finally {
+    fs.rmSync(linkDir, { recursive: true, force: true });
+  }
+
+  const inspectRes = JSON.parse(execFileSync(process.execPath, [FLEET_BIN, "inspect", "--json"], { encoding: "utf8" }));
+  assert.equal(inspectRes.ok, true);
+  assert.equal(inspectRes.command, "inspect");
+  assert.ok(inspectRes.data.capabilities.cpuCores >= 1);
+  assert.ok(inspectRes.data.capabilities.memoryGb >= 1);
+
+  const tailnetRes = JSON.parse(execFileSync(process.execPath, [FLEET_BIN, "tailnet", "--json"], { encoding: "utf8" }));
+  assert.equal(tailnetRes.ok, true);
+  assert.equal(typeof tailnetRes.data.active, "boolean");
+
+  const pairRes = JSON.parse(execFileSync(process.execPath, [FLEET_BIN, "pair-code", "--json"], { encoding: "utf8" }));
+  assert.equal(pairRes.ok, true);
+  assert.match(pairRes.data.pairingCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.notEqual(pairRes.data.masked, pairRes.data.pairingCode);
+
+  const subnetRes = JSON.parse(
+    execFileSync(process.execPath, [FLEET_BIN, "subnet", "--existing", "10.0.0.0/24", "--json"], { encoding: "utf8" }),
+  );
+  assert.equal(subnetRes.ok, true);
+  assert.match(subnetRes.data.subnet, /^\\d+\\.\\d+\\.\\d+\\.\\d+\\/\\d+$/);
+
+  // Version + ergonomic aliases (status, pairing-code, subnet plan)
+  const verOut = execFileSync(process.execPath, [FLEET_BIN, "--version"], { encoding: "utf8" });
+  assert.match(verOut, /^hivra-fleet v\\d+\\.\\d+\\.\\d+/);
+  const statusAlias = JSON.parse(execFileSync(process.execPath, [FLEET_BIN, "status", "--json"], { encoding: "utf8" }));
+  assert.equal(statusAlias.ok, true);
+  assert.equal(statusAlias.command, "inspect");
+  const pairAlias = JSON.parse(execFileSync(process.execPath, [FLEET_BIN, "pairing-code", "--json"], { encoding: "utf8" }));
+  assert.equal(pairAlias.ok, true);
+  assert.match(pairAlias.data.pairingCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  const subnetPlan = JSON.parse(
+    execFileSync(process.execPath, [FLEET_BIN, "subnet", "plan", "--cidr", "10.0.0.0/24", "--json"], { encoding: "utf8" }),
+  );
+  assert.equal(subnetPlan.ok, true);
+  assert.match(subnetPlan.data.subnet, /^\\d+\\.\\d+\\.\\d+\\.\\d+\\/\\d+$/);
+
+  // Validation & error-path exit code 2 regressions
+  for (const badArgs of [
+    ["bogus-cmd"],
+    ["inspect", "extra-arg"],
+    ["discover", "--timeout="],
+    ["discover", "--timeout", "99999"],
+    ["daemon", "--port="],
+    ["daemon", "--isolation=invalid"],
+    ["daemon", "--egress=invalid"],
+    ["daemon", "--hub=javascript:alert(1)"],
+  ]) {
+    const res = spawnSync(process.execPath, [FLEET_BIN, ...badArgs, "--json"], { encoding: "utf8" });
+    assert.equal(res.status, 2, \`Expected exit 2 for \${badArgs.join(" ")}\`);
+    const body = JSON.parse(res.stdout);
+    assert.equal(body.ok, false);
+  }
+});
+
+test("hivra-fleet daemon starts with real nodeId/daemonPort/pairingCode and exits 0 cleanly on SIGINT", async () => {
+  const cliDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-fleet-daemon-"));
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        FLEET_BIN,
+        "daemon",
+        "--name",
+        "smoke-host",
+        "--bind",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--discovery-port",
+        "0",
+        "--no-lan",
+        "--no-lid-closed",
+        "--cli-dir",
+        cliDir,
+        "--json",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+    let errBuf = "";
+    child.stderr.on("data", (chunk) => {
+      errBuf += chunk.toString("utf8");
+    });
+
+    const startupJson = await new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(\`Daemon startup timeout. stdout=\${buf} stderr=\${errBuf}\`));
+      }, 10_000);
+      child.stdout.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        try {
+          const parsed = JSON.parse(buf);
+          clearTimeout(timer);
+          resolve(parsed);
+        } catch {}
+      });
+      child.on("exit", (code, signal) => {
+        clearTimeout(timer);
+        reject(new Error(\`Daemon exited prematurely (code=\${code}, signal=\${signal}): \${errBuf}\`));
+      });
+    });
+
+    assert.equal(startupJson.ok, true);
+    assert.equal(startupJson.status, "running");
+    assert.equal(startupJson.data.name, "smoke-host");
+    assert.ok(typeof startupJson.data.nodeId === "string" && startupJson.data.nodeId.length > 0);
+    assert.ok(Number.isInteger(startupJson.data.daemonPort) && startupJson.data.daemonPort > 0);
+    assert.notEqual(startupJson.data.pairingCodeMasked, "****-****");
+
+    const exitResult = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(\`Daemon did not exit cleanly after SIGINT. stderr=\${errBuf}\`));
+      }, 8_000);
+      child.once("exit", (code, signal) => {
+        clearTimeout(timer);
+        resolve({ code, signal });
+      });
+      child.kill("SIGINT");
+    });
+
+    assert.equal(
+      exitResult.code,
+      0,
+      \`Expected clean exit 0 on SIGINT, got code=\${exitResult.code} signal=\${exitResult.signal} stderr=\${errBuf}\`,
+    );
+  } finally {
+    fs.rmSync(cliDir, { recursive: true, force: true });
+  }
 });
 `,
       };
@@ -964,12 +1312,73 @@ test("hivra-verify signs and verifies QA receipts and detects accountability che
   }
 }
 
+const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const MEDIA_FORBIDDEN_LITERALS = [
+  { label: "private-repo-in-media", pattern: /ashneil12\/hivra-cloud/i },
+  { label: "hermesos-domain-in-media", pattern: /hermesos\.cloud/i },
+  { label: "private-key-in-media", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i },
+];
+
+function isVerifiedMediaAsset(rel, bytes) {
+  const normalized = String(rel || "").replace(/\\/g, "/");
+  const parts = normalized.split("/");
+  if (
+    !normalized.startsWith("docs/assets/") ||
+    parts.some((p) => !p || p === "." || p === "..") ||
+    !Buffer.isBuffer(bytes) ||
+    bytes.length < 12
+  ) {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  if (lower.endsWith(".gif")) {
+    const hdr = bytes.subarray(0, 6).toString("ascii");
+    return (hdr === "GIF87a" || hdr === "GIF89a") && bytes.length >= 14 && bytes[bytes.length - 1] === 0x3b;
+  }
+  if (lower.endsWith(".png")) {
+    return (
+      bytes.length >= 33 &&
+      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
+      bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
+    );
+  }
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+    return (
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff &&
+      bytes[bytes.length - 2] === 0xff &&
+      bytes[bytes.length - 1] === 0xd9
+    );
+  }
+  if (lower.endsWith(".webp")) {
+    return (
+      bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+      bytes.subarray(8, 12).toString("ascii") === "WEBP" &&
+      bytes.readUInt32LE(4) === bytes.length - 8
+    );
+  }
+  return false;
+}
+
 export function scanForbiddenStandaloneContent(stageDir, relPaths) {
   const violations = [];
   for (const rel of relPaths) {
     const abs = path.join(stageDir, rel);
     const bytes = readFileSync(abs);
-    if (bytes.includes(0)) continue;
+    if (isVerifiedMediaAsset(rel, bytes)) {
+      const latin1 = bytes.toString("latin1");
+      for (const rule of MEDIA_FORBIDDEN_LITERALS) {
+        if (rule.pattern.test(latin1)) {
+          violations.push({ path: rel, rule: rule.label });
+        }
+      }
+      continue;
+    }
+    if (bytes.includes(0)) {
+      violations.push({ path: rel, rule: "unexpected-binary-file" });
+      continue;
+    }
     const text = bytes.toString("utf8");
     for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
       if (rule.matchPath && !rule.matchPath(rel)) continue;
@@ -1115,7 +1524,7 @@ function finalizeAndVerifyStage({
     GIT_COMMITTER_EMAIL: "noreply@hivra.cloud",
   };
   execFileSync("git", ["-C", stageDir, "init", "-b", "main"], { stdio: "pipe", env: gitEnv });
-  execFileSync("git", ["-C", stageDir, "add", "."], { stdio: "pipe", env: gitEnv });
+  execFileSync("git", ["-C", stageDir, "add", "-f", "-A"], { stdio: "pipe", env: gitEnv });
 
   const hygieneFindings = inspectPublicTree(stageDir, { allowPrivateManagedPaths: false });
   if (hygieneFindings.length > 0) {
@@ -1140,18 +1549,29 @@ function finalizeAndVerifyStage({
   if (verify) {
     const cleanTestEnv = { ...process.env };
     delete cleanTestEnv.NODE_TEST_CONTEXT;
-    execFileSync("npm", ["test"], { cwd: stageDir, stdio: "pipe", env: cleanTestEnv });
+    const runVerifyCommand = (cmd, cmdArgs, label) => {
+      try {
+        return execFileSync(cmd, cmdArgs, {
+          cwd: stageDir,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          env: cleanTestEnv,
+        });
+      } catch (err) {
+        const out = typeof err?.stdout === "string" ? err.stdout : Buffer.isBuffer(err?.stdout) ? err.stdout.toString("utf8") : "";
+        const errOut = typeof err?.stderr === "string" ? err.stderr : Buffer.isBuffer(err?.stderr) ? err.stderr.toString("utf8") : "";
+        throw new Error(
+          `[${spec.repoName}] ${label} failed (exit ${err?.status ?? "unknown"}):\n${out}${errOut ? `\n--- stderr ---\n${errOut}` : ""}`.trim(),
+        );
+      }
+    };
+    runVerifyCommand("npm", ["test"], "npm test");
     npmTestStatus = "pass";
     if (spec.pythonTestArgs) {
-      execFileSync("python3", spec.pythonTestArgs, { cwd: stageDir, stdio: "pipe", env: cleanTestEnv });
+      runVerifyCommand("python3", spec.pythonTestArgs, "python3 tests");
       pythonTestStatus = "pass";
     }
-    const packStdout = execFileSync("npm", ["pack", "--dry-run", "--json"], {
-      cwd: stageDir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: cleanTestEnv,
-    });
+    const packStdout = runVerifyCommand("npm", ["pack", "--dry-run", "--json"], "npm pack --dry-run --json");
     const packEntries = JSON.parse(packStdout);
     if (!Array.isArray(packEntries) || packEntries.length !== 1 || !Array.isArray(packEntries[0]?.files)) {
       throw new Error(`[${spec.repoName}] Unexpected npm pack --dry-run --json output.`);
@@ -1309,6 +1729,47 @@ export function stageSingleSuiteRepo(
       for (const file of resolveCliImportClosure(sourceRoot, spec.cliEntryFiles)) {
         writeStaged(file.rel, readFileSync(file.abs), file.mode);
       }
+    }
+
+    // 2b. Copy explicit standalone extra files (e.g., standalone CLI entrypoints and demo assets)
+    const realSourceRoot = realpathSync(sourceRoot);
+    const realStageDir = realpathSync(stageDir);
+    for (const extra of spec.extraFiles || []) {
+      const relParts = String(extra.src || "").split("/").filter(Boolean);
+      if (relParts.length === 0 || relParts.some((p) => p === "." || p === "..")) {
+        throw new Error(`Invalid extra staged source path: ${extra.src}`);
+      }
+      let walk = realSourceRoot;
+      for (const part of relParts) {
+        walk = path.join(walk, part);
+        if (lstatSync(walk).isSymbolicLink()) {
+          throw new Error(`Extra staged file or ancestor must not be a symlink: ${extra.src}`);
+        }
+      }
+      const absExtra = walk;
+      const lstat = lstatSync(absExtra);
+      if (!lstat.isFile()) {
+        throw new Error(`Extra staged file must be a regular file: ${extra.src}`);
+      }
+      if (!isInside(realSourceRoot, realpathSync(absExtra))) {
+        throw new Error(`Extra staged file escaped source root: ${extra.src}`);
+      }
+      const destNorm = String(extra.dest || "").replace(/\\/g, "/");
+      const destParts = destNorm.split("/");
+      if (
+        !destNorm ||
+        path.isAbsolute(destNorm) ||
+        destParts.some((p) => !p || p === "." || p === "..")
+      ) {
+        throw new Error(`Invalid extra staged destination path: ${extra.dest}`);
+      }
+      const destAbs = path.resolve(realStageDir, destNorm);
+      if (destAbs === realStageDir || !isInside(realStageDir, destAbs)) {
+        throw new Error(`Extra staged destination escaped stage root: ${extra.dest}`);
+      }
+      const canonicalDestRel = path.relative(realStageDir, destAbs).replace(/\\/g, "/");
+      const mode = typeof extra.mode === "number" ? extra.mode : lstat.mode & 0o111 ? 0o755 : 0o644;
+      writeStaged(canonicalDestRel, readFileSync(absExtra), mode);
     }
 
     // 3. Emit standalone repository scaffolding & runnable standalone test

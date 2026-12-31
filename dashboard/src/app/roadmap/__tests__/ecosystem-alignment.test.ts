@@ -101,7 +101,10 @@ describe("the roadmap's status words follow README.md and ROADMAP.md", () => {
   const repoRoot = path.resolve(__dirname, "../../../../..");
 
   it("has a README that documents self-hosting and a ROADMAP that records current status", () => {
-    expect(readFileSync(path.join(repoRoot, "README.md"), "utf8")).toMatch(/^## Self-host Hivra$/m);
+    const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8");
+    expect(readme).toMatch(/One-command Docker self-host/i);
+    expect(readme).toContain("self-host/install.sh");
+    expect(readme).toContain("docs/self-host/QUICKSTART.md");
   });
 
   it("says on the roadmap page that Hivra Cloud is paid, that connecting a server needs only a free account, and that self-hosting runs with Docker Compose", () => {
