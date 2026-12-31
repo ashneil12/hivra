@@ -33,7 +33,7 @@ curl -fsS http://127.0.0.1:3000/api/self-host/health
 ## Option 2: Source-checkout & recovery rehearsal path
 
 **Status: Single-operator preview.** This path runs the dashboard and database
-under your control without a Hivra Cloud or Clerk account. Hosted payment
+under your control without a Hivra Cloud or third-party auth account. Hosted payment
 endpoints are disabled. For current availability across all paths, see
 [what Hivra offers today](../STATUS.md).
 
@@ -124,8 +124,8 @@ npm run self-host:start
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The sign-in page is the
 installation-owned Hivra operator screen. Its session is a signed, expiring,
-HttpOnly, SameSite-strict cookie. The self-host build does not load Clerk's
-browser runtime. Self-hosted `/sign-up` redirects to this operator screen
+HttpOnly, SameSite-strict cookie. The self-host build uses only local operator
+authentication and loads no hosted third-party auth runtime. Self-hosted `/sign-up` redirects to this operator screen
 instead of implying that the independent installation can create a hosted
 account. Opening `/` or the commercial blog, feature, comparison, token or
 founder pages leads to `/dashboard`, with operator sign-in when needed. Local
