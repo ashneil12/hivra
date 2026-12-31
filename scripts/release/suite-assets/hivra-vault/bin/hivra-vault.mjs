@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -168,29 +169,75 @@ function extractHostFromTarget(rawTarget) {
   if (!trimmed) {
     throw new Error("Target host or URL cannot be empty.");
   }
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
-    let parsed;
-    try {
-      parsed = new URL(trimmed);
-    } catch {
-      throw new Error(`Invalid URL "${trimmed}".`);
+  if (/[\s\0]/.test(trimmed)) {
+    throw new Error(`Invalid target "${trimmed}": whitespace and control characters are not allowed.`);
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !net.isIPv6(trimmed)) {
+    const schemeMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):/i);
+    const scheme = schemeMatch ? `${schemeMatch[1].toLowerCase()}:` : "";
+    const looksLikeHostPort = !trimmed.includes("://") && /^[^/:?#]+:\d{1,5}$/.test(trimmed);
+    if (!looksLikeHostPort) {
+      if (scheme !== "http:" && scheme !== "https:") {
+        throw new Error(`Unsupported URL scheme "${scheme}": only http:// and https:// targets are supported.`);
+      }
+      if (!/^https?:\/\//i.test(trimmed)) {
+        throw new Error(`Invalid URL "${trimmed}": expected http:// or https://.`);
+      }
+      let parsed;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw new Error(`Invalid URL "${trimmed}".`);
+      }
+      if (!parsed.hostname) {
+        throw new Error(`URL "${trimmed}" does not contain a hostname.`);
+      }
+      return parsed.hostname;
     }
-    if (!parsed.hostname) {
-      throw new Error(`URL "${trimmed}" does not contain a hostname.`);
-    }
-    return parsed.hostname;
+  }
+  if (/[/?#@]/.test(trimmed)) {
+    throw new Error(`Invalid host target "${trimmed}": use a bare hostname/IP or full http(s):// URL.`);
   }
   if (trimmed.startsWith("[")) {
     const closeIdx = trimmed.indexOf("]");
-    if (closeIdx > 1) return trimmed.slice(1, closeIdx);
+    if (closeIdx <= 1) {
+      throw new Error(`Invalid bracketed IPv6 target "${trimmed}".`);
+    }
+    const afterBracket = trimmed.slice(closeIdx + 1);
+    if (afterBracket && !/^:\d{1,5}$/.test(afterBracket)) {
+      throw new Error(`Invalid bracketed host target "${trimmed}".`);
+    }
+    const inside = trimmed.slice(1, closeIdx);
+    if (!net.isIPv6(inside)) {
+      throw new Error(`Invalid IPv6 literal "${trimmed}".`);
+    }
+    let parsed;
+    try {
+      parsed = new URL(`http://${trimmed}`);
+    } catch {
+      throw new Error(`Invalid IPv6 target "${trimmed}".`);
+    }
+    return parsed.hostname;
   }
-  // Strip single :port suffix for IPv4 or hostname (do not strip bare IPv6 colons)
-  const firstColon = trimmed.indexOf(":");
-  const lastColon = trimmed.lastIndexOf(":");
-  if (firstColon > 0 && firstColon === lastColon && /^\d{1,5}$/.test(trimmed.slice(lastColon + 1))) {
-    return trimmed.slice(0, lastColon);
+  if (net.isIPv6(trimmed)) {
+    let parsed;
+    try {
+      parsed = new URL(`http://[${trimmed}]`);
+    } catch {
+      throw new Error(`Invalid IPv6 target "${trimmed}".`);
+    }
+    return parsed.hostname;
   }
-  return trimmed;
+  let parsed;
+  try {
+    parsed = new URL(`http://${trimmed}`);
+  } catch {
+    throw new Error(`Invalid host target "${trimmed}".`);
+  }
+  if (!parsed.hostname) {
+    throw new Error(`Invalid host target "${trimmed}".`);
+  }
+  return parsed.hostname;
 }
 
 function readStreamUtf8(stream) {
@@ -276,7 +323,11 @@ export async function runVaultCli(
 
       const knownSecrets = [];
       for (const s of flags.secret || []) {
-        knownSecrets.push(String(s));
+        const val = String(s);
+        if (val.length < 6) {
+          throw new Error("Invalid --secret value: must be at least 6 characters.");
+        }
+        knownSecrets.push(val);
       }
       for (const envName of flags["secret-env"] || []) {
         if (!/^[A-Z_][A-Z0-9_]*$/.test(envName)) {
@@ -285,6 +336,9 @@ export async function runVaultCli(
         const val = String(env?.[envName] || "");
         if (!val) {
           throw new Error(`Environment variable "${envName}" is not set or empty.`);
+        }
+        if (val.length < 6) {
+          throw new Error(`Environment variable "${envName}" must be at least 6 characters for --secret-env.`);
         }
         knownSecrets.push(val);
       }
@@ -364,8 +418,16 @@ export async function runVaultCli(
       }
       const rawTarget = positionals[1];
       const host = extractHostFromTarget(rawTarget);
-      const customAllow = parseCsvList(flags.allow);
-      const allowedDomains = customAllow.length > 0 ? customAllow : [...DEFAULT_AGENT_EGRESS_ALLOWLIST];
+      let allowedDomains;
+      if (flags.allow !== undefined) {
+        const customAllow = parseCsvList(flags.allow);
+        if (customAllow.length === 0) {
+          throw new Error("Invalid --allow: provide at least one non-empty domain pattern.");
+        }
+        allowedDomains = customAllow;
+      } else {
+        allowedDomains = [...DEFAULT_AGENT_EGRESS_ALLOWLIST];
+      }
       const isPrivateOrReserved = isReservedOrPrivateAddress(host);
       const domainAllowed = isDomainAllowed(host, allowedDomains);
       const allowed = !isPrivateOrReserved && domainAllowed;
@@ -401,8 +463,16 @@ export async function runVaultCli(
       }
       const host = flags.host !== undefined ? String(flags.host).trim() : "127.0.0.1";
       const port = flags.port !== undefined ? parseIntRange(flags.port, "port", { min: 0, max: 65535 }) : 0;
-      const customAllow = parseCsvList(flags.allow);
-      const allowedDomains = customAllow.length > 0 ? customAllow : [...DEFAULT_AGENT_EGRESS_ALLOWLIST];
+      let allowedDomains;
+      if (flags.allow !== undefined) {
+        const customAllow = parseCsvList(flags.allow);
+        if (customAllow.length === 0) {
+          throw new Error("Invalid --allow: provide at least one non-empty domain pattern.");
+        }
+        allowedDomains = customAllow;
+      } else {
+        allowedDomains = [...DEFAULT_AGENT_EGRESS_ALLOWLIST];
+      }
       const allowedHttpPorts =
         flags["http-ports"] !== undefined ? parsePortList(flags["http-ports"], "http-ports") : [80];
       const allowedConnectPorts =

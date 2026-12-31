@@ -495,7 +495,7 @@ function sanitizeStagedBytes(relPath, bytes) {
       );
   } else if (relPath === "services/hivra-sessiond/README.md") {
     next = next
-      .replace(/\u2014/g, " - ")
+      .replace(/\s*\u2014\s*/g, " - ")
       .replace(
         /\(\.\.\/\.\.\/docs\/superpowers\/specs\/2026-12-03-rex-class-sessions-and-agent-stack\.md\)/g,
         "(https://github.com/ashneil12/hivra/blob/main/docs/superpowers/specs/2026-12-03-rex-class-sessions-and-agent-stack.md)",
@@ -1553,13 +1553,34 @@ test("hivra-vault standalone CLI runs --help, --version, redact, check-path, che
   assert.equal(epipeRes.status, 0);
   assert.doesNotMatch(epipeRes.stderr, /EPIPE|Error:|Unhandled/i);
 
-  // Invalid flags / args exit 2
+  // Non-canonical IPv4 SSRF forms blocked under --strict
+  for (const sneakyIp of ["127.1", "2130706433", "0x7f000001", "0177.0.0.1", "0"]) {
+    const res = spawnSync(
+      process.execPath,
+      [VAULT_BIN, "check-egress", sneakyIp, "--allow", sneakyIp, "--strict", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(res.status, 1, \`Expected SSRF block (exit 1) for \${sneakyIp}\`);
+    const parsed = JSON.parse(res.stdout);
+    assert.equal(parsed.data.allowed, false);
+    assert.equal(parsed.data.reason, "private_or_reserved_blocked");
+  }
+
+  // Invalid flags / args exit 2 (including empty --allow fail-closed, non-http schemes, malformed brackets, short --secret)
   for (const badArgs of [
     ["bogus-cmd"],
     ["redact", "--text", "--json"],
     ["redact", "--text", "a", "--file", "b"],
+    ["redact", "--text", "abc", "--secret", "short"],
     ["check-path"],
     ["check-egress"],
+    ["check-egress", "api.github.com", "--allow", ","],
+    ["check-egress", "file://api.github.com/etc/passwd"],
+    ["check-egress", "javascript://api.github.com/x"],
+    ["check-egress", "gopher://api.github.com/1"],
+    ["check-egress", "ftp://api.github.com/x"],
+    ["check-egress", "[api.github.com]evil.com"],
+    ["proxy", "--allow", ","],
     ["proxy", "--port="],
     ["proxy", "--port", "99999"],
     ["--json=true"],
@@ -1678,6 +1699,8 @@ test("hivra-mesh invariants, peer ID derivation, and session parsing work standa
 
   const autostart = resolveMeshAutostartConfig();
   assert.ok(autostart && typeof autostart === "object");
+  assert.match(autostart.content, /bin\\/hivra-mesh\\.mjs/);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, "bin", "hivra-mesh.mjs")), true);
 });
 
 test("hivra-mesh standalone CLI runs --help, --version, status, peer-id, sessions, autostart preview, symlinked bin, EPIPE, and invalid-arg exit 2", () => {
@@ -1722,6 +1745,32 @@ test("hivra-mesh standalone CLI runs --help, --version, status, peer-id, session
     assert.equal(previewJson.ok, true);
     assert.equal(previewJson.data.kind, "systemd-user");
     assert.match(previewJson.data.content, /ExecStart=/);
+
+    // Refuses deleting arbitrary regular file passed to stop --socket
+    const sentinelFile = path.join(tmpHome, "keep-me.txt");
+    fs.writeFileSync(sentinelFile, "do-not-delete\\n");
+    const badStop = spawnSync(process.execPath, [MESH_BIN, "stop", "--socket", sentinelFile, "--json"], { encoding: "utf8" });
+    assert.equal(badStop.status, 2);
+    assert.equal(JSON.parse(badStop.stdout).ok, false);
+    assert.equal(fs.readFileSync(sentinelFile, "utf8"), "do-not-delete\\n");
+
+    // Refuses symlinked autostart unit file target
+    const unitDir = path.join(tmpHome, ".config", "systemd", "user");
+    fs.mkdirSync(unitDir, { recursive: true });
+    fs.symlinkSync(sentinelFile, path.join(unitDir, "hivra-mesh.service"));
+    const badAutostart = spawnSync(
+      process.execPath,
+      [MESH_BIN, "autostart", "enable", "--home", tmpHome, "--platform", "linux", "--no-systemctl", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(badAutostart.status, 2);
+    assert.equal(fs.readFileSync(sentinelFile, "utf8"), "do-not-delete\\n");
+
+    // Refuses over-long Unix sun_path socket path (>108 bytes)
+    const longSock = path.join(tmpHome, "a".repeat(140), "mesh.sock");
+    const badServe = spawnSync(process.execPath, [MESH_BIN, "serve", "--socket", longSock, "--no-cloud", "--no-persist", "--json"], { encoding: "utf8" });
+    assert.equal(badServe.status, 2);
+    assert.equal(JSON.parse(badServe.stdout).ok, false);
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
@@ -1935,13 +1984,34 @@ test("hivra-beam standalone CLI runs --help, --version, inspect, pack/unpack, bu
     assert.equal(unpackJson.data.moveId, "beam-cli-01");
     assert.equal(unpackJson.data.untrackedFilesCount, 1);
 
-    // Portable ZIP bundle export + import
+    // Portable ZIP bundle export excludes full secret parity set & enforces 0600 + symlink refusal
+    fs.mkdirSync(path.join(wsDir, ".hivra"), { recursive: true });
+    fs.mkdirSync(path.join(wsDir, ".kube"), { recursive: true });
+    fs.writeFileSync(path.join(wsDir, ".hivra", "cli.json"), '{"token":"secret"}\\n');
+    fs.writeFileSync(path.join(wsDir, ".kube", "config"), "secret-kube\\n");
+    fs.writeFileSync(path.join(wsDir, "credentials.json"), '{"key":"secret"}\\n');
+    fs.writeFileSync(path.join(wsDir, "id_rsa"), "secret-rsa\\n");
+    fs.writeFileSync(path.join(wsDir, "service-account-prod.json"), '{"private_key":"secret"}\\n');
+
     const zipFile = path.join(tmp, "agent.zip");
+    fs.writeFileSync(zipFile, "old\\n", { mode: 0o644 });
+    fs.chmodSync(zipFile, 0o644);
     const exportJson = JSON.parse(
       execFileSync(process.execPath, [BEAM_BIN, "bundle", "export", "--workspace", wsDir, "--name", "demo-ws", "--out", zipFile, "--secret-key", "OPENAI_API_KEY", "--json"], { encoding: "utf8" }),
     );
     assert.equal(exportJson.ok, true);
     assert.equal(exportJson.data.fileCount, 1);
+    assert.equal(fs.statSync(zipFile).mode & 0o777, 0o600);
+
+    const zipSymlink = path.join(tmp, "agent-link.zip");
+    fs.symlinkSync(zipFile, zipSymlink);
+    const zipSymlinkRes = spawnSync(
+      process.execPath,
+      [BEAM_BIN, "bundle", "export", "--workspace", wsDir, "--out", zipSymlink, "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(zipSymlinkRes.status, 2);
+    assert.equal(JSON.parse(zipSymlinkRes.stdout).ok, false);
 
     const importJson = JSON.parse(
       execFileSync(process.execPath, [BEAM_BIN, "bundle", "import", "--bundle", zipFile, "--target", importDir, "--json"], { encoding: "utf8" }),
@@ -1949,6 +2019,23 @@ test("hivra-beam standalone CLI runs --help, --version, inspect, pack/unpack, bu
     assert.equal(importJson.ok, true);
     assert.deepEqual(importJson.data.importedFiles, ["app.mjs"]);
     assert.equal(fs.existsSync(path.join(importDir, ".env")), false);
+    assert.equal(fs.existsSync(path.join(importDir, ".hivra", "cli.json")), false);
+    assert.equal(fs.existsSync(path.join(importDir, "credentials.json")), false);
+    assert.equal(fs.existsSync(path.join(importDir, "id_rsa")), false);
+
+    // Policy set refuses symlinked policy target
+    const polSymHome = path.join(tmp, "pol-sym-home");
+    const polTarget = path.join(tmp, "pol-target.txt");
+    fs.writeFileSync(polTarget, "keep\\n");
+    fs.mkdirSync(path.join(polSymHome, ".config", "hivra"), { recursive: true });
+    fs.symlinkSync(polTarget, path.join(polSymHome, ".config", "hivra", "agent-policy.json"));
+    const polSymRes = spawnSync(
+      process.execPath,
+      [BEAM_BIN, "policy", "set", "workspace-coop", "--home", polSymHome, "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(polSymRes.status, 2);
+    assert.equal(fs.readFileSync(polTarget, "utf8"), "keep\\n");
 
     // Sync plan + policy set/show
     const syncJson = JSON.parse(
@@ -2236,6 +2323,37 @@ test("hivra-verify standalone CLI runs --help, --version, goal-check, check-comm
     const symPlanRes = spawnSync(process.execPath, [VERIFY_BIN, "qa-plan", "init", "--cwd", auditTmp, "--out", planLink, "--json"], { encoding: "utf8" });
     assert.equal(symPlanRes.status, 2);
     assert.equal(JSON.parse(symPlanRes.stdout).ok, false);
+    // receipt build --out 0600 overwrite & symlink refusal + diff-audit nonexistent --cwd exit 2
+    const recOverwrite = path.join(auditTmp, "receipt-overwrite.json");
+    fs.writeFileSync(recOverwrite, "{}\\n", { mode: 0o644 });
+    fs.chmodSync(recOverwrite, 0o644);
+    const recBuilt = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [VERIFY_BIN, "receipt", "build", "--title", "Overwrite Check", "--scenario", "s1:pass", "--out", recOverwrite, "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(recBuilt.ok, true);
+    assert.equal(fs.statSync(recOverwrite).mode & 0o777, 0o600);
+
+    const recLink = path.join(auditTmp, "receipt-link.json");
+    fs.symlinkSync(recOverwrite, recLink);
+    const recSymRes = spawnSync(
+      process.execPath,
+      [VERIFY_BIN, "receipt", "build", "--title", "Symlink Check", "--out", recLink, "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(recSymRes.status, 2);
+    assert.equal(JSON.parse(recSymRes.stdout).ok, false);
+
+    const missingCwdRes = spawnSync(
+      process.execPath,
+      [VERIFY_BIN, "diff-audit", "--cwd", path.join(auditTmp, "does-not-exist"), "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(missingCwdRes.status, 2);
+    assert.equal(JSON.parse(missingCwdRes.stdout).ok, false);
   } finally {
     fs.rmSync(auditTmp, { recursive: true, force: true });
   }

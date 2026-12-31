@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import crypto from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -371,8 +371,23 @@ export async function runVerifyCli(
             }
           }
           mkdirSync(path.dirname(outPath), { recursive: true });
-          writeFileSync(outPath, `${JSON.stringify(validated.plan, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-          chmodSync(outPath, 0o600);
+          const tmp = `${outPath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+          try {
+            writeFileSync(tmp, `${JSON.stringify(validated.plan, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+            try {
+              chmodSync(tmp, 0o600);
+            } catch {
+              // Ignore on platforms without POSIX chmod.
+            }
+            renameSync(tmp, outPath);
+          } catch (err) {
+            try {
+              rmSync(tmp, { force: true });
+            } catch {
+              // Ignore cleanup error.
+            }
+            throw err;
+          }
         }
         const data = {
           planSha256: validated.planSha256,
@@ -516,6 +531,9 @@ export async function runVerifyCli(
         throw new Error(`Unexpected extra argument(s): ${positionals.slice(1).join(" ")}.`);
       }
       const cwd = flags.cwd !== undefined ? path.resolve(String(flags.cwd)) : process.cwd();
+      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
+        throw new Error(`Directory not found for --cwd: ${cwd}`);
+      }
       const audit = auditWorkspaceDiff({
         cwd,
         allowTestRemoval: Boolean(flags["allow-test-removal"]),
@@ -575,7 +593,7 @@ export async function runVerifyCli(
           `  Risk tier:    ${data.riskTier}`,
           `  Goal:         ${data.goal}`,
           `  Requirements: ${data.requirementsCount}`,
-          `  Saved to:     ${data.contractPath} (mode 0400 read-only)`,
+          `  Saved to:     ${data.contractPath} (read-only)`,
         ];
         writeOut(stdout, json, { ok: true, command: "contract create", data }, lines);
         return 0;

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -294,8 +295,23 @@ export async function runBeamCli(
           }
         }
         mkdirSync(path.dirname(outPath), { recursive: true });
-        writeFileSync(outPath, `${built.bundleBase64}\n`, { encoding: "utf8", mode: 0o600 });
-        chmodSync(outPath, 0o600);
+        const tmp = `${outPath}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
+        try {
+          writeFileSync(tmp, `${built.bundleBase64}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+          try {
+            chmodSync(tmp, 0o600);
+          } catch {
+            // Ignore on platforms without POSIX chmod.
+          }
+          renameSync(tmp, outPath);
+        } catch (err) {
+          try {
+            rmSync(tmp, { force: true });
+          } catch {
+            // Ignore cleanup error.
+          }
+          throw err;
+        }
       }
 
       const data = {

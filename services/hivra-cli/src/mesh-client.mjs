@@ -41,7 +41,13 @@ import {
 } from "./mesh-daemon.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_BIN_PATH = path.resolve(__dirname, "..", "bin", "hivra.mjs");
+const MONOREPO_CLI_BIN_PATH = path.resolve(__dirname, "..", "bin", "hivra.mjs");
+const STANDALONE_MESH_BIN_PATH = path.resolve(__dirname, "..", "..", "..", "bin", "hivra-mesh.mjs");
+const CLI_BIN_PATH = fs.existsSync(MONOREPO_CLI_BIN_PATH)
+  ? MONOREPO_CLI_BIN_PATH
+  : fs.existsSync(STANDALONE_MESH_BIN_PATH)
+    ? STANDALONE_MESH_BIN_PATH
+    : MONOREPO_CLI_BIN_PATH;
 
 export { resolveMeshSocketPath, formatUntrustedPeerEnvelope };
 
@@ -220,7 +226,22 @@ export async function stopMeshDaemon({
   timeoutMs = 1500,
 } = {}) {
   const tcpDiscoveryPath = `${socketPath}.json`;
-  const existed = fs.existsSync(socketPath) || fs.existsSync(tcpDiscoveryPath);
+  let socketStat = null;
+  try {
+    socketStat = fs.lstatSync(socketPath);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (socketStat && process.platform !== "win32" && !socketStat.isSocket()) {
+    throw new Error(`Refusing to stop or unlink non-socket path: ${socketPath}`);
+  }
+  let discoveryStat = null;
+  try {
+    discoveryStat = fs.lstatSync(tcpDiscoveryPath);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  const existed = Boolean(socketStat) || Boolean(discoveryStat && discoveryStat.isFile());
   if (!existed) {
     return { stopped: false, alreadyStopped: true, socketPath };
   }
@@ -248,14 +269,21 @@ export async function stopMeshDaemon({
   if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 250 })) {
     return { stopped: false, alreadyStopped: false, stillRunning: true, socketPath };
   }
-  for (const stale of [socketPath, tcpDiscoveryPath]) {
-    if (fs.existsSync(stale)) {
-      try {
-        fs.unlinkSync(stale);
-      } catch {
-        // Ignore cleanup error.
-      }
+  try {
+    const st = fs.lstatSync(socketPath);
+    if (st.isSocket()) {
+      fs.unlinkSync(socketPath);
     }
+  } catch {
+    // Ignore missing or unreadable socket during cleanup.
+  }
+  try {
+    const st = fs.lstatSync(tcpDiscoveryPath);
+    if (!st.isSymbolicLink() && st.isFile()) {
+      fs.unlinkSync(tcpDiscoveryPath);
+    }
+  } catch {
+    // Ignore missing or unreadable discovery file during cleanup.
   }
   return { stopped: true, alreadyStopped: false, socketPath };
 }

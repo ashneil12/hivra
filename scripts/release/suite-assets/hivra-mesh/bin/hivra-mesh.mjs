@@ -403,13 +403,19 @@ export async function runMeshCli(
             ? `Stopped mesh daemon (${socketPath}).`
             : `Mesh daemon is still running (${socketPath}).`,
       ];
-      writeOut(stdout, json, { ok: true, command: "stop", data: res }, lines);
+      writeOut(stdout, json, { ok: !res.stillRunning, command: "stop", data: res }, lines);
       return res.stillRunning ? 1 : 0;
     }
 
     if (cmd === "serve") {
       if (normalizedPositionals.length > 1) {
         throw new Error(`Unexpected extra argument(s): ${normalizedPositionals.slice(1).join(" ")}.`);
+      }
+      const maxSunPathBytes = process.platform === "darwin" ? 104 : 108;
+      if (process.platform !== "win32" && Buffer.byteLength(socketPath, "utf8") >= maxSunPathBytes) {
+        throw new Error(
+          `Socket path exceeds Unix sun_path limit (${maxSunPathBytes} bytes): ${socketPath}. Pass a shorter --socket path.`,
+        );
       }
       const cliDir = flags["cli-dir"] !== undefined ? path.resolve(String(flags["cli-dir"])) : undefined;
       const enableCloudBridge = !flags["no-cloud"];
