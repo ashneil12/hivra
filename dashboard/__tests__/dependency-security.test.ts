@@ -36,7 +36,7 @@ describe("dependency security", () => {
     ["sharp", "0.35.4"],
     ["cross-spawn", "7.1.0"],
     ["handlebars", "4.7.10"],
-    ["ws", "8.23.2"],
+    ["ws", "8.23.4"],
     ["parse5", "8.1.1"],
     ["postcss", "8.5.23"],
     ["nanoid", "3.3.18"],
