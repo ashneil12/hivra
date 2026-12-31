@@ -286,6 +286,21 @@ test("stageHivraSandboxRepo fails closed and cleans up --out if docs/assets/demo
     assert.equal(hookRes.status, 0, hookRes.stderr);
     const callerStatus = execFileSync("git", ["-C", callerRepo, "status", "--porcelain"], { encoding: "utf8" }).trim();
     assert.equal(callerStatus, "", "Staging script must not pollute caller git index when GIT_DIR is set");
+
+    // Regular .git file (e.g. git worktree/submodule pointer) inside package source tree is refused
+    fs.writeFileSync(path.join(fakePkg, ".git"), "gitdir: /tmp/nonexistent\n");
+    const outDotGitFile = path.join(parent, "out-dotgit-file");
+    assert.throws(
+      () =>
+        stageHivraSandboxRepo({
+          sourceRoot: fakeRoot,
+          outDir: outDotGitFile,
+          verify: false,
+          runGitleaks: false,
+        }),
+      /Refusing unexpected "\.git"/,
+    );
+    assert.equal(fs.existsSync(outDotGitFile), false);
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }

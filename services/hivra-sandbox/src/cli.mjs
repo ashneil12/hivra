@@ -11,7 +11,7 @@ import {
   redactSecrets,
   validateScopes,
 } from "./crypto/break-glass.mjs";
-import { computePublicKeySha256, verifyAuditChain } from "./crypto/audit-chain.mjs";
+import { computePublicKeySha256, extractGuestAuditChainEntries, verifyAuditChain } from "./crypto/audit-chain.mjs";
 import { describeTierGuarantees, verifyConfidentialReceipt } from "./crypto/attestation.mjs";
 import { verifySignedLockdownReceipt } from "./guest/accessd-bundle.mjs";
 
@@ -83,6 +83,24 @@ const COMMAND_ALLOWED_FLAGS = Object.freeze({
   "attestation:verify:tier2": new Set(["json", "receipt", "amd-root", "intel-root", "release-key"]),
   stop: new Set(["json", "provider"]),
   destroy: new Set(["json", "provider", "crypto-shred", "no-crypto-shred"]),
+});
+
+const HELP_TOP_LEVEL_COMMANDS = new Set([
+  "providers",
+  "tiers",
+  "create",
+  "access",
+  "audit",
+  "attestation",
+  "stop",
+  "destroy",
+  "version",
+]);
+
+const HELP_SUBCOMMANDS = Object.freeze({
+  access: new Set(["grant", "list", "revoke", "log"]),
+  audit: new Set(["verify"]),
+  attestation: new Set(["verify"]),
 });
 
 function readPackageVersion() {
@@ -426,6 +444,22 @@ export async function runCli(argv, deps = {}) {
       assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
       if (cmd === "help") {
         assertNoExtraPositionals(positionals, 1, "hivra-sandbox --help [--json]");
+      } else if (cmd) {
+        if (!HELP_TOP_LEVEL_COMMANDS.has(cmd)) {
+          throw new SandboxError(
+            "invalid_request",
+            `Unexpected extra argument(s): ${positionals.join(" ")}. Usage: hivra-sandbox --help [--json]`,
+          );
+        }
+        if (positionals.length > 2) {
+          assertNoExtraPositionals(positionals, 2, "hivra-sandbox --help [--json]");
+        }
+        if (positionals.length === 2 && !HELP_SUBCOMMANDS[cmd]?.has(positionals[1])) {
+          throw new SandboxError(
+            "invalid_request",
+            `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Usage: hivra-sandbox --help [--json]`,
+          );
+        }
       }
       writeOut(io, asJson ? { ok: true, help: CLI_HELP_TEXT } : CLI_HELP_TEXT, asJson);
       return 0;
@@ -613,7 +647,7 @@ export async function runCli(argv, deps = {}) {
       } catch {
         throw new SandboxError("invalid_request", `Invalid JSON in --log file "${flags.log}".`);
       }
-      const entries = Array.isArray(rawLog) ? rawLog : rawLog?.entries;
+      const entries = extractGuestAuditChainEntries(rawLog, targetId);
       const guestPubkeyPem = readBoundedRegularFile(flags["guest-pubkey-file"], {
         label: "--guest-pubkey-file",
         maxBytes: MAX_KEY_FILE_BYTES,

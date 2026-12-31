@@ -73,6 +73,39 @@ export function createSignedAuditEntry(params) {
   return { ...record, entryHash, guestSig };
 }
 
+export function extractGuestAuditChainEntries(rawLog, fallbackInstanceId = undefined) {
+  if (Array.isArray(rawLog)) {
+    return rawLog;
+  }
+  if (!rawLog || typeof rawLog !== "object") {
+    return null;
+  }
+  if (Array.isArray(rawLog.entries)) {
+    return rawLog.entries;
+  }
+  if (Array.isArray(rawLog.events)) {
+    const mapped = rawLog.events
+      .filter((e) => e && typeof e === "object" && e.source === "guest_audit_chain")
+      .map((e) => ({
+        instanceId: e.instanceId ?? rawLog.instanceId ?? fallbackInstanceId,
+        seq: e.seq,
+        eventAt: e.eventAt,
+        actorClass: e.actorClass,
+        grantId: e.grantId ?? null,
+        channel: e.channel,
+        summary: e.summary ?? {},
+        prevHash: e.prevHash,
+        entryHash: e.entryHash,
+        guestSig: e.guestSig,
+      }));
+    if (mapped.every((e) => Number.isSafeInteger(e.seq))) {
+      mapped.sort((a, b) => a.seq - b.seq);
+    }
+    return mapped;
+  }
+  return null;
+}
+
 export function verifyAuditChain(entries, guestPublicKeyPem, expectedInstanceId, { allowEmpty = false } = {}) {
   if (!Array.isArray(entries)) {
     return { valid: false, entryCount: 0, latestSeq: 0, latestHash: AUDIT_CHAIN_GENESIS_PREV_HASH, brokenAtSeq: 1, reason: "entries_not_array" };

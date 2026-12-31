@@ -195,3 +195,27 @@ test("X25519 LUKS2 DEK sealing round-trips and zeroizes cleanly", () => {
   zeroizeBuffer(dek);
   assert.equal(dek.equals(Buffer.alloc(64, 0)), true);
 });
+
+test("redactSecrets redacts GCP ya29. OAuth tokens, truncated PEM keys, and hostile non-string inputs safely; verifyBreakGlassToken guards non-string rawToken", () => {
+  const fakeGcpToken = `${"ya29"}.${"a0AfH6SMC_example_token_123456"}`;
+  assert.equal(redactSecrets(`gcp=${fakeGcpToken} done`), "gcp=[redacted] done");
+
+  // Truncated 2048-bit RSA PEM private key without END marker is still fully redacted
+  const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const truncatedPem = `error body: ${pem.slice(0, 180)}`;
+  const redactedPem = redactSecrets(truncatedPem);
+  assert.equal(redactedPem, "error body: [redacted-private-key]");
+  assert.ok(!redactedPem.includes("PRIVATE KEY"));
+
+  // Hostile non-string objects with broken toString/valueOf do not throw TypeError
+  assert.doesNotThrow(() => redactBreakGlassSecrets({ toString: 1, valueOf: 1 }));
+  assert.doesNotThrow(() => redactSecrets({ toString: 1, valueOf: 1 }));
+
+  // Non-string rawToken fails closed cleanly without TypeError
+  assert.deepEqual(verifyBreakGlassToken({ toString: 1, valueOf: 1 }), {
+    valid: false,
+    reason: "invalid_prefix",
+    payload: null,
+  });
+});

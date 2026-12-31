@@ -408,5 +408,81 @@ test("hivra-accessd revocation/audit-log wire protocol and Hivra Cloud events[] 
       () => dCloudBad.verifyLockdown({ instanceId, providerResourceId: instanceId, guestPubkeySha256: rogueSigned.guestPubkeySha256 }),
       { code: "lockdown_unverified" },
     );
+
+    // 6. Hivra Cloud verifyLockdown cannot be overwritten by server verified:false, and readAuditLog({ verify: false }) forces verified:false
+    const { fetchImpl: spoofCloud } = makeMockFetch(async (url) => {
+      if (url.endsWith("/attestation")) {
+        return { body: { verified: false, lockdownReceipt: rogueSigned.receipt, guestPublicKeyPem: rogueSigned.guestPublicKeyPem } };
+      }
+      if (url.includes("/access-log")) {
+        return { body: { verified: true, events: [] } };
+      }
+      return { status: 404, body: {} };
+    });
+    const dCloudSpoof = createHivraCloudDriver({ apiKey: "mock-cloud-key", fetchImpl: spoofCloud });
+    const lockOk = await dCloudSpoof.verifyLockdown({
+      instanceId,
+      providerResourceId: instanceId,
+      guestPubkeySha256: rogueSigned.guestPubkeySha256,
+    });
+    assert.equal(lockOk.verified, true);
+    const unverifiedLog = await dCloudSpoof.readAuditLog({ instanceId, providerResourceId: instanceId }, { verify: false });
+    assert.equal(unverifiedLog.verified, false);
+    assert.equal(unverifiedLog.verification, null);
+
+    // 7. Hostile untrusted server JSON in readAuditLog events[].seq, HTTP 500 error objects, PEM error bodies, and revokeBreakGlass sessionsTerminated
+    const { fetchImpl: hostileSeqFetch } = makeMockFetch(async () => ({
+      body: {
+        instanceId,
+        events: [
+          { source: "guest_audit_chain", seq: { toString: 1, valueOf: 1 } },
+          { source: "guest_audit_chain", seq: 1 },
+        ],
+      },
+    }));
+    const dHostileSeq = createHivraCloudDriver({ apiKey: "mock-cloud-key", fetchImpl: hostileSeqFetch });
+    await assert.rejects(
+      () => dHostileSeq.readAuditLog({ instanceId, providerResourceId: instanceId, guestPublicKeyPem: guestPubPem }, { verify: true }),
+      { code: "audit_chain_invalid" },
+    );
+
+    const { fetchImpl: hostileErrFetch } = makeMockFetch(async () => ({
+      status: 500,
+      body: { error: { message: { toString: 1, valueOf: 1 } } },
+    }));
+    const dHostileErr = createHivraCloudDriver({ apiKey: "mock-cloud-key", fetchImpl: hostileErrFetch });
+    await assert.rejects(() => dHostileErr.preflight(), { code: "provider_http_500" });
+
+    // HTTP 500 returning a full 2048-bit RSA PEM private key redacts BEFORE truncating to 200 chars
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const rsaPem = rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const pemFetch = async () => ({
+      ok: false,
+      status: 500,
+      text: async () => `boom ${rsaPem}`,
+    });
+    const dPemErr = createHivraCloudDriver({ apiKey: "mock-cloud-key", fetchImpl: pemFetch });
+    await assert.rejects(
+      () => dPemErr.preflight(),
+      (err) => {
+        assert.equal(err.code, "provider_http_500");
+        assert.ok(!err.message.includes("PRIVATE KEY"), `leaked PEM header: ${err.message}`);
+        assert.ok(err.message.includes("[redacted-private-key]"));
+        return true;
+      },
+    );
+
+    // Non-numeric / hostile sessionsTerminated in BYO revokeBreakGlass falls back to 0 without TypeError
+    const { fetchImpl: hostileRevokeFetch } = makeMockFetch(async () => ({
+      body: { status: "revoked", sessionsTerminated: { toString: 1, valueOf: 1 }, revokedAt: { toString: 1 } },
+    }));
+    const dHostileRevoke = createHetznerDriver({ apiToken: "hetz-test-token", fetchImpl: hostileRevokeFetch });
+    const revSafe = await dHostileRevoke.revokeBreakGlass(
+      { instanceId, providerResourceId: "42", accessdUrl: "https://sandbox.example.com:8443" },
+      grantId,
+      notice,
+    );
+    assert.equal(revSafe.sessionsTerminated, 0);
+    assert.equal(revSafe.revokedAt, notice.revokedAt);
   }
 });

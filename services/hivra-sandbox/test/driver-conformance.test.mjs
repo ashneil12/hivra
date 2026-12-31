@@ -4,13 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { test } from "node:test";
 import {
   AUDIT_CHAIN_GENESIS_PREV_HASH,
   SUPPORTED_PROVIDERS,
   assertConfidentialSupported,
   assertValidDriver,
+  canonicalJson,
   createDefaultProviderRegistry,
   createSignedAuditEntry,
   createSignedLockdownReceipt,
@@ -689,6 +690,101 @@ test("CLI ergonomics: --version, --help, tiers, offline audit verify, strict exi
       // hwo_ tokens are redacted
       const fakeWorkloadToken = `${"hwo"}_${"a".repeat(16)}`;
       assert.equal(redactSecrets(`token=${fakeWorkloadToken}`), "token=[redacted]");
+
+      // 13. Strict boolean lockdown invariants (no truthy string/array/object coercion), non-empty instanceId, and uppercase accessdSha256 pin
+      const truthyPayload = {
+        ...lockdownSigned.receipt.payload,
+        luksActive: "false",
+        sshKeysPurged: "no",
+        cloudInitDisabled: "0",
+        qgaExecDisabled: [],
+        serialConsoleDisabled: {},
+      };
+      const truthySig = cryptoSign(
+        null,
+        Buffer.from(`hivra-lockdown-receipt-v1\0${canonicalJson(truthyPayload)}`, "utf8"),
+        guest.privateKey,
+      ).toString("base64url");
+      assert.equal(
+        verifySignedLockdownReceipt({ payload: truthyPayload, guestSig: truthySig }, guestPub, { instanceId }).reason,
+        "lockdown_incomplete",
+      );
+
+      const blankIdPayload = { ...lockdownSigned.receipt.payload, instanceId: "   " };
+      const blankIdSig = cryptoSign(
+        null,
+        Buffer.from(`hivra-lockdown-receipt-v1\0${canonicalJson(blankIdPayload)}`, "utf8"),
+        guest.privateKey,
+      ).toString("base64url");
+      assert.equal(
+        verifySignedLockdownReceipt({ payload: blankIdPayload, guestSig: blankIdSig }, guestPub).reason,
+        "instance_mismatch",
+      );
+
+      assert.equal(
+        verifySignedLockdownReceipt(lockdownSigned.receipt, guestPub, {
+          instanceId,
+          accessdSha256: "A".repeat(64),
+        }).valid,
+        true,
+      );
+
+      // 14. Strict extra-positional validation on --help (valid subcommand --help succeeds; bogus/extra args exit 2)
+      assert.equal(await runCli(["access", "grant", "--help"], { io: { stdout: () => {}, stderr: () => {} } }), 0);
+      for (const badHelpArgs of [
+        ["--help", "extra"],
+        ["providers", "extra", "--help"],
+        ["access", "bogus", "--help"],
+        ["access", "grant", "extra", "--help"],
+      ]) {
+        let badHelpErr = "";
+        const cBadHelp = await runCli(badHelpArgs, {
+          io: { stdout: () => {}, stderr: (s) => { badHelpErr += s; } },
+        });
+        assert.equal(cBadHelp, 2, `expected exit 2 for [${badHelpArgs.join(" ")}], got ${cBadHelp}`);
+        assert.match(badHelpErr, /Unexpected extra/);
+      }
+
+      // 15. Offline audit verify accepts Hivra Cloud events[] shape (newest-first + host_audit) and fails closed on hostile seq
+      const cloudEventsPath = path.join(tmp, "audit-cloud-events.json");
+      fs.writeFileSync(
+        cloudEventsPath,
+        JSON.stringify({
+          instanceId,
+          events: [
+            { source: "guest_audit_chain", ...e2 },
+            { source: "host_audit", eventAt: "2026-12-29T08:02:00.000Z", channel: "host_status" },
+            { source: "guest_audit_chain", ...e1 },
+          ],
+        }),
+      );
+      let cloudEventsOut = "";
+      const cCloudEvents = await runCli(
+        ["audit", "verify", instanceId, "--log", cloudEventsPath, "--guest-pubkey-file", pubPath, "--json"],
+        { io: { stdout: (s) => { cloudEventsOut += s; }, stderr: () => {} } },
+      );
+      assert.equal(cCloudEvents, 0);
+      assert.equal(JSON.parse(cloudEventsOut).valid, true);
+      assert.equal(JSON.parse(cloudEventsOut).entryCount, 2);
+
+      const hostileEventsPath = path.join(tmp, "audit-hostile-events.json");
+      fs.writeFileSync(
+        hostileEventsPath,
+        JSON.stringify({
+          instanceId,
+          events: [
+            { source: "guest_audit_chain", seq: { toString: 1, valueOf: 1 } },
+            { source: "guest_audit_chain", ...e1 },
+          ],
+        }),
+      );
+      let hostileEventsOut = "";
+      const cHostileEvents = await runCli(
+        ["audit", "verify", instanceId, "--log", hostileEventsPath, "--guest-pubkey-file", pubPath, "--json"],
+        { io: { stdout: (s) => { hostileEventsOut += s; }, stderr: () => {} } },
+      );
+      assert.equal(cHostileEvents, 1);
+      assert.equal(JSON.parse(hostileEventsOut).valid, false);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

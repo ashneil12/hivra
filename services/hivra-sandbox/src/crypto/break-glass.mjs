@@ -69,24 +69,41 @@ export function validateScopes(scopes) {
   return unique;
 }
 
+function safeText(value) {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return "[unserializable]";
+  }
+}
+
 export function hashBreakGlassToken(rawToken) {
-  return createHash("sha256").update(String(rawToken || ""), "utf8").digest("hex");
+  return createHash("sha256").update(typeof rawToken === "string" ? rawToken : "", "utf8").digest("hex");
 }
 
 export function redactBreakGlassSecrets(text) {
-  return String(text ?? "").replace(BREAK_GLASS_TOKEN_PATTERN, "[redacted]");
+  return safeText(text).replace(BREAK_GLASS_TOKEN_PATTERN, "[redacted]");
 }
 
 const PEM_PRIVATE_KEY_RE =
-  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g;
+  /-----BEGIN (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY-----/g;
+const PEM_TRUNCATED_PRIVATE_KEY_RE =
+  /-----BEGIN (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY-----[\s\S]*/g;
 
 export function redactSecrets(text) {
   return redactBreakGlassSecrets(text)
     .replace(PEM_PRIVATE_KEY_RE, "[redacted-private-key]")
+    .replace(PEM_TRUNCATED_PRIVATE_KEY_RE, "[redacted-private-key]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [redacted]")
     .replace(/\bPVEAPIToken=[^\s"';]+/gi, "PVEAPIToken=[redacted]")
     .replace(/\bSignature=[0-9a-f]{16,}/gi, "Signature=[redacted]")
-    .replace(/(?<![A-Za-z0-9_-])(?:hvk_(?:live|test)|hvu|hwo|dop_v1|ya29)_[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]");
+    .replace(/(?<![A-Za-z0-9_-])(?:hvk_(?:live|test)|hvu|hwo|dop_v1)_[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]")
+    .replace(/(?<![A-Za-z0-9_-])ya29\.[A-Za-z0-9._-]{8,}(?![A-Za-z0-9_-])/g, "[redacted]");
 }
 
 function buildSigningMessage(domain, env, header, payloadBytes) {
@@ -193,7 +210,10 @@ export function mintBreakGlassToken(input) {
  * guest pubkey, required scope, time bounds, revocation list, and Ed25519 signatures.
  */
 export function verifyBreakGlassToken(rawToken, options = {}) {
-  const token = String(rawToken || "").trim();
+  if (typeof rawToken !== "string") {
+    return { valid: false, reason: "invalid_prefix", payload: null };
+  }
+  const token = rawToken.trim();
   let env = null;
   let encoded = null;
   if (token.startsWith("hbg_live_")) {

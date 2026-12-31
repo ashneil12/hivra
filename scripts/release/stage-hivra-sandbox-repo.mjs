@@ -161,10 +161,10 @@ function collectRegularFiles(baseDir, currentDir = baseDir, acc = []) {
     if (lstat.isSymbolicLink()) {
       throw new Error(`Refusing symlink in standalone source tree: ${path.relative(baseDir, abs)}`);
     }
+    if (entry.name === "node_modules" || entry.name === ".git") {
+      throw new Error(`Refusing unexpected "${entry.name}" entry in standalone source tree.`);
+    }
     if (lstat.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === ".git") {
-        throw new Error(`Refusing unexpected directory "${entry.name}" in standalone source tree.`);
-      }
       collectRegularFiles(baseDir, abs, acc);
     } else if (lstat.isFile()) {
       if (entry.name === ".DS_Store") continue;
@@ -406,41 +406,38 @@ export function stageHivraSandboxRepo({
     }
 
     // Initialize local-only git index (zero remotes, zero push) so inspectPublicTree verifies exact tracked files.
-    // Scrub caller GIT_* vars so running inside a git hook or worktree never corrupts the caller's repo/index.
-    const GIT_VARS_TO_SCRUB = [
-      "GIT_DIR",
-      "GIT_WORK_TREE",
-      "GIT_INDEX_FILE",
-      "GIT_COMMON_DIR",
-      "GIT_OBJECT_DIRECTORY",
-      "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-      "GIT_CONFIG_PARAMETERS",
-      "GIT_CONFIG_COUNT",
-    ];
-    const gitEnv = {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Hivra Release Staging",
-      GIT_AUTHOR_EMAIL: "noreply@hivra.cloud",
-      GIT_COMMITTER_NAME: "Hivra Release Staging",
-      GIT_COMMITTER_EMAIL: "noreply@hivra.cloud",
-    };
-    for (const key of GIT_VARS_TO_SCRUB) {
-      delete gitEnv[key];
+    // Scrub all caller GIT_* env vars, isolate git config, and pass --template= so running inside a git hook or
+    // worktree never corrupts the caller's repo/index or runs external hooks.
+    const gitEnv = { ...process.env };
+    for (const key of Object.keys(gitEnv)) {
+      if (key.startsWith("GIT_")) {
+        delete gitEnv[key];
+      }
     }
-    execFileSync("git", ["-C", stageDir, "init", "-b", "main"], { stdio: "pipe", env: gitEnv });
+    gitEnv.GIT_CONFIG_NOSYSTEM = "1";
+    gitEnv.GIT_CONFIG_GLOBAL = os.devNull;
+    gitEnv.GIT_AUTHOR_NAME = "Hivra Release Staging";
+    gitEnv.GIT_AUTHOR_EMAIL = "noreply@hivra.cloud";
+    gitEnv.GIT_COMMITTER_NAME = "Hivra Release Staging";
+    gitEnv.GIT_COMMITTER_EMAIL = "noreply@hivra.cloud";
+    execFileSync("git", ["-C", stageDir, "init", "--template=", "-b", "main"], { stdio: "pipe", env: gitEnv });
     execFileSync("git", ["-C", stageDir, "add", "-f", "-A"], { stdio: "pipe", env: gitEnv });
 
     const savedGitEnv = new Map();
-    for (const key of GIT_VARS_TO_SCRUB) {
-      if (Object.prototype.hasOwnProperty.call(process.env, key)) {
+    for (const key of Object.keys(process.env)) {
+      if (key.startsWith("GIT_")) {
         savedGitEnv.set(key, process.env[key]);
         delete process.env[key];
       }
     }
+    process.env.GIT_CONFIG_NOSYSTEM = "1";
+    process.env.GIT_CONFIG_GLOBAL = os.devNull;
     let hygieneFindings;
     try {
       hygieneFindings = inspectPublicTree(stageDir, { allowPrivateManagedPaths: false });
     } finally {
+      delete process.env.GIT_CONFIG_NOSYSTEM;
+      delete process.env.GIT_CONFIG_GLOBAL;
       for (const [key, val] of savedGitEnv.entries()) {
         process.env[key] = val;
       }

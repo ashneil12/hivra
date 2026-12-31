@@ -1,6 +1,6 @@
 import { assertConfidentialSupported, SandboxError } from "../driver.mjs";
 import { verifyConfidentialReceipt } from "../crypto/attestation.mjs";
-import { computePublicKeySha256, verifyAuditChain } from "../crypto/audit-chain.mjs";
+import { computePublicKeySha256, extractGuestAuditChainEntries, verifyAuditChain } from "../crypto/audit-chain.mjs";
 import { verifySignedLockdownReceipt } from "../guest/accessd-bundle.mjs";
 import { providerJsonRequest } from "./http.mjs";
 
@@ -126,7 +126,7 @@ export function createHivraCloudDriver(config = {}) {
       if (!check.valid) {
         throw new SandboxError("lockdown_unverified", `Lockdown receipt verification failed: ${check.reason}`);
       }
-      return { verified: true, ...resp };
+      return { ...resp, verified: true };
     },
 
     async verifyAttestation(handle, opts = {}) {
@@ -251,26 +251,7 @@ export function createHivraCloudDriver(config = {}) {
             "Pinned guestPublicKeyPem is required to verify the audit chain offline (refusing unpinned server key).",
           );
         }
-        let entries = null;
-        if (Array.isArray(resp?.entries)) {
-          entries = resp.entries;
-        } else if (Array.isArray(resp?.events)) {
-          entries = resp.events
-            .filter((e) => e && typeof e === "object" && e.source === "guest_audit_chain")
-            .map((e) => ({
-              instanceId: e.instanceId ?? resp.instanceId ?? handle.instanceId,
-              seq: e.seq,
-              eventAt: e.eventAt,
-              actorClass: e.actorClass,
-              grantId: e.grantId ?? null,
-              channel: e.channel,
-              summary: e.summary ?? {},
-              prevHash: e.prevHash,
-              entryHash: e.entryHash,
-              guestSig: e.guestSig,
-            }))
-            .sort((a, b) => Number(a.seq) - Number(b.seq));
-        }
+        const entries = extractGuestAuditChainEntries(resp, handle.instanceId);
         if (!entries) {
           throw new SandboxError(
             "audit_chain_invalid",
@@ -283,7 +264,8 @@ export function createHivraCloudDriver(config = {}) {
         }
         return { ...resp, entries, verified: true, verification: check };
       }
-      return resp;
+      const base = resp && typeof resp === "object" && !Array.isArray(resp) ? resp : {};
+      return { ...base, verified: false, verification: null };
     },
 
     async stop(handle) {

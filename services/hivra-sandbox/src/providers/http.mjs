@@ -4,6 +4,7 @@ import { computePublicKeySha256, verifyAuditChain } from "../crypto/audit-chain.
 import { verifySignedLockdownReceipt } from "../guest/accessd-bundle.mjs";
 
 const LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
+const ERROR_REDACT_SLICE_LIMIT = 8192;
 
 export function stripTrailingSlashesLinear(raw) {
   let end = raw.length;
@@ -127,15 +128,20 @@ export async function providerJsonRequest({
       try {
         parsed = JSON.parse(text);
       } catch {
-        parsed = { raw: redactSecrets(text.slice(0, 300)) };
+        parsed = { raw: redactSecrets(text.slice(0, ERROR_REDACT_SLICE_LIMIT)).slice(0, 300) };
       }
     }
     if (!res.ok) {
+      const rawErrorText =
+        typeof parsed?.error?.message === "string" && parsed.error.message.trim()
+          ? parsed.error.message
+          : typeof parsed?.message === "string" && parsed.message.trim()
+            ? parsed.message
+            : text;
+      const safeDetail = redactSecrets(rawErrorText.slice(0, ERROR_REDACT_SLICE_LIMIT)).slice(0, 200);
       throw new SandboxError(
         `provider_http_${res.status}`,
-        `${provider} API ${method} ${cleanPath} failed with HTTP ${res.status}: ${redactSecrets(
-          parsed?.error?.message || parsed?.message || text.slice(0, 200),
-        )}`,
+        `${provider} API ${method} ${cleanPath} failed with HTTP ${res.status}: ${safeDetail}`,
         { provider, status: res.status },
       );
     }
@@ -276,11 +282,16 @@ export function createGuestAccessdOperations({ provider, fetchImpl = globalThis.
         allowInsecureLoopback,
         blockSsrfTargets: true,
       });
+      const rawTerminated = resp?.sessionsTerminated ?? resp?.killedPids ?? 0;
+      const sessionsTerminated =
+        typeof rawTerminated === "number" && Number.isSafeInteger(rawTerminated) && rawTerminated >= 0
+          ? rawTerminated
+          : 0;
       return {
         grantId,
         status: "revoked",
-        sessionsTerminated: Number(resp?.sessionsTerminated ?? resp?.killedPids ?? 0),
-        revokedAt: resp?.revokedAt || notice.revokedAt,
+        sessionsTerminated,
+        revokedAt: typeof resp?.revokedAt === "string" && resp.revokedAt.trim() ? resp.revokedAt : notice.revokedAt,
       };
     },
 

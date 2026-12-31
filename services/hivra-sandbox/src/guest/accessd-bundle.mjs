@@ -46,17 +46,27 @@ export function verifySignedLockdownReceipt(signedReceipt, guestPublicKeyPem, ex
   }
   const p = signedReceipt.payload;
   if (p.lockdownVersion !== 1) return { valid: false, reason: "unsupported_version" };
-  if (typeof p.instanceId !== "string" || (expected.instanceId && p.instanceId !== expected.instanceId)) {
+  if (typeof p.instanceId !== "string" || !p.instanceId.trim() || (expected.instanceId && p.instanceId !== expected.instanceId)) {
     return { valid: false, reason: "instance_mismatch" };
   }
-  if (!p.luksActive || !p.sshKeysPurged || !p.cloudInitDisabled || !p.qgaExecDisabled || !p.serialConsoleDisabled) {
+  if (
+    p.luksActive !== true ||
+    p.sshKeysPurged !== true ||
+    p.cloudInitDisabled !== true ||
+    p.qgaExecDisabled !== true ||
+    p.serialConsoleDisabled !== true
+  ) {
     return { valid: false, reason: "lockdown_incomplete" };
   }
   if (typeof p.accessdSha256 !== "string" || !SHA256_HEX_RE.test(p.accessdSha256)) {
     return { valid: false, reason: "invalid_accessd_digest" };
   }
-  if (expected.accessdSha256 && p.accessdSha256 !== expected.accessdSha256) {
-    return { valid: false, reason: "accessd_digest_mismatch" };
+  if (expected.accessdSha256) {
+    const expectedDigest =
+      typeof expected.accessdSha256 === "string" ? expected.accessdSha256.trim().toLowerCase() : null;
+    if (!expectedDigest || p.accessdSha256 !== expectedDigest) {
+      return { valid: false, reason: "accessd_digest_mismatch" };
+    }
   }
   if (typeof guestPublicKeyPem !== "string" || !guestPublicKeyPem.trim()) {
     return { valid: false, reason: "invalid_guest_key" };
