@@ -1,5 +1,11 @@
 import readline from "node:readline";
 import { callMcp, DEFAULT_TIMEOUT_MS } from "./gateway-client.mjs";
+import { loadConfig, resolveStateDir } from "./key-store.mjs";
+import {
+  executeLocalMemoryTool,
+  loadLocalMemoryModule,
+  LOCAL_MEMORY_MCP_TOOLS,
+} from "./local-fallback.mjs";
 
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = {
@@ -9,7 +15,12 @@ const SERVER_INFO = {
 
 export async function handleJsonRpcMessage(
   msg,
-  { stateDir, fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
+  {
+    stateDir,
+    fetchImpl = globalThis.fetch,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    allowLocalFallback = true,
+  } = {},
 ) {
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return {
@@ -53,6 +64,35 @@ export async function handleJsonRpcMessage(
   }
 
   if (msg.method === "tools/list" || msg.method === "tools/call") {
+    const effectiveStateDir = resolveStateDir(stateDir);
+    const cfg = loadConfig(effectiveStateDir);
+    if (!cfg && allowLocalFallback) {
+      const localMem = await loadLocalMemoryModule();
+      if (localMem) {
+        if (isNotification) return null;
+        if (msg.method === "tools/list") {
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { tools: LOCAL_MEMORY_MCP_TOOLS },
+          };
+        }
+        const toolResult = await executeLocalMemoryTool({
+          name: msg.params?.name,
+          arguments: msg.params?.arguments || {},
+          stateDir: effectiveStateDir,
+          explicitStateDir: Boolean(stateDir || process.env.HIVRA_BRAIN_LINK_DIR),
+        });
+        if (toolResult) {
+          return {
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: toolResult,
+          };
+        }
+      }
+    }
+
     const response = await callMcp({
       stateDir,
       rpcRequest: msg,

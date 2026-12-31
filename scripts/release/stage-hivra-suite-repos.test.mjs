@@ -119,7 +119,7 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
           /hivra-agent-link init --gateway https:\/\/hivra\.cloud --org <org-id> --principal <principal-id> --nonce/,
         );
         assert.doesNotMatch(readme, /hivra-agent-link init[^\n]*--name/);
-        assert.match(readme, /Requires a connected gateway via `hivra-mem join` or `hivra-agent-link init`/);
+        assert.match(readme, /work locally offline out of the box/i);
         const connectSection = readme.slice(readme.indexOf("### Connect Coding Agents"));
         const codeStart = connectSection.indexOf("```bash");
         const codeEnd = connectSection.indexOf("\n```", codeStart);
@@ -151,6 +151,10 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.match(readme, /hivra_connector\.py/);
         assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
         assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
+        const connectorReadme = fs.readFileSync(path.join(stagedRepoDir, "services/host-connector/README.md"), "utf8");
+        assert.doesNotMatch(connectorReadme, /\(\.\.\/host-relay-worker\/\)/);
+        assert.doesNotMatch(connectorReadme, /`dashboard\/bootstrap\/home-connector\/`/);
+        assert.doesNotMatch(connectorReadme, /`dashboard\/bootstrap\/local-bridge\/`/);
         assert.equal(pkgJson.bin?.["hivra-fleet"], "./bin/hivra-fleet.mjs");
         assert.equal(pkgJson.files.includes("bin/"), true);
         const fleetBinPath = path.join(stagedRepoDir, "bin/hivra-fleet.mjs");
@@ -247,6 +251,30 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
     ]);
     const nestedRules = violations.filter((v) => v.path === "services/demo/README.md").map((v) => v.rule);
     assert.deepEqual(nestedRules, ["license-name-in-marketing-readme"]);
+
+    // Verify magic-byte-scoped docs/assets/ media allowlist and NUL-byte smuggling detection
+    fs.mkdirSync(path.join(tmp, "docs/assets"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
+    const validGif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.from([1, 0, 1, 0, 0, 0, 0, 0x3b])]);
+    fs.writeFileSync(path.join(tmp, "docs/assets/demo.gif"), validGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/fake.gif"), Buffer.from("NOTGIF\0ashneil12/hivra-cloud"));
+    fs.writeFileSync(path.join(tmp, "docs/assets/fake-text.gif"), "ashneil12/hivra-cloud\n");
+    fs.writeFileSync(path.join(tmp, "src/smuggle.mjs"), Buffer.from("export const repo = 'ashneil12/hivra-cloud';\0"));
+    fs.writeFileSync(path.join(tmp, "src/disguised.gif"), validGif);
+
+    const mediaViolations = scanForbiddenStandaloneContent(tmp, [
+      "docs/assets/demo.gif",
+      "docs/assets/fake.gif",
+      "docs/assets/fake-text.gif",
+      "src/smuggle.mjs",
+      "src/disguised.gif",
+    ]);
+    assert.deepEqual(mediaViolations, [
+      { path: "docs/assets/fake.gif", rule: "unexpected-binary-file" },
+      { path: "docs/assets/fake-text.gif", rule: "private-managed-repo-ref" },
+      { path: "src/smuggle.mjs", rule: "unexpected-binary-file" },
+      { path: "src/disguised.gif", rule: "unexpected-binary-file" },
+    ]);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

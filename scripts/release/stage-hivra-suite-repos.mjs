@@ -424,10 +424,19 @@ function sanitizeStagedBytes(relPath, bytes) {
       'host !== "hivra.cloud" && host !== "canary.hivra.cloud"',
     );
   } else if (relPath === "services/host-connector/README.md") {
-    next = next.replace(
-      /\[relay\]\(\.\.\/host-relay-worker\/\)/g,
-      "[relay](https://github.com/ashneil12/hivra/tree/main/services/host-relay-worker)",
-    );
+    next = next
+      .replace(
+        /\[relay\]\(\.\.\/host-relay-worker\/\)/g,
+        "[relay](https://github.com/ashneil12/hivra/tree/main/services/host-relay-worker)",
+      )
+      .replace(
+        /`dashboard\/bootstrap\/home-connector\/`/g,
+        "[the Hivra control plane (`home-connector`)](https://github.com/ashneil12/hivra/tree/main/dashboard/bootstrap/home-connector)",
+      )
+      .replace(
+        /`dashboard\/bootstrap\/local-bridge\/`/g,
+        "[the Hivra control plane (`local-bridge`)](https://github.com/ashneil12/hivra/tree/main/dashboard/bootstrap/local-bridge)",
+      );
   } else if (relPath === "services/hivra-cli/src/host-daemon.mjs") {
     next = next.replace(
       /\n  "https:\/\/canary\.hermesos\.cloud": \{\n    origin: "https:\/\/canary\.hermesos\.cloud",\n    claimUrl: "https:\/\/canary\.hermesos\.cloud\/api\/infrastructure\/lan-hosts\/claim",\n  \},/g,
@@ -567,17 +576,19 @@ function buildStandaloneReadme(spec) {
       "git clone https://github.com/ashneil12/hivra-memory.git",
       "cd hivra-memory",
       "",
-      "# Option A: run the CLI binaries directly from the checkout",
-      "node services/hivra-agent-link/bin/hivra-mem.mjs --help",
-      "node services/hivra-agent-link/bin/hivra-mem.mjs status",
+      "# Option A: run the CLI binaries directly from the checkout (works offline with zero account)",
+      "node services/hivra-agent-link/bin/hivra-mem.mjs --version",
+      'node services/hivra-agent-link/bin/hivra-mem.mjs remember "Auth Architecture" "Use local operator auth for self-host installs." --tags auth,self-host --pinned',
+      'node services/hivra-agent-link/bin/hivra-mem.mjs recall "operator auth"',
+      "node services/hivra-agent-link/bin/hivra-mem.mjs brief",
       "",
       "# Option B: install `hivra-mem` and `hivra-agent-link` globally from source",
       "npm install -g .",
-      "hivra-mem --help",
-      "hivra-agent-link --help",
+      "hivra-mem --version",
+      "hivra-agent-link --version",
       "```",
       "",
-      "### Try Local Offline Markdown Memory Right Away (Zero Account Required)",
+      "### Programmatic Offline Markdown Memory (ESM)",
       "",
       "```bash",
       'node --input-type=module -e \'',
@@ -591,13 +602,13 @@ function buildStandaloneReadme(spec) {
       "",
       "### Connect Coding Agents (Hooks, Ed25519 Sync & Stdio MCP)",
       "",
-      "Install the binaries on `PATH` and link a Hivra Memory gateway first (`install-hooks` writes `hivra-agent-link` hook commands, and `hivra-agent-link mcp` requires an initialized gateway config):",
+      "`hivra-mem` and `hivra-agent-link mcp` default to local-first offline markdown memory (`~/.config/hivra/local-memory`) with zero account required. Install globally on `PATH`, optionally link an Ed25519 gateway for cross-machine sync, then install hooks or start the stdio MCP server:",
       "",
       "```bash",
       "# 1. Install `hivra-mem` and `hivra-agent-link` globally from this checkout",
       "npm install -g .",
       "",
-      "# 2. Pair an agent with Ed25519 challenge-response against a Hivra Memory gateway",
+      "# 2. Optional: pair an agent with Ed25519 challenge-response against a Hivra Memory gateway",
       'hivra-agent-link init --gateway https://hivra.cloud --org <org-id> --principal <principal-id> --nonce "<one-time-nonce>"',
       "",
       "#    Or self-join a Hivra Shared Memory & Agent Mesh gateway",
@@ -606,24 +617,25 @@ function buildStandaloneReadme(spec) {
       "# 3. Wire automatic Claude Code / Codex session-start and turn-capture hooks",
       "hivra-agent-link install-hooks --runtime auto",
       "",
-      "# 4. Run the JSON-RPC 2.0 stdio MCP server for any MCP-compatible editor",
+      "# 4. Run the JSON-RPC 2.0 stdio MCP server (local offline by default, gateway-backed once linked)",
       "hivra-agent-link mcp",
       "```",
       "",
       "### Core `hivra-mem` CLI Commands",
       "",
-      "Requires a connected gateway via `hivra-mem join` or `hivra-agent-link init` (the local markdown snippet above works 100% offline with zero account):",
+      "All commands below work locally offline out of the box and switch automatically to your linked gateway once configured via `hivra-agent-link init` or `hivra-mem join`:",
       "",
       "```bash",
       "hivra-mem brief                                              # Compact wake-up memory brief",
       'hivra-mem remember "API Limits" "Keep rate limit at 15/min" --tags api,security',
-      'hivra-mem recall "rate limit" --limit 5                      # Search shared memory',
+      'hivra-mem recall "rate limit" --limit 5                      # Search memory',
       "hivra-mem read api-limits                                    # Read full memory page",
       "hivra-mem list --pinned                                      # List pinned pages",
       'hivra-mem episode "Deployed v1.4 cleanly" --tags deploy      # Append episodic event',
       "hivra-mem zoom                                               # Inspect episodic zoom tree",
       'hivra-mem handoff "Release PR" "Ready for QA" --status open  # Multi-agent workflow handoff',
-      "hivra-mem status                                             # Check local keypair & link state",
+      "hivra-mem status                                             # Check local offline & gateway link state",
+      "hivra-mem --version                                          # Print CLI version",
       "```",
       "",
       "### Self-Host the Knowledge Graph or Edge Worker",
@@ -1300,12 +1312,40 @@ test("hivra-verify signs and verifies QA receipts and detects accountability che
   }
 }
 
+function isVerifiedMediaAsset(rel, bytes) {
+  const normalized = String(rel || "").replace(/\\/g, "/");
+  if (!normalized.startsWith("docs/assets/") || !Buffer.isBuffer(bytes) || bytes.length < 12) {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  if (lower.endsWith(".gif")) {
+    const hdr = bytes.subarray(0, 6).toString("ascii");
+    return hdr === "GIF87a" || hdr === "GIF89a";
+  }
+  if (lower.endsWith(".png")) {
+    return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  }
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (lower.endsWith(".webp")) {
+    return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+  }
+  return false;
+}
+
 export function scanForbiddenStandaloneContent(stageDir, relPaths) {
   const violations = [];
   for (const rel of relPaths) {
     const abs = path.join(stageDir, rel);
     const bytes = readFileSync(abs);
-    if (bytes.includes(0)) continue;
+    if (isVerifiedMediaAsset(rel, bytes)) {
+      continue;
+    }
+    if (bytes.includes(0)) {
+      violations.push({ path: rel, rule: "unexpected-binary-file" });
+      continue;
+    }
     const text = bytes.toString("utf8");
     for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
       if (rule.matchPath && !rule.matchPath(rel)) continue;
@@ -1681,9 +1721,9 @@ export function stageSingleSuiteRepo(
       if (!isInside(realSourceRoot, realpathSync(absExtra))) {
         throw new Error(`Extra staged file escaped source root: ${extra.src}`);
       }
-      const destNorm = String(extra.dest || "");
+      const destNorm = String(extra.dest || "").replace(/\\/g, "/");
       const destAbs = path.resolve(realStageDir, destNorm);
-      if (!destNorm || path.isAbsolute(destNorm) || !isInside(realStageDir, destAbs)) {
+      if (!destNorm || path.isAbsolute(destNorm) || destAbs === realStageDir || !isInside(realStageDir, destAbs)) {
         throw new Error(`Extra staged destination escaped stage root: ${extra.dest}`);
       }
       const mode = typeof extra.mode === "number" ? extra.mode : lstat.mode & 0o111 ? 0o755 : 0o644;

@@ -4,10 +4,16 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import { installRuntimeHooks, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, getAccessToken, joinWithNonce } from "./gateway-client.mjs";
 import { uploadFileToMeshGrant } from "./large-file-transfer.mjs";
 import { getConfigPath, getKeyPath, loadConfig, resolveStateDir } from "./key-store.mjs";
+import {
+  executeLocalMemoryTool,
+  loadLocalMemoryModule,
+  resolveFallbackLocalMemoryDir,
+} from "./local-fallback.mjs";
 import { resolveCanonicalProjectSlug } from "./project-scope.mjs";
 import {
   formatGroupedPeerRoster,
@@ -71,6 +77,7 @@ const BOOLEAN_FLAGS = new Set([
   "pinned",
   "stdin-json",
   "help",
+  "version",
   "remove",
   "ack",
   "json",
@@ -83,6 +90,15 @@ const BOOLEAN_FLAGS = new Set([
   "self",
   "global",
 ]);
+
+function readCliVersion() {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    if (typeof pkg?.version === "string" && pkg.version.trim()) return pkg.version.trim();
+  } catch {}
+  return "0.1.0";
+}
 
 const MAX_CLOUD_ARTIFACT_BYTES = 50 * 1024 * 1024 * 1024;
 const MAX_INLINE_TEXT_BYTES = 240 * 1024;
@@ -179,6 +195,8 @@ function parseArgs(argv) {
       }
     } else if (arg === "-h") {
       flags.help = true;
+    } else if (arg === "-v") {
+      flags.version = true;
     } else {
       positionals.push(arg);
     }
@@ -250,7 +268,8 @@ export function formatUsage() {
     "  peer fetch <artifact_id> [--out path] [--json]        Download a shared mesh file/video or print text",
     "  peer artifacts [--thread id] [--limit N] [--json]     List shared files and videos on the mesh",
     "  install-hooks [--runtime claude-code|codex|auto] [--remove]  Install automatic capture hooks",
-    "  status                                                Show local link configuration status",
+    "  status                                                Show local link & offline memory status",
+    "  --version, -v                                         Print CLI version",
   ].join("\n");
 }
 
@@ -267,11 +286,24 @@ export async function runCli(
   const { positionals, flags } = parseArgs(argv);
   const cmd = positionals[0];
 
+  if (flags.version || cmd === "version") {
+    const version = readCliVersion();
+    if (flags.json) {
+      stdout.write(`${JSON.stringify({ ok: true, name: "hivra-mem", version })}\n`);
+    } else {
+      stdout.write(`hivra-mem v${version}\n`);
+    }
+    return 0;
+  }
+
   if (!cmd || flags.help || cmd === "help") {
     stdout.write(formatUsage() + "\n");
     return 0;
   }
 
+  const explicitStateDir = Boolean(
+    typeof flags["state-dir"] === "string" || stateDir || process.env.HIVRA_BRAIN_LINK_DIR,
+  );
   const effectiveStateDir = resolveStateDir(
     typeof flags["state-dir"] === "string" ? flags["state-dir"] : stateDir,
   );
@@ -292,13 +324,27 @@ export async function runCli(
       const keyPath = getKeyPath(effectiveStateDir);
       const configPath = getConfigPath(effectiveStateDir);
       const keyExists = fs.existsSync(keyPath);
+      const localMem = await loadLocalMemoryModule();
+      const localMemoryDir = localMem
+        ? resolveFallbackLocalMemoryDir({
+            stateDir: effectiveStateDir,
+            explicitStateDir,
+            localMem,
+          })
+        : null;
+      const localStats =
+        localMem && localMemoryDir
+          ? localMem.getLocalMemoryStats({ localMemoryDir })
+          : null;
       if (!cfg) {
         stdout.write(
           JSON.stringify(
             {
               configured: false,
+              mode: localMem ? "local-offline" : "unconfigured",
               stateDir: effectiveStateDir,
               keyPresent: keyExists,
+              ...(localMemoryDir ? { localMemoryDir, localPageCount: localStats?.pageCount ?? 0 } : {}),
             },
             null,
             2,
@@ -310,6 +356,7 @@ export async function runCli(
         JSON.stringify(
           {
             configured: true,
+            mode: "gateway",
             stateDir: effectiveStateDir,
             configPath,
             keyPresent: keyExists,
@@ -317,6 +364,7 @@ export async function runCli(
             orgId: cfg.orgId,
             principalId: cfg.principalId,
             publicKey: cfg.publicKey,
+            ...(localMemoryDir ? { localMemoryDir, localPageCount: localStats?.pageCount ?? 0 } : {}),
           },
           null,
           2,
@@ -1476,6 +1524,26 @@ export async function runCli(
     } else {
       stderr.write(`Unknown command: ${cmd}\n${formatUsage()}\n`);
       return 1;
+    }
+
+    const activeCfg = loadConfig(effectiveStateDir);
+    if (!activeCfg || flags.local) {
+      const localResult = await executeLocalMemoryTool({
+        name: toolName,
+        arguments: toolArgs,
+        stateDir: effectiveStateDir,
+        explicitStateDir,
+      });
+      if (localResult) {
+        const text = (localResult.content || [])
+          .filter((item) => item && item.type === "text" && typeof item.text === "string")
+          .map((item) => item.text)
+          .join("\n");
+        if (text) {
+          (localResult.isError ? stderr : stdout).write(text + "\n");
+        }
+        return localResult.isError ? 1 : 0;
+      }
     }
 
     const resp = await callTool({

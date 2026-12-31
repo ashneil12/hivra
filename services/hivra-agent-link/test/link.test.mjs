@@ -1148,7 +1148,7 @@ it("cloud session-hook and hivra-mem peer CLI group LOCAL vs CLOUD agents and fa
   }
 });
 
-it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call shape when unconfigured", async () => {
+it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call shape when gateway is unavailable", async () => {
   const { handleJsonRpcMessage } = await import("../src/mcp-stdio.mjs");
   const osMod = await import("node:os");
   const fsMod = await import("node:fs");
@@ -1157,13 +1157,98 @@ it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call sh
   try {
     const res = await handleJsonRpcMessage(
       { jsonrpc: "2.0", id: 42, method: "tools/list", params: {} },
-      { stateDir: emptyDir },
+      { stateDir: emptyDir, allowLocalFallback: false },
     );
     assert.equal(res.id, 42);
     assert.ok(res.error && typeof res.error.code === "number");
     assert.equal(res.result, undefined);
   } finally {
     fsMod.rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+it("hivra-mem CLI, --version, and mcp-stdio default to local-first offline markdown memory when unconfigured", async () => {
+  const { handleJsonRpcMessage } = await import("../src/mcp-stdio.mjs");
+  const dir = makeTempDir();
+  const env = { ...process.env, HIVRA_BRAIN_LINK_DIR: dir };
+  delete env.HIVRA_LOCAL_MEMORY_DIR;
+  try {
+    const memVer = await runNodeBin(MEM_BIN, ["--version"], env);
+    assert.match(memVer.trim(), /^hivra-mem v\d+\.\d+\.\d+/);
+    const linkVer = await runNodeBin(LINK_BIN, ["-v"], env);
+    assert.match(linkVer.trim(), /^hivra-agent-link v\d+\.\d+\.\d+/);
+
+    const statusOut = JSON.parse(await runNodeBin(MEM_BIN, ["status"], env));
+    assert.equal(statusOut.configured, false);
+    assert.equal(statusOut.mode, "local-offline");
+
+    const emptyBrief = await runNodeBin(MEM_BIN, ["brief"], env);
+    assert.match(emptyBrief, /HIVRA LOCAL MEMORY/);
+
+    const remOut = await runNodeBin(
+      MEM_BIN,
+      ["remember", "API Limits", "Keep rate limit at 15/min", "--tags", "api,security", "--pinned"],
+      env,
+    );
+    assert.match(remOut, /Saved local memory page "api-limits"/);
+
+    const recallOut = await runNodeBin(MEM_BIN, ["recall", "rate limit", "--limit", "5"], env);
+    assert.match(recallOut, /api-limits/);
+
+    const readOut = await runNodeBin(MEM_BIN, ["read", "api-limits"], env);
+    assert.match(readOut, /Keep rate limit at 15\/min/);
+
+    const listOut = await runNodeBin(MEM_BIN, ["list", "--pinned"], env);
+    assert.match(listOut, /api-limits/);
+
+    const briefOut = await runNodeBin(MEM_BIN, ["brief"], env);
+    assert.match(briefOut, /API Limits/);
+
+    const handoffOut = await runNodeBin(
+      MEM_BIN,
+      ["handoff", "Release PR", "Ready for QA", "--status", "open"],
+      env,
+    );
+    assert.match(handoffOut, /Published local handoff "handoff\/release-pr"/);
+
+    const claimOut = await runNodeBin(
+      MEM_BIN,
+      ["claim", "handoff/release-pr", "--expected-revision", "1", "--status", "in_progress", "--note", "Testing"],
+      env,
+    );
+    assert.match(claimOut, /Claimed local handoff "handoff\/release-pr" -> in_progress \(revision 2\)/);
+
+    const epOut = await runNodeBin(MEM_BIN, ["episode", "Deployed v1.4 cleanly", "--tags", "deploy"], env);
+    assert.match(epOut, /Logged local episode "episodes\//);
+
+    const zoomOut = await runNodeBin(MEM_BIN, ["zoom"], env);
+    assert.match(zoomOut, /episodes\//);
+
+    // Unconfigured mcp-stdio serves local-first memory tools cleanly with zero -32000 error
+    const toolsRes = await handleJsonRpcMessage(
+      { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} },
+      { stateDir: dir },
+    );
+    assert.equal(toolsRes.error, undefined);
+    assert.ok(Array.isArray(toolsRes.result?.tools) && toolsRes.result.tools.length === 11);
+
+    const callRes = await handleJsonRpcMessage(
+      {
+        jsonrpc: "2.0",
+        id: 8,
+        method: "tools/call",
+        params: { name: "memory_recall", arguments: { query: "rate limit" } },
+      },
+      { stateDir: dir },
+    );
+    assert.equal(callRes.error, undefined);
+    assert.equal(callRes.result?.isError, false);
+    assert.match(callRes.result?.content?.[0]?.text || "", /api-limits/);
+
+    const forgetOut = await runNodeBin(MEM_BIN, ["forget", "api-limits"], env);
+    assert.match(forgetOut, /Archived local memory page "api-limits"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
