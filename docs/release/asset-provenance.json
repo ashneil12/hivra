@@ -385,6 +385,15 @@
       "provenanceCommit": "f0ca5e4bb5b8e179382742bf0d9bdc099eddcb35",
       "rightsStatus": "documented-owner-asserted-original-artwork",
       "redistributionDecision": "include"
+    },
+    {
+      "path": "docs/assets/hivra-demo.gif",
+      "sha256": "5b449c4e49418ade17ed364bf2d781a4b4e8e30dd4fb071323115c23493b4b31",
+      "bytes": 2477204,
+      "class": "first-party-documentation-demo",
+      "origin": "First-party Dark Vesper terminal capture of live Hivra self-host and CLI execution for the repository README.",
+      "rightsStatus": "documented-first-party",
+      "redistributionDecision": "include"
     }
   ]
 }
