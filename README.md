@@ -1,14 +1,11 @@
 # Hivra
 
 <p align="center">
-  <img src="docs/brand/hivra-logo.jpg" alt="Hivra" width="128" height="128" />
+  <strong>Open-source, self-hostable control plane and local-first CLI for AI agents - with persistent terminals, shared memory, fleet orchestration, and isolated sandboxes.</strong>
 </p>
 
 <p align="center">
-  <strong>One secure, self-hostable computer per AI agent - with persistent terminals, shared memory, fleet orchestration, and isolated sandboxes.</strong>
-</p>
-
-<p align="center">
+  <a href="#60-second-quick-start">60-Second Quick Start</a> ·
   <a href="docs/self-host/QUICKSTART.md">Self-Host Quickstart</a> ·
   <a href="docs/STATUS.md">What Ships Today</a> ·
   <a href="docs/PRODUCT-ARCHITECTURE.md">Architecture</a> ·
@@ -17,7 +14,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hivra-demo.gif" alt="Hivra CLI and self-host workflow demo" width="860" />
+  <img src="docs/assets/hivra-demo.gif" alt="Hivra Dark Vesper CLI and self-host workflow demo" width="860" />
+  <br />
+  <sub>Real CLI execution: <code>self-host/install.sh --local --dry-run</code>, <code>hivra setup</code>, <code>hivra features</code>, <code>hivra mem remember</code>, <code>hivra checkpoint</code>, and <code>hivra host up --dry-run</code>.</sub>
 </p>
 
 Hivra gives every AI agent its own durable computer and shared toolchain across your laptop, home servers, and cloud infrastructure. Run everything locally and self-hosted with zero external account required, or use [Hivra Cloud](https://hivra.cloud) for managed compute.
@@ -30,18 +29,22 @@ Hivra gives every AI agent its own durable computer and shared toolchain across 
 curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
 ```
 
-Open `http://127.0.0.1:3000` in your browser to create your local operator account (no Hivra Cloud account required).
+Open `http://127.0.0.1:3000` in your browser to create your local operator account (no Hivra Cloud account required). Prebuilt `ghcr.io/ashneil12/hivra:latest` images target `linux/amd64`; on ARM64 / Apple Silicon hosts, pass `--from-source` from a local checkout below.
 
-### Option 2: Run directly from a fresh git clone
+### Option 2: Run the CLI or self-host stack directly from a fresh git clone
 
 ```bash
 git clone https://github.com/ashneil12/hivra.git
 cd hivra
 
-# Inspect the CLI right out of the checkout (Node 22+, zero npm publish needed)
+# Install the local `hivra` CLI shim from source (Node 20+, zero dependencies)
+node services/hivra-cli/bin/hivra.mjs cli install
+hivra --version
+
+# Or run directly without installing a shim
 node services/hivra-cli/bin/hivra.mjs --help
 
-# Or build and boot the full self-host Docker stack from local source
+# Or build and boot the full self-host Docker stack from local source (works on amd64 & ARM64)
 bash self-host/install.sh --from-source
 ```
 
@@ -116,7 +119,7 @@ npm run test:ci
 npm run verify:formal
 
 # Component & hygiene suites (from repository root)
-node --test services/hivra-cli/test/cli.test.mjs
+(cd services/hivra-cli && npm test)
 (cd apps/desktop/HivraDesktop/src-tauri && cargo test)
 node scripts/release/public-tree-hygiene.mjs
 node dashboard/scripts/check-test-wiring.cjs
