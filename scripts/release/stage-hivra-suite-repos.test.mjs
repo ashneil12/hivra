@@ -108,6 +108,47 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
 
       const pkgJson = JSON.parse(fs.readFileSync(path.join(stagedRepoDir, "package.json"), "utf8"));
       assert.ok(Array.isArray(pkgJson.files) && pkgJson.files.length > 0, `Missing files allowlist in ${entry1.repoName}`);
+
+      if (entry1.repoName === "hivra-memory") {
+        const readme = fs.readFileSync(path.join(stagedRepoDir, "README.md"), "utf8");
+        assert.match(readme, /docs\/assets\/demo\.gif/);
+        assert.match(readme, /hivra-mem/);
+        assert.match(readme, /hivra-agent-link/);
+        assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
+        assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
+
+        const nestedReadme = fs.readFileSync(path.join(stagedRepoDir, "services/hivra-agent-link/README.md"), "utf8");
+        assert.doesNotMatch(nestedReadme, /canary\.hermesos\.cloud/);
+        assert.doesNotMatch(nestedReadme, /npx\s+-y\s+@hivra\/agent-link/);
+        assert.doesNotMatch(nestedReadme, /\u2014/);
+
+        const packFiles = JSON.parse(
+          execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: stagedRepoDir, encoding: "utf8" }),
+        )[0].files.map((f) => f.path);
+        assert.equal(packFiles.includes("docs/assets/demo.gif"), false, "docs/assets/demo.gif must stay out of npm tarball");
+      }
+
+      if (entry1.repoName === "hivra-fleet") {
+        const readme = fs.readFileSync(path.join(stagedRepoDir, "README.md"), "utf8");
+        assert.match(readme, /docs\/assets\/demo\.gif/);
+        assert.match(readme, /bin\/hivra-fleet\.mjs/);
+        assert.match(readme, /hivra_connector\.py/);
+        assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
+        assert.doesNotMatch(readme, /npm\s+install\s+-g\s+@hivra\//);
+        assert.equal(pkgJson.bin?.["hivra-fleet"], "./bin/hivra-fleet.mjs");
+        assert.equal(pkgJson.files.includes("bin/"), true);
+        const fleetBinPath = path.join(stagedRepoDir, "bin/hivra-fleet.mjs");
+        assert.equal(fs.existsSync(fleetBinPath), true);
+        assert.notEqual(fs.statSync(fleetBinPath).mode & 0o111, 0, "bin/hivra-fleet.mjs must be executable");
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
+
+        const packFiles = JSON.parse(
+          execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: stagedRepoDir, encoding: "utf8" }),
+        )[0].files.map((f) => f.path);
+        assert.equal(packFiles.includes("bin/hivra-fleet.mjs"), true, "bin/hivra-fleet.mjs must be packed");
+        assert.equal(packFiles.includes("docs/assets/demo.gif"), false, "docs/assets/demo.gif must stay out of npm tarball");
+      }
     }
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });

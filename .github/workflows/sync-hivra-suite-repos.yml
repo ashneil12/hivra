@@ -46,6 +46,8 @@ on:
       - main
     paths:
       - 'LICENSE'
+      - 'docs/assets/suite/**'
+      - 'scripts/release/suite-assets/**'
       - 'scripts/release/stage-hivra-suite-repos.mjs'
       - 'scripts/release/sync-hivra-suite-repos.mjs'
       - 'services/hivra-cli/src/**'
