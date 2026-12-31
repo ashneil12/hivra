@@ -14,6 +14,7 @@ import {
 import { computePublicKeySha256, extractGuestAuditChainEntries, verifyAuditChain } from "./crypto/audit-chain.mjs";
 import { describeTierGuarantees, verifyConfidentialReceipt } from "./crypto/attestation.mjs";
 import { verifySignedLockdownReceipt } from "./guest/accessd-bundle.mjs";
+import { assertSafeEnrollmentUrl, canonicalizeEd25519PublicKeyPem } from "./guest/cloud-init.mjs";
 
 const MAX_KEY_FILE_BYTES = 64 * 1024;
 const MAX_RECEIPT_FILE_BYTES = 2 * 1024 * 1024;
@@ -37,6 +38,7 @@ const VALUE_FLAGS = new Set([
   "name",
   "accessd-sha256",
   "cp-pubkey-file",
+  "control-plane-pubkey-file",
   "enrollment-url",
   "scope",
   "ttl",
@@ -66,6 +68,7 @@ const COMMAND_ALLOWED_FLAGS = Object.freeze({
     "name",
     "accessd-sha256",
     "cp-pubkey-file",
+    "control-plane-pubkey-file",
     "enrollment-url",
   ]),
   "access:grant": new Set(["json", "provider", "scope", "ttl", "for", "reason"]),
@@ -122,7 +125,7 @@ export const CLI_HELP_TEXT = [
   "Usage:",
   "  hivra-sandbox providers [--json]",
   "  hivra-sandbox tiers [--json]",
-  "  hivra-sandbox create [--provider <hetzner|aws|gcp|digitalocean|proxmox|hivra-cloud>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--json]",
+  "  hivra-sandbox create [--provider <hivra-cloud|hetzner|aws|gcp|digitalocean|proxmox>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--cp-pubkey-file <pem>] [--enrollment-url <https://...>] [--accessd-sha256 <hex>] [--json]",
   "  hivra-sandbox access grant <id> --scope <scopes> [--ttl 30m] --for <label> --reason <reason> [--provider hivra-cloud] [--json]",
   "  hivra-sandbox access list <id> [--provider hivra-cloud] [--json]",
   "  hivra-sandbox access revoke <grant-id> [--provider hivra-cloud] [--accessd-url <url>] [--json]",
@@ -134,18 +137,62 @@ export const CLI_HELP_TEXT = [
   "  hivra-sandbox --version [--json]",
   "  hivra-sandbox --help [--json]",
   "",
+  "Defaults: --provider defaults to hivra-cloud (HIVRA_API_KEY). BYO providers (hetzner, aws, gcp, digitalocean, proxmox) require --accessd-sha256 <64-hex> (guest /usr/local/lib/hivra/hivra-accessd.mjs digest), --cp-pubkey-file <pem> (or --control-plane-pubkey-file <pem>), plus --enrollment-url <https://...> or --ephemeral-shred, and a provider token env var (HETZNER_API_TOKEN, AWS_AUTH_HEADER, GCP_ACCESS_TOKEN, DIGITALOCEAN_API_TOKEN, PROXMOX_API_TOKEN).",
+  "",
   "Self-host free with zero account, or skip setup on Hivra Cloud: https://hivra.cloud",
 ].join("\n");
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+function allowedFlagsForHelp(cmd, sub) {
+  const allowed = new Set(COMMAND_ALLOWED_FLAGS.help);
+  if (!cmd || cmd === "help") return allowed;
+  if (cmd === "access") {
+    const keys = sub ? [`access:${sub}`] : ["access:grant", "access:list", "access:revoke", "access:log"];
+    for (const k of keys) {
+      for (const f of COMMAND_ALLOWED_FLAGS[k] || []) allowed.add(f);
+    }
+    return allowed;
+  }
+  if (cmd === "audit") {
+    for (const f of COMMAND_ALLOWED_FLAGS["audit:verify"]) allowed.add(f);
+    return allowed;
+  }
+  if (cmd === "attestation") {
+    for (const f of COMMAND_ALLOWED_FLAGS["attestation:verify:tier1"]) allowed.add(f);
+    for (const f of COMMAND_ALLOWED_FLAGS["attestation:verify:tier2"]) allowed.add(f);
+    return allowed;
+  }
+  if (COMMAND_ALLOWED_FLAGS[cmd]) {
+    for (const f of COMMAND_ALLOWED_FLAGS[cmd]) allowed.add(f);
+  }
+  return allowed;
+}
 
 export function readBoundedRegularFile(filePath, { label = "file", maxBytes = MAX_KEY_FILE_BYTES } = {}) {
   const target = String(filePath ?? "").trim();
   if (!target) {
     throw new SandboxError("invalid_request", `Invalid empty path for ${label}.`);
   }
+  const hasNoFollow = typeof fs.constants.O_NOFOLLOW === "number";
+  if (!hasNoFollow) {
+    let lstat;
+    try {
+      lstat = fs.lstatSync(target);
+    } catch (err) {
+      throw new SandboxError(
+        "invalid_request",
+        `Cannot open ${label} "${target}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (lstat.isSymbolicLink()) {
+      throw new SandboxError("invalid_request", `Refusing symlink for ${label}: ${target}`);
+    }
+  }
   const openFlags =
     fs.constants.O_RDONLY |
     (typeof fs.constants.O_NONBLOCK === "number" ? fs.constants.O_NONBLOCK : 0) |
-    (typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0);
+    (hasNoFollow ? fs.constants.O_NOFOLLOW : 0);
 
   let fd;
   try {
@@ -431,7 +478,7 @@ export async function runCli(argv, deps = {}) {
   const cmd = positionals[0];
 
   try {
-    if (flags.version || flags.v || cmd === "version") {
+    if (flags.version || flags.v || (cmd === "version" && !flags.help && !flags.h)) {
       assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.version, "version");
       const maxPos = cmd === "version" ? 1 : 0;
       assertNoExtraPositionals(positionals, maxPos, "hivra-sandbox --version [--json]");
@@ -441,8 +488,8 @@ export async function runCli(argv, deps = {}) {
     }
 
     if (!cmd || cmd === "help" || flags.help || flags.h) {
-      assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
       if (cmd === "help") {
+        assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
         assertNoExtraPositionals(positionals, 1, "hivra-sandbox --help [--json]");
       } else if (cmd) {
         if (!HELP_TOP_LEVEL_COMMANDS.has(cmd)) {
@@ -460,6 +507,10 @@ export async function runCli(argv, deps = {}) {
             `Unexpected extra argument(s): ${positionals.slice(1).join(" ")}. Usage: hivra-sandbox --help [--json]`,
           );
         }
+        const helpLabel = positionals.length === 2 ? `${cmd} ${positionals[1]} --help` : `${cmd} --help`;
+        assertAllowedFlags(flags, allowedFlagsForHelp(cmd, positionals[1]), helpLabel);
+      } else {
+        assertAllowedFlags(flags, COMMAND_ALLOWED_FLAGS.help, "help");
       }
       writeOut(io, asJson ? { ok: true, help: CLI_HELP_TEXT } : CLI_HELP_TEXT, asJson);
       return 0;
@@ -499,24 +550,84 @@ export async function runCli(argv, deps = {}) {
       assertNoExtraPositionals(
         positionals,
         1,
-        "hivra-sandbox create [--provider <provider>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--json]",
+        "hivra-sandbox create [--provider <provider>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--cp-pubkey-file <pem>] [--enrollment-url <https://...>] [--accessd-sha256 <hex>] [--json]",
       );
+      if (typeof flags["cp-pubkey-file"] === "string" && typeof flags["control-plane-pubkey-file"] === "string") {
+        throw new SandboxError("invalid_request", "Cannot pass both --cp-pubkey-file and --control-plane-pubkey-file.");
+      }
       const providerName = String(flags.provider || "hivra-cloud");
       const driver = registry.get(providerName);
       const confidentialMode = assertConfidentialSupported(driver, flags.confidential);
+      const isByoProvider = driver.capabilities.provider !== "hivra-cloud";
+      const cpPubkeyFlagName =
+        typeof flags["cp-pubkey-file"] === "string"
+          ? "--cp-pubkey-file"
+          : typeof flags["control-plane-pubkey-file"] === "string"
+            ? "--control-plane-pubkey-file"
+            : null;
+      const cpPubkeyPath = cpPubkeyFlagName ? flags[cpPubkeyFlagName.slice(2)] : undefined;
+
+      let accessdSha256;
+      let controlPlanePublicKeyPem;
+      let enrollmentUrl;
+
+      if (isByoProvider) {
+        if (typeof flags["accessd-sha256"] !== "string") {
+          throw new SandboxError(
+            "invalid_request",
+            `Provider "${providerName}" requires --accessd-sha256 <64-hex> (pinned SHA-256 of /usr/local/lib/hivra/hivra-accessd.mjs in your guest image).`,
+          );
+        }
+        const cleanSha = flags["accessd-sha256"].trim().toLowerCase();
+        if (!SHA256_HEX_RE.test(cleanSha)) {
+          throw new SandboxError("invalid_request", "--accessd-sha256 must be a 64-character hex SHA-256 digest.");
+        }
+        accessdSha256 = cleanSha;
+        if (!cpPubkeyPath) {
+          throw new SandboxError(
+            "invalid_request",
+            `Provider "${providerName}" requires --cp-pubkey-file <pem> (or --control-plane-pubkey-file <pem>) with an Ed25519 SPKI public key PEM.`,
+          );
+        }
+        if (flags["ephemeral-shred"] && typeof flags["enrollment-url"] === "string") {
+          throw new SandboxError("invalid_request", "Cannot pass both --ephemeral-shred and --enrollment-url.");
+        }
+        if (!flags["ephemeral-shred"] && typeof flags["enrollment-url"] !== "string") {
+          throw new SandboxError(
+            "invalid_request",
+            `Provider "${providerName}" requires --enrollment-url <https://...> for persistent LUKS2 disks, or pass --ephemeral-shred for RAM-only ephemeral keys.`,
+          );
+        }
+        const rawCpPem = readBoundedRegularFile(cpPubkeyPath, {
+          label: cpPubkeyFlagName,
+          maxBytes: MAX_KEY_FILE_BYTES,
+        });
+        controlPlanePublicKeyPem = canonicalizeEd25519PublicKeyPem(rawCpPem, cpPubkeyFlagName);
+        if (typeof flags["enrollment-url"] === "string") {
+          try {
+            enrollmentUrl = assertSafeEnrollmentUrl(flags["enrollment-url"]);
+          } catch (err) {
+            throw new SandboxError("invalid_request", err instanceof Error ? err.message : String(err));
+          }
+        }
+      } else {
+        for (const byoOnlyFlag of ["cp-pubkey-file", "control-plane-pubkey-file", "enrollment-url", "accessd-sha256"]) {
+          if (typeof flags[byoOnlyFlag] === "string") {
+            throw new SandboxError(
+              "invalid_request",
+              `Flag "--${byoOnlyFlag}" is only supported for BYO-cloud providers (hetzner, aws, gcp, digitalocean, proxmox), not "hivra-cloud".`,
+            );
+          }
+        }
+      }
+
       const handle = await driver.create({
         name: typeof flags.name === "string" ? flags.name : undefined,
         confidentialMode,
         ephemeralShred: Boolean(flags["ephemeral-shred"]),
-        accessdSha256: typeof flags["accessd-sha256"] === "string" ? flags["accessd-sha256"] : undefined,
-        controlPlanePublicKeyPem:
-          typeof flags["cp-pubkey-file"] === "string"
-            ? readBoundedRegularFile(flags["cp-pubkey-file"], {
-                label: "--cp-pubkey-file",
-                maxBytes: MAX_KEY_FILE_BYTES,
-              })
-            : undefined,
-        enrollmentUrl: typeof flags["enrollment-url"] === "string" ? flags["enrollment-url"] : undefined,
+        accessdSha256,
+        controlPlanePublicKeyPem,
+        enrollmentUrl,
       });
       writeOut(io, { ok: true, sandbox: handle }, asJson);
       return 0;
@@ -528,6 +639,9 @@ export async function runCli(argv, deps = {}) {
       assertNoExtraPositionals(positionals, 3, "hivra-sandbox access <grant|list|revoke|log> <id> [options]");
       const providerName = String(flags.provider || "hivra-cloud");
 
+      if (!sub) {
+        throw new SandboxError("invalid_request", "Missing access subcommand. Expected grant, list, revoke, or log.");
+      }
       if (sub !== "grant" && sub !== "list" && sub !== "revoke" && sub !== "log") {
         throw new SandboxError(
           "invalid_request",
@@ -618,6 +732,9 @@ export async function runCli(argv, deps = {}) {
         3,
         "hivra-sandbox audit verify <id> --log <file> --guest-pubkey-file <pem> [--json]",
       );
+      if (!sub) {
+        throw new SandboxError("invalid_request", "Missing audit subcommand. Expected verify.");
+      }
       if (sub !== "verify") {
         throw new SandboxError("invalid_request", `Unknown audit subcommand "${String(sub)}". Expected verify.`);
       }
@@ -666,6 +783,9 @@ export async function runCli(argv, deps = {}) {
         3,
         "hivra-sandbox attestation verify <id> --receipt <file> [--json]",
       );
+      if (!sub) {
+        throw new SandboxError("invalid_request", "Missing attestation subcommand. Expected verify.");
+      }
       if (sub !== "verify") {
         throw new SandboxError(
           "invalid_request",

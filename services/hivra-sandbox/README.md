@@ -116,8 +116,8 @@ hivra-sandbox audit verify <id> --log <file> --guest-pubkey-file <pem> [--json]
 hivra-sandbox --version [--json]
 hivra-sandbox --help [--json]
 
-# Cloud provider lifecycle (set provider env token such as HETZNER_API_TOKEN or HIVRA_API_KEY)
-hivra-sandbox create [--provider <hetzner|aws|gcp|digitalocean|proxmox|hivra-cloud>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--json]
+# Cloud provider lifecycle (--provider defaults to hivra-cloud with HIVRA_API_KEY; BYO providers use HETZNER_API_TOKEN, AWS_AUTH_HEADER, GCP_ACCESS_TOKEN, DIGITALOCEAN_API_TOKEN, or PROXMOX_API_TOKEN and require --accessd-sha256 <64-hex>, --cp-pubkey-file <pem>, plus --enrollment-url <https://...> or --ephemeral-shred)
+hivra-sandbox create [--provider <hivra-cloud|hetzner|aws|gcp|digitalocean|proxmox>] [--confidential sev-snp|tdx] [--ephemeral-shred] [--name <name>] [--accessd-sha256 <hex>] [--cp-pubkey-file <pem>] [--enrollment-url <https://...>] [--json]
 hivra-sandbox access grant <id> --scope logs:read --ttl 30m --for "Support" --reason "Inspect build failure" [--provider hivra-cloud] [--json]
 hivra-sandbox access list <id> [--provider hivra-cloud] [--json]
 hivra-sandbox access revoke <grant-id> [--provider hivra-cloud] [--accessd-url <url>] [--json]

@@ -17,7 +17,7 @@ export function createHivraCloudDriver(config = {}) {
 
   const authHeaders = (cfg = {}) => {
     const key = String(cfg.apiKey || config.apiKey || "").trim();
-    if (!key) throw new SandboxError("unauthorized", "Hivra Cloud API key is required.");
+    if (!key) throw new SandboxError("unauthorized", "Hivra Cloud API key is required (set HIVRA_API_KEY).");
     return { authorization: `Bearer ${key}` };
   };
 
@@ -43,8 +43,9 @@ export function createHivraCloudDriver(config = {}) {
       return { ok: true, provider: "hivra-cloud", reachable: Boolean(resp) };
     },
 
-    async create(spec) {
+    async create(spec = {}) {
       const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+      const headers = authHeaders(spec);
       const security = {
         encryptionTier: confMode === "none" ? "standard" : "confidential",
         ...(confMode !== "none" ? { confidentialHardware: confMode } : {}),
@@ -56,7 +57,7 @@ export function createHivraCloudDriver(config = {}) {
         baseUrl,
         path: "/api/v1/sandboxes",
         method: "POST",
-        headers: authHeaders(spec),
+        headers,
         body: {
           name: spec.name,
           preset: spec.preset || "ubuntu-dev",

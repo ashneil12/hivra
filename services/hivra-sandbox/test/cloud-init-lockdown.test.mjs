@@ -98,4 +98,61 @@ test("cloud-init lockdown burns SSH keys, blacklists all 12 QGA RPCs, disables c
       }),
     /https:\/\//,
   );
+  // Refuse SSRF / cloud-metadata / loopback enrollment URLs and bare trailing '#'
+  for (const blockedEnrollmentUrl of [
+    "https://169.254.169.254/latest/meta-data",
+    "https://metadata.google.internal/v1",
+    "https://[fd00:ec2::254]/dek",
+    "https://[::ffff:169.254.169.254]/dek",
+    "https://127.0.0.1/dek",
+    "https://enroll.example.com/v1/dek#",
+  ]) {
+    assert.throws(
+      () =>
+        buildEncryptedCloudInit({
+          instanceId,
+          workspaceDevice: "/dev/sdb",
+          accessdSha256: accessdSha,
+          controlPlanePublicKeyPem: cpPubPem,
+          enrollmentUrl: blockedEnrollmentUrl,
+        }),
+      /blocked|metadata|fragment/,
+      `expected rejection for ${blockedEnrollmentUrl}`,
+    );
+  }
+  // Refuse Ed25519 private key PEM, multi-key PEM bundle, and trailing CRLF
+  const cpPrivPem = cp.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  assert.throws(
+    () =>
+      buildEncryptedCloudInit({
+        instanceId,
+        workspaceDevice: "/dev/sdb",
+        accessdSha256: accessdSha,
+        controlPlanePublicKeyPem: cpPrivPem,
+        ephemeralShred: true,
+      }),
+    /not a private key/,
+  );
+  assert.throws(
+    () =>
+      buildEncryptedCloudInit({
+        instanceId,
+        workspaceDevice: "/dev/sdb",
+        accessdSha256: accessdSha,
+        controlPlanePublicKeyPem: `${cpPubPem}\n${cpPubPem}`,
+        ephemeralShred: true,
+      }),
+    /single Ed25519 SPKI/,
+  );
+  assert.throws(
+    () =>
+      buildEncryptedCloudInit({
+        instanceId,
+        workspaceDevice: "/dev/sdb",
+        accessdSha256: accessdSha,
+        controlPlanePublicKeyPem: `${cpPubPem.trim()}\r\n`,
+        ephemeralShred: true,
+      }),
+    /LF-only/,
+  );
 });

@@ -18,7 +18,12 @@ export function createAwsDriver(config = {}) {
 
   const authHeaders = (cfg = {}) => {
     const token = String(cfg.authHeader || config.authHeader || "").trim();
-    if (!token) throw new SandboxError("unauthorized", "AWS SigV4 authHeader or signed proxy credential is required.");
+    if (!token) {
+      throw new SandboxError(
+        "unauthorized",
+        "AWS SigV4 authHeader or signed proxy credential is required (set AWS_AUTH_HEADER).",
+      );
+    }
     return { authorization: token };
   };
 
@@ -45,8 +50,9 @@ export function createAwsDriver(config = {}) {
       return { ok: true, provider: "aws", region };
     },
 
-    async create(spec) {
+    async create(spec = {}) {
       const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+      const headers = authHeaders(spec);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -72,7 +78,7 @@ export function createAwsDriver(config = {}) {
         baseUrl,
         path: "/v1/instances",
         method: "POST",
-        headers: authHeaders(spec),
+        headers,
         body,
         fetchImpl,
         allowInsecureLoopback,

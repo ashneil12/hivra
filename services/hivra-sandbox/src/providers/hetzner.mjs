@@ -19,7 +19,7 @@ export function createHetznerDriver(config = {}) {
 
   const authHeaders = (token) => {
     const clean = String(token || config.apiToken || "").trim();
-    if (!clean) throw new SandboxError("unauthorized", "Hetzner Cloud apiToken is required.");
+    if (!clean) throw new SandboxError("unauthorized", "Hetzner Cloud apiToken is required (set HETZNER_API_TOKEN).");
     return { authorization: `Bearer ${clean}` };
   };
 
@@ -45,8 +45,9 @@ export function createHetznerDriver(config = {}) {
       return { ok: true, provider: "hetzner", locations: (resp?.locations || []).length };
     },
 
-    async create(spec) {
+    async create(spec = {}) {
       assertConfidentialSupported(driver, spec?.confidentialMode);
+      const headers = authHeaders(spec?.apiToken);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -62,7 +63,7 @@ export function createHetznerDriver(config = {}) {
         baseUrl,
         path: "/servers",
         method: "POST",
-        headers: authHeaders(spec.apiToken),
+        headers,
         body: {
           name: spec.name || `hivra-sbx-${instanceId.slice(0, 8)}`,
           server_type: spec.serverType || "cx22",

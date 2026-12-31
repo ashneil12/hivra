@@ -790,3 +790,380 @@ test("CLI ergonomics: --version, --help, tiers, offline audit verify, strict exi
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("CLI create validates BYO-cloud flags cleanly, rejects SSRF/bad PEMs/contradictory flags, reports env vars on unauthorized, and formats bare subcommands/help", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-sbx-create-dx-"));
+  try {
+    const cpKeys = generateKeyPairSync("ed25519");
+    const cpPubPem = cpKeys.publicKey.export({ type: "spki", format: "pem" }).toString();
+    const cpPrivPem = cpKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const rsaPubPem = generateKeyPairSync("rsa", { modulusLength: 2048 })
+      .publicKey.export({ type: "spki", format: "pem" })
+      .toString();
+    const cpPubPath = path.join(tmp, "cp.pub.pem");
+    const cpPrivPath = path.join(tmp, "cp.priv.pem");
+    const rsaPubPath = path.join(tmp, "rsa.pub.pem");
+    const multiPubPath = path.join(tmp, "multi.pub.pem");
+    const crlfPubPath = path.join(tmp, "crlf.pub.pem");
+    fs.writeFileSync(cpPubPath, cpPubPem);
+    fs.writeFileSync(cpPrivPath, cpPrivPem);
+    fs.writeFileSync(rsaPubPath, rsaPubPem);
+    fs.writeFileSync(multiPubPath, `${cpPubPem}\n${cpPubPem}`);
+    fs.writeFileSync(crlfPubPath, `${cpPubPem.trim()}\r\n`);
+
+    const pinnedAccessdSha = "b".repeat(64);
+    const upperAccessdSha = "B".repeat(64);
+
+    // 1. Bare BYO create fails closed with exit 2 (invalid_request) instead of internal buildEncryptedCloudInit cli_error
+    for (const provider of ["hetzner", "aws", "gcp", "digitalocean", "proxmox"]) {
+      let err = "";
+      const code = await runCli(["create", "--provider", provider], {
+        env: {},
+        io: { stdout: () => {}, stderr: (s) => { err += s; } },
+      });
+      assert.equal(code, 2, `expected exit 2 for create --provider ${provider}, got ${code}: ${err}`);
+      assert.match(err, /invalid_request:.*--accessd-sha256/);
+      assert.ok(!err.includes("buildEncryptedCloudInit"), `leaked internal error: ${err}`);
+    }
+
+    // 2. Missing --cp-pubkey-file, missing --enrollment-url/--ephemeral-shred, and contradictory --ephemeral-shred + --enrollment-url all return exit 2
+    {
+      let errMissingKey = "";
+      assert.equal(
+        await runCli(["create", "--provider", "hetzner", "--accessd-sha256", pinnedAccessdSha], {
+          env: {},
+          io: { stdout: () => {}, stderr: (s) => { errMissingKey += s; } },
+        }),
+        2,
+      );
+      assert.match(errMissingKey, /invalid_request:.*--cp-pubkey-file/);
+
+      let errMissingMode = "";
+      assert.equal(
+        await runCli(
+          ["create", "--provider", "hetzner", "--accessd-sha256", pinnedAccessdSha, "--cp-pubkey-file", cpPubPath],
+          {
+            env: {},
+            io: { stdout: () => {}, stderr: (s) => { errMissingMode += s; } },
+          },
+        ),
+        2,
+      );
+      assert.match(errMissingMode, /invalid_request:.*--enrollment-url.*--ephemeral-shred/);
+
+      let errConflict = "";
+      assert.equal(
+        await runCli(
+          [
+            "create",
+            "--provider",
+            "hetzner",
+            "--accessd-sha256",
+            pinnedAccessdSha,
+            "--cp-pubkey-file",
+            cpPubPath,
+            "--ephemeral-shred",
+            "--enrollment-url",
+            "https://enroll.example.com/v1/dek",
+          ],
+          {
+            env: {},
+            io: { stdout: () => {}, stderr: (s) => { errConflict += s; } },
+          },
+        ),
+        2,
+      );
+      assert.match(errConflict, /Cannot pass both --ephemeral-shred and --enrollment-url/);
+    }
+
+    // 3. Rejects private key PEM, RSA PEM, multi-key bundle, CRLF PEM, SSRF/non-https/fragment/cred enrollment URLs, bad --accessd-sha256, and duplicate cp-pubkey flags (exit 2)
+    for (const [badPath, pattern] of [
+      [cpPrivPath, /not a private key/],
+      [rsaPubPath, /Ed25519/],
+      [multiPubPath, /single Ed25519 SPKI/],
+      [crlfPubPath, /LF-only/],
+    ]) {
+      let errPem = "";
+      assert.equal(
+        await runCli(
+          [
+            "create",
+            "--provider",
+            "hetzner",
+            "--accessd-sha256",
+            pinnedAccessdSha,
+            "--cp-pubkey-file",
+            badPath,
+            "--ephemeral-shred",
+          ],
+          {
+            env: {},
+            io: { stdout: () => {}, stderr: (s) => { errPem += s; } },
+          },
+        ),
+        2,
+      );
+      assert.match(errPem, pattern);
+    }
+
+    for (const badUrl of [
+      "http://example.com/dek",
+      "https://169.254.169.254/latest/meta-data",
+      "https://metadata.google.internal/v1",
+      "https://[::ffff:169.254.169.254]/dek",
+      "https://127.0.0.1/dek",
+      "https://enroll.example.com/dek#",
+      "https://user:pass@enroll.example.com/dek",
+      "https://enroll.example.com/v1/';id;'",
+    ]) {
+      let errUrl = "";
+      assert.equal(
+        await runCli(
+          [
+            "create",
+            "--provider",
+            "hetzner",
+            "--accessd-sha256",
+            pinnedAccessdSha,
+            "--cp-pubkey-file",
+            cpPubPath,
+            "--enrollment-url",
+            badUrl,
+          ],
+          {
+            env: {},
+            io: { stdout: () => {}, stderr: (s) => { errUrl += s; } },
+          },
+        ),
+        2,
+        `expected exit 2 for bad enrollment URL: ${badUrl}`,
+      );
+      assert.match(errUrl, /invalid_request:/);
+    }
+
+    {
+      let errSha = "";
+      assert.equal(
+        await runCli(
+          ["create", "--provider", "hetzner", "--cp-pubkey-file", cpPubPath, "--ephemeral-shred", "--accessd-sha256", "nothex"],
+          {
+            env: {},
+            io: { stdout: () => {}, stderr: (s) => { errSha += s; } },
+          },
+        ),
+        2,
+      );
+      assert.match(errSha, /64-character hex/);
+
+      let errBoth = "";
+      assert.equal(
+        await runCli(
+          [
+            "create",
+            "--provider",
+            "hetzner",
+            "--accessd-sha256",
+            pinnedAccessdSha,
+            "--cp-pubkey-file",
+            cpPubPath,
+            "--control-plane-pubkey-file",
+            cpPubPath,
+            "--ephemeral-shred",
+          ],
+          {
+            env: {},
+            io: { stdout: () => {}, stderr: (s) => { errBoth += s; } },
+          },
+        ),
+        2,
+      );
+      assert.match(errBoth, /Cannot pass both/);
+    }
+
+    // 4. Valid BYO flags with --control-plane-pubkey-file alias reach provider auth check with exact env var name
+    for (const [provider, envVar] of [
+      ["hetzner", "HETZNER_API_TOKEN"],
+      ["aws", "AWS_AUTH_HEADER"],
+      ["gcp", "GCP_ACCESS_TOKEN"],
+      ["digitalocean", "DIGITALOCEAN_API_TOKEN"],
+      ["proxmox", "PROXMOX_API_TOKEN"],
+    ]) {
+      let err = "";
+      const code = await runCli(
+        [
+          "create",
+          "--provider",
+          provider,
+          "--accessd-sha256",
+          pinnedAccessdSha,
+          "--control-plane-pubkey-file",
+          cpPubPath,
+          "--ephemeral-shred",
+        ],
+        {
+          env: {},
+          io: { stdout: () => {}, stderr: (s) => { err += s; } },
+        },
+      );
+      assert.equal(code, 1, `expected exit 1 unauthorized for ${provider}, got ${code}: ${err}`);
+      assert.match(err, new RegExp(`unauthorized:.*${envVar}`));
+    }
+
+    // 5. End-to-end CLI -> real Hetzner driver -> buildEncryptedCloudInit for both persistent (--enrollment-url) and ephemeral-shred (with uppercase --accessd-sha256 normalization)
+    {
+      const seenBodies = [];
+      const mockFetch = async (_url, init = {}) => {
+        seenBodies.push(JSON.parse(init.body));
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ server: { id: 99 } }),
+        };
+      };
+      const realRegistry = createDefaultProviderRegistry({
+        hetzner: { apiToken: "hetz-e2e-token", fetchImpl: mockFetch },
+      });
+
+      let outPersist = "";
+      const cPersist = await runCli(
+        [
+          "create",
+          "--provider",
+          "hetzner",
+          "--accessd-sha256",
+          upperAccessdSha,
+          "--cp-pubkey-file",
+          cpPubPath,
+          "--enrollment-url",
+          "https://enroll.example.com/v1/dek",
+          "--json",
+        ],
+        {
+          env: {},
+          registry: realRegistry,
+          io: { stdout: (s) => { outPersist += s; }, stderr: () => {} },
+        },
+      );
+      assert.equal(cPersist, 0);
+      const parsedPersist = JSON.parse(outPersist);
+      assert.equal(parsedPersist.ok, true);
+      assert.equal(parsedPersist.sandbox.ephemeralShred, false);
+      assert.equal(parsedPersist.sandbox.expectedAccessdSha256, pinnedAccessdSha);
+      assert.ok(seenBodies[0].user_data.includes("https://enroll.example.com/v1/dek"));
+      assert.ok(seenBodies[0].user_data.includes(`ACCESSD_SHA256='${pinnedAccessdSha}'`));
+
+      let outEph = "";
+      const cEph = await runCli(
+        [
+          "create",
+          "--provider",
+          "hetzner",
+          "--accessd-sha256",
+          pinnedAccessdSha,
+          "--control-plane-pubkey-file",
+          cpPubPath,
+          "--ephemeral-shred",
+          "--json",
+        ],
+        {
+          env: {},
+          registry: realRegistry,
+          io: { stdout: (s) => { outEph += s; }, stderr: () => {} },
+        },
+      );
+      assert.equal(cEph, 0);
+      const parsedEph = JSON.parse(outEph);
+      assert.equal(parsedEph.ok, true);
+      assert.equal(parsedEph.sandbox.ephemeralShred, true);
+      assert.ok(seenBodies[1].user_data.includes('EPH_KEY="/dev/shm/.hivra-ephemeral-dek"'));
+    }
+
+    // 6. Default hivra-cloud create reports HIVRA_API_KEY and rejects all 4 BYO-only flags cleanly (exit 2)
+    {
+      let errCloud = "";
+      assert.equal(
+        await runCli(["create"], {
+          env: {},
+          io: { stdout: () => {}, stderr: (s) => { errCloud += s; } },
+        }),
+        1,
+      );
+      assert.match(errCloud, /unauthorized:.*HIVRA_API_KEY/);
+
+      for (const [flag, val] of [
+        ["--cp-pubkey-file", cpPubPath],
+        ["--control-plane-pubkey-file", cpPubPath],
+        ["--enrollment-url", "https://enroll.example.com/v1/dek"],
+        ["--accessd-sha256", pinnedAccessdSha],
+      ]) {
+        let errByoFlag = "";
+        assert.equal(
+          await runCli(["create", flag, val], {
+            env: {},
+            io: { stdout: () => {}, stderr: (s) => { errByoFlag += s; } },
+          }),
+          2,
+        );
+        assert.match(errByoFlag, /only supported for BYO-cloud providers/);
+      }
+    }
+
+    // 7. Direct driver.create() (including omitted spec) checks credentials BEFORE buildEncryptedCloudInit across all 6 providers
+    {
+      const registry = createDefaultProviderRegistry({});
+      for (const [provider, envVar] of [
+        ["hetzner", "HETZNER_API_TOKEN"],
+        ["aws", "AWS_AUTH_HEADER"],
+        ["gcp", "GCP_ACCESS_TOKEN"],
+        ["digitalocean", "DIGITALOCEAN_API_TOKEN"],
+        ["proxmox", "PROXMOX_API_TOKEN"],
+        ["hivra-cloud", "HIVRA_API_KEY"],
+      ]) {
+        await assert.rejects(
+          () => registry.get(provider).create(),
+          (err) => err.code === "unauthorized" && err.message.includes(envVar),
+        );
+      }
+    }
+
+    // 8. Bare subcommands report "Missing <cmd> subcommand" without literal "undefined"
+    for (const cmd of ["access", "audit", "attestation"]) {
+      let err = "";
+      const code = await runCli([cmd], {
+        env: {},
+        io: { stdout: () => {}, stderr: (s) => { err += s; } },
+      });
+      assert.equal(code, 2);
+      assert.match(err, new RegExp(`Missing ${cmd} subcommand`));
+      assert.ok(!err.includes("undefined"), `printed literal undefined: ${err}`);
+    }
+
+    // 9. version --help and create --provider hetzner --help exit 0; invalid flag with --help still exits 2
+    for (const okHelpArgs of [
+      ["version", "--help"],
+      ["create", "--provider", "hetzner", "--help"],
+      ["access", "grant", "--provider", "hivra-cloud", "--help"],
+    ]) {
+      let out = "";
+      const code = await runCli(okHelpArgs, {
+        io: { stdout: (s) => { out += s; }, stderr: () => {} },
+      });
+      assert.equal(code, 0, `expected exit 0 for [${okHelpArgs.join(" ")}]`);
+      assert.match(out, /Usage:/);
+    }
+    assert.equal(
+      await runCli(["providers", "--provider", "hetzner", "--help"], {
+        io: { stdout: () => {}, stderr: () => {} },
+      }),
+      2,
+    );
+    assert.equal(
+      await runCli(["--version", "--help"], {
+        io: { stdout: () => {}, stderr: () => {} },
+      }),
+      2,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

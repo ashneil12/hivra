@@ -13,7 +13,9 @@ export function createDigitalOceanDriver(config = {}) {
 
   const authHeaders = (token) => {
     const clean = String(token || config.apiToken || "").trim();
-    if (!clean) throw new SandboxError("unauthorized", "DigitalOcean apiToken is required.");
+    if (!clean) {
+      throw new SandboxError("unauthorized", "DigitalOcean apiToken is required (set DIGITALOCEAN_API_TOKEN).");
+    }
     return { authorization: `Bearer ${clean}` };
   };
 
@@ -39,8 +41,9 @@ export function createDigitalOceanDriver(config = {}) {
       return { ok: true, provider: "digitalocean", status: resp?.account?.status || "active" };
     },
 
-    async create(spec) {
+    async create(spec = {}) {
       assertConfidentialSupported(driver, spec?.confidentialMode);
+      const headers = authHeaders(spec?.apiToken);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -56,7 +59,7 @@ export function createDigitalOceanDriver(config = {}) {
         baseUrl,
         path: "/droplets",
         method: "POST",
-        headers: authHeaders(spec.apiToken),
+        headers,
         body: {
           name: spec.name || `hivra-sbx-${instanceId.slice(0, 8)}`,
           region: spec.region || "nyc3",

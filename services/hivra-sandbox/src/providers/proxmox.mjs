@@ -20,7 +20,10 @@ export function createProxmoxDriver(config = {}) {
   const authHeaders = (cfg = {}) => {
     const token = String(cfg.apiToken || config.apiToken || "").trim();
     if (!PVE_TOKEN_RE.test(token)) {
-      throw new SandboxError("unauthorized", "Proxmox API token must be formatted as user@realm!tokenid=secret.");
+      throw new SandboxError(
+        "unauthorized",
+        "Proxmox API token must be formatted as user@realm!tokenid=secret (set PROXMOX_API_TOKEN).",
+      );
     }
     return { authorization: `PVEAPIToken=${token}` };
   };
@@ -47,8 +50,9 @@ export function createProxmoxDriver(config = {}) {
       return { ok: true, provider: "proxmox", node: cfg.node || node, status: resp?.data || {} };
     },
 
-    async create(spec) {
+    async create(spec = {}) {
       const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+      const headers = authHeaders(spec);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -66,7 +70,7 @@ export function createProxmoxDriver(config = {}) {
         baseUrl,
         path: `/nodes/${encodeURIComponent(targetNode)}/qemu`,
         method: "POST",
-        headers: authHeaders(spec),
+        headers,
         body: {
           vmid,
           name: spec.name || `hivra-sbx-${instanceId.slice(0, 8)}`,

@@ -25,7 +25,7 @@ export function createGcpDriver(config = {}) {
 
   const authHeaders = (cfg = {}) => {
     const token = String(cfg.accessToken || config.accessToken || "").trim();
-    if (!token) throw new SandboxError("unauthorized", "GCP OAuth2 accessToken is required.");
+    if (!token) throw new SandboxError("unauthorized", "GCP OAuth2 accessToken is required (set GCP_ACCESS_TOKEN).");
     return { authorization: `Bearer ${token}` };
   };
 
@@ -52,8 +52,9 @@ export function createGcpDriver(config = {}) {
       return { ok: true, provider: "gcp", project, zone };
     },
 
-    async create(spec) {
+    async create(spec = {}) {
       const confMode = assertConfidentialSupported(driver, spec?.confidentialMode);
+      const headers = authHeaders(spec);
       const instanceId = spec.instanceId || randomUUID();
       const cloudInit = buildEncryptedCloudInit({
         instanceId,
@@ -79,7 +80,7 @@ export function createGcpDriver(config = {}) {
         baseUrl,
         path: "/instances",
         method: "POST",
-        headers: authHeaders(spec),
+        headers,
         body: {
           name: spec.name || `hivra-sbx-${instanceId.slice(0, 8)}`,
           machineType: `zones/${zone}/machineTypes/${spec.machineType || defaultMachine}`,
