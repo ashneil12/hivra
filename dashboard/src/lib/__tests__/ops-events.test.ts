@@ -11,7 +11,7 @@ jest.mock('@/lib/supabase', () => ({
 // The fatal-alert transport is dynamically imported inside reportOpsEvent;
 // jest.mock hoists so the dynamic import resolves to this mock.
 jest.mock('@/lib/email/ops-fatal-admin', () => ({
-  sendOpsFatalAdminAlert: jest.fn().mockResolvedValue({ emailSent: true, telegramSent: false }),
+  sendOpsFatalAdminAlert: jest.fn().mockResolvedValue({ emailSent: true, telegramSent: false, webhookSent: false }),
 }));
 
 const mockedFatalAlert = sendOpsFatalAdminAlert as jest.Mock;
