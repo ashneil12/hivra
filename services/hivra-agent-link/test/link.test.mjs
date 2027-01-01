@@ -2556,14 +2556,23 @@ it("#1620 AC 3: agent-link --help short-circuit, layered memory help, --json on 
     assert.match(rootMemHelp.stdout, /Examples:/);
     assert.doesNotMatch(rootMemHelp.stdout, /\bpeer\s+(?:ls|send|ask|inbox|history|thread|share|fetch|artifacts|remove)\b/);
 
-    for (const sub of ["brief", "recall", "remember", "read", "forget", "list", "handoff", "claim", "episode", "zoom", "propose-lesson"]) {
+    for (const sub of ["brief", "recall", "remember", "read", "forget", "list", "handoff", "claim", "episode", "zoom", "propose-lesson", "install-hooks"]) {
       const sr = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, sub, "--help"], { env, encoding: "utf8" });
       assert.equal(sr.status, 0);
       assert.notEqual(sr.stdout.trim(), rootMemHelp.stdout.trim(), `${sub} --help must be layered`);
       assert.match(sr.stdout, /Examples:/);
     }
 
-    // 4. Unknown flags and unknown subcommands exit 2 with concise error + JSON envelope
+    // 4. Unknown flags and unknown subcommands exit 2 with concise error + JSON envelope + ZERO config mutations
+    const badMemInstallFlag = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "install-hooks", "--bogus", "--json"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(badMemInstallFlag.status, 2);
+    assert.equal(JSON.parse(badMemInstallFlag.stdout).ok, false);
+    assert.equal(fs.existsSync(path.join(tmpHome, ".claude")), false, "hivra-mem install-hooks --bogus must not create ~/.claude");
+    assert.equal(fs.existsSync(path.join(tmpHome, ".codex")), false, "hivra-mem install-hooks --bogus must not create ~/.codex");
+
     const unkFlag = spawnSync(process.execPath, ["--no-warnings", MEM_BIN, "brief", "--bogus-flag", "--json"], {
       env,
       encoding: "utf8",
