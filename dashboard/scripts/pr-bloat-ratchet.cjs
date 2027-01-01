@@ -6,28 +6,28 @@
  *
  * Zero external dependencies (runs before `npm ci` in both Dashboard CI and
  * Public release safety). Mechanically enforces:
- *   1. No net line growth on grandfathered >500-LOC source/test files
- *      (extract a cohesive helper/hook/subcomponent instead; P0/CVE hotfixes
- *      may pass `--hotfix-exempt` from trusted CI PR labels).
+ *   1. No net line growth on grandfathered >500-LOC source/test files, and no
+ *      modified <=500-LOC file crossing its cap (>500L UI/test, >800L source)
+ *      (P0/CVE hotfixes may pass `--hotfix-exempt` from trusted CI PR labels).
  *   2. New-file size caps: <=500 lines for UI (.tsx/.jsx) and test files;
  *      <=800 lines for other new source files.
- *   3. Anti-mock-spam ratchet (`mockSpyCalls`): 0 mocks in new UI
- *      (`dashboard/src/components/**`) and API (`dashboard/src/app/api/**`)
- *      tests; <=2 external boundary fakes in other new tests; zero net mock
- *      growth on touched grandfathered tests.
+ *   3. Anti-mock-spam ratchet (`mockSpyCalls`): 0 mocks in new (or moved-in)
+ *      UI (`dashboard/src/components/**`, `dashboard/src/app/**`) and API
+ *      (`dashboard/src/app/api/**`) tests; <=2 external boundary fakes in other
+ *      new tests; zero net mock growth on touched grandfathered tests.
  *   4. Narrowed `sourceGrepTests` ban: 0 new `readFileSync`/`readFile`
  *      private-implementation regex mirrors in non-exempt tests (explicitly
- *      exempting compliance/route-inventory/migration/CI-guard scanners such
- *      as `token-geo-surfaces.test.ts`, `public-tree-hygiene`,
- *      `user-copy-vocabulary`, and guard meta-tests).
+ *      exempting compliance/route-inventory/migration/CI-guard scanners and
+ *      pure tmpdir I/O tests).
  *   5. `fast-check` PR CI `numRuns` budget (<=300 on new/increased literals).
  *
  * Also exports shared test classification helpers reused by
- * `check-slop-ratchet.cjs` and `check-anti-gaming.cjs` v2.
+ * `check-slop-ratchet.cjs`.
  */
 
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
+const { scanJsTsSource, stripJsCommentsAndStrings } = require("./pr-bloat-lexer.cjs");
 
 const ZERO_SHA = /^0+$/;
 const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -49,77 +49,47 @@ const CODE_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|rs|py|swift)$/i;
 const UI_EXT_RE = /\.[jt]sx$/i;
 const JS_TS_EXT_RE = /\.[cm]?[jt]sx?$/i;
 
-const TEST_SEGMENTS_RE = /(?:^|\/)(?:__tests__|e2e)(?:\/|$)/i;
+const TEST_SEGMENTS_RE = /(?:^|\/)__tests__(?:\/|$)/i;
 const TEST_SUFFIX_RE =
   /\.(?:test|spec)\.(?:[cm]?[jt]sx?|rs)$|\.pglite\.ts$|_test\.(?:py|rs|go)$/i;
 const TEST_PREFIX_RE = /(?:^|\/)test[-_][^/]+\.(?:py|cjs|mjs|js|ts|sh)$/i;
 const TEST_CODE_EXT_RE = /\.(?:[cm]?[jt]sx?|py|rs|go|swift|sh)$/i;
 
-const UI_TEST_DIR_RE = /^dashboard\/src\/components\//;
+const UI_TEST_DIR_RE = /^dashboard\/src\/(?:components|app)\//;
 const API_TEST_DIR_RE = /^dashboard\/src\/app\/api\//;
 
 const COMPLIANCE_OR_GUARD_SCANNER_PATTERNS = Object.freeze([
   /^dashboard\/src\/lib\/compliance\//,
   /^dashboard\/src\/__tests__\/user-copy-vocabulary\.test\.ts$/,
+  /^dashboard\/src\/__tests__\/[^/]+-(?:migration|schema)\.test\.ts$/,
   /^dashboard\/src\/lib\/compare\/__tests__\/global-framing-guard\.test\.ts$/,
   /^dashboard\/src\/lib\/docs\/__tests__\/docs-registry\.test\.ts$/,
-  /^dashboard\/src\/components\/vesper-app\/__tests__\/vesper-(?:button-system|ui-consistency)\.test\.ts$/,
   /^dashboard\/scripts\//,
   /^dashboard\/__tests__\/check-[^/]+\.test\.ts$/,
   /^dashboard\/__tests__\/(?:slop-ratchet-guards|pr-bloat-ratchet|preflight|hivra-eslint-guards|feature-map-and-verify-cli|pglite-timeout-floor|api-structured-logging-coverage|dependency-security|ast-mutator)\.test\.ts$/,
   /^dashboard\/__tests__\/[^/]+-(?:migration|schema)\.test\.ts$/,
   /^dashboard\/__tests__\/scripts\//,
+  /^services\/browser-sidecar\/tests\/dependency-security\.test\.ts$/,
   /^scripts\//,
   /^formal\//,
 ]);
 
-const MOCK_SPY_CALL_RE =
-  /\b(?:jest\.(?:mock|doMock|unstable_mockModule|spyOn|fn)|vi\.(?:mock|doMock|spyOn|fn)|mock\.(?:module|method|fn)|sinon\.(?:stub|spy|mock))\s*\(/g;
+const MOCK_SPY_HEAD_RE =
+  /\b(?:jest\.(?:mock|doMock|unstable_mockModule|spyOn|fn)|vi\.(?:mock|doMock|spyOn|fn)|mock\.(?:module|method|fn)|sinon\.(?:stub|spy|mock))\b/g;
 
-const READ_FILE_CALL_RE = /\b(?:(?:fs\.(?:promises\.)?)?readFileSync|(?:fs\.)?promises\.readFile|fs\.readFile)\s*\(/g;
-const STDIN_READ_FILE_RE = /\b(?:fs\.)?readFileSync\s*\(\s*0\s*[,)]/g;
+const READ_FILE_EXPLICIT_RE =
+  /(?:^|[^.\w$])(?:(?:fs\.(?:promises\.)?)?readFileSync|(?:fs\.)?promises\.readFile|fs\.readFile)\s*\(/g;
+const READ_FILE_WITH_BARE_RE =
+  /(?:^|[^.\w$])(?:(?:fs\.(?:promises\.)?)?readFileSync|(?:fs\.)?promises\.readFile|(?:fs\.)?readFile)\s*\(/g;
+const FS_IMPORT_HINT_RE = /\b(?:node:)?fs(?:\/promises)?\b/;
 const TMPDIR_USAGE_RE = /\b(?:mkdtempSync|mkdtemp|tmpdir)\s*\(/;
-const REPO_SOURCE_PATH_HINT_RE =
-  /(?:\b__dirname\b|\bprocess\.cwd\s*\(|\.\.[/\\]|["'`](?:[^"'`\n]*(?:(?:^|[/"'`])(?:src|components|app|provisioner)\/|\.(?:tsx|jsx|css|scss)\b|route\.ts|page\.tsx|layout\.tsx))[^"'`\n]*["'`])/;
+// Linear, zero-backtracking repo-source path hint checked ONLY on actual
+// readFile/readFileSync argument expressions (never on import/require statements).
+const REPO_ARG_HINT_RE =
+  /(?:\b__dirname\b|\bprocess\.cwd\s*\(|\bimport\.meta\.(?:url|dirname)\b|\.\.[/\\]|(?:^|[/"'`])(?:dashboard\/)?(?:src|components|app|provisioner)\/|\.(?:tsx|jsx|css|scss)(?:["'`]|$)|(?:^|[/"'`])(?:route\.ts|page\.tsx|layout\.tsx)(?:["'`]|$))/;
 
-const PBT_NUM_RUNS_RE = /\bnumRuns\s*:\s*(\d+)\b/g;
-
-const REGEX_PRECEDING_KEYWORDS = new Set([
-  "return",
-  "throw",
-  "case",
-  "default",
-  "in",
-  "typeof",
-  "void",
-  "delete",
-  "new",
-  "else",
-  "do",
-  "yield",
-  "await",
-]);
-const REGEX_PRECEDING_CHARS = new Set([
-  "(",
-  "[",
-  "{",
-  ",",
-  ";",
-  ":",
-  "=",
-  "!",
-  "?",
-  "&",
-  "|",
-  "^",
-  "~",
-  "+",
-  "-",
-  "*",
-  "%",
-  "<",
-  ">",
-]);
+const PBT_NUM_RUNS_RE =
+  /\bnumRuns\s*:\s*([0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)\b/g;
 
 function trimLeadingSlashes(s) {
   let i = 0;
@@ -184,6 +154,18 @@ function readGitBlob(repoRoot, ref, filePath) {
   }
 }
 
+function getGitTreeMode(repoRoot, ref, rawFilePath) {
+  if (!ref || ref === EMPTY_TREE_SHA) return null;
+  try {
+    const out = runGit(repoRoot, ["ls-tree", "-z", ref, "--", rawFilePath]);
+    const first = String(out || "").split("\0")[0];
+    if (!first) return null;
+    return first.slice(0, 6);
+  } catch {
+    return null;
+  }
+}
+
 function resolveCommitRange(repoRoot, baseRef, headRef) {
   const safeBase = validateGitRef(baseRef, "--base");
   const safeHead = validateGitRef(headRef, "--head");
@@ -213,16 +195,31 @@ function parseNameStatusZ(rawOutput) {
       continue;
     }
     if (status.startsWith("R") || status.startsWith("C")) {
-      const oldPath = normalizePath(tokens[i + 1]);
-      const newPath = normalizePath(tokens[i + 2]);
+      const rawOldPath = tokens[i + 1] || "";
+      const rawNewPath = tokens[i + 2] || "";
+      const oldPath = normalizePath(rawOldPath);
+      const newPath = normalizePath(rawNewPath);
       if (oldPath && newPath) {
-        records.push({ status: status[0], oldPath, newPath });
+        records.push({
+          status: status[0],
+          oldPath,
+          newPath,
+          rawOldPath,
+          rawNewPath,
+        });
       }
       i += 3;
     } else {
-      const p = normalizePath(tokens[i + 1]);
+      const rawPath = tokens[i + 1] || "";
+      const p = normalizePath(rawPath);
       if (p) {
-        records.push({ status: status[0], oldPath: p, newPath: p });
+        records.push({
+          status: status[0],
+          oldPath: p,
+          newPath: p,
+          rawOldPath: rawPath,
+          rawNewPath: rawPath,
+        });
       }
       i += 2;
     }
@@ -230,9 +227,17 @@ function parseNameStatusZ(rawOutput) {
   return records;
 }
 
+function isRunnableJestTestUnderTestsDir(p) {
+  return TEST_SEGMENTS_RE.test(p) && (TEST_SUFFIX_RE.test(p) || TEST_PREFIX_RE.test(p));
+}
+
 function isTestFilePath(filePath) {
   const p = normalizePath(filePath);
-  if (!p || SKIP_DIR_RE.test(p) || FIXTURE_DIR_RE.test(p)) return false;
+  if (!p || SKIP_DIR_RE.test(p)) return false;
+  // Jest executes `**/__tests__/**/*.test.{ts,tsx}` even inside nested
+  // `fixtures/`, `testdata/`, `__mocks__/`, or `lib/generated/` directories.
+  if (isRunnableJestTestUnderTestsDir(p)) return true;
+  if (FIXTURE_DIR_RE.test(p)) return false;
   if (TEST_SUFFIX_RE.test(p) || TEST_PREFIX_RE.test(p)) return true;
   if (TEST_SEGMENTS_RE.test(p) && TEST_CODE_EXT_RE.test(p)) return true;
   const lower = p.toLowerCase();
@@ -254,7 +259,8 @@ function isComplianceOrGuardScannerTest(filePath) {
 
 function isHigherPyramidTestFile(filePath) {
   const p = normalizePath(filePath);
-  if (!p || SKIP_DIR_RE.test(p) || FIXTURE_DIR_RE.test(p)) return false;
+  if (!p || SKIP_DIR_RE.test(p)) return false;
+  if (FIXTURE_DIR_RE.test(p) && !isRunnableJestTestUnderTestsDir(p)) return false;
   return (
     /\.pglite\.ts$/i.test(p) ||
     /\.pbt\.test\.[cm]?[jt]sx?$/i.test(p) ||
@@ -273,163 +279,10 @@ function isHigherPyramidStaticRuleFile(filePath) {
 
 function isLineCappedCodeFile(filePath) {
   const p = normalizePath(filePath);
-  if (!p || SKIP_DIR_RE.test(p) || GENERATED_PATH_RE.test(p) || FIXTURE_DIR_RE.test(p)) {
-    return false;
-  }
-  if (p.endsWith(".d.ts")) return false;
+  if (!p || SKIP_DIR_RE.test(p) || p.endsWith(".d.ts")) return false;
+  if (isTestFilePath(p)) return TEST_CODE_EXT_RE.test(p);
+  if (GENERATED_PATH_RE.test(p) || FIXTURE_DIR_RE.test(p)) return false;
   return CODE_FILE_EXT_RE.test(p);
-}
-
-function stripJsCommentsAndStrings(source) {
-  const src = String(source || "");
-  let out = "";
-  let i = 0;
-  const len = src.length;
-  let canStartRegex = true;
-  let lastWord = "";
-  const templateBraceDepths = [];
-
-  while (i < len) {
-    const ch = src[i];
-    const next = src[i + 1];
-    if (ch === "/" && next === "/") {
-      while (i < len && src[i] !== "\n") i += 1;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < len && !(src[i] === "*" && src[i + 1] === "/")) {
-        if (src[i] === "\n") out += "\n";
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === "/" && canStartRegex) {
-      out += " ";
-      i += 1;
-      let inClass = false;
-      while (i < len) {
-        const rc = src[i];
-        if (rc === "\\") {
-          i += 2;
-          continue;
-        }
-        if (rc === "[") inClass = true;
-        else if (rc === "]") inClass = false;
-        else if (rc === "/" && !inClass) {
-          i += 1;
-          while (i < len && /[a-z]/i.test(src[i])) i += 1;
-          break;
-        } else if (rc === "\n") {
-          out += "\n";
-          break;
-        }
-        i += 1;
-      }
-      out += " ";
-      canStartRegex = false;
-      lastWord = "";
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      out += " ";
-      i += 1;
-      while (i < len && src[i] !== quote) {
-        if (src[i] === "\\") {
-          if (src[i + 1] === "\n") out += "\n";
-          i += 2;
-          continue;
-        }
-        if (src[i] === "\n") out += "\n";
-        i += 1;
-      }
-      out += " ";
-      i += 1;
-      canStartRegex = false;
-      lastWord = "";
-      continue;
-    }
-    if (ch === "`") {
-      out += " ";
-      i += 1;
-      while (i < len && src[i] !== "`") {
-        if (src[i] === "\\") {
-          if (src[i + 1] === "\n") out += "\n";
-          i += 2;
-          continue;
-        }
-        if (src[i] === "$" && src[i + 1] === "{") {
-          out += " ";
-          i += 2;
-          templateBraceDepths.push(0);
-          canStartRegex = true;
-          lastWord = "";
-          break;
-        }
-        if (src[i] === "\n") out += "\n";
-        i += 1;
-      }
-      if (i < len && src[i] === "`") {
-        out += " ";
-        i += 1;
-        canStartRegex = false;
-        lastWord = "";
-      }
-      continue;
-    }
-    if (ch === "{" && templateBraceDepths.length > 0) {
-      templateBraceDepths[templateBraceDepths.length - 1] += 1;
-    } else if (ch === "}" && templateBraceDepths.length > 0) {
-      if (templateBraceDepths[templateBraceDepths.length - 1] === 0) {
-        templateBraceDepths.pop();
-        out += " ";
-        i += 1;
-        while (i < len && src[i] !== "`") {
-          if (src[i] === "\\") {
-            if (src[i + 1] === "\n") out += "\n";
-            i += 2;
-            continue;
-          }
-          if (src[i] === "$" && src[i + 1] === "{") {
-            out += " ";
-            i += 2;
-            templateBraceDepths.push(0);
-            canStartRegex = true;
-            lastWord = "";
-            break;
-          }
-          if (src[i] === "\n") out += "\n";
-          i += 1;
-        }
-        if (i < len && src[i] === "`") {
-          out += " ";
-          i += 1;
-          canStartRegex = false;
-          lastWord = "";
-        }
-        continue;
-      }
-      templateBraceDepths[templateBraceDepths.length - 1] -= 1;
-    }
-    if (/[A-Za-z0-9_$]/.test(ch)) {
-      lastWord += ch;
-      canStartRegex = false;
-    } else if (!/\s/.test(ch)) {
-      if (lastWord && REGEX_PRECEDING_KEYWORDS.has(lastWord)) {
-        canStartRegex = true;
-      }
-      canStartRegex = REGEX_PRECEDING_CHARS.has(ch);
-      lastWord = "";
-    } else if (lastWord) {
-      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(lastWord);
-      lastWord = "";
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
 }
 
 function countLines(text) {
@@ -439,41 +292,166 @@ function countLines(text) {
   return s.endsWith("\n") ? parts.length - 1 : parts.length;
 }
 
-function countMatches(text, re) {
-  const m = text.match(re);
-  return m ? m.length : 0;
-}
-
+/**
+ * Counts mock/spy call expressions in JS/TS test files, including TypeScript
+ * generic invocations like `jest.fn<void, []>()` and `jest.fn<() => Promise<void>>()`.
+ */
 function countMockSpyCalls(source, filePath = "test.ts") {
   if (!isJsTsTestFilePath(filePath)) return 0;
-  const code = stripJsCommentsAndStrings(source);
-  return countMatches(code, MOCK_SPY_CALL_RE);
+  const code = scanJsTsSource(source, filePath).codeWithoutStrings;
+  const len = code.length;
+  let count = 0;
+  MOCK_SPY_HEAD_RE.lastIndex = 0;
+  let m;
+  while ((m = MOCK_SPY_HEAD_RE.exec(code)) !== null) {
+    let idx = m.index + m[0].length;
+    while (idx < len && /\s/.test(code[idx])) idx += 1;
+    if (idx < len && code[idx] === "<") {
+      let depth = 0;
+      let scanned = 0;
+      const MAX_GENERIC_SCAN = 240;
+      while (idx < len && scanned < MAX_GENERIC_SCAN) {
+        const ch = code[idx];
+        if (ch === ";") break;
+        if (ch === "=" && code[idx + 1] === ">") {
+          idx += 2;
+          scanned += 2;
+          continue;
+        }
+        if (ch === "<") depth += 1;
+        else if (ch === ">") {
+          depth -= 1;
+          if (depth === 0) {
+            idx += 1;
+            break;
+          }
+        }
+        idx += 1;
+        scanned += 1;
+      }
+      if (depth !== 0) continue;
+      while (idx < len && /\s/.test(code[idx])) idx += 1;
+    }
+    if (idx < len && code[idx] === "(") {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function extractBalancedParenContent(text, openParenIdx) {
+  const len = text.length;
+  let depth = 0;
+  let inQuote = "";
+  let i = openParenIdx;
+  while (i < len) {
+    const ch = text[i];
+    if (inQuote) {
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === inQuote) inQuote = "";
+      else if (inQuote !== "`" && ch === "\n") inQuote = "";
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      inQuote = ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(openParenIdx + 1, i);
+      }
+    }
+    i += 1;
+  }
+  return "";
+}
+
+function splitFirstCallArg(argListText) {
+  let depth = 0;
+  let inQuote = "";
+  for (let i = 0; i < argListText.length; i += 1) {
+    const ch = argListText[i];
+    if (inQuote) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === inQuote) inQuote = "";
+      else if (inQuote !== "`" && ch === "\n") inQuote = "";
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) {
+      return argListText.slice(0, i).trim();
+    }
+  }
+  return argListText.trim();
+}
+
+function identifierAssignedRepoPath(codeWithoutComments, identName) {
+  const escaped = identName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const assignRe = new RegExp(`\\b${escaped}\\s*=\\s*([^;\\n]+)`, "g");
+  let am;
+  while ((am = assignRe.exec(codeWithoutComments)) !== null) {
+    if (REPO_ARG_HINT_RE.test(am[1])) return true;
+  }
+  return false;
 }
 
 function countSourceGrepCalls(source, filePath = "test.ts") {
   const p = normalizePath(filePath);
   if (!isJsTsTestFilePath(p)) return 0;
   if (isComplianceOrGuardScannerTest(p) || /\.pglite\.ts$/i.test(p)) return 0;
-  const code = stripJsCommentsAndStrings(source);
-  const rawReads = countMatches(code, READ_FILE_CALL_RE);
-  if (rawReads === 0) return 0;
-  const stdinReads = countMatches(code, STDIN_READ_FILE_RE);
-  const netReads = Math.max(0, rawReads - stdinReads);
-  if (netReads === 0) return 0;
-  if (TMPDIR_USAGE_RE.test(code) && !REPO_SOURCE_PATH_HINT_RE.test(String(source || ""))) {
-    return 0;
+  const { codeWithoutComments, codeWithoutStrings } = scanJsTsSource(source, p);
+  const useBareReadFile = FS_IMPORT_HINT_RE.test(codeWithoutComments);
+  const callRe = useBareReadFile ? READ_FILE_WITH_BARE_RE : READ_FILE_EXPLICIT_RE;
+  const hasTmpdir = TMPDIR_USAGE_RE.test(codeWithoutStrings);
+
+  let totalNonStdinReads = 0;
+  let repoTargetingReads = 0;
+  callRe.lastIndex = 0;
+  let m;
+  while ((m = callRe.exec(codeWithoutStrings)) !== null) {
+    const openParenIdx = m.index + m[0].length - 1;
+    const argsText = extractBalancedParenContent(codeWithoutComments, openParenIdx);
+    const firstArg = splitFirstCallArg(argsText);
+    if (firstArg === "0") continue;
+    totalNonStdinReads += 1;
+    if (hasTmpdir) {
+      if (REPO_ARG_HINT_RE.test(firstArg)) {
+        repoTargetingReads += 1;
+      } else {
+        const identMatch = firstArg.match(/^([A-Za-z_$][\w$]*)$/);
+        if (identMatch && identifierAssignedRepoPath(codeWithoutComments, identMatch[1])) {
+          repoTargetingReads += 1;
+        }
+      }
+    }
   }
-  return netReads;
+  if (totalNonStdinReads === 0) return 0;
+  return hasTmpdir ? repoTargetingReads : totalNonStdinReads;
 }
 
 function findMaxPbtNumRuns(source, filePath = "test.ts") {
   if (!isJsTsTestFilePath(filePath)) return 0;
-  const code = stripJsCommentsAndStrings(source);
+  const code = scanJsTsSource(source, filePath).codeWithoutStrings;
   let maxVal = 0;
   PBT_NUM_RUNS_RE.lastIndex = 0;
   let m;
   while ((m = PBT_NUM_RUNS_RE.exec(code)) !== null) {
-    const val = Number.parseInt(m[1], 10);
+    const val = Number(m[1].replace(/_/g, ""));
     if (Number.isFinite(val) && val > maxVal) maxVal = val;
   }
   return maxVal;
@@ -489,6 +467,11 @@ function maxNewFileCapFor(filePath) {
   return { cap: MAX_NEW_SOURCE_LINES, kind: "source" };
 }
 
+function isUiOrApiTestPath(filePath) {
+  const p = normalizePath(filePath);
+  return UI_TEST_DIR_RE.test(p) || API_TEST_DIR_RE.test(p);
+}
+
 function analyzePrBloatDiff({
   repoRoot,
   baseRef,
@@ -497,7 +480,14 @@ function analyzePrBloatDiff({
 }) {
   const { effectiveBase, headSha } = resolveCommitRange(repoRoot, baseRef, headRef);
   if (effectiveBase === headSha) {
-    return { ok: true, base: effectiveBase, head: headSha, hotfixExempt, violations: [] };
+    return {
+      ok: true,
+      base: effectiveBase,
+      head: headSha,
+      hotfixExempt,
+      hotfixExemptedFiles: [],
+      violations: [],
+    };
   }
 
   const nameStatusRaw = runGit(repoRoot, [
@@ -510,21 +500,30 @@ function analyzePrBloatDiff({
   ]);
   const records = parseNameStatusZ(nameStatusRaw);
   const violations = [];
+  const hotfixExemptedFiles = [];
 
   for (const rec of records) {
     if (rec.status === "D") continue;
     const file = rec.newPath;
     if (!isLineCappedCodeFile(file)) continue;
 
-    const headBlob = readGitBlob(repoRoot, headSha, file);
-    if (headBlob === null) continue;
+    const rawNewPath = rec.rawNewPath || rec.newPath;
+    const rawOldPath = rec.rawOldPath || rec.oldPath;
+    const headBlob = readGitBlob(repoRoot, headSha, rawNewPath);
+    if (headBlob === null) {
+      const mode = getGitTreeMode(repoRoot, headSha, rawNewPath);
+      if (mode === "120000" || mode === "160000") continue;
+      throw new Error(
+        `Fail-closed: unable to read git blob for non-deleted regular file "${rawNewPath}" at ${headSha.slice(0, 12)}.`
+      );
+    }
     const isNewFile = rec.status === "A" || rec.status === "C";
-    const baseBlob = isNewFile ? null : readGitBlob(repoRoot, effectiveBase, rec.oldPath);
+    const baseBlob = isNewFile ? null : readGitBlob(repoRoot, effectiveBase, rawOldPath);
     const headLines = countLines(headBlob);
     const baseLines = baseBlob === null ? 0 : countLines(baseBlob);
+    const { cap, kind } = maxNewFileCapFor(file);
 
     if (isNewFile) {
-      const { cap, kind } = maxNewFileCapFor(file);
       if (headLines > cap) {
         violations.push({
           code: "new_file_line_cap",
@@ -534,22 +533,50 @@ function analyzePrBloatDiff({
           message: `New ${kind} file ${file} has ${headLines} lines (max ${cap}). Split into cohesive helpers/modules or focused tests.`,
         });
       }
-    } else if (baseLines > GRANDFATHERED_GROWTH_THRESHOLD && headLines > baseLines && !hotfixExempt) {
-      violations.push({
-        code: "grandfathered_file_growth",
-        file,
-        actual: headLines,
-        allowed: baseLines,
-        message: `Grandfathered >${GRANDFATHERED_GROWTH_THRESHOLD}L file ${file} grew ${baseLines} -> ${headLines} lines (+${headLines - baseLines}). Extract a cohesive helper, hook, or subcomponent instead of appending (P0/CVE hotfixes may use the p0-hotfix/cve-hotfix PR label).`,
-      });
+    } else if (baseLines > GRANDFATHERED_GROWTH_THRESHOLD && headLines > baseLines) {
+      if (hotfixExempt) {
+        hotfixExemptedFiles.push({
+          file,
+          code: "grandfathered_file_growth",
+          baseLines,
+          headLines,
+        });
+      } else {
+        violations.push({
+          code: "grandfathered_file_growth",
+          file,
+          actual: headLines,
+          allowed: baseLines,
+          message: `Grandfathered >${GRANDFATHERED_GROWTH_THRESHOLD}L file ${file} grew ${baseLines} -> ${headLines} lines (+${headLines - baseLines}). Extract a cohesive helper, hook, or subcomponent instead of appending (P0/CVE hotfixes may use the p0-hotfix/cve-hotfix PR label).`,
+        });
+      }
+    } else if (baseLines <= GRANDFATHERED_GROWTH_THRESHOLD && headLines > cap) {
+      if (hotfixExempt) {
+        hotfixExemptedFiles.push({
+          file,
+          code: "file_line_cap",
+          baseLines,
+          headLines,
+        });
+      } else {
+        violations.push({
+          code: "file_line_cap",
+          file,
+          actual: headLines,
+          allowed: cap,
+          message: `Modified ${kind} file ${file} grew ${baseLines} -> ${headLines} lines (max ${cap}). Extract a cohesive helper, hook, or subcomponent instead of crossing the ${cap}-line cap.`,
+        });
+      }
     }
 
     if (!isJsTsTestFilePath(file)) continue;
 
     const headMocks = countMockSpyCalls(headBlob, file);
     const baseMocks = baseBlob === null ? 0 : countMockSpyCalls(baseBlob, rec.oldPath);
-    if (isNewFile) {
-      const isUiOrApi = UI_TEST_DIR_RE.test(file) || API_TEST_DIR_RE.test(file);
+    const movedIntoUiOrApi =
+      rec.status === "R" && !isUiOrApiTestPath(rec.oldPath) && isUiOrApiTestPath(file);
+    if (isNewFile || movedIntoUiOrApi) {
+      const isUiOrApi = isUiOrApiTestPath(file);
       const allowedMocks = isUiOrApi ? 0 : MAX_NEW_OTHER_TEST_MOCKS;
       if (headMocks > allowedMocks) {
         violations.push({
@@ -558,7 +585,7 @@ function analyzePrBloatDiff({
           actual: headMocks,
           allowed: allowedMocks,
           message: isUiOrApi
-            ? `New UI/API test ${file} has ${headMocks} mock/spy call(s) (max 0). Use Playwright E2E + assertUiContract for UI and real PGlite (*.pglite.ts) for API/DB behavior.`
+            ? `${movedIntoUiOrApi ? "Moved-in" : "New"} UI/API test ${file} has ${headMocks} mock/spy call(s) (max 0). Use Playwright E2E + assertUiContract for UI and real PGlite (*.pglite.ts) for API/DB behavior.`
             : `New test ${file} has ${headMocks} mock/spy call(s) (max ${allowedMocks} for external clock/network boundary fakes). Test deterministic logic directly or use real PGlite/Playwright.`,
         });
       }
@@ -611,6 +638,7 @@ function analyzePrBloatDiff({
     base: effectiveBase,
     head: headSha,
     hotfixExempt,
+    hotfixExemptedFiles,
     violations,
   };
 }
@@ -646,12 +674,22 @@ function parseCliArgs(argv) {
     else if (arg === "--root") {
       opts.root = path.resolve(requireFlagValue(argv, i, "--root"));
       i += 1;
+    } else if (arg.startsWith("--root=")) {
+      const val = arg.slice("--root=".length);
+      if (!val) throw new Error("Missing value for --root.");
+      opts.root = path.resolve(val);
     } else if (arg === "--base") {
       opts.base = requireFlagValue(argv, i, "--base");
       i += 1;
+    } else if (arg.startsWith("--base=")) {
+      opts.base = arg.slice("--base=".length);
+      if (!opts.base) throw new Error("Missing value for --base.");
     } else if (arg === "--head") {
       opts.head = requireFlagValue(argv, i, "--head");
       i += 1;
+    } else if (arg.startsWith("--head=")) {
+      opts.head = arg.slice("--head=".length);
+      if (!opts.head) throw new Error("Missing value for --head.");
     } else if (arg === "--hotfix-exempt") {
       opts.hotfixExempt = true;
     } else if (arg === "--json") {
@@ -692,6 +730,12 @@ function main(argv = process.argv.slice(2)) {
   if (opts.json) {
     console.log(JSON.stringify(result, null, 2));
   } else if (result.ok) {
+    if (result.hotfixExemptedFiles.length > 0) {
+      const summary = result.hotfixExemptedFiles
+        .map((e) => `${e.file} (${e.baseLines}->${e.headLines}, ${e.code})`)
+        .join(", ");
+      console.log(`AUDIT [pr-bloat-ratchet hotfix-exempt] waived line-growth checks for: ${summary}`);
+    }
     console.log(
       `PASS pr-bloat-ratchet (${result.base.slice(0, 10)}..${result.head.slice(0, 10)}${opts.hotfixExempt ? ", hotfix-exempt" : ""}).`
     );
@@ -737,6 +781,7 @@ module.exports = {
   readGitBlob,
   resolveCommitRange,
   sanitizedGitEnv,
+  scanJsTsSource,
   stripJsCommentsAndStrings,
   validateGitRef,
 };

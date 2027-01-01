@@ -37,13 +37,11 @@ const USAGE_TEXT = [
  */
 function sanitizedGitEnv(baseEnv = process.env) {
   const env = { ...baseEnv };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_PREFIX;
-  delete env.GIT_INDEX_FILE;
-  delete env.GIT_COMMON_DIR;
-  delete env.GIT_OBJECT_DIRECTORY;
-  delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+  for (const k of [
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "HIVRA_PR_BLOAT_HOTFIX_EXEMPT",
+  ]) delete env[k];
   return env;
 }
 

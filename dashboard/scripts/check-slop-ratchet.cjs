@@ -159,7 +159,7 @@ function isUiFile(relPath) {
 
 function scanSourceMetrics(relPath, source) {
   const codeOnly = stripCommentsAndStrings(source, relPath);
-  const lines = source.length === 0 ? 0 : source.split("\n").length;
+  const lines = countLines(source);
   const ui = isUiFile(relPath) && !PRIMITIVES_PATH_RE.test(relPath);
   return {
     useEffect: ui ? countMatches(codeOnly, /\buseEffect\s*\(/g) : 0,
@@ -331,13 +331,25 @@ function buildBaselinePayload(metrics) {
 }
 
 function extractFlagValue(argv, flagName) {
-  const idx = argv.indexOf(flagName);
-  if (idx === -1) return "";
-  const val = argv[idx + 1];
-  if (!val || val.startsWith("-")) {
-    throw new Error(`Missing value for ${flagName}.`);
+  const eqPrefix = `${flagName}=`;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === flagName) {
+      const val = argv[i + 1];
+      if (!val || val.startsWith("-")) {
+        throw new Error(`Missing value for ${flagName}.`);
+      }
+      return val;
+    }
+    if (arg.startsWith(eqPrefix)) {
+      const val = arg.slice(eqPrefix.length);
+      if (!val || val.startsWith("-")) {
+        throw new Error(`Missing value for ${flagName}.`);
+      }
+      return val;
+    }
   }
-  return val;
+  return "";
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -367,9 +379,23 @@ function main(argv = process.argv.slice(2)) {
   const baseline = loadBaseline(BASELINE_PATH);
   const result = evaluateRatchet(baseline, current);
 
-  if (!result.ok && !(isWrite && allowIncrease)) {
+  const exemptedGodFiles = hotfixExempt
+    ? result.violations.filter((v) => v.category === "godFileLines")
+    : [];
+  const blockingViolations = hotfixExempt
+    ? result.violations.filter((v) => v.category !== "godFileLines")
+    : result.violations;
+
+  if (exemptedGodFiles.length > 0) {
+    const summary = exemptedGodFiles
+      .map((v) => `${v.file} (${v.allowed}->${v.actual})`)
+      .join(", ");
+    console.log(`AUDIT [slop-ratchet hotfix-exempt] waived godFileLines ceiling for: ${summary}`);
+  }
+
+  if (blockingViolations.length > 0 && !(isWrite && allowIncrease)) {
     console.error("FAIL slop-ratchet: new anti-pattern regressions detected:\n");
-    for (const v of result.violations) {
+    for (const v of blockingViolations) {
       console.error(
         `  [${v.category}] ${v.file}: ${v.actual} > ceiling ${v.allowed}\n    -> ${v.remediation}`
       );
@@ -388,6 +414,12 @@ function main(argv = process.argv.slice(2)) {
     if (!bloatResult.ok) {
       console.error(formatPrBloatFailure(bloatResult));
       return 1;
+    }
+    if (bloatResult.hotfixExemptedFiles && bloatResult.hotfixExemptedFiles.length > 0) {
+      const summary = bloatResult.hotfixExemptedFiles
+        .map((e) => `${e.file} (${e.baseLines}->${e.headLines}, ${e.code})`)
+        .join(", ");
+      console.log(`AUDIT [pr-bloat-ratchet hotfix-exempt] waived line-growth checks for: ${summary}`);
     }
   }
 
@@ -411,7 +443,12 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) {
-  process.exit(main());
+  try {
+    process.exit(main());
+  } catch (err) {
+    console.error(`slop-ratchet error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
 }
 
 module.exports = {

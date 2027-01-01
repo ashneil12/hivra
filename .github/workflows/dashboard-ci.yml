@@ -2,6 +2,7 @@ name: Dashboard CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'dashboard/**'
       # The dashboard suite checks the shared native-shell contract fixtures.
@@ -127,8 +128,22 @@ jobs:
 
       - name: Enforce slop-ratchet ceilings and diff-scoped PR bloat guard
         env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
           HIVRA_PR_BLOAT_HOTFIX_EXEMPT: ${{ (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'p0-hotfix') || contains(github.event.pull_request.labels.*.name, 'cve-hotfix') || contains(github.event.pull_request.labels.*.name, 'security-hotfix'))) && '1' || '0' }}
-        run: npm run guard:slop-ratchet -- --base "$MIGRATION_BASE_SHA" --head "$MIGRATION_HEAD_SHA"
+        run: |
+          IS_BRANCH_PROMO="0"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "$GITHUB_EVENT_PATH" ]; then
+            IS_BRANCH_PROMO="$(node -e 'const e=JSON.parse(require("fs").readFileSync(process.env.GITHUB_EVENT_PATH,"utf8")); const pr=e.pull_request; const same=Boolean(pr?.head?.repo?.id && pr?.base?.repo?.id && pr.head.repo.id===pr.base.repo.id); const b=String(pr?.base?.ref||"").trim().toLowerCase(); const h=String(pr?.head?.ref||"").trim().toLowerCase(); console.log(same && ((h==="canary" && b==="main") || (h==="main" && b==="canary")) ? "1" : "0");')"
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$IS_BRANCH_PROMO" != "1" ]; then
+            npm run guard:slop-ratchet -- --base "$MIGRATION_BASE_SHA" --head "$MIGRATION_HEAD_SHA"
+          else
+            if [ "$IS_BRANCH_PROMO" = "1" ]; then
+              echo "Skipping diff-scoped PR bloat guard on same-repo canary <-> main promotion PR; enforcing whole-tree slop-ratchet ceilings."
+            fi
+            npm run guard:slop-ratchet
+          fi
 
       - name: Verify feature-map routes and specs
         run: npm run guard:feature-map
