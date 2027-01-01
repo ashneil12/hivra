@@ -1,12 +1,16 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { installRuntimeHooks, scrubSecretsFromText } from "./capture-hook.mjs";
 import { callTool, DEFAULT_TIMEOUT_MS, getAccessToken, joinWithNonce } from "./gateway-client.mjs";
-import { uploadFileToMeshGrant } from "./large-file-transfer.mjs";
+import {
+  DEFAULT_MAX_PEER_DOWNLOAD_BYTES,
+  downloadFileFromUrlStream,
+  uploadFileToMeshGrant,
+  writeTextFileAtomicallyNoFollow,
+} from "./large-file-transfer.mjs";
 import { getConfigPath, getKeyPath, loadConfig, resolveStateDir } from "./key-store.mjs";
 import {
   formatGroupedPeerRoster,
@@ -111,14 +115,167 @@ function inferCloudArtifactMimeAndKind(filePath) {
   return map[ext] || { mime: "application/octet-stream", kind: "file" };
 }
 
-function validateCloudTransferUrl(rawUrl) {
-  const parsed = new URL(String(rawUrl || ""));
-  if (parsed.protocol === "https:") return parsed.toString();
-  const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol === "http:" && (host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]")) {
-    return parsed.toString();
+function normalizeBareHost(hostname) {
+  let host = String(hostname || "").trim().toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.slice(1, -1);
   }
-  throw new Error(`Refusing unsafe transfer URL protocol: ${parsed.protocol}`);
+  const zoneIdx = host.indexOf("%");
+  if (zoneIdx !== -1) {
+    host = host.slice(0, zoneIdx);
+  }
+  while (host.endsWith(".")) {
+    host = host.slice(0, -1);
+  }
+  return host;
+}
+
+function isLoopbackHost(hostname) {
+  const host = normalizeBareHost(hostname);
+  return host === "127.0.0.1" || host === "localhost" || host === "::1";
+}
+
+function isBlockedIpv4Octets(a, b, c, d) {
+  if (
+    !Number.isInteger(a) || !Number.isInteger(b) || !Number.isInteger(c) || !Number.isInteger(d) ||
+    a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255
+  ) {
+    return true;
+  }
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT + Alibaba IMDS)
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / IMDS
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF protocol / TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+  if (a >= 224) return true; // multicast + reserved
+  return false;
+}
+
+function parseIpv6Hextets(addr) {
+  let raw = addr;
+  const lastColon = raw.lastIndexOf(":");
+  if (lastColon !== -1 && raw.slice(lastColon + 1).includes(".")) {
+    const v4Part = raw.slice(lastColon + 1);
+    const octets = v4Part.split(".").map((s) => Number(s));
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return null;
+    }
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    raw = `${raw.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = raw.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || missing < 0) return null;
+  const groups = [...left, ...Array(missing).fill("0"), ...right];
+  if (groups.length !== 8) return null;
+  const out = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/i.test(g)) return null;
+    out.push(Number.parseInt(g, 16));
+  }
+  return out;
+}
+
+function isBlockedIpv6(addr) {
+  const h = parseIpv6Hextets(addr);
+  if (!h) return true;
+  const allZeroPrefix6 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
+  if (allZeroPrefix6 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
+  if ((h[0] & 0xfe00) === 0xfc00) return true;
+  if ((h[0] & 0xffc0) === 0xfe80) return true;
+  if ((h[0] & 0xff00) === 0xff00) return true;
+
+  const checkEmbeddedV4 = (w6, w7) =>
+    isBlockedIpv4Octets((w6 >> 8) & 0xff, w6 & 0xff, (w7 >> 8) & 0xff, w7 & 0xff);
+
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+    return checkEmbeddedV4(h[6], h[7]);
+  }
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
+    return checkEmbeddedV4(h[6], h[7]);
+  }
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+    return checkEmbeddedV4(h[6], h[7]);
+  }
+  if (allZeroPrefix6) {
+    return checkEmbeddedV4(h[6], h[7]);
+  }
+  return false;
+}
+
+function isBlockedTransferHost(hostname) {
+  const host = normalizeBareHost(hostname);
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "metadata.google.internal" ||
+    host === "metadata.goog"
+  ) {
+    return true;
+  }
+  const ipVer = net.isIP(host);
+  if (ipVer === 4) {
+    const octets = host.split(".").map((s) => Number(s));
+    return isBlockedIpv4Octets(octets[0], octets[1], octets[2], octets[3]);
+  }
+  if (ipVer === 6) {
+    return isBlockedIpv6(host);
+  }
+  return false;
+}
+
+export function validateCloudTransferUrl(rawUrl, baseUrl = null) {
+  const parsed = new URL(String(rawUrl || ""));
+  if (parsed.username || parsed.password) {
+    throw new Error("Refusing transfer URL with embedded credentials");
+  }
+  let baseIsLoopbackHttp = false;
+  if (baseUrl) {
+    try {
+      const baseParsed = new URL(String(baseUrl));
+      baseIsLoopbackHttp =
+        baseParsed.protocol === "http:" && isLoopbackHost(baseParsed.hostname);
+    } catch {
+      baseIsLoopbackHttp = false;
+    }
+  }
+  if (parsed.protocol === "http:") {
+    if (baseIsLoopbackHttp && isLoopbackHost(parsed.hostname)) {
+      return parsed.toString();
+    }
+    throw new Error("Refusing unsafe http transfer URL (loopback HTTP allowed only with local loopback gateway)");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Refusing unsafe transfer URL protocol: ${parsed.protocol}`);
+  }
+  if (!(baseIsLoopbackHttp && isLoopbackHost(parsed.hostname)) && isBlockedTransferHost(parsed.hostname)) {
+    throw new Error(`Refusing blocked transfer host: ${parsed.hostname}`);
+  }
+  return parsed.toString();
+}
+
+export function sanitizeArtifactDownloadFilename(rawName, fallbackId = "artifact") {
+  const safeFallbackId = String(fallbackId || "artifact")
+    .replace(/[^A-Za-z0-9_-]/g, "_")
+    .slice(0, 64) || "artifact";
+  const fallback = `${safeFallbackId}.bin`;
+  let cleaned = path.basename(String(rawName || "")).replace(/[^A-Za-z0-9._-]/g, "_");
+  while (cleaned.startsWith(".")) {
+    cleaned = cleaned.slice(1);
+  }
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return fallback;
+  }
+  return cleaned.slice(0, 128);
 }
 
 async function hashFileSha256(filePath) {
@@ -256,6 +413,7 @@ export async function runCli(
     stderr = process.stderr,
     fetchImpl = globalThis.fetch,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxDownloadBytes = DEFAULT_MAX_PEER_DOWNLOAD_BYTES,
   } = {},
 ) {
   const { positionals, flags } = parseArgs(argv);
@@ -1200,12 +1358,12 @@ export async function runCli(
         const artId = art?.artifactId || art?.artifact_id;
 
         if (created?.upload?.url) {
-          const validatedUrl = validateCloudTransferUrl(created.upload.url);
+          const validatedUrl = validateCloudTransferUrl(created.upload.url, base);
           const validatedGrant = {
             ...created.upload,
             url: validatedUrl,
             ...(created.upload.tus?.endpoint
-              ? { tus: { ...created.upload.tus, endpoint: validateCloudTransferUrl(created.upload.tus.endpoint) } }
+              ? { tus: { ...created.upload.tus, endpoint: validateCloudTransferUrl(created.upload.tus.endpoint, base) } }
               : {}),
           };
           await uploadFileToMeshGrant({
@@ -1278,31 +1436,33 @@ export async function runCli(
           return 1;
         }
         const art = data.artifact || {};
-        const safeName = path.basename(String(art.name || `${artifactId}.bin`)).replace(/[^A-Za-z0-9._-]/g, "_") || `${artifactId}.bin`;
+        const safeName = sanitizeArtifactDownloadFilename(art.name, artifactId);
+        const hasExplicitOut = typeof flags.out === "string" && flags.out.trim().length > 0;
+        const expectedSha256 = art.sha256;
         if (data?.download?.url) {
-          const downloadUrl = validateCloudTransferUrl(data.download.url);
-          const dlRes = await fetchImpl(downloadUrl, { method: "GET" });
-          if (!dlRes.ok || !dlRes.body) {
-            stderr.write(`Failed to download artifact payload (HTTP ${dlRes.status})\n`);
-            return 1;
-          }
-          const outPath = typeof flags.out === "string" && flags.out.trim()
+          const downloadUrl = validateCloudTransferUrl(data.download.url, base);
+          const outPath = hasExplicitOut
             ? path.resolve(flags.out.trim())
             : path.resolve(process.cwd(), safeName);
-          fs.mkdirSync(path.dirname(outPath), { recursive: true });
-          await pipeline(Readable.fromWeb(dlRes.body), fs.createWriteStream(outPath));
+          const downloaded = await downloadFileFromUrlStream({
+            url: downloadUrl,
+            outPath,
+            fetchImpl,
+            expectedSha256,
+            maxBytes: maxDownloadBytes,
+            allowOverwriteExisting: hasExplicitOut,
+          });
           if (flags.json) {
-            stdout.write(`${JSON.stringify({ ok: true, artifact: art, saved_path: outPath })}\n`);
+            stdout.write(`${JSON.stringify({ ok: true, artifact: art, saved_path: downloaded.outPath, sha256: downloaded.sha256 })}\n`);
           } else {
-            stdout.write(`SAVED  ${artifactId} (${art.name || safeName}, ${art.sizeBytes ?? art.size_bytes ?? 0} bytes) -> ${outPath}\n`);
+            stdout.write(`SAVED  ${artifactId} (${art.name || safeName}, ${downloaded.bytesWritten} bytes) -> ${downloaded.outPath}\n`);
           }
           return 0;
         }
         const text = typeof art.inlineContent === "string" ? art.inlineContent : "";
-        if (typeof flags.out === "string" && flags.out.trim()) {
+        if (hasExplicitOut) {
           const outPath = path.resolve(flags.out.trim());
-          fs.mkdirSync(path.dirname(outPath), { recursive: true });
-          fs.writeFileSync(outPath, text, "utf8");
+          writeTextFileAtomicallyNoFollow(outPath, text, { allowOverwriteExisting: true });
           if (flags.json) {
             stdout.write(`${JSON.stringify({ ok: true, artifact: art, saved_path: outPath })}\n`);
           } else {
