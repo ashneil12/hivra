@@ -146,9 +146,15 @@ async function main() {
     const stats2 = (await db.query("select public.venice_promo_grant_stats($1) r", ["2027-01-05T00:00:00Z"])).rows[0].r;
     assert.equal(stats2.find((g) => g.userId === "u1").active7, true);
     assert.equal(stats2.find((g) => g.userId === "u1").active30, false);
-    await db.query("insert into public.hivra_agents (user_id,type,name,llm_config) values ('u1','hermes','a','{\"mode\":\"managed\"}'),('u1','hermes','b','{\"mode\":\"byok\"}')");
+    await db.query(
+      `insert into public.hivra_agents (user_id,type,name,llm_config,created_at)
+       values ('u1','hermes','a','{"mode":"managed"}','2026-12-05T00:00:00Z'),
+              ('u1','hermes','b','{"mode":"byok"}','2026-12-05T00:00:00Z'),
+              ('u2','hermes','c','{"mode":"managed"}','2027-01-01T00:00:00Z')`
+    );
     const win = (await db.query("select public.venice_promo_window_stats($1,$2) r", ["2026-11-01T00:00:00Z", "2027-01-01T00:00:00Z"])).rows[0].r;
     assert.equal(win.creditsModeLaunchUsers, 1);
+    assert.equal(win.creditsModeLaunches, 1);
     assert.deepEqual(win.modelSpend.map((m) => [m.model, m.requests, m.chargedMicroUsd, m.promoUserChargedMicroUsd]), [
       ["m-a", 2, 7 * M, 2 * M],
       ["m-b", 1, 1 * M, 1 * M],
