@@ -41,7 +41,7 @@ export default async function AccountMemoryPage() {
           {sharedMemoryEnabled ? (
             <section className={styles.group} aria-labelledby="live-shared-memory-heading">
               <h2 id="live-shared-memory-heading" className={styles.groupHeading}>
-                Live Shared Memory &amp; GBrain
+                Live Shared Memory
               </h2>
               <SharedMemorySettingsPanel />
             </section>

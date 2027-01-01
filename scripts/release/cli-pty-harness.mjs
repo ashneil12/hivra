@@ -233,15 +233,17 @@ function buildCliSpecs(stagedDir) {
       binName: "hivra-mem",
       binPath: path.join(stagedDir, "hivra-memory/services/hivra-agent-link/bin/hivra-mem.mjs"),
       cwd: path.join(stagedDir, "hivra-memory"),
-      helpSubcommands: ["brief", "recall", "remember", "read", "forget", "list", "handoff", "claim", "episode", "zoom", "propose-lesson"],
+      helpSubcommands: ["brief", "recall", "remember", "read", "forget", "list", "handoff", "claim", "episode", "zoom", "propose-lesson", "install-hooks"],
       ttyNoHangProbes: [
         { label: "bare", argv: [] },
+        { label: "install_hooks_help", argv: ["install-hooks", "--help"] },
         { label: "remember_stdin_json_tty", argv: ["remember", "--stdin-json"] },
         { label: "remember_stdin_tty", argv: ["remember", "Title", "--stdin"] },
       ],
       strictParseProbes: [
         { label: "unknown_flag", argv: ["brief", "--nonexistent-flag-xyz", "--json"] },
         { label: "unknown_cmd", argv: ["__nonexistent_cmd__", "--json"] },
+        { label: "install_hooks_bad_flag", argv: ["install-hooks", "--bogus", "--json"] },
       ],
       daemonProbes: [],
     },
@@ -604,40 +606,69 @@ export async function runCliPtyHarness({
           ),
         };
 
-        // Gate 5: Strict parse / exit 2 / valid { ok: false } JSON / zero [object Object]
+        // Gate 5: Strict parse / exit 2 / valid { ok: false } JSON / zero [object Object] / zero filesystem mutation
+        // Use a dedicated pristine HOME + CWD tree so rejected flags/subcommands can NEVER
+        // silently mutate ~/.claude, ~/.codex, or cwd before failing.
+        const gate5Root = fs.mkdtempSync(path.join(os.tmpdir(), `hivra-pty-g5-${spec.id}-`));
+        const gate5Home = path.join(gate5Root, "home");
+        const gate5Cwd = path.join(gate5Root, "cwd");
+        fs.mkdirSync(gate5Home, { recursive: true });
+        fs.mkdirSync(gate5Cwd, { recursive: true });
+        const gate5Env = buildIsolatedEnv(gate5Home);
         const parseResults = [];
-        for (const sp of spec.strictParseProbes) {
-          const pr = runPipe([...nodeCmd, ...sp.argv], { env, cwd: isoCwd });
-          const cleanOut = stripNodeWarnings(pr.stdout);
-          const cleanErr = stripNodeWarnings(pr.stderr);
-          let jsonOkFalse = false;
-          let parsedJson = null;
-          try {
-            parsedJson = JSON.parse(cleanOut);
-            jsonOkFalse = parsedJson && parsedJson.ok === false && typeof parsedJson.error === "string" && parsedJson.error.length > 0;
-          } catch {
-            jsonOkFalse = false;
+        let gate5HomeDiff = [];
+        let gate5CwdDiff = [];
+        try {
+          const preGate5HomeSnap = snapshotTree(gate5Home);
+          const preGate5CwdSnap = snapshotTree(gate5Cwd);
+          for (const sp of spec.strictParseProbes) {
+            const pr = runPipe([...nodeCmd, ...sp.argv], { env: gate5Env, cwd: gate5Cwd });
+            const cleanOut = stripNodeWarnings(pr.stdout);
+            const cleanErr = stripNodeWarnings(pr.stderr);
+            let jsonOkFalse = false;
+            let parsedJson = null;
+            try {
+              parsedJson = JSON.parse(cleanOut);
+              jsonOkFalse = parsedJson && parsedJson.ok === false && typeof parsedJson.error === "string" && parsedJson.error.length > 0;
+            } catch {
+              jsonOkFalse = false;
+            }
+            const hasObjectObject = `${cleanOut}\n${cleanErr}`.includes("[object Object]");
+            parseResults.push({
+              label: sp.label,
+              returncode: pr.returncode,
+              jsonOkFalse,
+              hasObjectObject,
+            });
+            if (pr.returncode !== 2) {
+              recordFail("gate5_strict_parse", `${sp.label} exited ${pr.returncode} (expected 2)`);
+            }
+            if (!jsonOkFalse) {
+              recordFail("gate5_strict_parse", `${sp.label} did not emit valid { ok: false, error } JSON: ${cleanOut.slice(0, 160)}`);
+            }
+            if (hasObjectObject) {
+              recordFail("gate5_strict_parse", `${sp.label} leaked "[object Object]" in output`);
+            }
           }
-          const hasObjectObject = `${cleanOut}\n${cleanErr}`.includes("[object Object]");
-          parseResults.push({
-            label: sp.label,
-            returncode: pr.returncode,
-            jsonOkFalse,
-            hasObjectObject,
-          });
-          if (pr.returncode !== 2) {
-            recordFail("gate5_strict_parse", `${sp.label} exited ${pr.returncode} (expected 2)`);
-          }
-          if (!jsonOkFalse) {
-            recordFail("gate5_strict_parse", `${sp.label} did not emit valid { ok: false, error } JSON: ${cleanOut.slice(0, 160)}`);
-          }
-          if (hasObjectObject) {
-            recordFail("gate5_strict_parse", `${sp.label} leaked "[object Object]" in output`);
-          }
+          gate5HomeDiff = diffSnapshots(preGate5HomeSnap, snapshotTree(gate5Home));
+          gate5CwdDiff = diffSnapshots(preGate5CwdSnap, snapshotTree(gate5Cwd));
+        } finally {
+          fs.rmSync(gate5Root, { recursive: true, force: true });
+        }
+        if (gate5HomeDiff.length > 0 || gate5CwdDiff.length > 0) {
+          recordFail(
+            "gate5_strict_parse",
+            `invalid flag/command mutated filesystem: home=${JSON.stringify(gate5HomeDiff)} cwd=${JSON.stringify(gate5CwdDiff)}`,
+          );
         }
         cliReport.gates.gate5_strict_parse = {
           probes: parseResults,
-          pass: parseResults.every((p) => p.returncode === 2 && p.jsonOkFalse && !p.hasObjectObject),
+          homeDiff: gate5HomeDiff,
+          cwdDiff: gate5CwdDiff,
+          pass:
+            gate5HomeDiff.length === 0 &&
+            gate5CwdDiff.length === 0 &&
+            parseResults.every((p) => p.returncode === 2 && p.jsonOkFalse && !p.hasObjectObject),
         };
 
         // Gate 6: Pipeline EPIPE (--help | head -n 1 -> 0B stderr, exit 0)
