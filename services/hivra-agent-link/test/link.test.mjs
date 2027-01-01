@@ -2360,7 +2360,6 @@ it("large-file-transfer uploads via chunked TUS protocol and downloads via strea
   }
 });
 
-
 it("runSessionStartHook skips duplicate memory_brief and roster on source=resume while still delivering unread peer messages", async () => {
   const fsMod = await import("node:fs");
   const osMod = await import("node:os");
@@ -2632,4 +2631,212 @@ it("#1620 AC 3: agent-link --help short-circuit, layered memory help, --json on 
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
+});
+
+it("peer fetch hardens filenames, refuses symlinks/clobbering, verifies SHA-256, enforces maxBytes, and blocks SSRF/redirects", async (t) => {
+  const { sanitizeArtifactDownloadFilename, validateCloudTransferUrl } = await import("../src/cli.mjs");
+  const { ensureAgentKeyPair, saveConfig } = await import("../src/key-store.mjs");
+
+  assert.equal(sanitizeArtifactDownloadFilename(".env", "art_1"), "env");
+  assert.equal(sanitizeArtifactDownloadFilename("...npmrc", "art_1"), "npmrc");
+  assert.equal(sanitizeArtifactDownloadFilename("..", "art_1"), "art_1.bin");
+  assert.equal(sanitizeArtifactDownloadFilename("../../.gitconfig", "art_1"), "gitconfig");
+
+  for (const blockedUrl of [
+    "https://169.254.169.254/latest/meta-data/",
+    "https://10.240.0.1/internal",
+    "https://172.16.0.1/internal",
+    "https://192.168.1.1/internal",
+    "https://100.64.0.1/internal",
+    "https://[::ffff:169.254.169.254]/latest",
+    "https://[::ffff:10.240.0.1]/internal",
+    "https://[::ffff:0:169.254.169.254]/latest",
+    "https://[64:ff9b::169.254.169.254]/latest",
+    "https://[::127.0.0.1]/secret",
+    "https://[fc00::1]/ula",
+    "https://[fd00:ec2::254]/latest",
+    "https://[fe80::1]/link-local",
+  ]) {
+    assert.throws(
+      () => validateCloudTransferUrl(blockedUrl, "https://hivra.cloud"),
+      /Refusing blocked transfer host/,
+      `Expected blocked: ${blockedUrl}`,
+    );
+  }
+  assert.throws(
+    () => validateCloudTransferUrl("https://169.254.169.254/latest", "http://127.0.0.1:49993"),
+    /Refusing blocked transfer host/,
+  );
+  assert.throws(
+    () => validateCloudTransferUrl("http://127.0.0.1:8080/secret", "https://hivra.cloud"),
+    /Refusing unsafe http transfer URL/,
+  );
+  assert.throws(
+    () => validateCloudTransferUrl("https://user:pass@storage.hivra.cloud/blob", "https://hivra.cloud"),
+    /embedded credentials/,
+  );
+  assert.equal(
+    validateCloudTransferUrl("http://127.0.0.1:49993/dl/blob", "http://127.0.0.1:49993"),
+    "http://127.0.0.1:49993/dl/blob",
+  );
+  assert.equal(
+    validateCloudTransferUrl("https://feature.hivra.cloud/dl/blob", "https://hivra.cloud"),
+    "https://feature.hivra.cloud/dl/blob",
+  );
+  assert.equal(
+    validateCloudTransferUrl("https://february.example.com/dl/blob", "https://hivra.cloud"),
+    "https://february.example.com/dl/blob",
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-peer-fetch-sec-"));
+  const workDir = path.join(tmpDir, "work");
+  const stateDir = path.join(tmpDir, "state");
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  const origCwd = process.cwd();
+  t.after(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const { publicKey } = ensureAgentKeyPair(stateDir);
+  saveConfig(stateDir, {
+    gatewayUrl: "https://gateway.hivra.test",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000021",
+    publicKey,
+  });
+
+  const payloadBytes = Buffer.from("verified-artifact-payload", "utf8");
+  const goodSha = crypto.createHash("sha256").update(payloadBytes).digest("hex");
+  const badSha = "0".repeat(64);
+  let capturedDownloadInit = null;
+
+  const makeFetch = ({ artName, sha256 = goodSha, downloadUrl = "https://storage.hivra.test/art.bin", bodyBytes = payloadBytes, inlineContent = null, omitContentLength = false }) =>
+    async (url, init = {}) => {
+      const u = String(url);
+      if (u.endsWith("/brain/challenge")) return new Response(JSON.stringify({ nonce: "n1" }), { status: 200 });
+      if (u.endsWith("/brain/token")) return new Response(JSON.stringify({ token: "tok1", expiresIn: 3600 }), { status: 200 });
+      if (u.includes("/mesh/artifacts/")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            artifact: { artifactId: "art_sec", name: artName, sha256, ...(inlineContent !== null ? { inlineContent } : {}) },
+            ...(inlineContent === null ? { download: { url: downloadUrl } } : {}),
+          }),
+          { status: 200 },
+        );
+      }
+      if (u === downloadUrl) {
+        capturedDownloadInit = init;
+        if (omitContentLength) {
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(bodyBytes.subarray(0, 6));
+              controller.enqueue(bodyBytes.subarray(6));
+              controller.close();
+            },
+          });
+          return new Response(stream, { status: 200 });
+        }
+        return new Response(bodyBytes, { status: 200, headers: { "content-length": String(bodyBytes.length) } });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+  process.chdir(workDir);
+  fs.writeFileSync(path.join(workDir, ".env"), "SECRET=keep-me\n", "utf8");
+
+  let err = "";
+  const dotCode = await runCli(["peer", "fetch", "art_sec", "--state-dir", stateDir], {
+    fetchImpl: makeFetch({ artName: ".env" }),
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s; } },
+  });
+  assert.equal(dotCode, 0, err);
+  assert.equal(capturedDownloadInit?.redirect, "error");
+  assert.equal(fs.readFileSync(path.join(workDir, ".env"), "utf8"), "SECRET=keep-me\n");
+  assert.equal(fs.readFileSync(path.join(workDir, "env"), "utf8"), "verified-artifact-payload");
+
+  err = "";
+  const clobberCode = await runCli(["peer", "fetch", "art_sec", "--state-dir", stateDir], {
+    fetchImpl: makeFetch({ artName: ".env", bodyBytes: Buffer.from("overwrite-attempt"), sha256: crypto.createHash("sha256").update("overwrite-attempt").digest("hex") }),
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s; } },
+  });
+  assert.equal(clobberCode, 1);
+  assert.match(err, /Refusing to overwrite existing file/);
+  assert.equal(fs.readFileSync(path.join(workDir, "env"), "utf8"), "verified-artifact-payload");
+
+  const victim = path.join(tmpDir, "victim.txt");
+  fs.writeFileSync(victim, "DO_NOT_TOUCH", "utf8");
+  const symOut = path.join(workDir, "link-out.txt");
+  fs.symlinkSync(victim, symOut);
+
+  err = "";
+  const symDlCode = await runCli(["peer", "fetch", "art_sec", "--out", symOut, "--state-dir", stateDir], {
+    fetchImpl: makeFetch({ artName: "safe.bin" }),
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s; } },
+  });
+  assert.equal(symDlCode, 1);
+  assert.match(err, /symbolic link/);
+  assert.equal(fs.readFileSync(victim, "utf8"), "DO_NOT_TOUCH");
+
+  err = "";
+  const symInlineCode = await runCli(["peer", "fetch", "art_sec", "--out", symOut, "--state-dir", stateDir], {
+    fetchImpl: makeFetch({ artName: "note.txt", inlineContent: "evil" }),
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s; } },
+  });
+  assert.equal(symInlineCode, 1);
+  assert.match(err, /symbolic link/);
+  assert.equal(fs.readFileSync(victim, "utf8"), "DO_NOT_TOUCH");
+
+  const shaTarget = path.join(workDir, "sha-check.bin");
+  err = "";
+  const shaCode = await runCli(["peer", "fetch", "art_sec", "--out", shaTarget, "--state-dir", stateDir], {
+    fetchImpl: makeFetch({ artName: "sha-check.bin", sha256: badSha }),
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s; } },
+  });
+  assert.equal(shaCode, 1);
+  assert.match(err, /SHA-256 mismatch/);
+  assert.equal(fs.existsSync(shaTarget), false);
+
+  const malformedShaTarget = path.join(workDir, "malformed-sha.bin");
+  err = "";
+  const malformedShaCode = await runCli(["peer", "fetch", "art_sec", "--out", malformedShaTarget, "--state-dir", stateDir], {
+    fetchImpl: makeFetch({ artName: "malformed-sha.bin", sha256: `sha256:${goodSha}` }),
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s; } },
+  });
+  assert.equal(malformedShaCode, 1);
+  assert.match(err, /Invalid artifact SHA-256/);
+  assert.equal(fs.existsSync(malformedShaTarget), false);
+
+  const upperShaTarget = path.join(workDir, "upper-sha.bin");
+  err = "";
+  const upperShaCode = await runCli(["peer", "fetch", "art_sec", "--out", upperShaTarget, "--state-dir", stateDir], {
+    fetchImpl: makeFetch({ artName: "upper-sha.bin", sha256: goodSha.toUpperCase() }),
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s; } },
+  });
+  assert.equal(upperShaCode, 0, err);
+  assert.equal(fs.readFileSync(upperShaTarget, "utf8"), "verified-artifact-payload");
+
+  for (const omitContentLength of [false, true]) {
+    const capTarget = path.join(workDir, `cap-check-${omitContentLength ? "stream" : "hdr"}.bin`);
+    err = "";
+    const capCode = await runCli(["peer", "fetch", "art_sec", "--out", capTarget, "--state-dir", stateDir], {
+      fetchImpl: makeFetch({ artName: "cap-check.bin", omitContentLength }),
+      maxDownloadBytes: 8,
+      stdout: { write: () => {} },
+      stderr: { write: (s) => { err += s; } },
+    });
+    assert.equal(capCode, 1);
+    assert.match(err, /exceeds maximum allowed size/);
+    assert.equal(fs.existsSync(capTarget), false);
+  }
+  assert.equal(fs.readdirSync(workDir).some((n) => n.startsWith(".hivra-dl-")), false);
 });
