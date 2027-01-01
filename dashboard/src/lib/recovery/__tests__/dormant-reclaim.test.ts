@@ -116,6 +116,23 @@ function makeAgentUsageQuery(opts: { active?: boolean; error?: string } = {}) {
   return query;
 }
 
+function makeEmptyEntitlementTableQuery() {
+  const query: Record<string, jest.Mock> = {};
+  for (const method of ["select", "eq", "gt", "in", "not", "is"]) {
+    query[method] = jest.fn().mockReturnValue(query);
+  }
+  query.limit = jest.fn().mockResolvedValue({ data: [], error: null });
+  query.maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+  return query;
+}
+
+const PAID_ENTITLEMENT_TABLES = new Set([
+  "hivra_usdc_passes",
+  "holder_admissions",
+  "user_wallets",
+  "token_tier_qualifications",
+]);
+
 function mockCandidateQuery(
   rows: unknown[],
   usageOpts: { active?: boolean; error?: string } = {}
@@ -135,6 +152,7 @@ function mockCandidateQuery(
   candidateQuery.update = jest.fn().mockReturnValue(candidateQuery);
   (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
     if (table === "instance_usage_snapshots") return makeAgentUsageQuery(usageOpts);
+    if (PAID_ENTITLEMENT_TABLES.has(table)) return makeEmptyEntitlementTableQuery();
     return candidateQuery;
   });
   return candidateQuery;
@@ -247,6 +265,7 @@ function installDatabase(options: {
       return { insert: db.archiveInsert, delete: db.archiveDelete };
     }
     if (table === "instance_usage_snapshots") return makeAgentUsageQuery(options.usage ?? {});
+    if (PAID_ENTITLEMENT_TABLES.has(table)) return makeEmptyEntitlementTableQuery();
     throw new Error(`Unexpected table: ${table}`);
   });
 
@@ -1058,6 +1077,7 @@ describe("runDormantReclaimSweep", () => {
           return { select: jest.fn(() => instanceSelect()), update: instanceUpdate };
         }
         if (table === "instance_usage_snapshots") return usageQuery();
+        if (PAID_ENTITLEMENT_TABLES.has(table)) return makeEmptyEntitlementTableQuery();
         if (table === "instance_dormancy_archives") {
           return {
             insert: jest.fn(() => ({

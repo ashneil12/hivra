@@ -32,6 +32,7 @@ async function queryTusOffset(uploadUrl, token, fetchImpl) {
       "Tus-Resumable": "1.0.0",
       "x-signature": token,
     },
+    redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });
   if (!headRes.ok) return null;
@@ -71,6 +72,7 @@ async function uploadViaTus({ filePath, sizeBytes, contentType, tus, fetchImpl =
       "x-signature": token,
       "x-upsert": "true",
     },
+    redirect: "error",
     signal: AbortSignal.timeout(60_000),
   });
   if (!createRes.ok) {
@@ -82,6 +84,9 @@ async function uploadViaTus({ filePath, sizeBytes, contentType, tus, fetchImpl =
     throw new Error("TUS upload create response missing Location header");
   }
   const uploadParsed = new URL(location, endpoint);
+  if (uploadParsed.username || uploadParsed.password) {
+    throw new Error("Refusing TUS redirect with embedded credentials");
+  }
   if (uploadParsed.origin !== endpointParsed.origin) {
     throw new Error(`Refusing cross-origin TUS redirect to ${uploadParsed.origin}`);
   }
@@ -111,6 +116,7 @@ async function uploadViaTus({ filePath, sizeBytes, contentType, tus, fetchImpl =
               "x-signature": token,
             },
             body: slice,
+            redirect: "error",
             signal: AbortSignal.timeout(120_000),
           });
         } catch (netErr) {
@@ -194,6 +200,7 @@ export async function uploadFileToMeshGrant({
     headers,
     body: Readable.toWeb(fs.createReadStream(filePath)),
     duplex: "half",
+    redirect: "error",
   });
   if (!putRes.ok) {
     const errText = await putRes.text().catch(() => "");
@@ -202,42 +209,193 @@ export async function uploadFileToMeshGrant({
   return { protocol: "put", bytesUploaded: sizeBytes };
 }
 
-export async function downloadFileFromUrlStream({ url, outPath, fetchImpl = fetch }) {
-  const res = await fetchImpl(url);
+export const DEFAULT_MAX_PEER_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+
+function assertSafeTargetPath(resolvedOut, { allowOverwriteExisting }) {
+  let st = null;
+  try {
+    st = fs.lstatSync(resolvedOut);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return;
+    throw err;
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`Refusing to write through symbolic link: ${resolvedOut}`);
+  }
+  if (!st.isFile()) {
+    throw new Error(`Refusing to overwrite non-regular file: ${resolvedOut}`);
+  }
+  if (!allowOverwriteExisting) {
+    throw new Error(`Refusing to overwrite existing file without --out: ${resolvedOut}`);
+  }
+}
+
+function openExclusiveTempFile(dirPath, prefix = ".hivra-dl-") {
+  const token = crypto.randomBytes(12).toString("hex");
+  const tempPath = path.join(dirPath, `${prefix}${process.pid}-${token}.tmp`);
+  const flags =
+    fs.constants.O_WRONLY |
+    fs.constants.O_CREAT |
+    fs.constants.O_EXCL |
+    (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(tempPath, flags, 0o600);
+  return { tempPath, fd };
+}
+
+function commitTempFileAtomically(tempPath, resolvedOut, { allowOverwriteExisting }) {
+  if (!allowOverwriteExisting) {
+    // Kernel-atomic non-clobbering publish: fails with EEXIST if target appeared.
+    fs.linkSync(tempPath, resolvedOut);
+    fs.unlinkSync(tempPath);
+    return;
+  }
+  assertSafeTargetPath(resolvedOut, { allowOverwriteExisting: true });
+  fs.renameSync(tempPath, resolvedOut);
+}
+
+export function writeTextFileAtomicallyNoFollow(
+  outPath,
+  text,
+  { allowOverwriteExisting = true } = {},
+) {
+  const resolvedOut = path.resolve(outPath);
+  const dirPath = path.dirname(resolvedOut);
+  fs.mkdirSync(dirPath, { recursive: true });
+  assertSafeTargetPath(resolvedOut, { allowOverwriteExisting });
+  const { tempPath, fd } = openExclusiveTempFile(dirPath, ".hivra-txt-");
+  try {
+    try {
+      fs.writeFileSync(fd, String(text ?? ""), "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    commitTempFileAtomically(tempPath, resolvedOut, { allowOverwriteExisting });
+    return { outPath: resolvedOut };
+  } catch (err) {
+    try { fs.unlinkSync(tempPath); } catch {}
+    throw err;
+  }
+}
+
+function normalizeExpectedSha256(expectedSha256) {
+  if (expectedSha256 === null || expectedSha256 === undefined) return null;
+  if (typeof expectedSha256 !== "string") {
+    throw new Error("Invalid artifact SHA-256 metadata (expected 64-char hex string)");
+  }
+  const trimmed = expectedSha256.trim();
+  if (trimmed === "") return null;
+  if (!/^[0-9a-f]{64}$/i.test(trimmed)) {
+    throw new Error("Invalid artifact SHA-256 metadata (expected 64-char hex string)");
+  }
+  return trimmed.toLowerCase();
+}
+
+export async function downloadFileFromUrlStream({
+  url,
+  outPath,
+  fetchImpl = fetch,
+  expectedSha256 = null,
+  maxBytes = DEFAULT_MAX_PEER_DOWNLOAD_BYTES,
+  allowOverwriteExisting = true,
+}) {
+  const normalizedExpectedSha = normalizeExpectedSha256(expectedSha256);
+  const effectiveMaxBytes =
+    typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes > 0
+      ? Math.trunc(maxBytes)
+      : DEFAULT_MAX_PEER_DOWNLOAD_BYTES;
+
+  const resolvedOut = path.resolve(outPath);
+  const dirPath = path.dirname(resolvedOut);
+  fs.mkdirSync(dirPath, { recursive: true });
+  assertSafeTargetPath(resolvedOut, { allowOverwriteExisting });
+
+  const res = await fetchImpl(url, { method: "GET", redirect: "error" });
   if (!res.ok) {
+    await res.body?.cancel?.().catch(() => {});
     throw new Error(`Download failed (HTTP ${res.status})`);
   }
-  const resolvedOut = path.resolve(outPath);
-  fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
-  const tempOut = `${resolvedOut}.${process.pid}.${Date.now()}.part`;
+  const contentLengthHeader = res.headers?.get?.("content-length");
+  if (contentLengthHeader !== null && contentLengthHeader !== undefined && contentLengthHeader.trim() !== "") {
+    const declaredLen = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLen) && declaredLen > effectiveMaxBytes) {
+      await res.body?.cancel?.().catch(() => {});
+      throw new Error(`Download exceeds maximum allowed size (${effectiveMaxBytes} bytes)`);
+    }
+  }
 
+  const reader = res.body && typeof res.body.getReader === "function" ? res.body.getReader() : null;
+  const { tempPath, fd } = openExclusiveTempFile(dirPath, ".hivra-dl-");
+  let fdOwned = true;
   const hash = crypto.createHash("sha256");
   let bytesWritten = 0;
 
   try {
-    if (res.body && typeof res.body.getReader === "function") {
-      const nodeReadable = Readable.fromWeb(res.body);
-      nodeReadable.on("data", (chunk) => {
-        bytesWritten += chunk.length;
-        hash.update(chunk);
+    if (reader) {
+      const outStream = fs.createWriteStream(tempPath, { fd, autoClose: true });
+      fdOwned = false;
+      const guardedReadable = new Readable({
+        async read() {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              this.push(null);
+              return;
+            }
+            const chunk = Buffer.from(value);
+            bytesWritten += chunk.length;
+            if (bytesWritten > effectiveMaxBytes) {
+              await reader.cancel().catch(() => {});
+              this.destroy(
+                new Error(`Download exceeds maximum allowed size (${effectiveMaxBytes} bytes)`),
+              );
+              return;
+            }
+            hash.update(chunk);
+            this.push(chunk);
+          } catch (readErr) {
+            this.destroy(readErr);
+          }
+        },
       });
-      const outStream = fs.createWriteStream(tempOut);
-      await pipeline(nodeReadable, outStream);
+      await pipeline(guardedReadable, outStream);
     } else {
       const buf = Buffer.from(await res.arrayBuffer());
       bytesWritten = buf.length;
+      if (bytesWritten > effectiveMaxBytes) {
+        throw new Error(`Download exceeds maximum allowed size (${effectiveMaxBytes} bytes)`);
+      }
       hash.update(buf);
-      await fs.promises.writeFile(tempOut, buf);
+      fs.writeFileSync(fd, buf);
+      fs.closeSync(fd);
+      fdOwned = false;
     }
-    fs.renameSync(tempOut, resolvedOut);
+
+    const digest = hash.digest("hex");
+    if (normalizedExpectedSha) {
+      const expectedBuf = Buffer.from(normalizedExpectedSha, "hex");
+      const actualBuf = Buffer.from(digest, "hex");
+      if (
+        expectedBuf.length !== actualBuf.length ||
+        !crypto.timingSafeEqual(expectedBuf, actualBuf)
+      ) {
+        throw new Error(
+          `Downloaded artifact SHA-256 mismatch (expected ${normalizedExpectedSha}, got ${digest})`,
+        );
+      }
+    }
+
+    commitTempFileAtomically(tempPath, resolvedOut, { allowOverwriteExisting });
+    return {
+      outPath: resolvedOut,
+      bytesWritten,
+      sha256: digest,
+    };
   } catch (err) {
-    try { fs.unlinkSync(tempOut); } catch {}
+    if (fdOwned) {
+      try { fs.closeSync(fd); } catch {}
+      fdOwned = false;
+    }
+    try { fs.unlinkSync(tempPath); } catch {}
     throw err;
   }
-
-  return {
-    outPath: resolvedOut,
-    bytesWritten,
-    sha256: hash.digest("hex"),
-  };
 }
