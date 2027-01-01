@@ -15,7 +15,7 @@ mod sign_in;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -91,20 +91,45 @@ enum PublicRouteAction {
 const PUBLIC_BOUNCE_COOLDOWN_SECS: u64 = 10;
 const EXTERNAL_OPEN_SAME_URL_COOLDOWN_MS: u64 = 1_500;
 const EXTERNAL_OPEN_BURST_COOLDOWN_MS: u64 = 250;
+const EXTERNAL_OPEN_WINDOW_MS: u64 = 10_000;
+const EXTERNAL_OPEN_MAX_PER_WINDOW: usize = 3;
+const PENDING_LOCAL_NAV_TTL_MS: u64 = 5_000;
 const MAX_PUBLIC_ROUTE_BOUNCES: u8 = 2;
 
 fn should_reset_public_route_bounces(last_bounce_secs: u64, now_secs: u64) -> bool {
     last_bounce_secs == 0 || now_secs.saturating_sub(last_bounce_secs) >= PUBLIC_BOUNCE_COOLDOWN_SECS
 }
 
+/// Evaluates the dwell cooldown before reading `public_route_bounces` so an expired
+/// bounce streak never lingers across long SPA sessions without a full `on_page_load`.
+fn effective_public_route_bounces(
+    bounces: &AtomicU8,
+    last_bounce_secs: &AtomicU64,
+    now_secs: u64,
+) -> u8 {
+    let last_bounce = last_bounce_secs.load(Ordering::Acquire);
+    if should_reset_public_route_bounces(last_bounce, now_secs) {
+        bounces.store(0, Ordering::Release);
+        0
+    } else {
+        bounces.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ExternalOpenLimiter {
+    last: Option<(String, u64)>,
+    recent_ms: Vec<u64>,
+}
+
 fn try_claim_external_open_for_url(
-    last_open: &Mutex<Option<(String, u64)>>,
+    limiter: &Mutex<ExternalOpenLimiter>,
     url: &str,
     now_ms: u64,
 ) -> bool {
     let stamp = now_ms.max(1);
-    let mut guard = last_open.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((prev_url, prev_ms)) = guard.as_ref() {
+    let mut guard = limiter.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((prev_url, prev_ms)) = guard.last.as_ref() {
         let elapsed = stamp.saturating_sub(*prev_ms);
         let min_gap = if prev_url == url {
             EXTERNAL_OPEN_SAME_URL_COOLDOWN_MS
@@ -115,8 +140,96 @@ fn try_claim_external_open_for_url(
             return false;
         }
     }
-    *guard = Some((url.to_string(), stamp));
+    guard
+        .recent_ms
+        .retain(|ts| stamp.saturating_sub(*ts) < EXTERNAL_OPEN_WINDOW_MS);
+    if guard.recent_ms.len() >= EXTERNAL_OPEN_MAX_PER_WINDOW {
+        return false;
+    }
+    guard.last = Some((url.to_string(), stamp));
+    guard.recent_ms.push(stamp);
     true
+}
+
+/// One-shot allow token for Rust-initiated navigations to local Tauri pages
+/// (`tauri://localhost/*` or `http(s)://tauri.localhost/*`).
+/// Runtime navigations enforce a monotonic 5s TTL; cold-start `WebviewUrl::App("index.html")`
+/// uses `arm_startup` (no TTL so slow Windows WebView2 cold launches never deadlock blank,
+/// while still consuming one-shot and disarming immediately on any remote navigation).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PendingLocalNav {
+    target_url: Option<String>,
+    armed_at_ms: u64,
+    expires: bool,
+}
+
+impl PendingLocalNav {
+    fn arm(&mut self, url: &Url, now_ms: u64) {
+        if is_local_app_url(url) {
+            self.target_url = Some(url.as_str().to_string());
+            self.armed_at_ms = now_ms.max(1);
+            self.expires = true;
+        } else {
+            self.disarm();
+        }
+    }
+
+    fn arm_startup(&mut self, url: &Url) {
+        if is_local_app_url(url) {
+            self.target_url = Some(url.as_str().to_string());
+            self.armed_at_ms = 0;
+            self.expires = false;
+        } else {
+            self.disarm();
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.target_url = None;
+        self.armed_at_ms = 0;
+        self.expires = false;
+    }
+
+    fn disarm_if_matching(&mut self, url: &Url) {
+        if self.target_url.as_deref() == Some(url.as_str()) {
+            self.disarm();
+        }
+    }
+
+    fn is_expired(&self, now_ms: u64) -> bool {
+        self.expires && now_ms.max(1).saturating_sub(self.armed_at_ms) > PENDING_LOCAL_NAV_TTL_MS
+    }
+
+    /// Consumes the token one-shot when `url` matches the armed local target within TTL.
+    fn try_consume(&mut self, url: &Url, now_ms: u64) -> Option<String> {
+        let target = self.target_url.as_deref()?;
+        if self.is_expired(now_ms) {
+            self.disarm();
+            return None;
+        }
+        if target == url.as_str() {
+            let consumed = self.target_url.take();
+            self.armed_at_ms = 0;
+            self.expires = false;
+            consumed
+        } else {
+            None
+        }
+    }
+
+    /// Called on `PageLoadEvent::Finished`.
+    /// Never wipes a freshly armed local navigation when an unrelated outgoing remote page
+    /// finishes (preventing the `navigate(local)` -> `on_page_load(remote)` -> `on_navigation(local)`
+    /// race). Only disarms when the armed local target itself finishes loading (covering WebView
+    /// backends that skip `on_navigation` on initial `WebviewUrl::App`) or after TTL expiry.
+    fn on_page_load_finished(&mut self, url: &Url, now_ms: u64) {
+        let Some(target) = self.target_url.as_deref() else {
+            return;
+        };
+        if self.is_expired(now_ms) || (is_local_app_url(url) && target == url.as_str()) {
+            self.disarm();
+        }
+    }
 }
 
 fn is_local_app_url(url: &Url) -> bool {
@@ -186,7 +299,9 @@ fn should_apply_pending_probe_navigation(
     let Some(url) = current_url else {
         return true;
     };
-    if url.path().ends_with("host-mode.html") || url.path().ends_with("welcome.html") {
+    if is_local_app_url(url)
+        && (url.path().ends_with("host-mode.html") || url.path().ends_with("welcome.html"))
+    {
         return false;
     }
     if sign_in::is_post_auth_workspace_route(url, connection) {
@@ -334,11 +449,16 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn now_unix_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
+
+fn monotonic_millis() -> u64 {
+    let origin = MONOTONIC_EPOCH.get_or_init(Instant::now);
+    (origin.elapsed().as_millis() as u64).max(1)
+}
+
+fn monotonic_secs() -> u64 {
+    let origin = MONOTONIC_EPOCH.get_or_init(Instant::now);
+    origin.elapsed().as_secs().max(1)
 }
 
 fn origin_key(url: &Url) -> String {
@@ -409,10 +529,10 @@ struct Shell {
     public_route_bounces: AtomicU8,
     /// Unix timestamp (seconds) of the last automatic bounce off a public route.
     last_public_bounce_secs: AtomicU64,
-    /// Last external browser hand-off `(url, unix_ms)` for per-URL/burst rate limiting.
-    last_external_open: Mutex<Option<(String, u64)>>,
-    /// One-shot allow token for Rust-initiated navigations to local `tauri://` / `http://tauri.localhost` pages.
-    pending_local_nav: Mutex<Option<String>>,
+    /// Last external browser hand-off & sliding-window limiter for per-URL/burst rate limiting.
+    last_external_open: Mutex<ExternalOpenLimiter>,
+    /// One-shot, TTL-bounded allow token for Rust-initiated navigations to local Tauri pages.
+    pending_local_nav: Mutex<PendingLocalNav>,
     /// Last known logical window size/maximized state, persisted only on close/exit when changed.
     window_bounds: Mutex<WindowBounds>,
     window_bounds_dirty: AtomicBool,
@@ -683,13 +803,25 @@ fn show(app: &AppHandle) {
 
 fn navigate(app: &AppHandle, url: Url) {
     let shell = app.state::<Shell>();
-    *shell.pending_local_nav.lock().unwrap_or_else(|e| e.into_inner()) = if is_local_app_url(&url) {
-        Some(url.as_str().to_string())
-    } else {
-        None
+    let Some(window) = main_window(app) else {
+        shell
+            .pending_local_nav
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .disarm();
+        return;
     };
-    if let Some(window) = main_window(app) {
-        let _ = window.navigate(url);
+    shell
+        .pending_local_nav
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .arm(&url, monotonic_millis());
+    if window.navigate(url.clone()).is_err() {
+        shell
+            .pending_local_nav
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .disarm_if_matching(&url);
     }
 }
 
@@ -1172,12 +1304,15 @@ fn desktop_init_script(platform_name: &str, connection_origin: &str) -> String {
         "var isApp=function(pn){return mp(pn,AP);};",
         "var isAuth=function(pn){return mp(pn,['/sign-in','/sign-up']);};",
         "var isPostAuth=function(pn){return mp(pn,['/dashboard','/desktop/finish','/wake']);};",
+        "var isSafeBack=function(pn){return mp(pn,['/dashboard','/wake']);};",
         "document.addEventListener('click',function(e){",
-        "if(!e.isTrusted||e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;",
+        "if(e.defaultPrevented)return;",
         "var el=e.target&&e.target.closest?e.target.closest('a[href]'):null;",
-        "if(!el||el.hasAttribute('download'))return;",
+        "if(!el)return;",
         "var u;try{u=new URL(el.href,location.href);}catch(_){return;}",
         "if(!sameOrg(u)||isApp(u.pathname))return;",
+        "if(!e.isTrusted){e.preventDefault();e.stopImmediatePropagation();return;}",
+        "if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||el.hasAttribute('download'))return;",
         "e.preventDefault();e.stopImmediatePropagation();",
         "var cp=cleanPath(u.pathname);",
         "if(cp&&cp!=='/'&&!u.username&&!u.password){window.open(u.href,'_blank','noopener,noreferrer');}",
@@ -1193,10 +1328,10 @@ fn desktop_init_script(platform_name: &str, connection_origin: &str) -> String {
         "var cur=location.pathname;",
         "if(!isApp(cur)){",
         "if(cleanPath(cur)==='/'){location.replace(o+'/');return;}",
-        "location.replace(isApp(fromPath)?o+fromHref:o+'/');",
+        "location.replace(isSafeBack(fromPath)?o+fromHref:o+'/');",
         "return;",
         "}",
-        "if((!isAuth(fromPath)&&isAuth(cur))||(isAuth(fromPath)&&isPostAuth(cur))){location.replace(location.href);return;}",
+        "if((!isAuth(fromPath)&&isAuth(cur))||(!isPostAuth(fromPath)&&isPostAuth(cur))){location.replace(location.href);return;}",
         "prevPath=cur;",
         "prevHref=location.pathname+location.search+location.hash;",
         "};",
@@ -1216,10 +1351,13 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let connection_origin = {
         let shell = app.state::<Shell>();
         *shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner()) = bounds;
-        // Prime the initial WebviewUrl::App("index.html") navigation so on_navigation
-        // allows cold startup before the main window has committed a local URL.
-        *shell.pending_local_nav.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(local_page("index.html").as_str().to_string());
+        // Prime the initial WebviewUrl::App("index.html") navigation without a 5s TTL so slow
+        // cold WebView2 launches never deadlock blank before the initial local page commits.
+        shell
+            .pending_local_nav
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .arm_startup(&local_page("index.html"));
         shell.connection.origin().ascii_serialization()
     };
     let handle = app.clone();
@@ -1258,12 +1396,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 return false;
             }
             let pending_local = if is_local_app_url(url) {
-                let mut guard = shell.pending_local_nav.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.as_deref() == Some(url.as_str()) {
-                    guard.take()
-                } else {
-                    None
-                }
+                shell
+                    .pending_local_nav
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .try_consume(url, monotonic_millis())
             } else {
                 None
             };
@@ -1283,7 +1420,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             let embedded = shell.embedded.load(Ordering::Acquire);
             if sign_in::is_same_origin_public_route(url, &shell.connection) {
                 let has_dashboard = shell.has_loaded_dashboard.load(Ordering::Acquire);
-                let bounces = shell.public_route_bounces.load(Ordering::Acquire);
+                let bounces = effective_public_route_bounces(
+                    &shell.public_route_bounces,
+                    &shell.last_public_bounce_secs,
+                    monotonic_secs(),
+                );
                 match decide_public_route_action(
                     url,
                     &shell.connection,
@@ -1295,7 +1436,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     PublicRouteAction::Allow => return true,
                     PublicRouteAction::RedirectDashboard => {
                         shell.public_route_bounces.fetch_add(1, Ordering::AcqRel);
-                        shell.last_public_bounce_secs.store(now_unix_secs(), Ordering::Release);
+                        shell.last_public_bounce_secs.store(monotonic_secs(), Ordering::Release);
                         if let Some(dashboard) = sign_in::dashboard_url(&shell.connection) {
                             let handle = handle.clone();
                             tauri::async_runtime::spawn(async move { navigate(&handle, dashboard) });
@@ -1340,7 +1481,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     }
                     PublicRouteAction::RedirectSignIn => {
                         shell.public_route_bounces.fetch_add(1, Ordering::AcqRel);
-                        shell.last_public_bounce_secs.store(now_unix_secs(), Ordering::Release);
+                        shell.last_public_bounce_secs.store(monotonic_secs(), Ordering::Release);
                         shell.has_loaded_dashboard.store(false, Ordering::Release);
                         if let Some(sign_in) = sign_in::sign_in_url(&shell.connection) {
                             let handle = handle.clone();
@@ -1400,10 +1541,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let shell = page_load_handle.state::<Shell>();
                 let url = payload.url();
-                if !is_local_app_url(url) {
-                    // Never leave an unconsumed local-nav token armed once a remote page commits.
-                    *shell.pending_local_nav.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                }
+                shell
+                    .pending_local_nav
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_page_load_finished(url, monotonic_millis());
                 if same_origin(url, &shell.connection) {
                     if sign_in::is_desktop_app_route(url) {
                         if is_strict_same_origin(url, &shell.connection) {
@@ -1413,7 +1555,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                             shell.embedded.store(false, Ordering::Release);
                         }
                         let last_bounce = shell.last_public_bounce_secs.load(Ordering::Acquire);
-                        if should_reset_public_route_bounces(last_bounce, now_unix_secs()) {
+                        if should_reset_public_route_bounces(last_bounce, monotonic_secs()) {
                             shell.public_route_bounces.store(0, Ordering::Release);
                         }
                         if sign_in::normalized_route_path(url)
@@ -1425,7 +1567,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                         }
                     } else {
                         let has_dashboard = shell.has_loaded_dashboard.load(Ordering::Acquire);
-                        let bounces = shell.public_route_bounces.load(Ordering::Acquire);
+                        let bounces = effective_public_route_bounces(
+                            &shell.public_route_bounces,
+                            &shell.last_public_bounce_secs,
+                            monotonic_secs(),
+                        );
                         let embedded = shell.embedded.load(Ordering::Acquire);
                         let probe_state = shell.effective_probe_state();
                         match decide_public_route_action(
@@ -1438,7 +1584,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                         ) {
                             PublicRouteAction::RedirectDashboard => {
                                 shell.public_route_bounces.fetch_add(1, Ordering::AcqRel);
-                                shell.last_public_bounce_secs.store(now_unix_secs(), Ordering::Release);
+                                shell.last_public_bounce_secs.store(monotonic_secs(), Ordering::Release);
                                 if let Some(dashboard) = sign_in::dashboard_url(&shell.connection) {
                                     let handle = page_load_handle.clone();
                                     tauri::async_runtime::spawn(async move { navigate(&handle, dashboard) });
@@ -1480,7 +1626,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                             }
                             PublicRouteAction::RedirectSignIn => {
                                 shell.public_route_bounces.fetch_add(1, Ordering::AcqRel);
-                                shell.last_public_bounce_secs.store(now_unix_secs(), Ordering::Release);
+                                shell.last_public_bounce_secs.store(monotonic_secs(), Ordering::Release);
                                 shell.has_loaded_dashboard.store(false, Ordering::Release);
                                 if let Some(sign_in) = sign_in::sign_in_url(&shell.connection) {
                                     let handle = page_load_handle.clone();
@@ -1512,7 +1658,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 NewWindowAction::OpenExternalBrowser => {
                     let shell = new_window_handle.state::<Shell>();
                     let target = url.to_string();
-                    if try_claim_external_open_for_url(&shell.last_external_open, &target, now_unix_millis()) {
+                    if try_claim_external_open_for_url(&shell.last_external_open, &target, monotonic_millis()) {
                         let open_handle = new_window_handle.clone();
                         tauri::async_runtime::spawn_blocking(move || {
                             if let Err(error) = open_handle.opener().open_url(&target, None::<&str>) {
@@ -1532,7 +1678,17 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     );
     #[cfg(not(windows))]
     let builder = builder.background_color(window_background_color(detect_system_dark_mode()));
-    let window = builder.build()?;
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(error) => {
+            app.state::<Shell>()
+                .pending_local_nav
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .disarm();
+            return Err(error);
+        }
+    };
     if let Ok(initial_scale) = window.scale_factor() {
         if initial_scale.is_finite() && initial_scale > 0.0 {
             app.state::<Shell>()
@@ -1966,8 +2122,8 @@ pub fn run() {
             has_loaded_dashboard: AtomicBool::new(false),
             public_route_bounces: AtomicU8::new(0),
             last_public_bounce_secs: AtomicU64::new(0),
-            last_external_open: Mutex::new(None),
-            pending_local_nav: Mutex::new(None),
+            last_external_open: Mutex::new(ExternalOpenLimiter::default()),
+            pending_local_nav: Mutex::new(PendingLocalNav::default()),
             window_bounds: Mutex::new(WindowBounds::default()),
             window_bounds_dirty: AtomicBool::new(false),
             scale_factor_bits: AtomicU64::new(1.0_f64.to_bits()),
@@ -2577,23 +2733,100 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
     fn bounce_cooldown_external_rate_limit_and_stale_probe_guards_hold() {
         let connection = Url::parse("https://hivra.cloud/dashboard").unwrap();
 
-        // Bounce counter does not reset until dwell cooldown passes.
+        // Bounce counter does not reset until dwell cooldown passes, and is evaluated before deciding.
         assert!(should_reset_public_route_bounces(0, 100));
         assert!(!should_reset_public_route_bounces(100, 105));
         assert!(!should_reset_public_route_bounces(100, 109));
         assert!(should_reset_public_route_bounces(100, 110));
 
-        // External browser hand-off deduplicates same URL within 1500ms while permitting
-        // distinct back-to-back user clicks after the short burst guard.
-        let last_open = Mutex::new(None);
+        let bounces = AtomicU8::new(1);
+        let last_bounce = AtomicU64::new(100);
+        // Within cooldown (<10s), stale bounce=1 stays active and escalates instead of looping RedirectDashboard.
+        assert_eq!(effective_public_route_bounces(&bounces, &last_bounce, 105), 1);
+        assert_eq!(
+            decide_public_route_action(
+                &Url::parse("https://hivra.cloud/").unwrap(),
+                &connection,
+                true,
+                effective_public_route_bounces(&bounces, &last_bounce, 105),
+                ProbeState::Ready(true),
+                false,
+            ),
+            PublicRouteAction::RedirectWelcome
+        );
+        // After cooldown (>=10s) with no intervening full on_page_load, bounce resets to 0 before deciding.
+        assert_eq!(effective_public_route_bounces(&bounces, &last_bounce, 115), 0);
+        assert_eq!(bounces.load(Ordering::Acquire), 0);
+        assert_eq!(
+            decide_public_route_action(
+                &Url::parse("https://hivra.cloud/").unwrap(),
+                &connection,
+                true,
+                effective_public_route_bounces(&bounces, &last_bounce, 115),
+                ProbeState::Ready(true),
+                false,
+            ),
+            PublicRouteAction::RedirectDashboard
+        );
+
+        // PendingLocalNav survives an interleaved outgoing remote PageLoadEvent::Finished,
+        // consumes one-shot on matching local on_navigation, rejects replays/wrong targets/expiry,
+        // and disarms on remote navigate() or when its own local page finishes loading.
+        let mut pending = PendingLocalNav::default();
+        let welcome = Url::parse("tauri://localhost/welcome.html").unwrap();
+        let host_mode = Url::parse("tauri://localhost/host-mode.html").unwrap();
+        let remote_dash = Url::parse("https://hivra.cloud/dashboard").unwrap();
+        pending.arm(&welcome, 10_000);
+        pending.on_page_load_finished(&remote_dash, 10_050);
+        // Wrong local target must be denied without consuming the armed welcome token.
+        assert_eq!(pending.try_consume(&host_mode, 10_060), None);
+        // Matching local navigation succeeds and consumes one-shot.
+        let consumed = pending.try_consume(&welcome, 10_070);
+        assert_eq!(consumed.as_deref(), Some(welcome.as_str()));
+        assert!(is_navigation_scheme_and_origin_allowed(
+            &welcome,
+            Some(&remote_dash),
+            consumed.as_deref()
+        ));
+        // Replay is denied after consumption.
+        assert_eq!(pending.try_consume(&welcome, 10_080), None);
+        // Remote navigate() immediately disarms an armed local token.
+        pending.arm(&welcome, 20_000);
+        pending.arm(&remote_dash, 20_010);
+        assert_eq!(pending.try_consume(&welcome, 20_020), None);
+        // Local target finishing its own PageLoadEvent::Finished disarms the token (cold-start backend case).
+        pending.arm(&welcome, 30_000);
+        pending.on_page_load_finished(&welcome, 30_100);
+        assert_eq!(pending.try_consume(&welcome, 30_110), None);
+        // TTL expiry disarms orphaned runtime tokens.
+        pending.arm(&welcome, 40_000);
+        assert_eq!(pending.try_consume(&welcome, 45_001), None);
+        // Cold-start index.html armed via arm_startup survives slow >5s WebView startup,
+        // still consumes one-shot, and disarm_if_matching preserves a newer concurrent token.
+        let index = Url::parse("tauri://localhost/index.html").unwrap();
+        pending.arm_startup(&index);
+        assert_eq!(pending.try_consume(&index, 120_000).as_deref(), Some(index.as_str()));
+        assert_eq!(pending.try_consume(&index, 120_001), None);
+        pending.arm(&welcome, 50_000);
+        pending.disarm_if_matching(&host_mode);
+        assert_eq!(pending.try_consume(&welcome, 50_100).as_deref(), Some(welcome.as_str()));
+
+        // External browser hand-off deduplicates same URL within 1500ms, guards distinct bursts within 250ms,
+        // and enforces a sliding window cap (max 3 per 10s) against alternating-URL tab-bombing.
+        let last_open = Mutex::new(ExternalOpenLimiter::default());
         assert!(try_claim_external_open_for_url(&last_open, "https://hivra.cloud/terms", 10_000));
         assert!(!try_claim_external_open_for_url(&last_open, "https://hivra.cloud/terms", 10_500));
         assert!(!try_claim_external_open_for_url(&last_open, "https://hivra.cloud/privacy", 10_100));
         assert!(try_claim_external_open_for_url(&last_open, "https://hivra.cloud/privacy", 10_400));
         assert!(!try_claim_external_open_for_url(&last_open, "https://hivra.cloud/privacy", 11_899));
         assert!(try_claim_external_open_for_url(&last_open, "https://hivra.cloud/privacy", 11_900));
+        // 4th distinct URL within the 10s window is blocked even after >250ms.
+        assert!(!try_claim_external_open_for_url(&last_open, "https://hivra.cloud/docs", 12_500));
+        // Once the earliest entry ages out (>= 10_000ms), another open is permitted.
+        assert!(try_claim_external_open_for_url(&last_open, "https://hivra.cloud/docs", 20_000));
 
-        // Pending probe completion never overrides embedded sign-in, Host Mode, Welcome, or an active Dashboard.
+        // Pending probe completion never overrides embedded sign-in, local Host Mode / Welcome, or an active Dashboard,
+        // while a remote path ending in welcome.html cannot suppress probe redirection.
         assert!(!should_apply_pending_probe_navigation(
             Some(&Url::parse("https://hivra.cloud/sign-in").unwrap()),
             &connection,
@@ -2606,6 +2839,11 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
         ));
         assert!(!should_apply_pending_probe_navigation(
             Some(&Url::parse("tauri://localhost/welcome.html").unwrap()),
+            &connection,
+            false
+        ));
+        assert!(should_apply_pending_probe_navigation(
+            Some(&Url::parse("https://hivra.cloud/sign-in/welcome.html").unwrap()),
             &connection,
             false
         ));
@@ -2638,12 +2876,17 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
             None
         );
 
-        // Init script patches History.prototype, checks e.isTrusted, collapses slashes, omits /setup,
-        // and uses location.replace on auth <-> post-auth crossings.
+        // Init script patches History.prototype, blocks untrusted clicks BEFORE modifier/download bailouts,
+        // collapses slashes, omits /setup, restricts SPA rollback to safe workspace routes, and uses
+        // location.replace on auth & post-auth crossings (including /get-started/activate -> /dashboard).
         let script = desktop_init_script("linux", "https://hivra.cloud");
         assert!(script.contains("History.prototype"));
-        assert!(script.contains("!e.isTrusted"));
-        assert!(script.contains("(!isAuth(fromPath)&&isAuth(cur))||(isAuth(fromPath)&&isPostAuth(cur))"));
+        assert!(script.contains("if(!e.isTrusted){e.preventDefault();e.stopImmediatePropagation();return;}"));
+        let untrusted_pos = script.find("if(!e.isTrusted)").unwrap();
+        let modifier_pos = script.find("e.button!==0||e.metaKey").unwrap();
+        assert!(untrusted_pos < modifier_pos);
+        assert!(script.contains("isSafeBack(fromPath)?o+fromHref:o+'/'"));
+        assert!(script.contains("(!isAuth(fromPath)&&isAuth(cur))||(!isPostAuth(fromPath)&&isPostAuth(cur))"));
         assert!(script.contains("%(?:2f|2e|5c|25)"));
         assert!(!script.contains("'/setup'"));
         assert!(script.contains("prevHref"));
