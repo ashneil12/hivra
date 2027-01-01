@@ -154,7 +154,7 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<StoredLifecycleState, readonly
   deleted: [],
   archiving: ["paused", "cold_archived", "failed"],
   cold_archived: ["restoring", "pending_deletion", "deleting", "deleted"],
-  pending_deletion: ["restoring", "deleting", "deleted"],
+  pending_deletion: ["restoring", "cold_archived", "deleting", "deleted"],
   restoring: ["active", "cold_archived", "pending_deletion", "failed"],
 };
 

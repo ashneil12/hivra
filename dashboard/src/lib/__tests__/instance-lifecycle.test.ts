@@ -142,15 +142,87 @@ describe("instance lifecycle helpers", () => {
   it("keeps the database's lifecycle watch list in step with ALLOWED_TRANSITIONS", () => {
     const fs = jest.requireActual("fs") as typeof import("fs");
     const path = jest.requireActual("path") as typeof import("path");
-    const sql = fs.readFileSync(
-      path.join(__dirname, "../../../supabase/migrations/20261123122000_protect_hermes_archive_lifecycle.sql"),
-      "utf8"
+    const stripSqlComments = (raw: string): string => {
+      let out = "";
+      let i = 0;
+      while (i < raw.length) {
+        const ch = raw[i];
+        const next = raw[i + 1];
+        if (ch === "'") {
+          out += ch;
+          i += 1;
+          while (i < raw.length) {
+            out += raw[i];
+            if (raw[i] === "'" && raw[i + 1] === "'") {
+              out += raw[i + 1];
+              i += 2;
+              continue;
+            }
+            if (raw[i] === "'") {
+              i += 1;
+              break;
+            }
+            i += 1;
+          }
+          continue;
+        }
+        if (ch === "-" && next === "-") {
+          while (i < raw.length && raw[i] !== "\n") i += 1;
+          continue;
+        }
+        if (ch === "/" && next === "*") {
+          let depth = 1;
+          i += 2;
+          while (i < raw.length && depth > 0) {
+            if (raw[i] === "/" && raw[i + 1] === "*") {
+              depth += 1;
+              i += 2;
+            } else if (raw[i] === "*" && raw[i + 1] === "/") {
+              depth -= 1;
+              i += 2;
+            } else {
+              i += 1;
+            }
+          }
+          out += " ";
+          continue;
+        }
+        out += ch;
+        i += 1;
+      }
+      return out;
+    };
+
+    const migrationsDir = path.join(__dirname, "../../../supabase/migrations");
+    const migrationFiles = fs
+      .readdirSync(migrationsDir)
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+    const fnHeaderRe =
+      /create\s+(?:or\s+replace\s+)?function\s+(?:"?public"?\.)?"?hermes_instance_lifecycle_allowed"?\b/gi;
+    const fnDefRe =
+      /create\s+(?:or\s+replace\s+)?function\s+(?:"?public"?\.)?"?hermes_instance_lifecycle_allowed"?\b[^;]*?\bas\s+(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)([\s\S]*?)\1[^;]*;/gi;
+
+    let latestBody: string | null = null;
+    for (const file of migrationFiles) {
+      const stripped = stripSqlComments(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
+      const headerMatches = [...stripped.matchAll(fnHeaderRe)];
+      if (headerMatches.length === 0) continue;
+      const defMatches = [...stripped.matchAll(fnDefRe)];
+      expect(defMatches).toHaveLength(headerMatches.length);
+      latestBody = defMatches[defMatches.length - 1][2];
+    }
+    expect(latestBody).not.toBeNull();
+    const sqlPairs = [...latestBody!.matchAll(/\(\s*'([a-z_]+)'\s*,\s*'([a-z_]+)'\s*\)/g)].map(
+      (m) => `${m[1]}->${m[2]}`
     );
-    const body = sql.slice(0, sql.indexOf("$$;"));
-    const inSql = new Set([...body.matchAll(/\('([a-z_]+)','([a-z_]+)'\)/g)].map((m) => `${m[1]}->${m[2]}`));
-    const inTs = new Set(
-      Object.entries(ALLOWED_TRANSITIONS).flatMap(([from, tos]) => tos.map((to) => `${from}->${to}`))
+    const tsPairs = Object.entries(ALLOWED_TRANSITIONS).flatMap(([from, tos]) =>
+      tos.map((to) => `${from}->${to}`)
     );
+    const inSql = new Set(sqlPairs);
+    const inTs = new Set(tsPairs);
+    expect(sqlPairs).toHaveLength(inSql.size);
+    expect(tsPairs).toHaveLength(inTs.size);
     expect([...inSql].sort()).toEqual([...inTs].sort());
   });
 
@@ -158,6 +230,7 @@ describe("instance lifecycle helpers", () => {
     expect(canTransitionInstanceLifecycle("paused", "archiving")).toBe(true);
     expect(canTransitionInstanceLifecycle("cold_archived", "restoring")).toBe(true);
     expect(canTransitionInstanceLifecycle("cold_archived", "deleting")).toBe(true);
+    expect(canTransitionInstanceLifecycle("pending_deletion", "cold_archived")).toBe(true);
     expect(canTransitionInstanceLifecycle("pending_deletion", "deleting")).toBe(true);
     expect(canTransitionInstanceLifecycle("pending_deletion", "active")).toBe(false);
     expect(canTransitionInstanceLifecycle("deleted", "restoring")).toBe(false);
