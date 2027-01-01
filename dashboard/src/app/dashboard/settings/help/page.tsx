@@ -31,8 +31,8 @@ export default function HelpPage() {
         </section>
 
         <nav aria-label="Legal information" className={styles.legalLinks}>
-          <Link href="/terms">Terms of Service</Link>
-          <Link href="/privacy">Privacy Policy</Link>
+          <a href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a>
+          <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
         </nav>
       </div>
     </DashboardPageShell>

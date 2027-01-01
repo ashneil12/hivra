@@ -102,6 +102,7 @@ export default function OfflinePage() {
           </Link>
           <Link
             href="/"
+            data-web-chrome=""
             style={{
               display: "inline-flex",
               alignItems: "center",

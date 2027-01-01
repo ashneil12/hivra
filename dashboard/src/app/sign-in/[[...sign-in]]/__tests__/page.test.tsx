@@ -5,11 +5,10 @@ import { render, screen } from "@testing-library/react";
 import SignInPage from "../page";
 
 const mockSignIn = jest.fn();
+const mockHeaders = jest.fn(async () => new Headers({ host: "hivra.cloud" }));
 
 jest.mock("next/headers", () => ({
-  headers: async () => ({
-    get: (name: string) => (name === "host" ? "hivra.cloud" : null),
-  }),
+  headers: () => mockHeaders(),
 }));
 
 jest.mock("@clerk/nextjs", () => ({
@@ -25,6 +24,7 @@ describe("SignInPage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     delete process.env.HIVRA_AUTH_MODE;
+    mockHeaders.mockResolvedValue(new Headers({ host: "hivra.cloud" }));
   });
 
   afterAll(() => {
@@ -249,6 +249,17 @@ describe("SignInPage", () => {
     render(await SignInPage({ searchParams: Promise.resolve({}) }));
     const bar = screen.getByRole("link", { name: "Hivra home" }).closest("header");
     expect(bar).toHaveAttribute("data-web-chrome");
+  });
+
+  it("hides the marketing home link inside desktop WebViews", async () => {
+    mockHeaders.mockResolvedValueOnce(
+      new Headers({
+        host: "hivra.cloud",
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 HivraDesktop/0.3.0",
+      })
+    );
+    render(await SignInPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.queryByRole("link", { name: "Hivra home" })).not.toBeInTheDocument();
   });
 
 });
