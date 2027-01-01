@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { OfflineHomeLink } from "./OfflineHomeLink";
 
 // Branded fallback shown by the PWA service worker (dashboard/public/sw.js) when
 // a navigation is attempted with no network. It is a fully static, public,
@@ -100,28 +101,7 @@ export default function OfflinePage() {
           >
             Try reconnecting
           </Link>
-          <Link
-            href="/"
-            data-web-chrome=""
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              minHeight: 44,
-              padding: "0 20px",
-              background: "transparent",
-              color: "var(--ink-black, #1a1a1a)",
-              border: "1px solid var(--etched-border, rgba(26, 26, 26, 0.18))",
-              textDecoration: "none",
-              fontFamily: "var(--font-mono, ui-monospace, monospace)",
-              fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: "0.12em",
-              textTransform: "uppercase",
-            }}
-          >
-            Back to home
-          </Link>
+          <OfflineHomeLink />
         </div>
       </div>
     </main>

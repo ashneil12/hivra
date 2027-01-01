@@ -5,6 +5,32 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth, useClerk } from "@clerk/nextjs";
 import styles from "../desktop.module.css";
 
+const TRUSTED_MANAGED_CLERK_HOSTS = new Set([
+  "clerk.hivra.cloud",
+  "accounts.hivra.cloud",
+  "clerk.hermesos.cloud",
+  "accounts.hermesos.cloud",
+]);
+
+function readConfiguredClerkFrontendHost(): string | null {
+  const key = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim();
+  if (!key) return null;
+  const match = /^pk_(?:live|test)_([A-Za-z0-9+/=_-]+)$/.exec(key);
+  if (!match) return null;
+  try {
+    const normalized = match[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const decoded =
+      typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+    const host = decoded.replace(/\$+$/, "").trim().toLowerCase();
+    return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) ? host : null;
+  } catch {
+    return null;
+  }
+}
+
 function isTrustedAbsoluteFinishOrigin(parsed: URL): boolean {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     return false;
@@ -20,28 +46,11 @@ function isTrustedAbsoluteFinishOrigin(parsed: URL): boolean {
   if (parsed.protocol !== "https:") return false;
   if (parsed.port && parsed.port !== "443") return false;
   const host = parsed.hostname.toLowerCase();
-  if (host.endsWith(".clerk.accounts.dev")) {
+  if (TRUSTED_MANAGED_CLERK_HOSTS.has(host)) {
     return true;
   }
-  if (
-    host === "hivra.cloud" ||
-    host.endsWith(".hivra.cloud") ||
-    host === "hermesos.cloud" ||
-    host.endsWith(".hermesos.cloud")
-  ) {
-    return true;
-  }
-  if (typeof window !== "undefined" && window.location?.hostname) {
-    const labels = window.location.hostname.toLowerCase().split(".").filter(Boolean);
-    while (labels.length >= 2) {
-      const domain = labels.join(".");
-      if (host === `clerk.${domain}` || host === `accounts.${domain}`) {
-        return true;
-      }
-      labels.shift();
-    }
-  }
-  return false;
+  const configuredClerkHost = readConfiguredClerkFrontendHost();
+  return configuredClerkHost !== null && host === configuredClerkHost;
 }
 
 function resolveSafeFinishDestination(raw: string | undefined): string {
