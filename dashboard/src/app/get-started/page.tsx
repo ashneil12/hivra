@@ -560,7 +560,13 @@ function GetStartedPageContent() {
 
         {englishPage ? (
           <div className={styles.closing}>
-            <ActionLinks items={CLOSING_LINKS} />
+            <ActionLinks
+              items={
+                desktopApp
+                  ? CLOSING_LINKS.map((item) => ({ ...item, external: true }))
+                  : CLOSING_LINKS
+              }
+            />
           </div>
         ) : null}
 

@@ -89,13 +89,15 @@ export const DESKTOP_APP_ROUTE_PREFIXES = [
   "/get-started",
   "/checkout",
   "/wake",
-  "/setup",
   "/enroll",
   "/offline",
 ] as const;
 
 /** Whether a safe internal path falls within the desktop app/auth/callback route allowlist. */
 export function isDesktopAppRoutePath(path: string): boolean {
+  if (typeof path !== "string") return false;
+  const rawInputPathname = path.trim().split(/[?#]/, 1)[0];
+  if (/%(?:2f|2e|5c|25)/i.test(rawInputPathname)) return false;
   const safe = safeInternalPath(path);
   if (!safe) return false;
   const rawPathname = safe.split(/[?#]/, 1)[0];

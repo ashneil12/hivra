@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowRight, Check, Coins, CreditCard, Loader2, ShieldCheck } from "lucide-react";
 import { TokenHoldingPanel } from "@/components/billing/BillingPanels";
 import { useLocale } from "@/components/i18n/LocaleProvider";
+import { useDesktopApp } from "@/components/layout/useDesktopShell";
 import {
   hasPaidCardOrAppleSubscription,
   isTokenYearRenewal,
@@ -87,6 +88,7 @@ export function PaymentMethodsTab({
   onGoTo: (tab: BillingTabId) => void;
 }) {
   const { copy } = useLocale();
+  const desktopApp = useDesktopApp();
   const plan = c.data?.subscribed ? c.data.plan : null;
   const source = (plan?.source ?? null) as PlanSource | null;
   const card = cardStatus(plan ? { key: plan.key, source: plan.source } : null, c.tokenPayments.displayUnit);
@@ -212,10 +214,22 @@ export function PaymentMethodsTab({
                 <ArrowRight size={14} aria-hidden="true" />
               </button>
             )}
-            <Link className={styles.link} href="/token">
-              About {c.tokenPayments.displayUnit} access
-              <ArrowRight size={13} aria-hidden="true" />
-            </Link>
+            {desktopApp ? (
+              <a
+                className={styles.link}
+                href="/token"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                About {c.tokenPayments.displayUnit} access
+                <ArrowRight size={13} aria-hidden="true" />
+              </a>
+            ) : (
+              <Link className={styles.link} href="/token">
+                About {c.tokenPayments.displayUnit} access
+                <ArrowRight size={13} aria-hidden="true" />
+              </Link>
+            )}
           </p>
         ) : !tokenPaymentsOn ? (
           // No new token payment or holder tier, but a holding the account

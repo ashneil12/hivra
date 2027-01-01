@@ -112,6 +112,7 @@ describe("desktop shell detection", () => {
     expect(resolveSignOutRedirectUrl("/", true)).toBe("/sign-in");
     expect(resolveSignOutRedirectUrl("/?logged_out=1", true)).toBe("/sign-in");
     expect(resolveSignOutRedirectUrl("/pricing", true)).toBe("/sign-in");
+    expect(resolveSignOutRedirectUrl("/setup", true)).toBe("/sign-in");
     expect(resolveSignOutRedirectUrl("//evil.example/phish", true)).toBe("/sign-in");
     expect(resolveSignOutRedirectUrl("/dashboard/billing", true)).toBe("/dashboard/billing");
     expect(resolveSignOutRedirectUrl("/sign-in?from=logout", true)).toBe("/sign-in?from=logout");
@@ -121,10 +122,12 @@ describe("desktop shell detection", () => {
     expect(isDesktopAppRoutePath("/sign-in?x=1")).toBe(true);
     expect(isDesktopAppRoutePath("/")).toBe(false);
     expect(isDesktopAppRoutePath("/pricing")).toBe(false);
+    expect(isDesktopAppRoutePath("/setup")).toBe(false);
     expect(isDesktopAppRoutePath("//evil.example/dashboard")).toBe(false);
     expect(isDesktopAppRoutePath("/dashboard/%2f..%2fpricing")).toBe(false);
     expect(isDesktopAppRoutePath("/dashboard/%252e%252e/pricing")).toBe(false);
     expect(isDesktopAppRoutePath("/dashboard/%2e%2e/pricing")).toBe(false);
+    expect(isDesktopAppRoutePath("/dashboard/%2e/settings")).toBe(false);
     expect(isDesktopAppRoutePath("/dashboard/%5cpricing")).toBe(false);
     expect(resolveSignOutRedirectUrl("/dashboard/%2f..%2fpricing", true)).toBe("/sign-in");
     expect(resolveSignOutRedirectUrl("/dashboard/%252e%252e/pricing", true)).toBe("/sign-in");

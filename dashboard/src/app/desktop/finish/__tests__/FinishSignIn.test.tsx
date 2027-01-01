@@ -87,6 +87,9 @@ it.each([
   ["backslash-relative URL", "/\\evil.example/phish"],
   ["dot-segment protocol-relative bypass", "/a/..//evil.example/phish"],
   ["untrusted https:// host", "https://evil.example/phish"],
+  ["public-suffix clerk spoof", "https://accounts.co.uk/evil"],
+  ["unconfigured wildcard hivra subdomain", "https://evil.hivra.cloud/phish"],
+  ["unconfigured wildcard clerk.accounts.dev host", "https://evil.clerk.accounts.dev/phish"],
   ["cross-origin http:// URL", "http://evil.example/dashboard"],
   ["userinfo https:// URL", "https://user:pass@hivra.cloud/dashboard"],
 ])("rejects unsafe Clerk redirect destination (%s) and falls back to /dashboard", async (_label, badUrl) => {

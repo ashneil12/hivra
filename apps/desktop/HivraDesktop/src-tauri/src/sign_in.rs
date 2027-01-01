@@ -119,7 +119,6 @@ const DESKTOP_APP_ROUTE_PREFIXES: &[&str] = &[
     "/get-started",
     "/checkout",
     "/wake",
-    "/setup",
     "/enroll",
     "/offline",
 ];
@@ -424,7 +423,6 @@ mod tests {
             "https://hivra.cloud/get-started/activate?plan=operator",
             "https://hivra.cloud/checkout/success",
             "https://hivra.cloud/wake/123",
-            "https://hivra.cloud/setup",
             "https://hivra.cloud/enroll/token",
             "https://hivra.cloud/offline",
         ] {
@@ -438,6 +436,7 @@ mod tests {
             "https://hivra.cloud",
             "https://hivra.cloud/pricing",
             "https://hivra.cloud./pricing",
+            "https://hivra.cloud/setup",
             "https://hivra.cloud/enterprise",
             "https://hivra.cloud/docs/getting-started",
             "https://hivra.cloud/terms",

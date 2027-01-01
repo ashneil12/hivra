@@ -7,6 +7,7 @@ import { ArrowLeft, ArrowRight, Menu, X } from "lucide-react";
 import { HivraMark } from "@/components/branding/HivraMark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { LanguageSwitcher, useLocale } from "@/components/i18n/LocaleProvider";
+import { useDesktopApp } from "@/components/layout/useDesktopShell";
 import styles from "../public-site/public-site.module.css";
 import SourceLink from "../public-site/SourceLink";
 import PublicLink, { LITEPAPER_HREF } from "../public-site/PublicLink";
@@ -53,10 +54,11 @@ function useSignedInHint(isSignedIn?: boolean): boolean {
 const PHONE_MENU_QUERY = "(max-width: 680px)";
 
 
-/** Public error pages: signed-in visitors go to the dashboard instead of the homepage. */
+/** Public error pages: signed-in visitors and desktop apps go to the dashboard instead of the homepage. */
 export function HomeOrDashboardLink({ className, style }: { className?: string; style?: CSSProperties }) {
   const signedIn = useSignedInHint();
-  return signedIn
+  const desktopApp = useDesktopApp();
+  return signedIn || desktopApp
     ? <Link href="/dashboard" className={className} style={style}>Open dashboard <ArrowRight size={14} aria-hidden="true" /></Link>
     : <Link href="/" className={className} style={style}><ArrowLeft size={14} aria-hidden="true" /> Back to Hivra</Link>;
 }
