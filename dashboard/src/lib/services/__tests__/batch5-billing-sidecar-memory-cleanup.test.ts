@@ -87,10 +87,19 @@ describe("Batch 5 regressions", () => {
     });
 
     it("returns false for free-only users and fails closed (true) on DB errors", async () => {
+      const emptyChain: Record<string, unknown> = {};
+      for (const m of ["select", "eq", "gt", "in", "not", "is"]) {
+        emptyChain[m] = () => emptyChain;
+      }
+      emptyChain.limit = async () => ({ data: [], error: null });
+      emptyChain.maybeSingle = async () => ({ data: null, error: null });
+      mockSupabaseAdmin.value = { from: () => emptyChain };
+
       mockEff.mockResolvedValueOnce({ source: "free", plan: "free", instance_limit: 1 });
       mockWs.mockResolvedValueOnce(null);
       expect(await hasAnyPaidEntitlement("user_free")).toBe(false);
 
+      mockSupabaseAdmin.value = null;
       mockEff.mockRejectedValueOnce(new Error("supabase down"));
       expect(await hasAnyPaidEntitlement("user_err")).toBe(true);
       expect(mockEff).toHaveBeenCalledWith("user_err", { strict: true });
