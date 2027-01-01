@@ -41,6 +41,7 @@
     "catalog:dump": "TS_NODE_TRANSPILE_ONLY=true TS_NODE_COMPILER_OPTIONS='{\"module\":\"commonjs\",\"moduleResolution\":\"node\"}' node -r ts-node/register/transpile-only scripts/catalog-curator/dump-manifest.ts",
     "catalog:verify": "node scripts/catalog-curator/verify-candidate.mjs",
     "guard:hot-surfaces": "node scripts/check-risk-surface-coverage.cjs",
+    "guard:pr-bloat": "node scripts/pr-bloat-ratchet.cjs",
     "guard:slop-ratchet": "node scripts/check-slop-ratchet.cjs",
     "guard:feature-map": "node scripts/check-feature-map.cjs",
     "guard:workflow-hygiene": "node scripts/check-workflow-hygiene.cjs",

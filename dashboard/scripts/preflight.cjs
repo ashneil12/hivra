@@ -370,7 +370,7 @@ function buildPreflightPlan(options = {}) {
       shell: false,
       optional: !fs.existsSync(path.join(repoRoot, "scripts", "release", "public-tree-hygiene.mjs")),
     },
-    npmStep("guard:slop-ratchet", ["run", "guard:slop-ratchet"], {
+    npmStep("guard:slop-ratchet", ["run", "guard:slop-ratchet", "--", "--base", safeNpmBaseRef, "--head", "HEAD"], {
       optional: !scripts["guard:slop-ratchet"],
     }),
     npmStep("guard:feature-map", ["run", "guard:feature-map"], {

@@ -3,6 +3,12 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  analyzePrBloatDiff,
+  countLines,
+  formatPrBloatFailure,
+  isTestFilePath,
+} = require("./pr-bloat-ratchet.cjs");
 let ts = null;
 try {
   ts = require("typescript");
@@ -13,6 +19,27 @@ try {
 const DASHBOARD_ROOT = path.resolve(__dirname, "..");
 const BASELINE_PATH = path.join(__dirname, "slop-ratchet-baseline.json");
 const MAX_NEW_FILE_LINES = 800;
+const EXTRA_GOD_FILE_ROOTS = Object.freeze([
+  "services",
+  "dashboard/provisioner",
+  "apps/desktop/HivraDesktop/src-tauri/src",
+  "agent-overlay",
+]);
+const EXTRA_GOD_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|rs|py)$/i;
+const EXTRA_SKIP_DIRS = new Set([
+  "node_modules",
+  ".next",
+  "dist",
+  "build",
+  "target",
+  "vendor",
+  "fixtures",
+  "testdata",
+  "__tests__",
+  "__mocks__",
+  "test",
+  "tests",
+]);
 
 const TEST_PATH_RE = /(?:^|\/)(?:__tests__|__mocks__|e2e)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const GENERATED_PATH_RE = /(?:^|\/)lib\/generated(?:\/|$)/;
@@ -166,6 +193,23 @@ function collectSourceFiles(dir, rootDir, acc = []) {
   return acc;
 }
 
+function collectExtraGodFiles(dir, repoRoot, acc = []) {
+  if (!fs.existsSync(dir)) return acc;
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (EXTRA_SKIP_DIRS.has(entry.name)) continue;
+      collectExtraGodFiles(full, repoRoot, acc);
+    } else if (EXTRA_GOD_FILE_EXT_RE.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+      const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+      if (isTestFilePath(rel) || GENERATED_PATH_RE.test(rel)) continue;
+      acc.push({ full, rel });
+    }
+  }
+  return acc;
+}
+
 function scanWorkspace(dashboardRoot = DASHBOARD_ROOT) {
   const srcRoot = path.join(dashboardRoot, "src");
   const files = collectSourceFiles(srcRoot, dashboardRoot).sort((a, b) =>
@@ -186,6 +230,20 @@ function scanWorkspace(dashboardRoot = DASHBOARD_ROOT) {
       if (m[key] > 0) {
         metrics[key][rel] = m[key];
       }
+    }
+  }
+
+  const repoRoot = path.resolve(dashboardRoot, "..");
+  const extraFiles = [];
+  for (const relDir of EXTRA_GOD_FILE_ROOTS) {
+    collectExtraGodFiles(path.join(repoRoot, relDir), repoRoot, extraFiles);
+  }
+  extraFiles.sort((a, b) => a.rel.localeCompare(b.rel));
+  for (const { full, rel } of extraFiles) {
+    const source = fs.readFileSync(full, "utf8");
+    const lines = countLines(source);
+    if (lines > MAX_NEW_FILE_LINES) {
+      metrics.godFileLines[rel] = lines;
     }
   }
   return metrics;
@@ -272,10 +330,24 @@ function buildBaselinePayload(metrics) {
   };
 }
 
+function extractFlagValue(argv, flagName) {
+  const idx = argv.indexOf(flagName);
+  if (idx === -1) return "";
+  const val = argv[idx + 1];
+  if (!val || val.startsWith("-")) {
+    throw new Error(`Missing value for ${flagName}.`);
+  }
+  return val;
+}
+
 function main(argv = process.argv.slice(2)) {
   const isInit = argv.includes("--init");
   const isWrite = argv.includes("--write");
   const allowIncrease = argv.includes("--allow-increase");
+  const baseRef = extractFlagValue(argv, "--base");
+  const headRef = extractFlagValue(argv, "--head") || "HEAD";
+  const hotfixExempt =
+    argv.includes("--hotfix-exempt") || process.env.HIVRA_PR_BLOAT_HOTFIX_EXEMPT === "1";
 
   const current = scanWorkspace(DASHBOARD_ROOT);
 
@@ -305,6 +377,20 @@ function main(argv = process.argv.slice(2)) {
     return 1;
   }
 
+  if (baseRef) {
+    const repoRoot = path.resolve(DASHBOARD_ROOT, "..");
+    const bloatResult = analyzePrBloatDiff({
+      repoRoot,
+      baseRef,
+      headRef,
+      hotfixExempt,
+    });
+    if (!bloatResult.ok) {
+      console.error(formatPrBloatFailure(bloatResult));
+      return 1;
+    }
+  }
+
   if (isWrite) {
     const payload = buildBaselinePayload(current);
     fs.writeFileSync(BASELINE_PATH, JSON.stringify(payload, null, 2) + "\n", "utf8");
@@ -330,9 +416,11 @@ if (require.main === module) {
 
 module.exports = {
   BASELINE_PATH,
+  EXTRA_GOD_FILE_ROOTS,
   MAX_NEW_FILE_LINES,
   REMEDIATION,
   buildBaselinePayload,
+  collectExtraGodFiles,
   evaluateRatchet,
   isUiFile,
   loadBaseline,

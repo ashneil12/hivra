@@ -125,8 +125,10 @@ jobs:
       - name: Enforce hot-surface regression coverage
         run: npm run guard:hot-surfaces -- --base "$MIGRATION_BASE_SHA" --head "$MIGRATION_HEAD_SHA"
 
-      - name: Enforce slop-ratchet ceilings
-        run: npm run guard:slop-ratchet
+      - name: Enforce slop-ratchet ceilings and diff-scoped PR bloat guard
+        env:
+          HIVRA_PR_BLOAT_HOTFIX_EXEMPT: ${{ (github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'p0-hotfix') || contains(github.event.pull_request.labels.*.name, 'cve-hotfix') || contains(github.event.pull_request.labels.*.name, 'security-hotfix'))) && '1' || '0' }}
+        run: npm run guard:slop-ratchet -- --base "$MIGRATION_BASE_SHA" --head "$MIGRATION_HEAD_SHA"
 
       - name: Verify feature-map routes and specs
         run: npm run guard:feature-map
