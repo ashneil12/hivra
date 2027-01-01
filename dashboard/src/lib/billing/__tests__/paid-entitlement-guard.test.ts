@@ -52,4 +52,18 @@ describe("hasAnyPaidEntitlement (fail-closed 5-lane + token-grace guard)", () =>
     (resolveEffectiveSubscription as jest.Mock).mockRejectedValueOnce(new Error("db timeout"));
     expect(await hasAnyPaidEntitlement("user_outage")).toBe(true);
   });
+
+  it("rethrows entitlement query errors when throwOnError is explicitly enabled", async () => {
+    (resolveEffectiveSubscription as jest.Mock).mockRejectedValueOnce(new Error("db timeout"));
+    await expect(
+      hasAnyPaidEntitlement("user_outage", { throwOnError: true }),
+    ).rejects.toThrow("db timeout");
+  });
+
+  it("trims whitespace around userId before querying entitlement resolvers", async () => {
+    expect(await hasAnyPaidEntitlement("  user_padded  ")).toBe(false);
+    expect(resolveEffectiveSubscription).toHaveBeenCalledWith("user_padded", { strict: true });
+    expect(hasTokenTierInGrace).toHaveBeenCalledWith("user_padded");
+    expect(resolveWorkspaceCloudEntitlement).toHaveBeenCalledWith("user_padded", { strict: true });
+  });
 });
