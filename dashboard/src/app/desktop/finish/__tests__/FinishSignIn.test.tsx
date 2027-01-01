@@ -67,8 +67,9 @@ it("activates the ticket session through Clerk's decorated navigation", async ()
   expect(screen.queryByText("That sign-in link has expired")).not.toBeInTheDocument();
 });
 
-it("keeps Clerk's undecorated dashboard navigation inside the active ticket session", async () => {
-  render(<FinishSignIn ticket="ticket_123" />);
+it("keeps Clerk's undecorated dashboard navigation inside the active ticket session with full-document navigation", async () => {
+  const navigateMock = jest.fn();
+  render(<FinishSignIn ticket="ticket_123" onNavigate={navigateMock} />);
 
   await waitFor(() => expect(setActive).toHaveBeenCalledTimes(1));
   const params = setActive.mock.calls[0][0] as {
@@ -76,15 +77,58 @@ it("keeps Clerk's undecorated dashboard navigation inside the active ticket sess
   };
   params.navigate?.({ session: {}, decorateUrl: (url) => url });
 
-  expect(mockPush).toHaveBeenCalledWith("/dashboard");
+  expect(navigateMock).toHaveBeenCalledWith("/dashboard");
+  expect(mockPush).not.toHaveBeenCalled();
 });
 
-it("signs out an existing web-view session before using the ticket", async () => {
+it.each([
+  ["javascript: URL", "javascript:alert(1)"],
+  ["protocol-relative URL", "//evil.example/phish"],
+  ["backslash-relative URL", "/\\evil.example/phish"],
+  ["dot-segment protocol-relative bypass", "/a/..//evil.example/phish"],
+  ["untrusted https:// host", "https://evil.example/phish"],
+  ["cross-origin http:// URL", "http://evil.example/dashboard"],
+  ["userinfo https:// URL", "https://user:pass@hivra.cloud/dashboard"],
+])("rejects unsafe Clerk redirect destination (%s) and falls back to /dashboard", async (_label, badUrl) => {
+  const navigateMock = jest.fn();
+  render(<FinishSignIn ticket="ticket_123" onNavigate={navigateMock} />);
+
+  await waitFor(() => expect(setActive).toHaveBeenCalledTimes(1));
+  const params = setActive.mock.calls[0][0] as {
+    navigate?: (input: { session: unknown; decorateUrl: (url: string) => string }) => void;
+  };
+  params.navigate?.({ session: {}, decorateUrl: () => badUrl });
+
+  expect(navigateMock).toHaveBeenCalledWith("/dashboard");
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it("allows trusted Clerk FAPI https:// handshake URLs during Clerk finish", async () => {
+  const navigateMock = jest.fn();
+  render(<FinishSignIn ticket="ticket_123" onNavigate={navigateMock} />);
+
+  await waitFor(() => expect(setActive).toHaveBeenCalledTimes(1));
+  const params = setActive.mock.calls[0][0] as {
+    navigate?: (input: { session: unknown; decorateUrl: (url: string) => string }) => void;
+  };
+  params.navigate?.({
+    session: {},
+    decorateUrl: () => "https://clerk.hivra.cloud/v1/client/handshake?redirect=%2Fdashboard",
+  });
+
+  expect(navigateMock).toHaveBeenCalledWith(
+    "https://clerk.hivra.cloud/v1/client/handshake?redirect=%2Fdashboard",
+  );
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it("signs out an existing web-view session without triggering afterSignOutUrl redirect before using the ticket", async () => {
   clerkLoaded({ id: "sess_old" });
   render(<FinishSignIn ticket="ticket_123" />);
 
   await waitFor(() => expect(setActive).toHaveBeenCalled());
   expect(signOut).toHaveBeenCalledTimes(1);
+  expect(signOut).toHaveBeenCalledWith(expect.any(Function));
   expect(signOut.mock.invocationCallOrder[0]).toBeLessThan(create.mock.invocationCallOrder[0]);
 });
 

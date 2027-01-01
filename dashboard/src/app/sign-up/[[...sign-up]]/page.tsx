@@ -1,11 +1,12 @@
 import { auth } from "@clerk/nextjs/server";
-import Link from "next/link";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { FunnelHeader } from "@/components/layout/LandingHeader";
 import { authCardAppearance } from "@/components/auth/auth-card-appearance";
 import funnelStyles from "@/components/public-site/public-site.module.css";
 import { isFreePlanClosed } from "@/lib/billing/free-plan-closure";
 import { CONNECTED_SERVER_ELIGIBILITY, HOSTED_COMPUTE_NEEDS_PLAN, HOSTED_COMPUTE_NEEDS_PLAN_SENTENCE } from "@/lib/blog/plan-facts";
+import { resolveAuthHomeHref } from "@/lib/desktop-shell";
 import { buildAgentLaunchHref } from "@/lib/hivra/launch-navigation";
 import { isHivraMemoryEnabled } from "@/lib/memory/flag";
 import { safeInternalPath } from "@/lib/safe-internal-path";
@@ -27,7 +28,7 @@ export default async function SignUpPage({
     return null;
   }
 
-  const resolvedParams = await searchParams;
+  const [resolvedParams, headerStore] = await Promise.all([searchParams, headers()]);
   const rawPlan = typeof resolvedParams?.plan === "string" ? resolvedParams.plan : undefined;
   const plan = rawPlan && PAID_SIGNUP_PLANS.has(rawPlan) ? rawPlan : undefined;
 
@@ -52,9 +53,11 @@ export default async function SignUpPage({
     redirect(redirectUrl);
   }
 
+  const homeHref = resolveAuthHomeHref(isLocalAuthMode(), headerStore.get("user-agent"));
+
   return (
     <>
-      <FunnelHeader homeHref={isLocalAuthMode() ? undefined : "/"} />
+      <FunnelHeader homeHref={homeHref} />
       <main id="main-content" className={funnelStyles.funnelPage} style={{
         display: "grid",
         placeItems: "center",
@@ -84,8 +87,8 @@ export default async function SignUpPage({
             })}
           />
           <p className={styles.legal}>
-            By continuing, you agree to the <Link href="/terms">Terms of Service</Link> and acknowledge the{" "}
-            <Link href="/privacy">Privacy Policy</Link>.
+            By continuing, you agree to the <a href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a> and acknowledge the{" "}
+            <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
           </p>
         </div>
       </main>

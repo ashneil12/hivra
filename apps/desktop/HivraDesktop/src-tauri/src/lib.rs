@@ -78,6 +78,51 @@ enum SignInRouteAction {
     WaitForProbe,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PublicRouteAction {
+    Allow,
+    Deny,
+    OpenExternalBrowser,
+    RedirectDashboard,
+    RedirectWelcome,
+    WaitForProbe,
+    RedirectSignIn,
+}
+
+const PUBLIC_BOUNCE_COOLDOWN_SECS: u64 = 10;
+const EXTERNAL_OPEN_COOLDOWN_MS: u64 = 1_500;
+
+fn should_reset_public_route_bounces(last_bounce_secs: u64, now_secs: u64) -> bool {
+    last_bounce_secs == 0 || now_secs.saturating_sub(last_bounce_secs) >= PUBLIC_BOUNCE_COOLDOWN_SECS
+}
+
+fn try_claim_external_open(last_open_ms: &AtomicU64, now_ms: u64) -> bool {
+    let stamp = now_ms.max(1);
+    let mut prev = last_open_ms.load(Ordering::Acquire);
+    loop {
+        if prev != 0 && stamp.saturating_sub(prev) < EXTERNAL_OPEN_COOLDOWN_MS {
+            return false;
+        }
+        match last_open_ms.compare_exchange_weak(prev, stamp, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(actual) => prev = actual,
+        }
+    }
+}
+
+fn should_apply_pending_probe_navigation(current_url: Option<&Url>, connection: &Url) -> bool {
+    let Some(url) = current_url else {
+        return true;
+    };
+    if url.path().ends_with("host-mode.html") || url.path().ends_with("welcome.html") {
+        return false;
+    }
+    if sign_in::is_post_auth_workspace_route(url, connection) {
+        return false;
+    }
+    true
+}
+
 fn decide_sign_in_interception(probe: ProbeState, embedded: bool) -> SignInRouteAction {
     if embedded {
         return SignInRouteAction::Allow;
@@ -86,6 +131,37 @@ fn decide_sign_in_interception(probe: ProbeState, embedded: bool) -> SignInRoute
         ProbeState::Ready(true) => SignInRouteAction::RedirectWelcome,
         ProbeState::Pending => SignInRouteAction::WaitForProbe,
         ProbeState::Ready(false) | ProbeState::Unreachable => SignInRouteAction::Allow,
+    }
+}
+
+fn decide_public_route_action(
+    url: &Url,
+    connection: &Url,
+    has_loaded_remote: bool,
+    has_loaded_dashboard: bool,
+    bounce_count: u8,
+    probe: ProbeState,
+    embedded: bool,
+) -> PublicRouteAction {
+    if !sign_in::is_same_origin_public_route(url, connection) {
+        return PublicRouteAction::Allow;
+    }
+    if sign_in::is_valid_public_route_for_browser(url, connection) {
+        if has_loaded_remote {
+            return PublicRouteAction::OpenExternalBrowser;
+        }
+    } else if sign_in::has_credentials(url) || sign_in::normalized_route_path(url).is_none() {
+        if has_loaded_remote {
+            return PublicRouteAction::Deny;
+        }
+    }
+    if has_loaded_dashboard && bounce_count == 0 {
+        return PublicRouteAction::RedirectDashboard;
+    }
+    match decide_sign_in_interception(probe, embedded) {
+        SignInRouteAction::RedirectWelcome => PublicRouteAction::RedirectWelcome,
+        SignInRouteAction::WaitForProbe => PublicRouteAction::WaitForProbe,
+        SignInRouteAction::Allow => PublicRouteAction::RedirectSignIn,
     }
 }
 
@@ -187,6 +263,13 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
+fn now_unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn origin_key(url: &Url) -> String {
     let host = url.host_str().unwrap_or("");
     match url.port_or_known_default() {
@@ -249,6 +332,14 @@ struct Shell {
     cached_supported: AtomicU8,
     /// True once a same-origin remote page finishes loading in the main window.
     has_loaded_remote: AtomicBool,
+    /// True once an authenticated `/dashboard` page finishes loading in the main window.
+    has_loaded_dashboard: AtomicBool,
+    /// Loop guard for automatic bounces off `/` back to `/dashboard`.
+    public_route_bounces: AtomicU8,
+    /// Unix timestamp (seconds) of the last automatic bounce off a public route.
+    last_public_bounce_secs: AtomicU64,
+    /// Unix timestamp (milliseconds) of the last external browser hand-off (rate-limit guard).
+    last_external_open_ms: AtomicU64,
     /// Last known logical window size/maximized state, persisted only on close/exit when changed.
     window_bounds: Mutex<WindowBounds>,
     window_bounds_dirty: AtomicBool,
@@ -815,9 +906,7 @@ enum NewWindowAction {
 }
 
 fn same_origin(left: &Url, right: &Url) -> bool {
-    left.scheme() == right.scheme()
-        && left.host_str() == right.host_str()
-        && left.port_or_known_default() == right.port_or_known_default()
+    sign_in::matches_connection_host_and_port(left, right)
 }
 
 fn new_window_action(url: &Url, connection: &Url) -> NewWindowAction {
@@ -827,15 +916,41 @@ fn new_window_action(url: &Url, connection: &Url) -> NewWindowAction {
     if url.scheme() != "https" && url.scheme() != "http" {
         return NewWindowAction::Deny;
     }
+    if sign_in::has_credentials(url) {
+        return NewWindowAction::Deny;
+    }
     if same_origin(url, connection) {
-        NewWindowAction::NavigateMain
+        if sign_in::is_desktop_app_route(url) {
+            NewWindowAction::NavigateMain
+        } else if sign_in::normalized_route_path(url).is_some() {
+            NewWindowAction::OpenExternalBrowser
+        } else {
+            NewWindowAction::Deny
+        }
     } else {
         NewWindowAction::OpenExternalBrowser
     }
 }
 
 fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
-    same_origin(url, connection) && !sign_in::is_sign_in_page(url, connection)
+    sign_in::is_post_auth_workspace_route(url, connection)
+}
+
+/// If `url` matches the connection origin via a trailing DNS dot (e.g. `https://hivra.cloud./dashboard`),
+/// returns the equivalent URL on the canonical `connection` host so the WebView never commits
+/// a trailing-dot origin that disagrees with strict origin checks.
+fn canonicalize_trailing_dot_connection_url(url: &Url, connection: &Url) -> Option<Url> {
+    if !sign_in::matches_connection_host_and_port(url, connection) {
+        return None;
+    }
+    let host = url.host_str()?;
+    let canonical_host = connection.host_str()?;
+    if !host.ends_with('.') || canonical_host.ends_with('.') {
+        return None;
+    }
+    let mut canonical = url.clone();
+    canonical.set_host(Some(canonical_host)).ok()?;
+    Some(canonical)
 }
 
 #[cfg(any(not(windows), test))]
@@ -964,8 +1079,50 @@ fn desktop_init_script(platform_name: &str, connection_origin: &str) -> String {
         String::new()
     };
     let is_mac = if platform_name == "macos" { "true" } else { "false" };
+    let route_guard = concat!(
+        "if(o&&!window.__hivraRouteGuardBound){",
+        "var nh=function(h){return(h||'').replace(/[A-Z]/g,function(c){return c.toLowerCase();}).replace(/\\.+$/,'');};",
+        "var ou=null;try{ou=new URL(o);}catch(_){}",
+        "var sameOrg=function(u){return!!ou&&u.protocol===ou.protocol&&nh(u.hostname)===nh(ou.hostname)&&(u.port||'')===(ou.port||'');};",
+        "if(sameOrg(location)){",
+        "window.__hivraRouteGuardBound=true;",
+        "var AP=['/dashboard','/desktop','/sign-in','/sign-up','/login','/auth','/api','/clerk-assets','/get-started','/checkout','/wake','/setup','/enroll','/offline'];",
+        "var mp=function(pn,list){if(!pn||/%(?:2f|2e|5c|25)/i.test(pn)||pn.indexOf('\\\\')!==-1||/[\\x00-\\x1f\\x7f]/.test(pn))return false;var l=pn.replace(/[A-Z]/g,function(c){return c.toLowerCase();});for(var i=0;i<list.length;i++){var x=list[i];if(l===x||l.indexOf(x+'/')===0)return true;}return false;};",
+        "var isApp=function(pn){return mp(pn,AP);};",
+        "var isAuth=function(pn){return mp(pn,['/sign-in','/sign-up']);};",
+        "var isPostAuth=function(pn){return mp(pn,['/dashboard','/desktop/finish','/wake']);};",
+        "document.addEventListener('click',function(e){",
+        "if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;",
+        "var el=e.target&&e.target.closest?e.target.closest('a[href]'):null;",
+        "if(!el||el.hasAttribute('download'))return;",
+        "var u;try{u=new URL(el.href,location.href);}catch(_){return;}",
+        "if(!sameOrg(u)||isApp(u.pathname))return;",
+        "e.preventDefault();e.stopImmediatePropagation();",
+        "window.open(u.href,'_blank','noopener,noreferrer');",
+        "},true);",
+        "var prevPath=location.pathname;",
+        "var prevHref=location.pathname+location.search+location.hash;",
+        "var origPush=history.pushState.bind(history);",
+        "var origReplace=history.replaceState.bind(history);",
+        "var checkSpa=function(fromPath,fromHref){",
+        "if(!sameOrg(location))return;",
+        "var cur=location.pathname;",
+        "if(!isApp(cur)){",
+        "if(cur==='/'){location.replace(o+'/');return;}",
+        "location.replace(isApp(fromPath)?o+fromHref:o+'/');",
+        "return;",
+        "}",
+        "if((!isAuth(fromPath)&&isAuth(cur))||(!isPostAuth(fromPath)&&isPostAuth(cur))){location.assign(location.href);return;}",
+        "prevPath=cur;",
+        "prevHref=location.pathname+location.search+location.hash;",
+        "};",
+        "history.pushState=function(s,t,u){var fp=prevPath,fh=prevHref;var r=origPush(s,t,u);if(arguments.length>=3&&u!=null)checkSpa(fp,fh);return r;};",
+        "history.replaceState=function(s,t,u){var fp=prevPath,fh=prevHref;var r=origReplace(s,t,u);if(arguments.length>=3&&u!=null)checkSpa(fp,fh);return r;};",
+        "window.addEventListener('popstate',function(){checkSpa(prevPath,prevHref);});",
+        "}}"
+    );
     format!(
-        "(function(){{var p='{platform_name}';var o={origin_json};var a=function(){{var d=document.documentElement;if(!d)return;d.dataset.hivraPlatform=p;{linux_block}if(o&&(location.protocol==='tauri:'||location.hostname==='tauri.localhost')&&!document.getElementById('hivra-preconnect')){{var h=document.head||d;var l1=document.createElement('link');l1.id='hivra-preconnect';l1.rel='preconnect';l1.href=o;l1.crossOrigin='anonymous';var l2=document.createElement('link');l2.rel='dns-prefetch';l2.href=o;h.appendChild(l1);h.appendChild(l2);}}}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});if(!window.__hivraNavBound){{window.__hivraNavBound=true;var m={is_mac};window.addEventListener('keydown',function(e){{if(e.defaultPrevented)return;var t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable||(t.closest&&t.closest('.xterm,[data-hivra-terminal]'))))return;if(m){{if(e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){{if(e.key==='['){{e.preventDefault();history.back();}}else if(e.key===']'){{e.preventDefault();history.forward();}}else if(e.key==='r'||e.key==='R'){{e.preventDefault();location.reload();}}}}}}else{{if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){{if(e.key==='ArrowLeft'){{e.preventDefault();history.back();}}else if(e.key==='ArrowRight'){{e.preventDefault();history.forward();}}}}else if((e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&(e.key==='r'||e.key==='R'))||(!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='F5')){{e.preventDefault();location.reload();}}}}}},false);}}}})();"
+        "(function(){{var p='{platform_name}';var o={origin_json};var a=function(){{var d=document.documentElement;if(!d)return;d.dataset.hivraPlatform=p;{linux_block}if(o&&(location.protocol==='tauri:'||location.hostname==='tauri.localhost')&&!document.getElementById('hivra-preconnect')){{var h=document.head||d;var l1=document.createElement('link');l1.id='hivra-preconnect';l1.rel='preconnect';l1.href=o;l1.crossOrigin='anonymous';var l2=document.createElement('link');l2.rel='dns-prefetch';l2.href=o;h.appendChild(l1);h.appendChild(l2);}}}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});{route_guard}if(!window.__hivraNavBound){{window.__hivraNavBound=true;var m={is_mac};window.addEventListener('keydown',function(e){{if(e.defaultPrevented)return;var t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable||(t.closest&&t.closest('.xterm,[data-hivra-terminal]'))))return;if(m){{if(e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){{if(e.key==='['){{e.preventDefault();history.back();}}else if(e.key===']'){{e.preventDefault();history.forward();}}else if(e.key==='r'||e.key==='R'){{e.preventDefault();location.reload();}}}}}}else{{if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){{if(e.key==='ArrowLeft'){{e.preventDefault();history.back();}}else if(e.key==='ArrowRight'){{e.preventDefault();history.forward();}}}}else if((e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&(e.key==='r'||e.key==='R'))||(!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='F5')){{e.preventDefault();location.reload();}}}}}},false);}}}})();"
     )
 }
 
@@ -1009,13 +1166,101 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 }
                 return false;
             }
+            if (url.scheme() == "http" || url.scheme() == "https") && sign_in::has_credentials(url) {
+                return false;
+            }
             let shell = handle.state::<Shell>();
-            if should_reset_embedded(url, &shell.connection) {
-                shell.embedded.store(false, Ordering::Release);
-                return true;
+            if sign_in::is_desktop_app_route(url) {
+                if let Some(canonical) = canonicalize_trailing_dot_connection_url(url, &shell.connection) {
+                    let handle = handle.clone();
+                    tauri::async_runtime::spawn(async move { navigate(&handle, canonical) });
+                    return false;
+                }
             }
             let embedded = shell.embedded.load(Ordering::Acquire);
+            if sign_in::is_same_origin_public_route(url, &shell.connection) {
+                let has_remote = shell.has_loaded_remote.load(Ordering::Acquire);
+                let has_dashboard = shell.has_loaded_dashboard.load(Ordering::Acquire);
+                let bounces = shell.public_route_bounces.load(Ordering::Acquire);
+                match decide_public_route_action(
+                    url,
+                    &shell.connection,
+                    has_remote,
+                    has_dashboard,
+                    bounces,
+                    shell.effective_probe_state(),
+                    embedded,
+                ) {
+                    PublicRouteAction::Allow => return true,
+                    PublicRouteAction::Deny => return false,
+                    PublicRouteAction::OpenExternalBrowser => {
+                        if try_claim_external_open(&shell.last_external_open_ms, now_unix_millis()) {
+                            let open_handle = handle.clone();
+                            let target = url.to_string();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                if let Err(error) = open_handle.opener().open_url(&target, None::<&str>) {
+                                    eprintln!("hivra: couldn't open public link in browser: {error}");
+                                }
+                            });
+                        }
+                        return false;
+                    }
+                    PublicRouteAction::RedirectDashboard => {
+                        shell.public_route_bounces.fetch_add(1, Ordering::AcqRel);
+                        shell.last_public_bounce_secs.store(now_unix_secs(), Ordering::Release);
+                        if let Some(dashboard) = sign_in::dashboard_url(&shell.connection) {
+                            let handle = handle.clone();
+                            tauri::async_runtime::spawn(async move { navigate(&handle, dashboard) });
+                        }
+                        return false;
+                    }
+                    PublicRouteAction::RedirectWelcome => {
+                        shell.has_loaded_dashboard.store(false, Ordering::Release);
+                        let handle = handle.clone();
+                        tauri::async_runtime::spawn(async move { navigate(&handle, local_page("welcome.html")) });
+                        return false;
+                    }
+                    PublicRouteAction::WaitForProbe => {
+                        shell.has_loaded_dashboard.store(false, Ordering::Release);
+                        let handle = handle.clone();
+                        let connection = shell.connection.clone();
+                        let fallback_sign_in = sign_in::sign_in_url(&shell.connection);
+                        let mut rx = shell.probe_rx.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let mut state = *rx.borrow_and_update();
+                            while state == ProbeState::Pending && rx.changed().await.is_ok() {
+                                state = *rx.borrow_and_update();
+                            }
+                            let current = main_window(&handle).and_then(|w| w.url().ok());
+                            if !should_apply_pending_probe_navigation(current.as_ref(), &connection) {
+                                return;
+                            }
+                            match state {
+                                ProbeState::Ready(true) => navigate(&handle, local_page("welcome.html")),
+                                ProbeState::Ready(false) => {
+                                    if let Some(sign_in) = fallback_sign_in {
+                                        navigate(&handle, sign_in);
+                                    }
+                                }
+                                ProbeState::Unreachable | ProbeState::Pending => {
+                                    navigate(&handle, local_page("index.html?offline=1"))
+                                }
+                            }
+                        });
+                        return false;
+                    }
+                    PublicRouteAction::RedirectSignIn => {
+                        shell.has_loaded_dashboard.store(false, Ordering::Release);
+                        if let Some(sign_in) = sign_in::sign_in_url(&shell.connection) {
+                            let handle = handle.clone();
+                            tauri::async_runtime::spawn(async move { navigate(&handle, sign_in) });
+                        }
+                        return false;
+                    }
+                }
+            }
             if sign_in::is_sign_in_page(url, &shell.connection) {
+                shell.has_loaded_dashboard.store(false, Ordering::Release);
                 match decide_sign_in_interception(shell.effective_probe_state(), embedded) {
                     SignInRouteAction::RedirectWelcome => {
                         let handle = handle.clone();
@@ -1024,12 +1269,17 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     }
                     SignInRouteAction::WaitForProbe => {
                         let handle = handle.clone();
+                        let connection = shell.connection.clone();
                         let target_url = url.clone();
                         let mut rx = shell.probe_rx.clone();
                         tauri::async_runtime::spawn(async move {
                             let mut state = *rx.borrow_and_update();
                             while state == ProbeState::Pending && rx.changed().await.is_ok() {
                                 state = *rx.borrow_and_update();
+                            }
+                            let current = main_window(&handle).and_then(|w| w.url().ok());
+                            if !should_apply_pending_probe_navigation(current.as_ref(), &connection) {
+                                return;
                             }
                             match state {
                                 ProbeState::Ready(true) => navigate(&handle, local_page("welcome.html")),
@@ -1049,8 +1299,115 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_page_load(move |_window, payload| {
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let shell = page_load_handle.state::<Shell>();
-                if same_origin(payload.url(), &shell.connection) {
+                let url = payload.url();
+                if same_origin(url, &shell.connection) {
                     shell.has_loaded_remote.store(true, Ordering::Release);
+                    if sign_in::is_desktop_app_route(url) {
+                        if should_reset_embedded(url, &shell.connection) {
+                            shell.embedded.store(false, Ordering::Release);
+                        }
+                        let last_bounce = shell.last_public_bounce_secs.load(Ordering::Acquire);
+                        if should_reset_public_route_bounces(last_bounce, now_unix_secs()) {
+                            shell.public_route_bounces.store(0, Ordering::Release);
+                        }
+                        if sign_in::normalized_route_path(url)
+                            .is_some_and(|p| p == "/dashboard" || p.starts_with("/dashboard/"))
+                        {
+                            shell.has_loaded_dashboard.store(true, Ordering::Release);
+                        } else if sign_in::is_sign_in_page(url, &shell.connection) {
+                            shell.has_loaded_dashboard.store(false, Ordering::Release);
+                        }
+                    } else {
+                        let has_dashboard = shell.has_loaded_dashboard.load(Ordering::Acquire);
+                        let bounces = shell.public_route_bounces.load(Ordering::Acquire);
+                        let embedded = shell.embedded.load(Ordering::Acquire);
+                        let probe_state = shell.effective_probe_state();
+                        let action = decide_public_route_action(
+                            url,
+                            &shell.connection,
+                            true,
+                            has_dashboard,
+                            bounces,
+                            probe_state,
+                            embedded,
+                        );
+                        if action == PublicRouteAction::OpenExternalBrowser
+                            && try_claim_external_open(&shell.last_external_open_ms, now_unix_millis())
+                        {
+                            let open_handle = page_load_handle.clone();
+                            let target = url.to_string();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                if let Err(error) = open_handle.opener().open_url(&target, None::<&str>) {
+                                    eprintln!("hivra: couldn't open public link in browser: {error}");
+                                }
+                            });
+                        }
+                        let recovery = match action {
+                            PublicRouteAction::OpenExternalBrowser | PublicRouteAction::Deny => {
+                                if has_dashboard && bounces == 0 {
+                                    PublicRouteAction::RedirectDashboard
+                                } else {
+                                    match decide_sign_in_interception(probe_state, embedded) {
+                                        SignInRouteAction::RedirectWelcome => PublicRouteAction::RedirectWelcome,
+                                        SignInRouteAction::WaitForProbe => PublicRouteAction::WaitForProbe,
+                                        SignInRouteAction::Allow => PublicRouteAction::RedirectSignIn,
+                                    }
+                                }
+                            }
+                            other => other,
+                        };
+                        match recovery {
+                            PublicRouteAction::RedirectDashboard => {
+                                shell.public_route_bounces.fetch_add(1, Ordering::AcqRel);
+                                shell.last_public_bounce_secs.store(now_unix_secs(), Ordering::Release);
+                                if let Some(dashboard) = sign_in::dashboard_url(&shell.connection) {
+                                    let handle = page_load_handle.clone();
+                                    tauri::async_runtime::spawn(async move { navigate(&handle, dashboard) });
+                                }
+                            }
+                            PublicRouteAction::RedirectWelcome => {
+                                shell.has_loaded_dashboard.store(false, Ordering::Release);
+                                let handle = page_load_handle.clone();
+                                tauri::async_runtime::spawn(async move { navigate(&handle, local_page("welcome.html")) });
+                            }
+                            PublicRouteAction::WaitForProbe => {
+                                shell.has_loaded_dashboard.store(false, Ordering::Release);
+                                let handle = page_load_handle.clone();
+                                let connection = shell.connection.clone();
+                                let fallback_sign_in = sign_in::sign_in_url(&shell.connection);
+                                let mut rx = shell.probe_rx.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let mut state = *rx.borrow_and_update();
+                                    while state == ProbeState::Pending && rx.changed().await.is_ok() {
+                                        state = *rx.borrow_and_update();
+                                    }
+                                    let current = main_window(&handle).and_then(|w| w.url().ok());
+                                    if !should_apply_pending_probe_navigation(current.as_ref(), &connection) {
+                                        return;
+                                    }
+                                    match state {
+                                        ProbeState::Ready(true) => navigate(&handle, local_page("welcome.html")),
+                                        ProbeState::Ready(false) => {
+                                            if let Some(sign_in) = fallback_sign_in {
+                                                navigate(&handle, sign_in);
+                                            }
+                                        }
+                                        ProbeState::Unreachable | ProbeState::Pending => {
+                                            navigate(&handle, local_page("index.html?offline=1"))
+                                        }
+                                    }
+                                });
+                            }
+                            PublicRouteAction::RedirectSignIn => {
+                                shell.has_loaded_dashboard.store(false, Ordering::Release);
+                                if let Some(sign_in) = sign_in::sign_in_url(&shell.connection) {
+                                    let handle = page_load_handle.clone();
+                                    tauri::async_runtime::spawn(async move { navigate(&handle, sign_in) });
+                                }
+                            }
+                            PublicRouteAction::Allow | PublicRouteAction::Deny | PublicRouteAction::OpenExternalBrowser => {}
+                        }
+                    }
                 }
             }
         })
@@ -1064,13 +1421,16 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     NewWindowResponse::Deny
                 }
                 NewWindowAction::OpenExternalBrowser => {
-                    let open_handle = new_window_handle.clone();
-                    let target = url.to_string();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        if let Err(error) = open_handle.opener().open_url(&target, None::<&str>) {
-                            eprintln!("hivra: couldn't open external link in browser: {error}");
-                        }
-                    });
+                    let shell = new_window_handle.state::<Shell>();
+                    if try_claim_external_open(&shell.last_external_open_ms, now_unix_millis()) {
+                        let open_handle = new_window_handle.clone();
+                        let target = url.to_string();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            if let Err(error) = open_handle.opener().open_url(&target, None::<&str>) {
+                                eprintln!("hivra: couldn't open external link in browser: {error}");
+                            }
+                        });
+                    }
                     NewWindowResponse::Deny
                 }
                 NewWindowAction::Deny => NewWindowResponse::Deny,
@@ -1514,6 +1874,10 @@ pub fn run() {
             probe_rx,
             cached_supported: AtomicU8::new(CACHED_PROBE_UNKNOWN),
             has_loaded_remote: AtomicBool::new(false),
+            has_loaded_dashboard: AtomicBool::new(false),
+            public_route_bounces: AtomicU8::new(0),
+            last_public_bounce_secs: AtomicU64::new(0),
+            last_external_open_ms: AtomicU64::new(0),
             window_bounds: Mutex::new(WindowBounds::default()),
             window_bounds_dirty: AtomicBool::new(false),
             scale_factor_bits: AtomicU64::new(1.0_f64.to_bits()),
@@ -1651,6 +2015,7 @@ mod tests {
         assert!(linux.contains("backdrop-filter:none!important"));
         assert!(linux.contains(origin));
         assert!(linux.contains("__hivraNavBound"));
+        assert!(linux.contains("__hivraRouteGuardBound"));
         assert!(linux.contains("data-hivra-terminal"));
 
         for other in ["windows", "macos"] {
@@ -1658,6 +2023,7 @@ mod tests {
             assert!(script.contains(other));
             assert!(script.contains(origin));
             assert!(script.contains("__hivraNavBound"));
+            assert!(script.contains("__hivraRouteGuardBound"));
             assert!(!script.contains("hivra-linux-perf"));
             assert!(!script.contains("--hg-glass-blur:0px"));
         }
@@ -1820,6 +2186,18 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
             NewWindowAction::NavigateMain
         );
         assert_eq!(
+            new_window_action(&Url::parse("https://hivra.cloud/").unwrap(), &connection),
+            NewWindowAction::OpenExternalBrowser
+        );
+        assert_eq!(
+            new_window_action(&Url::parse("https://hivra.cloud/pricing").unwrap(), &connection),
+            NewWindowAction::OpenExternalBrowser
+        );
+        assert_eq!(
+            new_window_action(&Url::parse("https://hivra.cloud/docs/getting-started").unwrap(), &connection),
+            NewWindowAction::OpenExternalBrowser
+        );
+        assert_eq!(
             new_window_action(&Url::parse("https://hivra.cloud:8443/foo").unwrap(), &connection),
             NewWindowAction::OpenExternalBrowser
         );
@@ -1840,6 +2218,11 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
             "file:///etc/passwd",
             "data:text/html,hi",
             "hivra://auth/callback?code=a&state=b",
+            "https://x@hivra.cloud/pricing",
+            "https://:p@hivra.cloud/dashboard",
+            "https://hivra.cloud/%5Cpricing",
+            "https://hivra.cloud/dashboard/%2f..%2fpricing",
+            "https://user:pass@evil.example/",
         ] {
             assert_eq!(
                 new_window_action(&Url::parse(blocked).unwrap(), &connection),
@@ -1847,6 +2230,10 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
                 "expected {blocked} to be denied"
             );
         }
+        assert_eq!(
+            new_window_action(&Url::parse("https://hivra.cloud./pricing").unwrap(), &connection),
+            NewWindowAction::OpenExternalBrowser
+        );
     }
 
     #[test]
@@ -1906,13 +2293,167 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
     }
 
     #[test]
-    fn embedded_mode_resets_only_on_non_sign_in_pages_of_the_same_origin() {
+    fn embedded_mode_resets_only_on_post_auth_workspace_routes_of_the_same_origin() {
         let connection = Url::parse("https://hivra.cloud/dashboard").unwrap();
         assert!(should_reset_embedded(&Url::parse("https://hivra.cloud/dashboard").unwrap(), &connection));
         assert!(should_reset_embedded(&Url::parse("https://hivra.cloud/dashboard/agent/123").unwrap(), &connection));
+        assert!(should_reset_embedded(&Url::parse("https://hivra.cloud/desktop/finish?ticket=1").unwrap(), &connection));
+        assert!(should_reset_embedded(&Url::parse("https://hivra.cloud/wake/123").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/pricing").unwrap(), &connection));
         assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-in").unwrap(), &connection));
         assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-up/verify").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/get-started").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/login").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/auth/callback").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/api/auth/session").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/setup").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/offline").unwrap(), &connection));
+        assert!(!should_reset_embedded(&Url::parse("https://x@hivra.cloud/dashboard").unwrap(), &connection));
         assert!(!should_reset_embedded(&Url::parse("https://accounts.google.com/o/oauth2").unwrap(), &connection));
+    }
+
+    #[test]
+    fn public_route_interception_enforces_hard_boundary_on_root_and_marketing_routes() {
+        let connection = Url::parse("https://hivra.cloud/dashboard").unwrap();
+        let root = Url::parse("https://hivra.cloud/").unwrap();
+        let pricing = Url::parse("https://hivra.cloud/pricing").unwrap();
+        let trailing_dot_pricing = Url::parse("https://hivra.cloud./pricing").unwrap();
+        let terms = Url::parse("https://hivra.cloud/terms").unwrap();
+        let dashboard = Url::parse("https://hivra.cloud/dashboard/drives").unwrap();
+        let malformed = Url::parse("https://hivra.cloud/%5Cpricing").unwrap();
+        let encoded_slash = Url::parse("https://hivra.cloud/dashboard/%2f..%2fpricing").unwrap();
+        let credentialed = Url::parse("https://x@hivra.cloud/pricing").unwrap();
+
+        // App routes stay allowed.
+        assert_eq!(
+            decide_public_route_action(&dashboard, &connection, true, true, 0, ProbeState::Ready(true), false),
+            PublicRouteAction::Allow
+        );
+
+        // Explicit marketing/docs/legal links after remote load open in the external browser.
+        assert_eq!(
+            decide_public_route_action(&pricing, &connection, true, true, 0, ProbeState::Ready(true), false),
+            PublicRouteAction::OpenExternalBrowser
+        );
+        assert_eq!(
+            decide_public_route_action(&trailing_dot_pricing, &connection, true, true, 0, ProbeState::Ready(true), false),
+            PublicRouteAction::OpenExternalBrowser
+        );
+        assert_eq!(
+            decide_public_route_action(&terms, &connection, true, false, 0, ProbeState::Ready(true), true),
+            PublicRouteAction::OpenExternalBrowser
+        );
+
+        // Cold startup redirect to a public route must not spawn an external tab and strand index.html.
+        assert_eq!(
+            decide_public_route_action(&pricing, &connection, false, false, 0, ProbeState::Ready(true), false),
+            PublicRouteAction::RedirectWelcome
+        );
+        assert_eq!(
+            decide_public_route_action(&pricing, &connection, false, false, 0, ProbeState::Pending, false),
+            PublicRouteAction::WaitForProbe
+        );
+
+        // Malformed escapes and credentialed URLs must NEVER open in the external browser.
+        for bad in [&malformed, &encoded_slash, &credentialed] {
+            assert_eq!(
+                decide_public_route_action(bad, &connection, true, true, 0, ProbeState::Ready(true), false),
+                PublicRouteAction::Deny
+            );
+            assert_eq!(
+                decide_public_route_action(bad, &connection, false, false, 0, ProbeState::Ready(true), false),
+                PublicRouteAction::RedirectWelcome
+            );
+        }
+
+        // Root `/` while signed-in (first hop) bounces back to /dashboard.
+        assert_eq!(
+            decide_public_route_action(&root, &connection, true, true, 0, ProbeState::Ready(true), false),
+            PublicRouteAction::RedirectDashboard
+        );
+
+        // Root `/` after a bounce or when signed out routes to native Welcome (or waits for probe / falls back to /sign-in).
+        assert_eq!(
+            decide_public_route_action(&root, &connection, true, true, 1, ProbeState::Ready(true), false),
+            PublicRouteAction::RedirectWelcome
+        );
+        assert_eq!(
+            decide_public_route_action(&root, &connection, true, false, 0, ProbeState::Ready(true), false),
+            PublicRouteAction::RedirectWelcome
+        );
+        assert_eq!(
+            decide_public_route_action(&root, &connection, false, false, 0, ProbeState::Pending, false),
+            PublicRouteAction::WaitForProbe
+        );
+        assert_eq!(
+            decide_public_route_action(&root, &connection, true, false, 0, ProbeState::Ready(false), false),
+            PublicRouteAction::RedirectSignIn
+        );
+        assert_eq!(
+            decide_public_route_action(&root, &connection, true, false, 0, ProbeState::Ready(true), true),
+            PublicRouteAction::RedirectSignIn
+        );
+    }
+
+    #[test]
+    fn bounce_cooldown_external_rate_limit_and_stale_probe_guards_hold() {
+        let connection = Url::parse("https://hivra.cloud/dashboard").unwrap();
+
+        // Bounce counter does not reset until dwell cooldown passes.
+        assert!(should_reset_public_route_bounces(0, 100));
+        assert!(!should_reset_public_route_bounces(100, 105));
+        assert!(!should_reset_public_route_bounces(100, 109));
+        assert!(should_reset_public_route_bounces(100, 110));
+
+        // External browser hand-off enforces cooldown against redirect spam.
+        let last_open = AtomicU64::new(0);
+        assert!(try_claim_external_open(&last_open, 10_000));
+        assert!(!try_claim_external_open(&last_open, 10_500));
+        assert!(!try_claim_external_open(&last_open, 11_499));
+        assert!(try_claim_external_open(&last_open, 11_500));
+
+        // Pending probe completion never overrides Host Mode, Welcome, or an active Dashboard.
+        assert!(!should_apply_pending_probe_navigation(
+            Some(&Url::parse("tauri://localhost/host-mode.html").unwrap()),
+            &connection
+        ));
+        assert!(!should_apply_pending_probe_navigation(
+            Some(&Url::parse("tauri://localhost/welcome.html").unwrap()),
+            &connection
+        ));
+        assert!(!should_apply_pending_probe_navigation(
+            Some(&Url::parse("https://hivra.cloud/dashboard/drives").unwrap()),
+            &connection
+        ));
+        assert!(should_apply_pending_probe_navigation(
+            Some(&Url::parse("https://hivra.cloud/sign-in").unwrap()),
+            &connection
+        ));
+        assert!(should_apply_pending_probe_navigation(None, &connection));
+
+        // Trailing-dot connection URLs canonicalize to the exact connection host.
+        assert_eq!(
+            canonicalize_trailing_dot_connection_url(
+                &Url::parse("https://hivra.cloud./dashboard?tab=drives").unwrap(),
+                &connection
+            )
+            .map(|u| u.to_string()),
+            Some("https://hivra.cloud/dashboard?tab=drives".to_string())
+        );
+        assert_eq!(
+            canonicalize_trailing_dot_connection_url(
+                &Url::parse("https://hivra.cloud/dashboard").unwrap(),
+                &connection
+            ),
+            None
+        );
+
+        // Init script forces full-document navigation when crossing into auth or post-auth routes.
+        let script = desktop_init_script("linux", "https://hivra.cloud");
+        assert!(script.contains("(!isAuth(fromPath)&&isAuth(cur))||(!isPostAuth(fromPath)&&isPostAuth(cur))"));
+        assert!(script.contains("%(?:2f|2e|5c|25)"));
+        assert!(script.contains("prevHref"));
     }
 
     #[test]

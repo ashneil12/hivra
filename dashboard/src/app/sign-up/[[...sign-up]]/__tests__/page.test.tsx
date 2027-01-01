@@ -31,6 +31,9 @@ jest.mock("next/navigation", () => ({
   usePathname: () => mockPathname(),
 }));
 
+const mockHeaders = jest.fn();
+jest.mock("next/headers", () => ({ headers: () => mockHeaders() }));
+
 const mockAuth = jest.fn();
 jest.mock("@clerk/nextjs/server", () => ({ auth: () => mockAuth() }));
 
@@ -51,6 +54,7 @@ describe("SignUpPage", () => {
     mockPathname.mockReturnValue("/sign-up");
     delete process.env.HIVRA_AUTH_MODE;
     mockAuth.mockResolvedValue({ userId: null });
+    mockHeaders.mockResolvedValue(new Headers({ host: "hivra.cloud", "user-agent": "Mozilla/5.0 Chrome/140" }));
   });
 
   afterAll(() => {
@@ -294,5 +298,16 @@ describe("SignUpPage", () => {
       expect(screen.queryByRole("combobox", { name: /How did you hear about Hivra\?/ })).not.toBeInTheDocument();
       expect(screen.getByTestId("mock-sign-up")).toBeInTheDocument();
     });
+  });
+
+  it("hides the marketing home link inside desktop WebViews", async () => {
+    mockHeaders.mockResolvedValueOnce(
+      new Headers({
+        host: "hivra.cloud",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/142 HivraDesktop/0.3.0",
+      })
+    );
+    render(await SignUpPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.queryByRole("link", { name: "Hivra home" })).not.toBeInTheDocument();
   });
 });

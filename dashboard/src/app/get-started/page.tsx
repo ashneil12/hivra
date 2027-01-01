@@ -4,11 +4,11 @@ import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import { SignUp } from "@clerk/nextjs";
-import Link from "next/link";
 import {
   CheckCircle, Shield, Loader2,
   Cpu, HardDrive, Users,
 } from "lucide-react";
+import { useDesktopApp } from "@/components/layout/useDesktopShell";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 import {
   PLANS, ACTIVE_PLAN_KEYS, formatPrice, type PlanKey, type Cadence,
@@ -91,6 +91,7 @@ function GetStartedPageContent() {
   const router = useRouter();
   const { isSignedIn, isLoaded } = useAuth();
   const selfHosted = isLocalAuthMode();
+  const desktopApp = useDesktopApp();
   const { copy, locale } = useLocale();
   const setup = copy.getStarted;
   const englishPage = locale === DEFAULT_LOCALE;
@@ -221,7 +222,7 @@ function GetStartedPageContent() {
   return (
     <>
       <InteractiveBackground />
-      <FunnelHeader homeHref={selfHosted ? undefined : "/"} trailing={<LanguageSwitcher />} />
+      <FunnelHeader homeHref={selfHosted || desktopApp ? undefined : "/"} trailing={<LanguageSwitcher />} />
       <main id="main-content" className={funnelStyles.funnelPage} style={{
         padding: "2rem",
         position: "relative",
@@ -290,7 +291,7 @@ function GetStartedPageContent() {
 
             <div className="mt-6 text-center text-[var(--text-secondary)] font-mono text-[11px] leading-relaxed uppercase tracking-wider">
               {setup.legalPrefix} <br className="hidden sm:block" />
-              <Link href="/terms" className="underline hover:text-[var(--ink-black)] transition-colors">{setup.terms}</Link> {setup.and} <Link href="/privacy" className="underline hover:text-[var(--ink-black)] transition-colors">{setup.privacy}</Link>
+              <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink-black)] transition-colors">{setup.terms}</a> {setup.and} <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink-black)] transition-colors">{setup.privacy}</a>
             </div>
           </div>
 
@@ -327,8 +328,10 @@ function GetStartedPageContent() {
                     </span>
                   ) : (
                     // The guarantee is a promise made in the terms, so the badge that states it links there.
-                    <Link
+                    <a
                       href="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="mono"
                       style={{
                         fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em",
@@ -336,7 +339,7 @@ function GetStartedPageContent() {
                       }}
                     >
                       {setup.badges.paid}
-                    </Link>
+                    </a>
                   )}
                 </div>
 

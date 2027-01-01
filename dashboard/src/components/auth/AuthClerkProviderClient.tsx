@@ -4,6 +4,7 @@ import { ClerkProvider } from '@clerk/nextjs';
 import type { ComponentProps, ComponentType, ReactNode } from 'react';
 
 import { clerkAssetScriptUrls, clerkAssetVersions } from '@/lib/clerk-assets';
+import { isDesktopApp, resolveSignOutRedirectUrl } from '@/lib/desktop-shell';
 
 import { HIVRA_CLERK_LOCALIZATION } from './clerk-localization';
 
@@ -35,15 +36,20 @@ const InternalClerkProvider = ClerkProvider as ComponentType<InternalClerkProvid
 
 export function AuthClerkProviderClient({
   children,
+  isDesktopApp: isDesktopAppProp,
 }: {
   children: ReactNode;
+  isDesktopApp?: boolean;
 }) {
+  const desktopApp = Boolean(isDesktopAppProp) || (typeof window !== 'undefined' && isDesktopApp());
+  const afterSignOutUrl = resolveSignOutRedirectUrl('/', desktopApp);
   return (
     <InternalClerkProvider
       __internal_clerkJSUrl={clerkJSUrl}
       __internal_clerkJSVersion={clerkJSVersion}
       __internal_clerkUIUrl={clerkUIUrl}
       __internal_clerkUIVersion={clerkUIVersion}
+      afterSignOutUrl={afterSignOutUrl}
       localization={HIVRA_CLERK_LOCALIZATION}
     >
       {children}

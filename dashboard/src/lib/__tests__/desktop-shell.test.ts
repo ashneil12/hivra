@@ -6,7 +6,10 @@ import {
   detectDesktopApp,
   detectDesktopShell,
   isDesktopApp,
+  isDesktopAppRoutePath,
   isDesktopShell,
+  resolveAuthHomeHref,
+  resolveSignOutRedirectUrl,
 } from "../desktop-shell";
 
 const SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
@@ -98,5 +101,48 @@ describe("desktop shell detection", () => {
   it("stays a small, self-contained script with no dependency on the bundle", () => {
     expect(DESKTOP_SHELL_BOOTSTRAP.length).toBeLessThan(400);
     expect(DESKTOP_SHELL_BOOTSTRAP).not.toMatch(/require\(|import\s|__webpack|document\.cookie|fetch\(|postMessage/);
+  });
+
+  it("routes desktop sign-outs to /sign-in while preserving / for web browsers", () => {
+    expect(resolveSignOutRedirectUrl("/", false)).toBe("/");
+    expect(resolveSignOutRedirectUrl(undefined, false)).toBe("/");
+    expect(resolveSignOutRedirectUrl("//evil.example/phish", false)).toBe("/");
+    expect(resolveSignOutRedirectUrl("https://evil.example/", false)).toBe("/");
+
+    expect(resolveSignOutRedirectUrl("/", true)).toBe("/sign-in");
+    expect(resolveSignOutRedirectUrl("/?logged_out=1", true)).toBe("/sign-in");
+    expect(resolveSignOutRedirectUrl("/pricing", true)).toBe("/sign-in");
+    expect(resolveSignOutRedirectUrl("//evil.example/phish", true)).toBe("/sign-in");
+    expect(resolveSignOutRedirectUrl("/dashboard/billing", true)).toBe("/dashboard/billing");
+    expect(resolveSignOutRedirectUrl("/sign-in?from=logout", true)).toBe("/sign-in?from=logout");
+    expect(resolveSignOutRedirectUrl(undefined, true)).toBe("/sign-in");
+
+    expect(isDesktopAppRoutePath("/dashboard")).toBe(true);
+    expect(isDesktopAppRoutePath("/sign-in?x=1")).toBe(true);
+    expect(isDesktopAppRoutePath("/")).toBe(false);
+    expect(isDesktopAppRoutePath("/pricing")).toBe(false);
+    expect(isDesktopAppRoutePath("//evil.example/dashboard")).toBe(false);
+    expect(isDesktopAppRoutePath("/dashboard/%2f..%2fpricing")).toBe(false);
+    expect(isDesktopAppRoutePath("/dashboard/%252e%252e/pricing")).toBe(false);
+    expect(isDesktopAppRoutePath("/dashboard/%2e%2e/pricing")).toBe(false);
+    expect(isDesktopAppRoutePath("/dashboard/%5cpricing")).toBe(false);
+    expect(resolveSignOutRedirectUrl("/dashboard/%2f..%2fpricing", true)).toBe("/sign-in");
+    expect(resolveSignOutRedirectUrl("/dashboard/%252e%252e/pricing", true)).toBe("/sign-in");
+
+    setEnvironment({ userAgent: `${SAFARI} HivraMac/0.3.0` });
+    expect(resolveSignOutRedirectUrl("/")).toBe("/sign-in");
+
+    setEnvironment({ userAgent: `${CHROME} HivraDesktop/0.3.0` });
+    expect(resolveSignOutRedirectUrl("/")).toBe("/sign-in");
+
+    setEnvironment({ userAgent: CHROME });
+    expect(resolveSignOutRedirectUrl("/")).toBe("/");
+  });
+
+  it("suppresses the auth shell home link in local mode and desktop WebViews", () => {
+    expect(resolveAuthHomeHref(false, CHROME)).toBe("/");
+    expect(resolveAuthHomeHref(false, `${SAFARI} HivraMac/0.3.0`)).toBeUndefined();
+    expect(resolveAuthHomeHref(false, `${CHROME} HivraDesktop/0.3.0`)).toBeUndefined();
+    expect(resolveAuthHomeHref(true, CHROME)).toBeUndefined();
   });
 });

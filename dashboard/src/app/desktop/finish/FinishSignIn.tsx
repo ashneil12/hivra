@@ -1,19 +1,105 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth, useClerk } from "@clerk/nextjs";
 import styles from "../desktop.module.css";
+
+function isTrustedAbsoluteFinishOrigin(parsed: URL): boolean {
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return false;
+  }
+  if (
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    window.location.origin !== "null" &&
+    parsed.origin === window.location.origin
+  ) {
+    return true;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.port && parsed.port !== "443") return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host.endsWith(".clerk.accounts.dev")) {
+    return true;
+  }
+  if (
+    host === "hivra.cloud" ||
+    host.endsWith(".hivra.cloud") ||
+    host === "hermesos.cloud" ||
+    host.endsWith(".hermesos.cloud")
+  ) {
+    return true;
+  }
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    const labels = window.location.hostname.toLowerCase().split(".").filter(Boolean);
+    while (labels.length >= 2) {
+      const domain = labels.join(".");
+      if (host === `clerk.${domain}` || host === `accounts.${domain}`) {
+        return true;
+      }
+      labels.shift();
+    }
+  }
+  return false;
+}
+
+function resolveSafeFinishDestination(raw: string | undefined): string {
+  const candidate = typeof raw === "string" ? raw.trim() : "";
+  if (!candidate) return "/dashboard";
+  if (
+    candidate.startsWith("/") &&
+    !candidate.startsWith("//") &&
+    !candidate.includes("\\")
+  ) {
+    try {
+      const baseOrigin =
+        typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+          ? window.location.origin
+          : "https://hivra.cloud";
+      const parsed = new URL(candidate, baseOrigin);
+      if (
+        parsed.origin === baseOrigin &&
+        parsed.pathname.startsWith("/") &&
+        !parsed.pathname.startsWith("//")
+      ) {
+        const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+        if (new URL(normalized, baseOrigin).origin === baseOrigin) {
+          return normalized;
+        }
+      }
+    } catch {
+      return "/dashboard";
+    }
+    return "/dashboard";
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.username || parsed.password) {
+      return "/dashboard";
+    }
+    if (isTrustedAbsoluteFinishOrigin(parsed)) {
+      return parsed.toString();
+    }
+  } catch {
+    return "/dashboard";
+  }
+  return "/dashboard";
+}
 
 /**
  * Turns the desktop app's one-time ticket into a session in this web view,
  * then opens Home. A web view that already holds a session (another account)
  * is signed out first so the ticket's account wins.
  */
-export default function FinishSignIn({ ticket }: { ticket: string }) {
+export default function FinishSignIn({
+  ticket,
+  onNavigate,
+}: {
+  ticket: string;
+  onNavigate?: (destination: string) => void;
+}) {
   const clerk = useClerk();
-  const router = useRouter();
   const { isLoaded } = useAuth();
   const started = useRef(false);
   const [failed, setFailed] = useState(false);
@@ -23,7 +109,7 @@ export default function FinishSignIn({ ticket }: { ticket: string }) {
     started.current = true;
     (async () => {
       try {
-        if (clerk.session) await clerk.signOut();
+        if (clerk.session) await clerk.signOut(() => {});
         const signIn = clerk.client?.signIn;
         if (!signIn) throw new Error("sign-in unavailable");
         const attempt = await signIn.create({ strategy: "ticket", ticket });
@@ -31,11 +117,13 @@ export default function FinishSignIn({ ticket }: { ticket: string }) {
         await clerk.setActive({
           session: attempt.createdSessionId,
           navigate: ({ decorateUrl }) => {
-            const destination = decorateUrl("/dashboard");
-            if (/^https?:\/\//.test(destination)) {
-              window.location.assign(destination);
+            const destination = resolveSafeFinishDestination(decorateUrl("/dashboard"));
+            if (onNavigate) {
+              onNavigate(destination);
             } else {
-              router.push(destination);
+              // Full-document navigation flushes any prior account's client caches
+              // and triggers desktop shell page-load hooks reliably.
+              window.location.assign(destination);
             }
           },
         });
@@ -43,7 +131,7 @@ export default function FinishSignIn({ ticket }: { ticket: string }) {
         setFailed(true);
       }
     })();
-  }, [clerk, isLoaded, router, ticket]);
+  }, [clerk, isLoaded, onNavigate, ticket]);
 
   return (
     <main className={styles.page}>
