@@ -164,9 +164,14 @@ describe("test wiring guard on this repository", () => {
         push: triggerSettings(text, "push"),
       }));
     expect(invokers.length).toBeGreaterThan(0);
+    const hasAllDefaultPrTypes = (typesValue: string) =>
+      ["opened", "synchronize", "reopened"].every((t) =>
+        new RegExp(`(?<![\\w-])${t}(?![\\w-])`).test(typesValue)
+      );
     const unfiltered = invokers.filter(({ pullRequest, push }) => (
       pullRequest !== null
-      && Object.keys(pullRequest).length === 0
+      && Object.keys(pullRequest).every((key) => key === "types")
+      && (!("types" in pullRequest) || hasAllDefaultPrTypes(pullRequest.types))
       && push !== null
       && !("paths" in push)
       && !("paths-ignore" in push)
