@@ -5,11 +5,20 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth, useClerk } from "@clerk/nextjs";
 import styles from "../desktop.module.css";
 
+function scrubFinishUrl(): void {
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  if (window.location.search || window.location.hash) {
+    try {
+      window.history.replaceState({}, "", "/desktop/finish");
+    } catch {
+      // Ignore restricted history APIs in embedded contexts.
+    }
+  }
+}
+
 const TRUSTED_MANAGED_CLERK_HOSTS = new Set([
   "clerk.hivra.cloud",
   "accounts.hivra.cloud",
-  "clerk.hermesos.cloud",
-  "accounts.hermesos.cloud",
 ]);
 
 function readConfiguredClerkFrontendHost(): string | null {
@@ -116,6 +125,7 @@ export default function FinishSignIn({
   useEffect(() => {
     if (!isLoaded || started.current) return;
     started.current = true;
+    scrubFinishUrl();
     (async () => {
       try {
         if (clerk.session) await clerk.signOut(() => {});
@@ -130,9 +140,10 @@ export default function FinishSignIn({
             if (onNavigate) {
               onNavigate(destination);
             } else {
-              // Full-document navigation flushes any prior account's client caches
-              // and triggers desktop shell page-load hooks reliably.
-              window.location.assign(destination);
+              // Full-document replace flushes any prior account's client caches,
+              // avoids keeping consumed tickets in back history, and triggers desktop
+              // shell page-load hooks reliably.
+              window.location.replace(destination);
             }
           },
         });

@@ -125,6 +125,41 @@ it("allows trusted Clerk FAPI https:// handshake URLs during Clerk finish", asyn
   expect(mockPush).not.toHaveBeenCalled();
 });
 
+it("decodes NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY host, accepts that exact host, rejects other clerk.accounts.dev hosts, and scrubs the Clerk finish URL", async () => {
+  const originalKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = `pk_test_${Buffer.from("team-preview.clerk.accounts.dev$").toString("base64")}`;
+  window.history.replaceState({}, "", "/desktop/finish?ticket=ticket_secret_123");
+  try {
+    const navigateMock = jest.fn();
+    render(<FinishSignIn ticket="ticket_secret_123" onNavigate={navigateMock} />);
+
+    await waitFor(() => expect(setActive).toHaveBeenCalledTimes(1));
+    expect(window.location.pathname).toBe("/desktop/finish");
+    expect(window.location.search).toBe("");
+    const params = setActive.mock.calls[0][0] as {
+      navigate?: (input: { session: unknown; decorateUrl: (url: string) => string }) => void;
+    };
+    params.navigate?.({
+      session: {},
+      decorateUrl: () => "https://team-preview.clerk.accounts.dev/v1/client/handshake?redirect=%2Fdashboard",
+    });
+    expect(navigateMock).toHaveBeenCalledWith(
+      "https://team-preview.clerk.accounts.dev/v1/client/handshake?redirect=%2Fdashboard",
+    );
+
+    navigateMock.mockClear();
+    params.navigate?.({
+      session: {},
+      decorateUrl: () => "https://other-team.clerk.accounts.dev/v1/client/handshake",
+    });
+    expect(navigateMock).toHaveBeenCalledWith("/dashboard");
+  } finally {
+    if (originalKey == null) delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    else process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = originalKey;
+    window.history.replaceState({}, "", "/");
+  }
+});
+
 it("signs out an existing web-view session without triggering afterSignOutUrl redirect before using the ticket", async () => {
   clerkLoaded({ id: "sess_old" });
   render(<FinishSignIn ticket="ticket_123" />);
