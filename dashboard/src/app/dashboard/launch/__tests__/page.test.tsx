@@ -757,7 +757,7 @@ describe("LaunchPage", () => {
     expect(routerPushMock).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: /^Open .+ now$/ })).toHaveAttribute(
       "href",
-      "/dashboard/agent/33333333-3333-4333-8333-333333333333?welcome=1&tab=manage&section=model#model-settings",
+      "/dashboard/agent/33333333-3333-4333-8333-333333333333?welcome=1&tab=chat",
     );
     expect(screen.getAllByTestId("launch-primary-action")).toHaveLength(1);
   });
@@ -860,7 +860,7 @@ describe("LaunchPage", () => {
     expect(routerPushMock).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: /^Open .+ now$/ })).toHaveAttribute(
       "href",
-      "/dashboard/agent/77777777-7777-4777-8777-777777777777?welcome=1&tab=manage&section=model#model-settings",
+      "/dashboard/agent/77777777-7777-4777-8777-777777777777?welcome=1&tab=chat",
     );
     expect(createAgentMock).toHaveBeenCalledTimes(1);
   });

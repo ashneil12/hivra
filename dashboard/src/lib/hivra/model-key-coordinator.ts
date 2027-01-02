@@ -40,16 +40,22 @@ export class ModelKeyError extends Error {
 }
 export type ModelKeyOutcome = { operationId: string; status: "applied" | "pending"; reason?: string };
 
-function target(a: ModelKeyAgent): GuestLlmTarget {
-  if (a.type !== "codex") throw new ModelKeyError("unsupported_runtime");
+export function resolveCodexGuestTarget(a: ModelKeyAgent | null): GuestLlmTarget | null {
+  if (!a || a.type !== "codex") return null;
   const direct = readAgentProviderDirectAccess(a);
   const hostname = direct?.hostname ?? (a.cf_hostname && a.cf_tunnel_id ? a.cf_hostname : null);
   if (a.status !== "running" || a.desired_state !== "running" || a.operation_id || !hostname
     || !a.api_token || !/^[a-f0-9]{64}$/.test(a.api_token)
     || validateHivraChatOrigin(a.chat_url, hostname) !== `https://${hostname}`) {
-    throw new ModelKeyError("computer_not_ready");
+    return null;
   }
   return { hostname, apiToken: a.api_token, runtime: "codex" };
+}
+function target(a: ModelKeyAgent): GuestLlmTarget {
+  if (a.type !== "codex") throw new ModelKeyError("unsupported_runtime");
+  const resolved = resolveCodexGuestTarget(a);
+  if (!resolved) throw new ModelKeyError("computer_not_ready");
+  return resolved;
 }
 function requestDigest(token: string, id: string, selection: z.infer<typeof Selection>): string {
   return createHmac("sha256", token).update("hivra-model-request-v1\0" + id + "\0" + JSON.stringify(selection)).digest("hex");

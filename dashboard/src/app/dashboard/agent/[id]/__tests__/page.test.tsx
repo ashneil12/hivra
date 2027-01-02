@@ -475,7 +475,7 @@ describe("AgentPage", () => {
       };
       mockGetAgent.mockResolvedValueOnce(provisioning).mockResolvedValue({ ...provisioning, status: "running", activity: null,
         provisioned_at: "2026-09-25T10:00:00Z", chat_url: "https://box.example.com", api_token: "box-token" });
-      // launchResultHref for Codex with a model key: ?welcome=1&tab=manage&section=model#model-settings.
+      // Deep-linking directly to Manage -> Model settings while provisioning waits until running.
       mockSearchGet.mockImplementation((key: string) => ({ welcome: "1", tab: "manage", section: "model" } as Record<string, string>)[key] ?? null);
       render(<AgentPage />);
       expect(await screen.findByText("While you wait")).toBeInTheDocument();

@@ -301,7 +301,7 @@ describe("every catalog agent launches in the Launch journey", () => {
       llm: { provider: "venice", mode: "byok", model: "deepseek-v4-1-flash", vaultKeyId: VENICE_KEY.id },
     });
     expect(createAgentMock.mock.calls[0][0].llm).not.toHaveProperty("apiKey");
-    expect(await screen.findByTestId("launch-primary-action")).toHaveAttribute("href", `/dashboard/agent/${AGENT_ID}?welcome=1&tab=manage&section=model#model-settings`);
+    expect(await screen.findByTestId("launch-primary-action")).toHaveAttribute("href", `/dashboard/agent/${AGENT_ID}?welcome=1&tab=chat`);
     expect(routerPushMock).not.toHaveBeenCalled();
   });
 

@@ -295,3 +295,26 @@ it("seeds the model from the saved setting once", async () => {
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   expect(save.mock.calls[0][2]).toMatchObject({ model: "kimi-k2-6" });
 });
+
+it("does not trigger parent onChanged when an automatic launch continuation fails", async () => {
+  read.mockResolvedValue({ llm: null, pending: null, launch: { ...launch, state: "ready_to_apply" } });
+  continueLaunch.mockRejectedValueOnce(new AgentModelSettingsError("Guest unavailable.", "guest_unavailable"));
+  render(<AgentModelSettings {...props} ready />);
+  await screen.findByText("Guest unavailable.");
+  expect(props.onChanged).not.toHaveBeenCalled();
+});
+
+it("refreshes a retained Manage panel when hivra:agent-model-settings-changed fires for the same agent", async () => {
+  read
+    .mockResolvedValueOnce({ llm: null, pending: null, launch })
+    .mockResolvedValueOnce({ llm: config, pending: null, launch: null });
+  render(<AgentModelSettings {...props} />);
+  await screen.findByText("Connection chosen at launch");
+
+  act(() => {
+    window.dispatchEvent(new CustomEvent("hivra:agent-model-settings-changed", { detail: { agentId: props.agentId } }));
+  });
+
+  await screen.findByText(/Venice · managed gateway/);
+  expect(read).toHaveBeenCalledTimes(2);
+});

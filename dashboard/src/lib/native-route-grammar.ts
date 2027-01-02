@@ -122,7 +122,7 @@ function ruleFor(route: readonly string[]): Rule {
     };
   }
   if (route.length === 2 && RESOURCE_ID.test(id)) {
-    // A launch result arrives with welcome (and Codex's #model-settings); the page consumes these once.
+    // A launch result arrives with welcome (and optional Manage section deep links); the page consumes these once.
     if (section === "agent") {
       return {
         kept: [TAB, { name: "open", value: oneOf("fast", "native"), requires: { name: "tab", value: "desktop" } }],

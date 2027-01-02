@@ -6,6 +6,7 @@
 // launch finishes without a browser open.
 
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
+import { reconcileCodexLaunchModelAfterBoot } from "@/lib/hivra/reconcile-codex-launch-model";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
 import {
@@ -654,6 +655,27 @@ fi` : ""}`;
               }
               if (isFirstProvision) {
                 scheduleAutoHostIngressEnrollment(current, { trigger: "provision" });
+                if (current.type === "codex") {
+                  const codexModelResult = await reconcileCodexLaunchModelAfterBoot({
+                    userId,
+                    agentId: String(current.id),
+                    agentType: String(current.type),
+                    trigger: "poll",
+                  });
+                  if (codexModelResult.status === "applied") {
+                    try {
+                      const { data: refreshed } = await supabaseAdmin
+                        .from("hivra_agents")
+                        .select("*")
+                        .eq("id", current.id)
+                        .eq("user_id", userId)
+                        .maybeSingle();
+                      if (refreshed) current = refreshed;
+                    } catch {
+                      // Best-effort refresh: boot convergence already succeeded.
+                    }
+                  }
+                }
               }
             }
           } else if (j.ready === false) {
