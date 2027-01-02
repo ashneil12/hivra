@@ -1,8 +1,22 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { SweepFailure, SweepRecorder, readResults, sweepMarkdown, sweepVerdict } from "../e2e/launch-sweep/result";
+import {
+  SWEEP_LEDGER_SCHEMA,
+  SweepFailure,
+  SweepRecorder,
+  appendMissingSweepLedgerEntries,
+  appendSweepLedgerEntry,
+  buildSweepLedgerEntry,
+  normalizeTargetOrigin,
+  readResults,
+  readSweepLedgerEntries,
+  sanitizeSweepLedgerText,
+  sweepMarkdown,
+  sweepVerdict,
+} from "../e2e/launch-sweep/result";
 import { SWEEP_CHAT_ANSWER, SWEEP_CHAT_PROMPT, SWEEP_TARGETS, selectedTargets } from "../e2e/launch-sweep/targets";
 import { PRIVATE_ONLY_QUESTION } from "../e2e/launch-sweep/private-only";
 import { softwareEvidenceFromResponse } from "../e2e/launch-sweep/software";
@@ -167,5 +181,255 @@ describe("launch sweep targets", () => {
     expect(markdown).toContain("### Idle use (10 min");
     expect(markdown.indexOf("| Linux computer | 310 MB")).toBeLessThan(markdown.indexOf("| OpenClaw | 1300 MB"));
     expect(markdown).toContain("No idle reading: Omarchy (usage answered HTTP 404).");
+  });
+});
+
+describe("launch sweep append-only JSONL ledger", () => {
+  it("builds structured PASS and FAIL entries with durations, revision SHA, and teardown leak classification", () => {
+    const pass = new SweepRecorder({
+      runId: "run-20270102-a",
+      resourceRunId: "res-1",
+      baseUrl: "https://user:pass@canary.example:443/dashboard?token=abc",
+      profileId: "hermes-computer",
+      tile: "Hermes",
+      kind: "agent",
+      checkoutSha: "c".repeat(40),
+      expectedCanarySha: "d".repeat(40),
+    });
+    pass.result.startedAt = "2027-01-02T08:30:00.000Z";
+    pass.result.finishedAt = "2027-01-02T08:32:05.500Z";
+    pass.result.reached = "teardown";
+    pass.result.stageSeconds = { account: 2, launch: 5, ready: 90, open: 4, chat: 12, teardown: 8 };
+    pass.result.stageMs = { account: 1800, launch: 4650, ready: 90250, open: 3800, chat: 12100, teardown: 7900 };
+    pass.result.chat = { surface: "workspace-chat", replySeconds: 7.4 };
+    pass.result.passed = true;
+    pass.result.teardown = { agentsLeft: 0, instancesLeft: 0, accountDeleted: false };
+
+    const passEntry = buildSweepLedgerEntry(pass.result);
+    expect(passEntry).toMatchObject({
+      schema: SWEEP_LEDGER_SCHEMA,
+      suite: "launch-sweep",
+      timestamp: "2027-01-02T08:32:05.500Z",
+      run_id: "run-20270102-a",
+      resource_run_id: "res-1",
+      commit_sha: "d".repeat(40),
+      checkout_sha: "c".repeat(40),
+      expected_canary_sha: "d".repeat(40),
+      target_origin: "https://canary.example",
+      runtime: "hermes-computer",
+      passed: true,
+      status: "pass",
+      reached: "teardown",
+      boot_ms: 94900,
+      ready_ms: 90250,
+      open_ms: 3800,
+      reply_ms: 7400,
+      total_ms: 125500,
+      chat_surface: "workspace-chat",
+      error_class: null,
+      error_summary: null,
+      teardown: { agents_left: 0, instances_left: 0, account_deleted: false, error: null },
+    });
+
+    // Preserves explicit zero durations instead of coercing to null
+    const zeroRow = recorder("codex", "Codex");
+    zeroRow.result.stageMs = { launch: 0, ready: 0, open: 0 };
+    zeroRow.result.chat = { surface: "terminal", replySeconds: 0 };
+    zeroRow.result.passed = true;
+    const zeroEntry = buildSweepLedgerEntry(zeroRow.result);
+    expect(zeroEntry.boot_ms).toBe(0);
+    expect(zeroEntry.ready_ms).toBe(0);
+    expect(zeroEntry.open_ms).toBe(0);
+    expect(zeroEntry.reply_ms).toBe(0);
+
+    // Teardown leak overrides passed=true so the ledger never reports a false PASS
+    const leak = recorder("openclaw", "OpenClaw");
+    leak.result.passed = true;
+    leak.result.teardown = { agentsLeft: 1, instancesLeft: 0, accountDeleted: false };
+    const leakEntry = buildSweepLedgerEntry(leak.result);
+    expect(leakEntry.passed).toBe(false);
+    expect(leakEntry.status).toBe("fail");
+    expect(leakEntry.error_class).toBe("teardown_leak");
+    expect(leakEntry.error_summary).toContain("1 agent(s)");
+
+    // Product failure records category:stage
+    const fail = recorder("agent-zero", "Agent Zero");
+    fail.fail(new SweepFailure("ready", "product", "gateway check timed out"), "ready");
+    const failEntry = buildSweepLedgerEntry(fail.result);
+    expect(failEntry.passed).toBe(false);
+    expect(failEntry.status).toBe("fail");
+    expect(failEntry.error_class).toBe("product:ready");
+    expect(failEntry.error_summary).toBe("gateway check timed out");
+
+    // Private-only failure is surfaced as fail
+    const privFail = recorder("claude-code", "Claude Code");
+    privFail.result.passed = true;
+    privFail.result.privateOnly = { state: "failed", reason: "HTTP 403 on private model" };
+    const privEntry = buildSweepLedgerEntry(privFail.result);
+    expect(privEntry.passed).toBe(false);
+    expect(privEntry.status).toBe("fail");
+    expect(privEntry.error_class).toBe("private_only_failed");
+
+    // Recorder.fail() clears passed=true, and buildSweepLedgerEntry never reports PASS when failure is set
+    const lateFail = recorder("hermes-computer", "Hermes");
+    lateFail.result.passed = true;
+    lateFail.fail(new SweepFailure("idle", "product", "metrics endpoint 500"), "idle");
+    expect(lateFail.result.passed).toBe(false);
+    lateFail.result.passed = true; // simulate legacy/corrupt JSON with passed=true + failure set
+    const lateEntry = buildSweepLedgerEntry(lateFail.result);
+    expect(lateEntry.passed).toBe(false);
+    expect(lateEntry.status).toBe("fail");
+    expect(lateEntry.error_class).toBe("product:idle");
+
+    // Harness failures on knownBroken tiles still count as fail (never masked as known_broken)
+    const knownHarnessFail = recorder("aeon", "Aeon", "known product bug");
+    knownHarnessFail.fail(new SweepFailure("account", "harness_environment", "QA login broken"), "account");
+    expect(buildSweepLedgerEntry(knownHarnessFail.result).status).toBe("fail");
+
+    // Primary failure + teardown leak preserves primary error_class while surfacing both reasons
+    const bothFail = recorder("agent-zero", "Agent Zero");
+    bothFail.fail(new SweepFailure("ready", "product", "boot timeout"), "ready");
+    bothFail.result.teardown = { agentsLeft: 1, instancesLeft: 0, accountDeleted: false, error: "   " };
+    const bothEntry = buildSweepLedgerEntry(bothFail.result);
+    expect(bothEntry.status).toBe("fail");
+    expect(bothEntry.error_class).toBe("product:ready");
+    expect(bothEntry.error_summary).toContain("boot timeout");
+    expect(bothEntry.error_summary).toContain("1 agent(s)");
+    expect(bothEntry.teardown?.error).toBeNull();
+
+    // Empty/invalid expectedCanarySha falls back to valid checkoutSha; non-HTTP(S) URLs fail closed
+    const shaRow = new SweepRecorder({
+      runId: "r-sha",
+      baseUrl: "postgres://admin:secretPass@db.internal:5432/app",
+      profileId: "codex",
+      tile: "Codex",
+      kind: "agent",
+      checkoutSha: "e".repeat(40),
+      expectedCanarySha: "",
+    });
+    shaRow.result.passed = true;
+    const shaEntry = buildSweepLedgerEntry(shaRow.result);
+    expect(shaEntry.commit_sha).toBe("e".repeat(40));
+    expect(shaEntry.expected_canary_sha).toBeNull();
+    expect(shaEntry.target_origin).toBe("unknown");
+    expect(normalizeTargetOrigin("https://u:p@bad host/")).toBe("unknown");
+  });
+
+  it("scrubs emails, cookies, headers, URL userinfo, truncated JWTs, query secrets, ANSI escapes, and explicit sensitive values", () => {
+    const fakeBearer = ["Bearer", "example" + "SecretValue12345"].join(" ");
+    const fakeBasic = ["Basic", "dXNlcjpwYXNzMTIzNA=="].join(" ");
+    const fakeTruncatedJwt = ["eyJ", "aaaaaaaaaa", ".", "bbbbbbbbbb"].join("");
+    const fakeKey = ["hivra", "_", "exampleKeyValue99"].join("");
+    const raw =
+      `\u001b[31mFailed\u001b[0m for qa+clerk_test@example.com and qa%2Bclerk_test%40example.com with ${fakeBearer} ${fakeBasic} ` +
+      `jwt=${fakeTruncatedJwt} key=${fakeKey} Cookie: __Host-hivra.session_token=tok.sig12345 ` +
+      `apikey: rawApiKeyValue99 https://u:p@canary.example/cb?token=secretValue123&__clerk_db_jwt=clk999&ok=1 customStandaloneSecret\nnext line`;
+
+    const cleaned = sanitizeSweepLedgerText(raw, ["secretValue123", "customStandaloneSecret"]);
+    expect(cleaned).not.toContain("qa+clerk_test@example.com");
+    expect(cleaned).not.toContain("qa%2Bclerk_test%40example.com");
+    expect(cleaned).not.toContain("exampleSecretValue12345");
+    expect(cleaned).not.toContain("dXNlcjpwYXNzMTIzNA==");
+    expect(cleaned).not.toContain(fakeTruncatedJwt);
+    expect(cleaned).not.toContain(fakeKey);
+    expect(cleaned).not.toContain("tok.sig12345");
+    expect(cleaned).not.toContain("rawApiKeyValue99");
+    expect(cleaned).not.toContain("u:p@");
+    expect(cleaned).not.toContain("clk999");
+    expect(cleaned).not.toContain("secretValue123");
+    expect(cleaned).not.toContain("customStandaloneSecret");
+    expect(cleaned).not.toContain("\n");
+    expect(cleaned).not.toContain("\u001b");
+    expect(cleaned).toContain("[REDACTED_EMAIL]");
+    expect(cleaned).toContain("Bearer [REDACTED]");
+    expect(cleaned).toContain("Basic [REDACTED]");
+    expect(cleaned).toContain("[REDACTED_JWT]");
+    expect(cleaned).toContain("[REDACTED_TOKEN]");
+    expect(cleaned).toContain("[REDACTED]");
+
+    // Multi-cookie header and suffixed Clerk cookies are independently scrubbed without swallowing trailing text
+    const multiCookie = sanitizeSweepLedgerText(
+      "Cookie: theme=dark; __session_abc123=clerkSecret99; custom_sess=tok999 trailing __client_uat_xyz=uatSecret88"
+    );
+    expect(multiCookie).not.toContain("clerkSecret99");
+    expect(multiCookie).not.toContain("tok999");
+    expect(multiCookie).not.toContain("uatSecret88");
+    expect(multiCookie).toContain("[REDACTED_COOKIE_HEADER]");
+    expect(multiCookie).toContain("[REDACTED_COOKIE]");
+    expect(multiCookie).toContain("trailing");
+  });
+
+  it("appends PASS and FAIL entries atomically without overwriting, enforces 0600, deduplicates backfills, and rejects symlinks and FIFOs", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "sweep-ledger-"));
+    try {
+      const ledgerPath = path.join(dir, "nested", "canary-launch-sweep.jsonl");
+      const first = recorder("hermes-computer", "Hermes");
+      first.result.resourceRunId = "res-a";
+      first.result.passed = true;
+      first.done("ready");
+      first.result.finishedAt = "2027-01-02T08:31:00.000Z";
+
+      const second = recorder("agent-zero", "Agent Zero");
+      second.result.resourceRunId = "res-b";
+      second.fail(new SweepFailure("chat", "product", "no reply for qa@example.com"), "chat");
+      second.result.finishedAt = "2027-01-02T08:34:00.000Z";
+
+      appendSweepLedgerEntry(ledgerPath, first.result);
+      appendSweepLedgerEntry(ledgerPath, second.result, { sensitiveValues: ["qa@example.com"] });
+
+      const mode = statSync(ledgerPath).mode & 0o777;
+      expect(mode).toBe(0o600);
+
+      const rawLines = readFileSync(ledgerPath, "utf8").trim().split("\n");
+      expect(rawLines).toHaveLength(2);
+      expect(rawLines[1]).not.toContain("qa@example.com");
+
+      const entries = readSweepLedgerEntries(ledgerPath);
+      expect(entries.map((e) => [e.runtime, e.status])).toEqual([
+        ["hermes-computer", "pass"],
+        ["agent-zero", "fail"],
+      ]);
+
+      // Idempotent backfill skips already-recorded entries and appends only new ones
+      const third = recorder("codex", "Codex");
+      third.result.resourceRunId = "res-c";
+      third.result.passed = true;
+      const added = appendMissingSweepLedgerEntries(ledgerPath, [first.result, second.result, third.result]);
+      expect(added).toHaveLength(1);
+      expect(added[0].runtime).toBe("codex");
+      expect(readSweepLedgerEntries(ledgerPath)).toHaveLength(3);
+
+      // Tolerates a malformed historical line when reading/deduplicating
+      writeFileSync(ledgerPath, `${readFileSync(ledgerPath, "utf8")}{not-valid-json\n`, { mode: 0o600 });
+      expect(readSweepLedgerEntries(ledgerPath)).toHaveLength(3);
+      expect(appendMissingSweepLedgerEntries(ledgerPath, [third.result])).toHaveLength(0);
+
+      // Rejects symlink ledger target (O_NOFOLLOW) and symlinked parent dir
+      const symlinkPath = path.join(dir, "ledger-link.jsonl");
+      symlinkSync(ledgerPath, symlinkPath);
+      expect(() => appendSweepLedgerEntry(symlinkPath, third.result)).toThrow();
+      expect(() => readSweepLedgerEntries(symlinkPath)).toThrow();
+
+      const symlinkDir = path.join(dir, "nested-link");
+      symlinkSync(path.join(dir, "nested"), symlinkDir);
+      expect(() =>
+        appendSweepLedgerEntry(path.join(symlinkDir, "canary-launch-sweep.jsonl"), third.result)
+      ).toThrow();
+
+      // Rejects FIFO without blocking (O_NONBLOCK)
+      if (process.platform !== "win32") {
+        const fifoPath = path.join(dir, "sweep.fifo");
+        execFileSync("mkfifo", [fifoPath]);
+        expect(() => appendSweepLedgerEntry(fifoPath, third.result)).toThrow();
+        expect(() => readSweepLedgerEntries(fifoPath)).toThrow();
+      }
+
+      // Rejects dangling symlink at .lock promptly without busy-spinning
+      const danglingLockPath = `${ledgerPath}.lock`;
+      symlinkSync(path.join(dir, "does-not-exist"), danglingLockPath);
+      expect(() => appendSweepLedgerEntry(ledgerPath, third.result)).toThrow(/not a regular file/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

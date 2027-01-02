@@ -20,7 +20,12 @@ import { certificationEmail } from './launch-sweep/standing-account';
 import { PORTABLE_HIVRA_PROVISIONER_VERSION } from '../src/lib/infrastructure/portable-provisioner-contract';
 import { launchFromTile, offeredTileNames, openFromLaunch, waitForReady } from './launch-sweep/journey';
 import { agentEvidence, agentsStillOnRecord } from './launch-sweep/plan';
-import { SweepFailure, SweepRecorder } from './launch-sweep/result';
+import {
+  SweepFailure,
+  SweepRecorder,
+  appendSweepLedgerEntry,
+  sanitizeSweepLedgerText,
+} from './launch-sweep/result';
 import { OWN_SERVER_ONLY_TILES, SWEEP_TARGETS, selectedTargets, type SweepTarget } from './launch-sweep/targets';
 
 const ENABLED = process.env.LAUNCH_SWEEP === '1';
@@ -43,6 +48,7 @@ interface SweepEnv {
   supabaseUrl: string;
   serviceRoleKey: string;
   outDir: string;
+  ledgerPath?: string;
   checkoutSha?: string;
   expectedCanarySha?: string;
   runId: string;
@@ -78,6 +84,7 @@ function sweepEnv(): SweepEnv {
     supabaseUrl,
     serviceRoleKey,
     outDir: process.env.LAUNCH_SWEEP_OUT_DIR?.trim() || 'e2e/.launch-sweep',
+    ledgerPath: process.env.LAUNCH_SWEEP_LEDGER_PATH?.trim() || undefined,
     checkoutSha: checkoutSha(),
     expectedCanarySha,
     // One id for the whole run, shared by every worker through the env.
@@ -281,7 +288,10 @@ async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): 
         }
         recorder.result.teardown = record;
       } catch (teardownErr) {
-        const detail = teardownErr instanceof Error ? teardownErr.message.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+        const sensitiveValues = [env.email, encodeURIComponent(env.email), env.serviceRoleKey];
+        const detail = teardownErr instanceof Error
+          ? sanitizeSweepLedgerText(teardownErr.message, sensitiveValues, 140)
+          : '';
         recorder.result.teardown = {
           agentsLeft: 0,
           instancesLeft: 0,
@@ -292,7 +302,29 @@ async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): 
       recorder.done('teardown');
     }
     await session?.context.close().catch(() => undefined);
-    const file = recorder.write(env.outDir);
+    recorder.result.finishedAt = new Date().toISOString();
+    const sensitiveValues = [env.email, encodeURIComponent(env.email), env.serviceRoleKey];
+    if (env.ledgerPath) {
+      try {
+        appendSweepLedgerEntry(env.ledgerPath, recorder.result, { sensitiveValues });
+      } catch (ledgerErr) {
+        const safeErr = sanitizeSweepLedgerText(
+          ledgerErr instanceof Error ? ledgerErr.message : String(ledgerErr),
+          sensitiveValues,
+        );
+        process.stderr.write(`[launch-sweep] failed to append ledger entry: ${safeErr}\n`);
+      }
+    }
+    let file = 'unwritten';
+    try {
+      file = recorder.write(env.outDir);
+    } catch (writeErr) {
+      const safeErr = sanitizeSweepLedgerText(
+        writeErr instanceof Error ? writeErr.message : String(writeErr),
+        sensitiveValues,
+      );
+      process.stderr.write(`[launch-sweep] failed to write result JSON: ${safeErr}\n`);
+    }
     // eslint-disable-next-line no-console -- the run's one line per target
     console.log(`[launch-sweep] ${target.tile}: ${recorder.result.passed ? 'PASS' : `FAIL at ${recorder.result.failure?.stage}: ${recorder.result.failure?.reason}`}${recorder.result.privateOnly ? `; private models only: ${recorder.result.privateOnly.state}` : ''} (${file})`);
   }
