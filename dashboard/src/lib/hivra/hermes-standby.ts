@@ -1,4 +1,45 @@
-export const HERMES_STANDBY_PROVISIONER_VERSIONS: readonly string[] = ["2026.11.27.7", "2026.11.28.1", "2026.11.28.2", "2026.11.28.3", "2026.11.29.1", "2026.11.29.2", "2026.11.29.3", "2026.11.30.1", "2026.12.01.1", "2026.12.01.2", "2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4", "2026.12.03.1", "2026.12.03.2", "2026.12.07.1", "2026.12.12.1", "2026.12.13.1", "2026.12.16.1", "2026.12.16.2", "2026.12.17.1", "2026.12.17.2", "2026.12.29.1", "2026.12.29.2", "2027.01.02.1"];
+import {
+  PORTABLE_HIVRA_COMPATIBLE_PROXMOX_VERSIONS,
+  isCompatibleProxmoxProvisionerVersion,
+} from "@/lib/infrastructure/portable-provisioner-contract";
+
+const PROVISIONER_VERSION_RE = /^(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,4})$/;
+
+function parseProvisionerVersionTuple(version: string): [number, number, number, number] | null {
+  const match = PROVISIONER_VERSION_RE.exec(version);
+  if (!match) return null;
+  return [
+    Number.parseInt(match[1], 10),
+    Number.parseInt(match[2], 10),
+    Number.parseInt(match[3], 10),
+    Number.parseInt(match[4], 10),
+  ];
+}
+
+function compareProvisionerVersions(a: string, b: string): number | null {
+  const ta = parseProvisionerVersionTuple(a);
+  const tb = parseProvisionerVersionTuple(b);
+  if (!ta || !tb) return null;
+  for (let i = 0; i < 4; i++) {
+    if (ta[i] !== tb[i]) return ta[i] - tb[i];
+  }
+  return 0;
+}
+
+export function isCompatibleProxmoxVersionAtLeast(
+  version: string | undefined,
+  minimum: string,
+): boolean {
+  if (!isCompatibleProxmoxProvisionerVersion(version)) return false;
+  const cmp = compareProvisionerVersions(version, minimum);
+  return cmp !== null && cmp >= 0;
+}
+
+const HERMES_STANDBY_MIN_PROVISIONER_VERSION = "2026.11.27.7";
+export const HERMES_STANDBY_PROVISIONER_VERSIONS: readonly string[] =
+  PORTABLE_HIVRA_COMPATIBLE_PROXMOX_VERSIONS.filter((version) =>
+    isCompatibleProxmoxVersionAtLeast(version, HERMES_STANDBY_MIN_PROVISIONER_VERSION),
+  );
 export const HERMES_STANDBY_CPU_UNITS = 100;
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;

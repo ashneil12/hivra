@@ -3,6 +3,7 @@ import {
   type HostScriptResult,
 } from "@/lib/services/proxmox-instance-service";
 import { shellQuote } from "@/lib/hivra/proxmox-target";
+import { isCompatibleProxmoxVersionAtLeast } from "@/lib/hivra/hermes-standby";
 
 export type PreparedKvmImageKind =
   | "deepseek-harness"
@@ -51,18 +52,126 @@ export const HIVRA_WAKE_CAPACITY_FREE_MB_MARKER = "HIVRA_WAKE_CAPACITY_FREE_MB";
 export const BATCHED_LAUNCH_PROBE_TIMEOUT_MS = 15_000;
 const WAKE_RAM_SAFETY_MARGIN_MB = 512;
 
+export const PREPARED_IMAGE_DIGEST_CACHE_DIR = "/var/lib/hivra/verified-image-digests";
+export const PREPARED_KVM_IMAGE_KINDS: ReadonlySet<PreparedKvmImageKind> = new Set([
+  "deepseek-harness",
+  "ubuntu-qga",
+  "agent-zero",
+  "bux-dependencies",
+  "universal-base",
+]);
+export const STOCK_QGA_AGENT_KINDS: readonly string[] = [
+  "claude", "codex", "openclaw", "deepseek-harness", "agent-zero", "catalog-app", "openbot", "nuphos", "aeon", "linux-server",
+];
+export const UNIVERSAL_BASE_AGENT_KINDS: readonly string[] = [
+  "catalog-app", "openbot", "nuphos", "hermes", "claude", "codex", "openclaw", "agent-zero", "aeon",
+];
+export const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
+const UNIVERSAL_BASE_MIN_PROVISIONER_VERSION = "2026.12.02.1";
+const STOCK_QGA_MIN_PROVISIONER_VERSION = "2026.11.27.4";
+const OPTIONAL_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS = 10;
+
+export { isCompatibleProxmoxVersionAtLeast };
+
+function assertValidPreparedKvmImage(image: PreparedKvmImage): void {
+  if (!PREPARED_KVM_IMAGE_KINDS.has(image.kind)) {
+    throw new Error("unsupported prepared KVM image kind");
+  }
+  if (!/^[a-f0-9]{64}$/.test(image.digest)) {
+    throw new Error("prepared KVM image digest must be 64 lowercase hex characters");
+  }
+}
+
+export function supportsPreparedKvmImage(
+  kind: PreparedKvmImage["kind"],
+  version: string | undefined,
+  agentKind: string,
+): boolean {
+  if (kind === "universal-base") {
+    return isCompatibleProxmoxVersionAtLeast(version, UNIVERSAL_BASE_MIN_PROVISIONER_VERSION)
+      && UNIVERSAL_BASE_AGENT_KINDS.includes(agentKind);
+  }
+  if (kind === "agent-zero" || kind === "bux-dependencies") {
+    return isCompatibleProxmoxVersionAtLeast(version, PREPARED_RUNTIME_BUNDLE_VERSION)
+      && (kind === "agent-zero" ? agentKind === kind : agentKind === "claude" || agentKind === "codex");
+  }
+  if (kind === "ubuntu-qga") {
+    return isCompatibleProxmoxVersionAtLeast(version, STOCK_QGA_MIN_PROVISIONER_VERSION)
+      && STOCK_QGA_AGENT_KINDS.includes(agentKind);
+  }
+  if (kind === "deepseek-harness") {
+    return isCompatibleProxmoxVersionAtLeast(version, STOCK_QGA_MIN_PROVISIONER_VERSION)
+      && agentKind === "deepseek-harness";
+  }
+  return false;
+}
+
 export function preparedKvmImagePath(image: PreparedKvmImage): string {
+  assertValidPreparedKvmImage(image);
   return `/var/lib/vz/template/iso/hivra-${image.kind}-${image.digest}.qcow2`;
 }
 
-export function preparedKvmImageGate(image: PreparedKvmImage): string {
+export function preparedKvmImageGate(
+  image: PreparedKvmImage,
+  options?: { hashTimeoutSeconds?: number },
+): string {
+  assertValidPreparedKvmImage(image);
   const diskGiB = image.kind === "agent-zero" ? 24 : 8;
+  const stampName = `${image.kind}-${image.digest}.stamp`;
+  const hashTimeoutSeconds = options?.hashTimeoutSeconds;
+  const hashCmd = typeof hashTimeoutSeconds === "number" && Number.isInteger(hashTimeoutSeconds) && hashTimeoutSeconds > 0
+    ? `timeout -k 2s ${hashTimeoutSeconds}s sha256sum --check --status`
+    : "sha256sum --check --status";
   return `PREPARED_IMAGE=${shellQuote(preparedKvmImagePath(image))}
 [ -f "$PREPARED_IMAGE" ] && [ ! -L "$PREPARED_IMAGE" ] \\
-  && [ "$(stat -c '%u:%g:%a:%h' -- "$PREPARED_IMAGE")" = '0:0:444:1' ] \\
+  && [ "$(LC_ALL=C stat -c '%u:%g:%a:%h' -- "$PREPARED_IMAGE")" = '0:0:444:1' ] \\
   || { echo 'prepared KVM image is missing or not a read-only root-owned file' >&2; exit 1; }
-printf '%s  %s\\n' ${shellQuote(image.digest)} "$PREPARED_IMAGE" | sha256sum --check --status \\
-  || { echo 'prepared KVM image digest mismatch' >&2; exit 1; }
+PREPARED_STAMP_DIR=${shellQuote(PREPARED_IMAGE_DIGEST_CACHE_DIR)}
+PREPARED_STAMP_PARENT="$(dirname -- "$PREPARED_STAMP_DIR")"
+PREPARED_STAMP_FILE="$PREPARED_STAMP_DIR/"${shellQuote(stampName)}
+PREPARED_IMAGE_IDENTITY=""
+PREPARED_DIGEST_CACHED=0
+if [ "$(id -u)" = 0 ]; then
+  PREPARED_IMAGE_IDENTITY="$(LC_ALL=C stat -c '%u:%g:%a:%h:%d:%i:%s:%.Y:%.Z' -- "$PREPARED_IMAGE" 2>/dev/null || true)"
+  if [[ "$PREPARED_IMAGE_IDENTITY" =~ ^0:0:444:1:[0-9]+:[0-9]+:[0-9]+:[0-9]+(\\.[0-9]+)?:[0-9]+(\\.[0-9]+)?$ ]] \\
+    && [ -d "$PREPARED_STAMP_PARENT" ] && [ ! -L "$PREPARED_STAMP_PARENT" ] \\
+    && [[ "$(LC_ALL=C stat -c '%u:%g:%a' -- "$PREPARED_STAMP_PARENT" 2>/dev/null || true)" =~ ^0:0:[0-7][0145][0145]$ ]] \\
+    && [ -d "$PREPARED_STAMP_DIR" ] && [ ! -L "$PREPARED_STAMP_DIR" ] \\
+    && [ "$(LC_ALL=C stat -c '%u:%g:%a' -- "$PREPARED_STAMP_DIR" 2>/dev/null || true)" = '0:0:700' ] \\
+    && [ -f "$PREPARED_STAMP_FILE" ] && [ ! -L "$PREPARED_STAMP_FILE" ] \\
+    && [ "$(LC_ALL=C stat -c '%u:%g:%a:%h' -- "$PREPARED_STAMP_FILE" 2>/dev/null || true)" = '0:0:600:1' ] \\
+    && [ "$(LC_ALL=C stat -c '%s' -- "$PREPARED_STAMP_FILE" 2>/dev/null || echo 999)" -le 256 ] \\
+    && [ "$(head -c 257 -- "$PREPARED_STAMP_FILE" 2>/dev/null || true)" = "\${PREPARED_IMAGE_IDENTITY}:"${shellQuote(image.digest)} ]; then
+    PREPARED_DIGEST_CACHED=1
+  fi
+fi
+if [ "$PREPARED_DIGEST_CACHED" != 1 ]; then
+  printf '%s  %s\\n' ${shellQuote(image.digest)} "$PREPARED_IMAGE" | ${hashCmd} \\
+    || { echo 'prepared KVM image digest mismatch' >&2; exit 1; }
+  if [ "$(id -u)" = 0 ] && [[ "$PREPARED_IMAGE_IDENTITY" =~ ^0:0:444:1:[0-9]+:[0-9]+:[0-9]+:[0-9]+(\\.[0-9]+)?:[0-9]+(\\.[0-9]+)?$ ]]; then
+    PREPARED_IMAGE_IDENTITY_AFTER="$(LC_ALL=C stat -c '%u:%g:%a:%h:%d:%i:%s:%.Y:%.Z' -- "$PREPARED_IMAGE" 2>/dev/null || true)"
+    if [ "$PREPARED_IMAGE_IDENTITY_AFTER" = "$PREPARED_IMAGE_IDENTITY" ]; then
+      (
+        umask 077
+        STAMP_TMP=""
+        trap 'rm -f -- "\${STAMP_TMP:-}"' EXIT
+        [ -L "$PREPARED_STAMP_PARENT" ] || [ -L "$PREPARED_STAMP_DIR" ] && exit 0
+        if [ -d "$PREPARED_STAMP_PARENT" ]; then
+          [[ "$(LC_ALL=C stat -c '%u:%g:%a' -- "$PREPARED_STAMP_PARENT" 2>/dev/null || true)" =~ ^0:0:[0-7][0145][0145]$ ]] || exit 0
+        else
+          install -d -o root -g root -m 0755 "$PREPARED_STAMP_PARENT" 2>/dev/null || exit 0
+        fi
+        install -d -o root -g root -m 0700 "$PREPARED_STAMP_DIR" 2>/dev/null || exit 0
+        [ ! -L "$PREPARED_STAMP_DIR" ] && [ "$(LC_ALL=C stat -c '%u:%g:%a' -- "$PREPARED_STAMP_DIR" 2>/dev/null || true)" = '0:0:700' ] || exit 0
+        STAMP_TMP="$(mktemp "$PREPARED_STAMP_DIR/.stamp.XXXXXX" 2>/dev/null)" || exit 0
+        chmod 0600 "$STAMP_TMP" 2>/dev/null || exit 0
+        printf '%s:%s\\n' "$PREPARED_IMAGE_IDENTITY" ${shellQuote(image.digest)} > "$STAMP_TMP" \\
+          && mv -fT -- "$STAMP_TMP" "$PREPARED_STAMP_FILE" 2>/dev/null \\
+          && STAMP_TMP="" || true
+      ) || true
+    fi
+  fi
+fi
 qemu-img info --output=json "$PREPARED_IMAGE" | python3 -I -B -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -74,24 +183,35 @@ sys.exit(0 if d.get("format") == "qcow2" and d.get("virtual-size") == ${diskGiB}
 
 function buildPreparedImageProbeSection(spec: PreparedImageProbeSpec): string {
   if (spec.mode === "explicit_with_fallback") {
-    return `if (
+    return `PREPARED_EXPLICIT_RC=0
+(
   set -euo pipefail
   ${preparedKvmImageGate(spec.explicit)}
-); then
+) || PREPARED_EXPLICIT_RC=$?
+if [ "$PREPARED_EXPLICIT_RC" = 0 ]; then
   printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER} explicit\\n'
-elif (
-  set -euo pipefail
-  ${preparedKvmImageGate(spec.fallback)}
-); then
-  printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER} fallback\\n'
 else
-  printf '${HIVRA_PREPARED_IMAGE_FAILED_MARKER}\\n'
+  PREPARED_FALLBACK_RC=0
+  (
+    set -euo pipefail
+    ${preparedKvmImageGate(spec.fallback, { hashTimeoutSeconds: OPTIONAL_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS })}
+  ) || PREPARED_FALLBACK_RC=$?
+  if [ "$PREPARED_FALLBACK_RC" = 0 ]; then
+    printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER} fallback\\n'
+  else
+    printf '${HIVRA_PREPARED_IMAGE_FAILED_MARKER}\\n'
+  fi
 fi`;
   }
-  return `if (
+  const gate = spec.mode === "optional"
+    ? preparedKvmImageGate(spec.image, { hashTimeoutSeconds: OPTIONAL_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS })
+    : preparedKvmImageGate(spec.image);
+  return `PREPARED_IMAGE_RC=0
+(
   set -euo pipefail
-  ${preparedKvmImageGate(spec.image)}
-); then
+  ${gate}
+) || PREPARED_IMAGE_RC=$?
+if [ "$PREPARED_IMAGE_RC" = 0 ]; then
   printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER}\\n'
 else
   printf '${HIVRA_PREPARED_IMAGE_FAILED_MARKER}\\n'
@@ -99,9 +219,14 @@ fi`;
 }
 
 function buildResourceMaximumProbeSection(spec: ResourceMaximumProbeSpec): string {
+  if (!Number.isFinite(spec.maximumCpu) || spec.maximumCpu <= 0
+    || !Number.isFinite(spec.maximumRamMb) || spec.maximumRamMb <= 0) {
+    throw new Error("resource maximum probe requires finite positive CPU and RAM bounds");
+  }
   const requiredCpu = Math.ceil(spec.maximumCpu);
   const requiredRamMb = Math.ceil(spec.maximumRamMb);
-  return `if (
+  return `RESOURCE_MAX_RC=0
+(
   set -euo pipefail
   HOST_CPU="$(nproc)"
   HOST_RAM_MB="$(awk '$1=="MemTotal:" {print int($2/1024)}' /proc/meminfo)"
@@ -110,9 +235,8 @@ function buildResourceMaximumProbeSection(spec: ResourceMaximumProbeSpec): strin
   [ "$HOST_CPU" -ge ${requiredCpu} ] && [ "$HOST_RAM_MB" -ge ${requiredRamMb} ] \\
     || { echo "resource maximum exceeds selected host totals" >&2; exit 1; }
   printf '${HIVRA_RESOURCE_MAXIMUM_FITS_MARKER} %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"
-); then
-  :
-else
+) || RESOURCE_MAX_RC=$?
+if [ "$RESOURCE_MAX_RC" != 0 ]; then
   printf '${HIVRA_RESOURCE_MAXIMUM_EXCEEDED_MARKER}\\n'
 fi`;
 }
@@ -128,14 +252,16 @@ fi`;
 
 export function buildBatchedLaunchHostProbeScript(spec: BatchedLaunchHostProbeSpec): string {
   const sections: string[] = ["set -uo pipefail"];
-  if (spec.preparedImage) {
-    sections.push(buildPreparedImageProbeSection(spec.preparedImage));
-  }
+  // Run fast host probes first so a cold optional prepared-image hash can never
+  // starve resourceMaximum or wakeCapacity inside the shared SSH deadline.
   if (spec.resourceMaximum) {
     sections.push(buildResourceMaximumProbeSection(spec.resourceMaximum));
   }
   if (spec.wakeCapacity) {
     sections.push(buildWakeCapacityProbeSection());
+  }
+  if (spec.preparedImage) {
+    sections.push(buildPreparedImageProbeSection(spec.preparedImage));
   }
   return sections.join("\n");
 }

@@ -521,6 +521,7 @@ describe("POST /api/hivra/agents", () => {
     "HIVRA_CANARY_AGENT_ZERO_IMAGE_HOST",
     "HIVRA_CANARY_AGENT_ZERO_IMAGE_SHA256",
     "HIVRA_CANARY_AGENT_ZERO_IMAGE_USER_ID",
+    "HIVRA_UNIVERSAL_BASE_IMAGE_SHA256",
     "VERCEL",
     "VERCEL_ENV",
     "VERCEL_PROJECT_PRODUCTION_URL",
@@ -1621,6 +1622,105 @@ describe("POST /api/hivra/agents", () => {
       expect(kickoff?.includes(`HIVRA_HERMES_IMAGE_SHA256='${digest}'`)).toBe(baked);
       expect(kickoff).not.toContain("b".repeat(64));
     }
+  });
+
+  it.each([
+    ["hermes without dedicated pilot uses universal-base on current Canary release", "hermes", null, true],
+    ["hermes with dedicated pilot keeps baked Hermes image instead of universal-base", "hermes", "d".repeat(64), false],
+    ["openclaw uses universal-base on current Canary release", "openclaw", null, true],
+    ["ubuntu-server skips universal-base until host provisioner adds linux-server support", "linux-desktop", null, false],
+  ] as const)("selects universal-base safely across runtimes on current Canary provisioner (%s)", async (
+    _case, type, hermesPilotSha, expectUniversalBase,
+  ) => {
+    const universalSha = "e".repeat(64);
+    enableManagedGvisorQaFixture({
+      VERCEL_TARGET_ENV: "canary",
+      VERCEL_GIT_COMMIT_REF: "canary",
+      HIVRA_UNIVERSAL_BASE_IMAGE_SHA256: universalSha,
+    });
+    mockCanaryLaunchPilot = hermesPilotSha
+      ? { pilot: "hermes", host_id: "fixturenode7", image_sha256: hermesPilotSha, owner_id: null, standby_enabled: false }
+      : null;
+    mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+      ok: true, targetId: "fixturenode7", provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      env: {
+        PROXMOX_NODE: "fixturenode7", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1", PROXMOX_VMID_START: "200",
+      },
+    });
+    mockRunProxmoxHostScript.mockReset().mockImplementation(async (script: string) => {
+      if (script.includes("HIVRA_PREPARED_IMAGE_VERIFIED")) {
+        return { ok: true, stdout: "HIVRA_PREPARED_IMAGE_VERIFIED\nHIVRA_WAKE_CAPACITY_FREE_MB 16384\n" };
+      }
+      if (script.includes("HIVRA_PROVISION_RESULT")) {
+        return { ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n' };
+      }
+      return { ok: true, stdout: "HIVRA_ALLOCATION_VERIFIED 200\n" };
+    });
+
+    const body = type === "linux-desktop"
+      ? { type: "linux-desktop", computerProfile: "ubuntu-server", name: "UBUNTU_BASE_FIXTURE", cpu: 2, ram: 4, browser: false }
+      : { type, name: "UNIVERSAL_BASE_FIXTURE", cpu: 2, ram: 4 };
+    const prevAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    if (type === "linux-desktop") {
+      process.env.NEXT_PUBLIC_APP_URL = "https://canary.hermesos.cloud";
+      mockTunnelConfigured = true;
+      mockCreateBoxTunnel.mockResolvedValue({
+        token: "synthetic-tunnel", url: "https://fixture.example.test", tunnelId: "fixture-tunnel", hostname: "fixture.example.test",
+      });
+    }
+    let response: Response;
+    try {
+      response = await POST(makeRequest(body) as never);
+    } finally {
+      if (prevAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+      else process.env.NEXT_PUBLIC_APP_URL = prevAppUrl;
+    }
+    expect(response.status).toBe(201);
+
+    const kickoff = mockRunProxmoxHostScript.mock.calls
+      .map(([script]) => String(script))
+      .find(script => script.includes("HIVRA_PROVISION_RESULT"));
+    expect(kickoff).toBeDefined();
+    expect(kickoff?.includes("HIVRA_PREPARED_RUNTIME='universal-base'")).toBe(expectUniversalBase);
+    expect(kickoff?.includes(`hivra-universal-base-${universalSha}.qcow2`)).toBe(expectUniversalBase);
+    if (hermesPilotSha) {
+      expect(kickoff).toContain(`HIVRA_HERMES_IMAGE_SHA256='${hermesPilotSha}'`);
+    }
+  });
+
+  it("refuses malformed DB pilot image digests with 503 instead of throwing", async () => {
+    enableManagedGvisorQaFixture({
+      VERCEL_TARGET_ENV: "canary",
+      VERCEL_GIT_COMMIT_REF: "canary",
+    });
+    mockCanaryLaunchPilot = {
+      pilot: "bux-dependencies",
+      host_id: "fixturenode7",
+      image_sha256: "INVALID_DIGEST",
+      owner_id: "user_fixture1",
+      standby_enabled: false,
+    };
+    mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+      ok: true, targetId: "fixturenode7", provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      env: {
+        PROXMOX_NODE: "fixturenode7", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1", PROXMOX_VMID_START: "200",
+      },
+    });
+    const response = await POST(makeRequest({ type: "codex", name: "BAD_PILOT_SHA", cpu: 2, ram: 4 }) as never);
+    expect(response.status).toBe(503);
+    expect(mockAgentInsert).not.toHaveBeenCalled();
   });
 
   it.each(["2026.11.27.7", "2026.11.28.1"])("reads and removes Hermes pilot settings on sealed host %s in the same deployment", async (provisionerVersion) => {

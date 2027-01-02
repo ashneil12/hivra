@@ -1,4 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   BATCHED_LAUNCH_PROBE_TIMEOUT_MS,
   buildBatchedLaunchHostProbeScript,
@@ -8,11 +12,14 @@ import {
   HIVRA_RESOURCE_MAXIMUM_FITS_MARKER,
   HIVRA_WAKE_CAPACITY_FREE_MB_MARKER,
   parseBatchedLaunchHostProbeOutput,
+  PREPARED_IMAGE_DIGEST_CACHE_DIR,
   preparedKvmImageGate,
   preparedKvmImagePath,
   runBatchedLaunchHostProbes,
+  supportsPreparedKvmImage,
   type PreparedKvmImage,
 } from "@/lib/hivra/launch-host-probes";
+import { PORTABLE_HIVRA_PROVISIONER_VERSION } from "@/lib/infrastructure/portable-provisioner-contract";
 
 const EXPLICIT_IMAGE: PreparedKvmImage = {
   kind: "ubuntu-qga",
@@ -31,12 +38,166 @@ const AGENT_ZERO_IMAGE: PreparedKvmImage = {
 
 describe("launch-host-probes", () => {
   describe("preparedKvmImagePath and preparedKvmImageGate", () => {
-    it("formats the canonical iso path and enforces 24 GiB only for agent-zero", () => {
+    it("formats the canonical iso path, enforces 24 GiB only for agent-zero, and rejects invalid kind or digest", () => {
       expect(preparedKvmImagePath(EXPLICIT_IMAGE)).toBe(
         `/var/lib/vz/template/iso/hivra-ubuntu-qga-${"a".repeat(64)}.qcow2`,
       );
       expect(preparedKvmImageGate(EXPLICIT_IMAGE)).toContain("== 8 * 1024**3");
       expect(preparedKvmImageGate(AGENT_ZERO_IMAGE)).toContain("== 24 * 1024**3");
+      expect(() => preparedKvmImageGate({ kind: "universal-base", digest: "not-a-digest" })).toThrow();
+      expect(() =>
+        preparedKvmImagePath({ kind: "../etc" as PreparedKvmImage["kind"], digest: "a".repeat(64) }),
+      ).toThrow();
+      expect(() =>
+        preparedKvmImageGate({ kind: "../etc" as PreparedKvmImage["kind"], digest: "a".repeat(64) }),
+      ).toThrow();
+      expect(
+        supportsPreparedKvmImage("unknown-kind" as PreparedKvmImage["kind"], PORTABLE_HIVRA_PROVISIONER_VERSION, "unknown-kind"),
+      ).toBe(false);
+      expect(supportsPreparedKvmImage("agent-zero", PORTABLE_HIVRA_PROVISIONER_VERSION, "agent-zero")).toBe(true);
+      expect(supportsPreparedKvmImage("bux-dependencies", PORTABLE_HIVRA_PROVISIONER_VERSION, "codex")).toBe(true);
+      expect(supportsPreparedKvmImage("deepseek-harness", PORTABLE_HIVRA_PROVISIONER_VERSION, "deepseek-harness")).toBe(true);
+      expect(supportsPreparedKvmImage("ubuntu-qga", PORTABLE_HIVRA_PROVISIONER_VERSION, "linux-server")).toBe(true);
+    });
+
+    it("caches verified root-owned image digests by inode+ctime and invalidates on file or stamp tamper", () => {
+      const fixture = mkdtempSync(path.join(tmpdir(), "hivra-digest-cache-"));
+      try {
+        const isoDir = path.join(fixture, "iso");
+        const stampDir = path.join(fixture, "stamps");
+        const shaCountFile = path.join(fixture, "sha-count");
+        mkdirSync(isoDir, { mode: 0o755 });
+        const content = "fixture universal-base image payload";
+        const digest = createHash("sha256").update(content).digest("hex");
+        const imageFile = path.join(isoDir, `hivra-universal-base-${digest}.qcow2`);
+        const stampFile = path.join(stampDir, `universal-base-${digest}.stamp`);
+        writeFileSync(imageFile, content);
+        chmodSync(imageFile, 0o444);
+
+        const gate = preparedKvmImageGate({ kind: "universal-base", digest })
+          .replaceAll("/var/lib/vz/template/iso", isoDir)
+          .replaceAll(PREPARED_IMAGE_DIGEST_CACHE_DIR, stampDir);
+
+        const runGate = (info: object = { format: "qcow2", "virtual-size": 8 * 1024 ** 3 }) =>
+          spawnSync("bash", ["-s"], {
+            input: `set -euo pipefail
+id() { if [ "\${1:-}" = "-u" ]; then echo 0; else command id "$@"; fi; }
+install() {
+  local args=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -o|-g) shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  command install "\${args[@]}"
+}
+stat() {
+  if [ "\${1:-}" = "-c" ]; then
+    local fmt="$2"
+    shift 2
+    case "$fmt" in
+      "%u:%g:%a:%h:%d:%i:%s:%.Y:%.Z")
+        local rest
+        rest="$(LC_ALL=C command stat -c '%a:%h:%d:%i:%s:%.Y:%.Z' "$@")"
+        printf '0:0:%s\\n' "$rest"
+        return 0
+        ;;
+      "%u:%g:%a:%h")
+        local rest
+        rest="$(LC_ALL=C command stat -c '%a:%h' "$@")"
+        printf '0:0:%s\\n' "$rest"
+        return 0
+        ;;
+      "%u:%g:%a")
+        local rest
+        rest="$(LC_ALL=C command stat -c '%a' "$@")"
+        printf '0:0:%s\\n' "$rest"
+        return 0
+        ;;
+      *)
+        command stat -c "$fmt" "$@"
+        return $?
+        ;;
+    esac
+  fi
+  command stat "$@"
+}
+sha256sum() {
+  echo 1 >> ${JSON.stringify(shaCountFile)}
+  command sha256sum "$@"
+}
+qemu-img() { printf '%s' "$IMAGE_INFO"; }
+${gate}`,
+            env: { ...process.env, IMAGE_INFO: JSON.stringify(info) },
+            encoding: "utf8",
+          });
+
+        const shaRuns = () =>
+          readFileSync(shaCountFile, "utf8").trim().split("\n").filter(Boolean).length;
+
+        // 1st run: cold cache -> hashes once and writes 0600 stamp.
+        expect(runGate()).toMatchObject({ status: 0 });
+        expect(shaRuns()).toBe(1);
+
+        // 2nd run: warm cache hit -> skips sha256sum, still enforces qemu-img info.
+        expect(runGate()).toMatchObject({ status: 0 });
+        expect(shaRuns()).toBe(1);
+        expect(runGate({ format: "qcow2", "virtual-size": 8 * 1024 ** 3, "backing-filename": "evil.img" })).toMatchObject({ status: 1 });
+        expect(shaRuns()).toBe(1);
+
+        // Tampered stamp permissions (0644) -> cache invalidated -> re-hashes.
+        chmodSync(stampFile, 0o644);
+        expect(runGate()).toMatchObject({ status: 0 });
+        expect(shaRuns()).toBe(2);
+
+        // Symlinked stamp -> cache invalidated -> re-hashes.
+        const decoy = path.join(fixture, "decoy.stamp");
+        writeFileSync(decoy, "fake");
+        rmSync(stampFile);
+        symlinkSync(decoy, stampFile);
+        expect(runGate()).toMatchObject({ status: 0 });
+        expect(shaRuns()).toBe(3);
+
+        // Mutated image file (new content, kept 0444) -> inode/mtime/ctime changed -> re-hashes and FAILS CLOSED.
+        chmodSync(imageFile, 0o644);
+        writeFileSync(imageFile, "tampered universal-base image payload!!");
+        chmodSync(imageFile, 0o444);
+        const tampered = runGate();
+        expect(tampered.status).toBe(1);
+        expect(tampered.stderr).toContain("digest mismatch");
+        expect(shaRuns()).toBe(4);
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
+    });
+
+    it("keeps hivra-bake-universal-base.sh syntactically valid and SHA-256 pinned in sync with provision-claude-code-box.sh", () => {
+      const bakePath = path.join(process.cwd(), "scripts/hivra-bake-universal-base.sh");
+      const provPath = path.join(process.cwd(), "provisioner/provision-claude-code-box.sh");
+      const check = spawnSync("bash", ["-n", bakePath], { encoding: "utf8" });
+      expect({ status: check.status, stderr: check.stderr }).toEqual({ status: 0, stderr: "" });
+
+      const bake = readFileSync(bakePath, "utf8");
+      const prov = readFileSync(provPath, "utf8");
+      expect(bake).toContain("virt-resize --expand");
+      expect(bake).toContain('--run "$CUSTOMIZE_SCRIPT"');
+      expect(bake).not.toContain("--run-command 'set -euo pipefail");
+      expect(bake).toContain("/etc/ssh/ssh_host_*");
+      expect(bake).toContain("hivra-base-image=");
+      for (const name of [
+        "NODE_VERSION",
+        "NODE_LINUX_X64_SHA256",
+        "CLOUDFLARED_VERSION",
+        "CLOUDFLARED_LINUX_AMD64_SHA256",
+        "TTYD_VERSION",
+        "TTYD_LINUX_X64_SHA256",
+      ]) {
+        const bakeMatch = bake.match(new RegExp(`^${name}="([^"]+)"`, "m"));
+        const provMatch = prov.match(new RegExp(`^${name}="\\$\\{${name}:-([^}]+)\\}"`, "m"));
+        expect(bakeMatch?.[1]).toBeTruthy();
+        expect(bakeMatch?.[1]).toBe(provMatch?.[1]);
+      }
     });
   });
 
@@ -85,6 +246,25 @@ describe("launch-host-probes", () => {
       expect(script).toContain(HIVRA_PREPARED_IMAGE_VERIFIED_MARKER);
       expect(script).toContain(HIVRA_RESOURCE_MAXIMUM_FITS_MARKER);
       expect(script).toContain(HIVRA_WAKE_CAPACITY_FREE_MB_MARKER);
+      // Fast host probes must run before preparedImage so a slow optional hash
+      // cannot starve resourceMaximum or wakeCapacity inside the shared SSH deadline.
+      expect(script.indexOf(HIVRA_RESOURCE_MAXIMUM_FITS_MARKER)).toBeLessThan(
+        script.indexOf(HIVRA_PREPARED_IMAGE_VERIFIED_MARKER),
+      );
+      expect(script.indexOf(HIVRA_WAKE_CAPACITY_FREE_MB_MARKER)).toBeLessThan(
+        script.indexOf(HIVRA_PREPARED_IMAGE_VERIFIED_MARKER),
+      );
+
+      const optionalScript = buildBatchedLaunchHostProbeScript({
+        preparedImage: { mode: "optional", image: FALLBACK_IMAGE },
+        resourceMaximum: { maximumCpu: 2, maximumRamMb: 4096 },
+      });
+      expect(optionalScript).toContain("timeout -k 2s 10s sha256sum --check --status");
+      expect(() =>
+        buildBatchedLaunchHostProbeScript({
+          resourceMaximum: { maximumCpu: 0, maximumRamMb: 4096 },
+        }),
+      ).toThrow();
     });
   });
 
