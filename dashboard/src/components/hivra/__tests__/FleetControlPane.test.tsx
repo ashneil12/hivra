@@ -27,8 +27,9 @@ jest.mock("@/lib/hivra/agent-api", () => ({
 }));
 
 const replace = jest.fn();
+const prefetch = jest.fn();
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ replace, push: jest.fn(), prefetch: jest.fn() }),
+  useRouter: () => ({ replace, push: jest.fn(), prefetch }),
 }));
 
 let appOpenAtHome = false;
@@ -303,9 +304,144 @@ describe("FleetControlPane", () => {
     mockedUseWorkspaceAgents.mockReturnValue(state({ loading: true }));
     const view = render(<FleetControlPane />);
     expect(replace).not.toHaveBeenCalled();
+    expect(prefetch).toHaveBeenCalledWith("/dashboard/agent/codex?tab=chat");
     mockedUseWorkspaceAgents.mockReturnValue(state());
     view.rerender(<FleetControlPane />);
     expect(replace).toHaveBeenCalledWith("/dashboard/agent/codex?tab=chat");
+  });
+
+  it("resumes a Hivra agent as soon as Hivra settles without waiting on legacy Hermes instances", () => {
+    appOpenAtHome = true;
+    opened(["x-codex", "chat"]);
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [codex], loading: true, hivraSettled: true, hermesSettled: false, attachedSettled: false }),
+    );
+    const view = render(<FleetControlPane />);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/dashboard/agent/codex?tab=chat");
+    expect(screen.getByText("Opening CODEX_AGENT…")).toBeInTheDocument();
+
+    // Settling the remaining source later must not trigger a duplicate replace.
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [codex, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: true }),
+    );
+    view.rerender(<FleetControlPane />);
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("resumes a Hermes instance as soon as Hermes settles without waiting on Hivra", () => {
+    appOpenAtHome = true;
+    opened(["h-one", "chat"]);
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [hermes], loading: true, hermesSettled: true, hivraSettled: false, attachedSettled: false }),
+    );
+    render(<FleetControlPane />);
+    expect(prefetch).toHaveBeenCalledWith("/dashboard/instances/one");
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/dashboard/instances/one");
+  });
+
+  it("waits for both Hivra and attached reads before resuming an attached agent, without waiting on Hermes", () => {
+    appOpenAtHome = true;
+    const attachmentId = "44444444-4444-4444-8444-444444444444";
+    const added = agent(`a-${attachmentId}`, "Codex on MY_UBUNTU_DESKTOP", {
+      id: "ubuntu",
+      href: "/dashboard/agent/ubuntu?tab=chat",
+      attachment: { id: attachmentId, computerId: "ubuntu", computerName: "MY_UBUNTU_DESKTOP", phase: "attached" },
+    });
+    opened([`a-${attachmentId}`, "chat"]);
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, added], loading: true, hivraSettled: true, attachedSettled: false, hermesSettled: false }),
+    );
+    const view = render(<FleetControlPane />);
+    expect(replace).not.toHaveBeenCalled();
+
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, added], loading: true, hivraSettled: true, attachedSettled: true, hermesSettled: false }),
+    );
+    view.rerender(<FleetControlPane />);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/dashboard/agent/ubuntu?tab=chat");
+  });
+
+  it("keeps the app-open doorway up while attached agents are still settling even after Hivra and Hermes finish", () => {
+    appOpenAtHome = true;
+    const attachmentId = "55555555-5555-4555-8555-555555555555";
+    const added = agent(`a-${attachmentId}`, "Codex on MY_UBUNTU_DESKTOP", {
+      id: "ubuntu",
+      href: "/dashboard/agent/ubuntu?tab=chat",
+      attachment: { id: attachmentId, computerId: "ubuntu", computerName: "MY_UBUNTU_DESKTOP", phase: "attached" },
+    });
+    opened([`a-${attachmentId}`, "chat"]);
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: false }),
+    );
+    const view = render(<FleetControlPane />);
+    expect(screen.getByText("Loading your agents and computers…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where will you work?" })).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes, added], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: true }),
+    );
+    view.rerender(<FleetControlPane />);
+    expect(screen.getByText("Opening Codex on MY_UBUNTU_DESKTOP…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where will you work?" })).not.toBeInTheDocument();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/dashboard/agent/ubuntu?tab=chat");
+  });
+
+  it("drops the app-open doorway cleanly to the Home list if the attached read fails, omits the recent target, or Hivra fails", () => {
+    appOpenAtHome = true;
+    const attachmentId = "66666666-6666-4666-8666-666666666666";
+    opened([`a-${attachmentId}`, "chat"]);
+
+    // 1) Clean settle that omits the remembered attached agent (e.g. deleted).
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: false }),
+    );
+    const view = render(<FleetControlPane />);
+    expect(screen.getByText("Loading your agents and computers…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where will you work?" })).not.toBeInTheDocument();
+
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: true }),
+    );
+    view.rerender(<FleetControlPane />);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Where will you work?" })).toBeInTheDocument();
+    view.unmount();
+
+    // 2) Attached read fails.
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({
+        agents: [ubuntu, hermes],
+        loading: false,
+        hivraSettled: true,
+        hermesSettled: true,
+        attachedSettled: true,
+        attachedError: "Unavailable",
+      }),
+    );
+    const failedAttached = render(<FleetControlPane />);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Where will you work?" })).toBeInTheDocument();
+    failedAttached.unmount();
+
+    // 3) Hivra already failed while attached is still pending -> no need to wait on attached.
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({
+        agents: [ubuntu, hermes],
+        loading: false,
+        hivraSettled: true,
+        hermesSettled: true,
+        attachedSettled: false,
+        hivraError: "Unavailable",
+      }),
+    );
+    render(<FleetControlPane />);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Where will you work?" })).toBeInTheDocument();
   });
 
   it("makes the opening action explicit and does not call a stopped resource open", () => {

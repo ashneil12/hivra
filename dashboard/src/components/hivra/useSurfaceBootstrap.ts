@@ -299,25 +299,57 @@ async function probeRuntime(metadataUrl: string, pathname: string, signal: Abort
  */
 export interface SurfaceMetadataCache {
   read(metadataUrl: string, token: string, fresh?: boolean): Promise<SurfaceMetadata>;
+  /**
+   * Returns an already-verified, still-fresh reusable metadata answer
+   * synchronously for this URL and credential, or null if none is ready yet.
+   */
+  peek?(metadataUrl: string, token: string): SurfaceMetadata | null;
 }
 export function createSurfaceMetadataCache(): SurfaceMetadataCache {
-  const entries = new Map<string, { token: string; result: Promise<SurfaceMetadata> }>();
+  const entries = new Map<string, { token: string; result: Promise<SurfaceMetadata>; resolved: SurfaceMetadata | null }>();
+  const isExpired = (resolved: SurfaceMetadata | null) =>
+    resolved !== null && Date.now() - resolved.fetchedAt >= SURFACE_RECHECK_INTERVAL_MS;
   return {
+    peek(metadataUrl, token) {
+      const known = entries.get(metadataUrl);
+      if (!known || known.token !== token || !known.resolved) return null;
+      if (isExpired(known.resolved)) {
+        entries.delete(metadataUrl);
+        return null;
+      }
+      return known.resolved;
+    },
     read(metadataUrl, token, fresh = false) {
       const known = entries.get(metadataUrl);
-      if (known && known.token === token && !fresh) return known.result;
+      if (known && known.token === token && !fresh) {
+        if (isExpired(known.resolved)) {
+          entries.delete(metadataUrl);
+        } else {
+          return known.result;
+        }
+      }
       if (entries.size >= 128 && !entries.has(metadataUrl)) {
         const oldest = entries.keys().next().value;
         if (oldest !== undefined) entries.delete(oldest);
       }
-      const entry = { token, result: fetchMetadata(metadataUrl) };
+      const entry: { token: string; result: Promise<SurfaceMetadata>; resolved: SurfaceMetadata | null } = {
+        token,
+        result: fetchMetadata(metadataUrl),
+        resolved: null,
+      };
       entries.set(metadataUrl, entry);
       const forget = () => { if (entries.get(metadataUrl) === entry) entries.delete(metadataUrl); };
       void entry.result.then((result) => {
         const record = result.metadata && typeof result.metadata === "object" ? result.metadata as Record<string, unknown> : null;
         const reusable = record?.surfaceAuth === "post-cookie-v1" && record.nativeReady !== false;
-        if (!reusable) forget();
-        else window.setTimeout(forget, SURFACE_RECHECK_INTERVAL_MS);
+        if (!reusable) {
+          forget();
+          return;
+        }
+        if (entries.get(metadataUrl) === entry) {
+          entry.resolved = result;
+          window.setTimeout(forget, SURFACE_RECHECK_INTERVAL_MS);
+        }
       }, forget);
       return entry.result;
     },
@@ -454,6 +486,25 @@ export function nativeStartCopy(agentKind: string | null, displayName?: string |
   };
 }
 
+function cachedReadyAccess(
+  metadataCache: SurfaceMetadataCache | null,
+  metadataUrl: string,
+  token: string | null,
+  pathname: string,
+  surface: string,
+  probeKey: string,
+): { access: SurfaceAccess; fetchedAt: number } | null {
+  if (!metadataCache?.peek || !metadataUrl || !token) return null;
+  const cached = metadataCache.peek(metadataUrl, token);
+  if (!cached) return null;
+  const probe = classifyMetadata(cached, pathname);
+  if (probe.status !== "ready") return null;
+  // Gateway-owned entry paths (/app/, /openbot/, /nuphos/, catalog-app) still
+  // verify their entry route after /api/meta before bootstrapping the frame.
+  if (entryProbePathFor(pathname, probe.agentKind, surface) !== null) return null;
+  return { access: firstAccess(probeKey, token, probe, cached.fetchedAt), fetchedAt: cached.fetchedAt };
+}
+
 export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, metadataCache = null, surface = "computer-surface", expected = true }: {
   url: string;
   token: string | null;
@@ -478,8 +529,23 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
   const lastRecheckRef = useRef(recheck);
   const lastFailure = useRef<string | null>(null);
   const [probeVersion, setProbeVersion] = useState(0);
-  const [access, setAccess] = useState<SurfaceAccess | null>(null);
-  const probeKey = `${metadataUrl}:${probeVersion}`;
+  const probeKey = `${metadataUrl}|${pathname}|${surface}:${probeVersion}`;
+  const [initialWarm] = useState(() =>
+    cachedReadyAccess(metadataCache, metadataUrl, token, pathname, surface, probeKey),
+  );
+  const [access, setAccess] = useState<SurfaceAccess | null>(() => initialWarm?.access ?? null);
+  const hasCreds = Boolean(metadataUrl && token);
+  const accessKey = hasCreds ? `${probeKey}|${token}` : "";
+  const [prevAccessKey, setPrevAccessKey] = useState(accessKey);
+  const [resetVersion, setResetVersion] = useState(0);
+  if (prevAccessKey !== accessKey) {
+    setPrevAccessKey(accessKey);
+    setAccess(null);
+    setResetVersion((version) => version + 1);
+  }
+  const initialWarmRef = useRef<{ key: string; cache: SurfaceMetadataCache | null; fetchedAt: number } | null>(
+    initialWarm ? { key: accessKey, cache: metadataCache, fetchedAt: initialWarm.fetchedAt } : null,
+  );
   const current = access?.key === probeKey && access.token === token ? access : null;
   const status: SurfaceAccessStatus = !metadataUrl || !token ? "unavailable" : current?.status ?? "checking";
   const generation = current?.generation ?? 0;
@@ -492,7 +558,27 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
   // First check for this surface, token and explicit retry. The page's shared
   // check answers it when there is one; "Try again" (probeVersion) asks afresh.
   useEffect(() => {
-    if (!metadataUrl || !token) return;
+    if (!metadataUrl || !token) {
+      initialWarmRef.current = null;
+      return;
+    }
+    if (
+      probeVersion === 0
+      && resetVersion === 0
+      && initialWarmRef.current?.key === accessKey
+      && initialWarmRef.current.cache === metadataCache
+    ) {
+      // If the cache entry aged out or was invalidated between render and effect,
+      // leave lastProbeAt unseeded (0) so the background effect runs one advance()
+      // check instead of launching a parallel read() that could race firstAccess().
+      const stillFresh = metadataCache?.peek?.(metadataUrl, token) !== null;
+      lastProbeAt.current = Math.max(
+        lastProbeAt.current,
+        stillFresh ? initialWarmRef.current.fetchedAt : 0,
+      );
+      return;
+    }
+    initialWarmRef.current = null;
     const controller = new AbortController();
     const answer = metadataCache
       ? metadataCache.read(metadataUrl, token, probeVersion > 0)
@@ -505,12 +591,17 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
         probe = await refineEntryProbe(probe, origin, entryPath, token, controller.signal);
         if (controller.signal.aborted) return;
       }
-      lastProbeAt.current = Date.now();
+      const now = Date.now();
+      lastProbeAt.current = now;
       reportProbe(probe, origin, surface, expected, lastFailure);
-      setAccess(firstAccess(probeKey, token, probe, Date.now()));
+      setAccess((previous) =>
+        previous && previous.key === probeKey && previous.token === token
+          ? advance(previous, probe, now)
+          : firstAccess(probeKey, token, probe, now),
+      );
     });
     return () => controller.abort();
-  }, [expected, metadataCache, metadataUrl, origin, pathname, probeKey, probeVersion, surface, token]);
+  }, [accessKey, expected, metadataCache, metadataUrl, origin, pathname, probeKey, probeVersion, resetVersion, surface, token]);
 
   // Each generation signs its own, newly mounted frame in (hosts key the
   // iframe on it). The bearer only ever travels in this POST body.
