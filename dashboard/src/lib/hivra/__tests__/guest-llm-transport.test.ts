@@ -260,7 +260,7 @@ it("stops retrying transient GET 503 after the bounded retry cap, cancels mid-ba
 it("reuses a matching fresh preflightProof to skip redundant /api/meta and unauth 401 probes while still inspecting receipt before POST", async () => {
   const { input, fetcher, store } = fixture(payload);
   const expected = expectedGuestLlmReceipt(input);
-  const proof = { ...input.target, verifiedAtMs: performance.now() };
+  const proof = { ...input.target, verifiedAtMs: performance.now(), verifiedAtWallMs: Date.now() };
   await expect(applyGuestLlmApplication(input, fetcher, undefined, { preflightProof: proof }))
     .resolves.toEqual({ status: "applied", receipt: expected, writeAttempted: true });
   expect(store.inspect()).toEqual(expected);
@@ -274,10 +274,12 @@ it("reuses a matching fresh preflightProof to skip redundant /api/meta and unaut
 });
 
 it.each([
-  ["expired_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now() - 6000 })],
-  ["future_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now() + 1000 })],
-  ["hostname_mismatch", (t: typeof target) => ({ ...t, hostname: "other.hermesos.cloud", verifiedAtMs: performance.now() })],
-  ["token_mismatch", (t: typeof target) => ({ ...t, apiToken: "b".repeat(64), verifiedAtMs: performance.now() })],
+  ["expired_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now() - 6000, verifiedAtWallMs: Date.now() })],
+  ["future_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now() + 1000, verifiedAtWallMs: Date.now() })],
+  ["expired_wall_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now(), verifiedAtWallMs: Date.now() - 6000 })],
+  ["future_wall_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now(), verifiedAtWallMs: Date.now() + 1000 })],
+  ["hostname_mismatch", (t: typeof target) => ({ ...t, hostname: "other.hermesos.cloud", verifiedAtMs: performance.now(), verifiedAtWallMs: Date.now() })],
+  ["token_mismatch", (t: typeof target) => ({ ...t, apiToken: "b".repeat(64), verifiedAtMs: performance.now(), verifiedAtWallMs: Date.now() })],
 ])("falls back to full 3-step inspect when preflightProof is invalid (%s)", async (_label, makeProof) => {
   const { input, fetcher, store } = fixture(payload);
   const expected = expectedGuestLlmReceipt(input);

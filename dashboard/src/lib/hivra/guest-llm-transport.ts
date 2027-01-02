@@ -63,6 +63,7 @@ export type GuestLlmPreflightProof = {
   apiToken: string;
   runtime: GuestLlmTarget["runtime"];
   verifiedAtMs: number;
+  verifiedAtWallMs: number;
 };
 type UnsentReason = "invalid_request" | "unsupported_guest" | "unavailable" | "state_conflict" | "operation_conflict";
 export type GuestLlmInspection = { ok: true; receipt: GuestLlmReceipt }
@@ -241,9 +242,12 @@ export async function inspectGuestLlmApplication(raw: GuestLlmTarget, fetcher = 
 function preflightProofMatches(target: GuestLlmTarget, proof?: GuestLlmPreflightProof): boolean {
   if (!proof) return false;
   if (proof.hostname !== target.hostname || proof.runtime !== target.runtime) return false;
+  if (typeof proof.verifiedAtMs !== "number" || typeof proof.verifiedAtWallMs !== "number") return false;
   if (!Digest.safeParse(proof.apiToken).success) return false;
   const ageMs = performance.now() - proof.verifiedAtMs;
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > MAX_PREFLIGHT_REUSE_MS) return false;
+  const wallAgeMs = Date.now() - proof.verifiedAtWallMs;
+  if (!Number.isFinite(wallAgeMs) || wallAgeMs < 0 || wallAgeMs > MAX_PREFLIGHT_REUSE_MS) return false;
   return timingSafeEqual(Buffer.from(proof.apiToken, "hex"), Buffer.from(target.apiToken, "hex"));
 }
 

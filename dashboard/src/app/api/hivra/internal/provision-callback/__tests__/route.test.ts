@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 
 const mockMaybeSingle = jest.fn();
+const mockSelectEq = jest.fn();
 const mockUpdateSelectMaybeSingle = jest.fn();
 const mockUpdate = jest.fn();
 const mockAdvanceProxmoxProvisionPoll = jest.fn();
@@ -12,11 +13,16 @@ const mockResolveHivraAgentExecutionContext = jest.fn();
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {
     from: jest.fn(() => ({
-      select: jest.fn(() => ({
-        eq: jest.fn(() => ({
+      select: jest.fn(() => {
+        const query = {
+          eq: (...args: unknown[]) => {
+            mockSelectEq(...args);
+            return query;
+          },
           maybeSingle: mockMaybeSingle,
-        })),
-      })),
+        };
+        return query;
+      }),
       update: mockUpdate,
     })),
   },
@@ -178,6 +184,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       "user-1",
       row,
       expect.any(Function),
+      { bypassCallbackThrottle: true },
     );
   });
 
@@ -450,7 +457,11 @@ describe("POST /api/hivra/internal/provision-callback", () => {
         "user-1",
         refreshedRow,
         expect.any(Function),
+        { bypassCallbackThrottle: true },
       );
+      expect(mockSelectEq).toHaveBeenCalledWith("id", agentId);
+      expect(mockSelectEq).toHaveBeenCalledWith("operation_id", operationId);
+      expect(mockSelectEq).toHaveBeenCalledWith("operation_kind", "provision");
     } finally {
       delete supabaseAdmin.rpc;
     }
@@ -523,7 +534,12 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     }));
     expect(res.status).toBe(200);
     expect((await res.json()).data).toMatchObject({ ok: true, stage: "failed", converged: true });
-    expect(mockAdvanceProxmoxProvisionPoll).toHaveBeenCalledWith("user-1", row, expect.any(Function));
+    expect(mockAdvanceProxmoxProvisionPoll).toHaveBeenCalledWith(
+      "user-1",
+      row,
+      expect.any(Function),
+      { bypassCallbackThrottle: true },
+    );
     expect(mockAfterResponse).not.toHaveBeenCalled();
   });
 
@@ -566,9 +582,160 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       operationId: "op-1",
     });
 
-    // Running the scheduled background callback reuses the memoized execution context.
+    // Running the scheduled background callback re-reads the latest DB row and
+    // reuses the memoized execution context.
+    mockMaybeSingle.mockResolvedValueOnce({ data: runningRow, error: null });
     await (mockAfterResponse.mock.calls[0][0] as () => Promise<void>)();
     expect(mockResolveHivraAgentExecutionContext).toHaveBeenCalledTimes(1);
     expect(mockRunAgentPostReadySeedsOnce).toHaveBeenCalledWith(runningRow, "user-1", execCtx);
+
+    // If a concurrent poll already stamped seeds (or DELETE marked desired_state=deleted)
+    // before runAfterResponse executes, re-running skips SSH seeding cleanly.
+    mockRunAgentPostReadySeedsOnce.mockClear();
+    mockMaybeSingle.mockResolvedValueOnce({
+      data: {
+        ...runningRow,
+        bootstrapped_at: "2027-01-02T05:00:05.000Z",
+        bankr_skills_seeded_at: "2027-01-02T05:00:06.000Z",
+      },
+      error: null,
+    });
+    await (mockAfterResponse.mock.calls[0][0] as () => Promise<void>)();
+    expect(mockRunAgentPostReadySeedsOnce).not.toHaveBeenCalled();
+
+    mockMaybeSingle.mockResolvedValueOnce({
+      data: { ...runningRow, desired_state: "deleted" },
+      error: null,
+    });
+    await (mockAfterResponse.mock.calls[0][0] as () => Promise<void>)();
+    expect(mockRunAgentPostReadySeedsOnce).not.toHaveBeenCalled();
+  });
+
+  it("skips scheduling post-ready seeds when poll.stop is true or desired_state is deleted", async () => {
+    const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
+    const row = {
+      id: "agent-1",
+      user_id: "user-1",
+      type: "codex",
+      status: "provisioning",
+      ip: "10.253.0.42",
+      operation_id: "op-1",
+      operation_kind: "provision",
+      bootstrapped_at: null,
+      bankr_skills_seeded_at: null,
+      operation_payload: {},
+    };
+
+    // Case 1: callback lost completeHivraAgentRunning race -> stop: true
+    mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockAdvanceProxmoxProvisionPoll.mockResolvedValueOnce({
+      agent: { ...row, status: "running", desired_state: "running" },
+      stop: true,
+    });
+    const lostRaceRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "ready" }),
+    }));
+    expect(lostRaceRes.status).toBe(200);
+    expect(mockAfterResponse).not.toHaveBeenCalled();
+
+    // Case 2: row marked for deletion -> desired_state: "deleted"
+    mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockAdvanceProxmoxProvisionPoll.mockResolvedValueOnce({
+      agent: { ...row, status: "running", desired_state: "deleted" },
+      stop: false,
+    });
+    const deletedRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "ready" }),
+    }));
+    expect(deletedRes.status).toBe(200);
+    expect(mockAfterResponse).not.toHaveBeenCalled();
+  });
+
+  it("bails out without converging when scoped RPC re-read returns null or errors, and bypasses throttle on out-of-order stage", async () => {
+    const { supabaseAdmin } = jest.requireMock("@/lib/supabase") as {
+      supabaseAdmin: { rpc?: jest.Mock };
+    };
+    const agentId = "11111111-1111-4111-8111-111111111111";
+    const operationId = "22222222-2222-4222-8222-222222222222";
+    const token = issueProvisionCallbackToken({ agentId, operationId })!;
+    const initialRow = {
+      id: agentId,
+      user_id: "user-1",
+      type: "codex",
+      status: "provisioning",
+      vmid: 942,
+      operation_id: operationId,
+      operation_kind: "provision",
+      operation_payload: {},
+    };
+    supabaseAdmin.rpc = jest.fn().mockResolvedValue({
+      data: [{ operation_payload: { stage: "ready" }, container_ready_newly_marked: false }],
+      error: null,
+    });
+
+    try {
+      // Scoped re-read returns null (operation superseded by a newer restart/resize) -> must not fall back to updatedAgent.
+      mockMaybeSingle
+        .mockResolvedValueOnce({ data: initialRow, error: null })
+        .mockResolvedValueOnce({ data: null, error: null });
+      const supersededRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+        method: "POST",
+        headers: { "x-hivra-callback-token": `${token}` },
+        body: JSON.stringify({ agentId, operationId, stage: "ready" }),
+      }));
+      expect(supersededRes.status).toBe(200);
+      expect((await supersededRes.json()).data.converged).toBe(false);
+      expect(mockAdvanceProxmoxProvisionPoll).not.toHaveBeenCalled();
+
+      // Scoped re-read errors -> must not fall back to updatedAgent.
+      mockMaybeSingle
+        .mockResolvedValueOnce({ data: initialRow, error: null })
+        .mockResolvedValueOnce({ data: null, error: { message: "transient db error" } });
+      const errorRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+        method: "POST",
+        headers: { "x-hivra-callback-token": `${token}` },
+        body: JSON.stringify({ agentId, operationId, stage: "ready" }),
+      }));
+      expect(errorRes.status).toBe(200);
+      expect((await errorRes.json()).data.converged).toBe(false);
+      expect(mockAdvanceProxmoxProvisionPoll).not.toHaveBeenCalled();
+
+      // Out-of-order host callback overwrote operation_payload.stage with fresh starting_tunnel -> still passes bypassCallbackThrottle: true.
+      const outOfOrderRow = {
+        ...initialRow,
+        operation_payload: {
+          stage: "starting_tunnel",
+          stage_updated_at: new Date().toISOString(),
+        },
+      };
+      mockMaybeSingle
+        .mockResolvedValueOnce({ data: initialRow, error: null })
+        .mockResolvedValueOnce({ data: outOfOrderRow, error: null });
+      mockAdvanceProxmoxProvisionPoll.mockResolvedValueOnce({
+        agent: { ...outOfOrderRow, status: "running" },
+        stop: false,
+      });
+      const outOfOrderRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+        method: "POST",
+        headers: { "x-hivra-callback-token": `${token}` },
+        body: JSON.stringify({ agentId, operationId, stage: "ready" }),
+      }));
+      expect(outOfOrderRes.status).toBe(200);
+      expect((await outOfOrderRes.json()).data.converged).toBe(true);
+      expect(mockAdvanceProxmoxProvisionPoll).toHaveBeenCalledWith(
+        "user-1",
+        outOfOrderRow,
+        expect.any(Function),
+        { bypassCallbackThrottle: true },
+      );
+    } finally {
+      delete supabaseAdmin.rpc;
+    }
   });
 });

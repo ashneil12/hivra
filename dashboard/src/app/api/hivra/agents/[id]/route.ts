@@ -31,7 +31,7 @@ import { advanceProviderAgentUpkeep, providerAgentUpkeepApplies } from "@/lib/hi
 import { runAfterResponse } from "@/lib/hivra/after-response";
 import { computerContractPlanFor } from "@/lib/agent-computers/computer-contract-input";
 import {
-  agentPostReadySeedNeeds,
+  hasAgentPostReadySeedNeeds,
   runAgentPostReadySeedsOnce,
 } from "@/lib/hivra/agent-bootstrap-upkeep";
 import { log } from "@/lib/logger";
@@ -213,9 +213,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // one: the seeds, the contract and the link kit wait until it is awake, and
     // a poll of a sleeping agent just reports it (sleep_state is in the row).
     const awake = isAgentAwake(current);
-    const { needsBootstrap, needsBankrSkills, needsTemplateSkills } = agentPostReadySeedNeeds(current);
-
-    if (needsBootstrap || needsBankrSkills || needsTemplateSkills) {
+    if (hasAgentPostReadySeedNeeds(current)) {
       let context: HivraAgentExecutionContext;
       try {
         context = await getExecutionContext();

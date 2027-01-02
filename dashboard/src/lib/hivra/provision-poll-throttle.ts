@@ -15,24 +15,33 @@ const CALLBACK_FALLBACK_SSH_COOLDOWN_MS = 10_000;
 const CALLBACK_FUTURE_SKEW_TOLERANCE_MS = 5_000;
 const MAX_TRACKED_FALLBACK_POLL_KEYS = 500;
 
-const lastCallbackFallbackPollMs = new Map<string, number>();
+type CallbackFallbackPollRecord = {
+  atMs: number;
+  stage: ProvisionStage;
+  stageUpdatedAtMs: number;
+};
+
+const lastCallbackFallbackPoll = new Map<string, CallbackFallbackPollRecord>();
 
 export function resetProxmoxProvisionPollThrottleForTests(): void {
-  lastCallbackFallbackPollMs.clear();
+  lastCallbackFallbackPoll.clear();
 }
 
 export function clearProxmoxProvisionPollThrottle(pollKey: string): void {
-  lastCallbackFallbackPollMs.delete(pollKey);
+  lastCallbackFallbackPoll.delete(pollKey);
 }
 
-function recordCallbackFallbackPoll(pollKey: string, nowMs: number): void {
-  if (lastCallbackFallbackPollMs.has(pollKey)) {
-    lastCallbackFallbackPollMs.delete(pollKey);
-  } else if (lastCallbackFallbackPollMs.size >= MAX_TRACKED_FALLBACK_POLL_KEYS) {
-    const oldestKey = lastCallbackFallbackPollMs.keys().next().value;
-    if (oldestKey !== undefined) lastCallbackFallbackPollMs.delete(oldestKey);
+function recordCallbackFallbackPoll(
+  pollKey: string,
+  record: CallbackFallbackPollRecord,
+): void {
+  if (lastCallbackFallbackPoll.has(pollKey)) {
+    lastCallbackFallbackPoll.delete(pollKey);
+  } else if (lastCallbackFallbackPoll.size >= MAX_TRACKED_FALLBACK_POLL_KEYS) {
+    const oldestKey = lastCallbackFallbackPoll.keys().next().value;
+    if (oldestKey !== undefined) lastCallbackFallbackPoll.delete(oldestKey);
   }
-  lastCallbackFallbackPollMs.set(pollKey, nowMs);
+  lastCallbackFallbackPoll.set(pollKey, record);
 }
 
 function isNonTerminalProvisionStage(
@@ -76,12 +85,15 @@ export function evaluateCallbackBackedPollThrottle(input: {
       ? CALLBACK_STARTING_TUNNEL_SSH_SKIP_MS
       : CALLBACK_FRESH_SSH_SKIP_MS;
   const callbackAgeMs = nowMs - rawStageUpdatedAt;
-  const lastFallbackPollAt = lastCallbackFallbackPollMs.get(input.pollKey);
+  const lastFallback = lastCallbackFallbackPoll.get(input.pollKey);
   const withinFreshCallbackWindow =
     callbackAgeMs >= -CALLBACK_FUTURE_SKEW_TOLERANCE_MS &&
     callbackAgeMs < freshSkipWindowMs;
-  const fallbackAgeMs = lastFallbackPollAt !== undefined ? nowMs - lastFallbackPollAt : Number.NaN;
+  const fallbackAgeMs = lastFallback !== undefined ? nowMs - lastFallback.atMs : Number.NaN;
   const withinFallbackCooldown =
+    lastFallback !== undefined &&
+    lastFallback.stage === payloadStage &&
+    lastFallback.stageUpdatedAtMs === rawStageUpdatedAt &&
     Number.isFinite(fallbackAgeMs) &&
     fallbackAgeMs >= 0 &&
     fallbackAgeMs < CALLBACK_FALLBACK_SSH_COOLDOWN_MS;
@@ -94,6 +106,10 @@ export function evaluateCallbackBackedPollThrottle(input: {
     };
   }
 
-  recordCallbackFallbackPoll(input.pollKey, nowMs);
+  recordCallbackFallbackPoll(input.pollKey, {
+    atMs: nowMs,
+    stage: payloadStage,
+    stageUpdatedAtMs: rawStageUpdatedAt,
+  });
   return { throttle: false, payloadStage };
 }

@@ -2244,6 +2244,55 @@ describe("GET /api/hivra/agents/[id]", () => {
       expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(3);
     });
 
+    it("bypasses callback throttling when bypassCallbackThrottle is set (out-of-order terminal callback) and does not let an earlier fallback defeat starting_tunnel's 4s window", async () => {
+      const { advanceProxmoxProvisionPoll } = await import("@/lib/hivra/proxmox-provision-poll");
+      let now = 1_800_000_000_000;
+      jest.spyOn(Date, "now").mockImplementation(() => now);
+
+      // 1. Stale installing_app triggers a fallback SSH poll at t=0.
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_payload: {
+          stage: "installing_app",
+          stage_updated_at: new Date(now - 15_000).toISOString(),
+        },
+      };
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(1);
+
+      // 2. Two seconds later, starting_tunnel arrives (t=2s). At t=7s (5s after
+      // starting_tunnel > 4s window, even though only 7s < 10s since the earlier
+      // installing_app fallback poll), SSH fallback must run instead of waiting 10s.
+      const startingTunnelAt = now + 2_000;
+      now += 7_000;
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_payload: {
+          stage: "starting_tunnel",
+          stage_updated_at: new Date(startingTunnelAt).toISOString(),
+        },
+      };
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(2);
+
+      // 3. With a 5ms-old starting_tunnel stage, explicit bypassCallbackThrottle runs SSH immediately.
+      const { resolveHivraAgentExecutionContext } = await import("@/lib/hivra/agent-execution-context");
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_payload: {
+          stage: "starting_tunnel",
+          stage_updated_at: new Date(now - 5).toISOString(),
+        },
+      };
+      await advanceProxmoxProvisionPoll(
+        "user-free",
+        mockAgentRow,
+        () => resolveHivraAgentExecutionContext("user-free", mockAgentRow),
+        { bypassCallbackThrottle: true },
+      );
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(3);
+    });
+
     it("deduplicates concurrent post-ready bootstrap seeds per (userId, agentId)", async () => {
       let finishBootstrap: (value: { ok: boolean }) => void = () => undefined;
       mockSeedAgentBox.mockReset().mockImplementation(
@@ -2277,6 +2326,26 @@ describe("GET /api/hivra/agents/[id]", () => {
       expect(r2.status).toBe(200);
       expect(mockSeedAgentBox).toHaveBeenCalledTimes(1);
       expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips post-ready seeds for desired_state=deleted rows in runAgentBootstrapUpkeep without resolving execution context", async () => {
+      const { runAgentBootstrapUpkeep } = await import("@/lib/hivra/agent-bootstrap-upkeep");
+      const getExecCtx = jest.fn();
+      const seeded = await runAgentBootstrapUpkeep(
+        {
+          ...mockAgentRow,
+          type: "codex",
+          status: "running",
+          desired_state: "deleted",
+          ip: "10.253.0.90",
+          bootstrapped_at: null,
+          bankr_skills_seeded_at: null,
+        },
+        "user-free",
+        getExecCtx,
+      );
+      expect(seeded).toBe(false);
+      expect(getExecCtx).not.toHaveBeenCalled();
     });
   });
 });
