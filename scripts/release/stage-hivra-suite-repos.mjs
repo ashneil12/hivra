@@ -40,6 +40,11 @@ import { inspectPublicTree } from "./public-tree-hygiene.mjs";
 const REPO_ROOT = realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
 const EXPECTED_APACHE_LICENSE_SHA256 =
   "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30";
+const MAX_DEMO_GIF_BYTES = 3 * 1024 * 1024;
+const MAX_HERO_PNG_BYTES = 2 * 1024 * 1024;
+const MAX_MEDIA_DIMENSION = 16384;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IHDR_TYPE = Buffer.from("IHDR", "ascii");
 
 // Pinned GitHub Action SHAs matching `.github/workflows/public-release-safety.yml`
 const PINNED_CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
@@ -108,6 +113,16 @@ export const SUITE_SPECS = Object.freeze({
         dest: "docs/assets/demo.gif",
         mode: 0o644,
       },
+      {
+        src: "docs/assets/suite/hivra-memory/hero-dark.png",
+        dest: "docs/assets/hero-dark.png",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-memory/hero-light.png",
+        dest: "docs/assets/hero-light.png",
+        mode: 0o644,
+      },
     ],
     testCommand:
       "node --test test/standalone-memory.test.mjs services/hivra-agent-link/test/capture-hook.test.mjs services/hivra-agent-link/test/link.test.mjs services/hivra-agent-link/test/local-cli-summarizer.test.mjs",
@@ -161,6 +176,16 @@ export const SUITE_SPECS = Object.freeze({
         dest: "docs/assets/demo.gif",
         mode: 0o644,
       },
+      {
+        src: "docs/assets/suite/hivra-fleet/hero-dark.png",
+        dest: "docs/assets/hero-dark.png",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-fleet/hero-light.png",
+        dest: "docs/assets/hero-light.png",
+        mode: 0o644,
+      },
     ],
     testCommand: "node --test test/standalone-fleet.test.mjs",
     pythonTestArgs: ["-I", "-B", "-m", "unittest", "discover", "-s", "services/host-connector", "-p", "test_*.py"],
@@ -201,6 +226,16 @@ export const SUITE_SPECS = Object.freeze({
       {
         src: "docs/assets/suite/hivra-vault/demo.gif",
         dest: "docs/assets/demo.gif",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-vault/hero-dark.png",
+        dest: "docs/assets/hero-dark.png",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-vault/hero-light.png",
+        dest: "docs/assets/hero-light.png",
         mode: 0o644,
       },
     ],
@@ -247,6 +282,16 @@ export const SUITE_SPECS = Object.freeze({
         dest: "docs/assets/demo.gif",
         mode: 0o644,
       },
+      {
+        src: "docs/assets/suite/hivra-mesh/hero-dark.png",
+        dest: "docs/assets/hero-dark.png",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-mesh/hero-light.png",
+        dest: "docs/assets/hero-light.png",
+        mode: 0o644,
+      },
     ],
     testCommand: "node --test test/standalone-mesh.test.mjs",
     extraCiSteps: [],
@@ -283,6 +328,16 @@ export const SUITE_SPECS = Object.freeze({
       {
         src: "docs/assets/suite/hivra-beam/demo.gif",
         dest: "docs/assets/demo.gif",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-beam/hero-dark.png",
+        dest: "docs/assets/hero-dark.png",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-beam/hero-light.png",
+        dest: "docs/assets/hero-light.png",
         mode: 0o644,
       },
     ],
@@ -326,6 +381,7 @@ export const SUITE_SPECS = Object.freeze({
       "accountability/storage.mjs",
       "accountability/supervisor.mjs",
     ],
+    excludeImportPrefixes: ["services/hivra-cli/src/cua/"],
     exports: {
       "./goal-contract": "./services/hivra-cli/src/goal-contract.mjs",
       "./qa": "./services/hivra-cli/src/qa/index.mjs",
@@ -343,6 +399,16 @@ export const SUITE_SPECS = Object.freeze({
       {
         src: "docs/assets/suite/hivra-verify/demo.gif",
         dest: "docs/assets/demo.gif",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-verify/hero-dark.png",
+        dest: "docs/assets/hero-dark.png",
+        mode: 0o644,
+      },
+      {
+        src: "docs/assets/suite/hivra-verify/hero-light.png",
+        dest: "docs/assets/hero-light.png",
         mode: 0o644,
       },
     ],
@@ -429,9 +495,19 @@ function extractRelativeImports(sourceText) {
   return [...imports];
 }
 
-export function resolveCliImportClosure(sourceRoot, entryFiles) {
+function matchesPathPrefix(relPath, prefix) {
+  const normalizedRel = String(relPath || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const normalizedPrefix = String(prefix || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  if (!normalizedPrefix) return false;
+  return normalizedRel === normalizedPrefix || normalizedRel.startsWith(`${normalizedPrefix}/`);
+}
+
+export function resolveCliImportClosure(sourceRoot, entryFiles, { excludePrefixes = [] } = {}) {
   const realServicesRoot = realpathSync(path.join(sourceRoot, "services"));
   const cliSrcRoot = path.join(sourceRoot, "services", "hivra-cli", "src");
+  const normalizedExcludes = (excludePrefixes || [])
+    .map((p) => String(p || "").replaceAll("\\", "/").replace(/\/+$/, ""))
+    .filter(Boolean);
   const seen = new Set();
   const queue = entryFiles.map((rel) => path.resolve(cliSrcRoot, rel));
 
@@ -450,11 +526,18 @@ export function resolveCliImportClosure(sourceRoot, entryFiles) {
     if (!relFromRoot.startsWith("services/")) {
       throw new Error(`CLI import closure escaped services/ boundary: ${relFromRoot}`);
     }
+    if (normalizedExcludes.some((prefix) => matchesPathPrefix(relFromRoot, prefix))) {
+      continue;
+    }
     seen.add(abs);
     const text = readFileSync(abs, "utf8");
     for (const specifier of extractRelativeImports(text)) {
       const target = path.resolve(path.dirname(abs), specifier);
       if (pathExistsIncludingSymlink(target) && !seen.has(target)) {
+        const targetRel = path.relative(sourceRoot, target).replaceAll("\\", "/");
+        if (normalizedExcludes.some((prefix) => matchesPathPrefix(targetRel, prefix))) {
+          continue;
+        }
         queue.push(target);
       }
     }
@@ -472,10 +555,14 @@ export function resolveCliImportClosure(sourceRoot, entryFiles) {
     .sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 }
 
-function sanitizeStagedBytes(relPath, bytes) {
+function sanitizeStagedBytes(relPath, bytes, repoName = "") {
   if (bytes.includes(0)) return bytes;
   const text = bytes.toString("utf8");
   let next = text;
+
+  if (repoName === "hivra-mesh" && relPath.startsWith("services/") && relPath.endsWith(".mjs")) {
+    next = next.replaceAll("hivra mesh ", "hivra-mesh ");
+  }
 
   // Strip managed-canary domain references and unpublished npx hints from
   // staged open-source copies while keeping the monorepo runtime files untouched.
@@ -640,6 +727,95 @@ function buildStandalonePackageJson(spec, extraClosureDirs = []) {
 }
 
 function buildStandaloneReadme(spec) {
+  const headerByRepo = {
+    "hivra-memory": [
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />',
+      '    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />',
+      '    <img src="docs/assets/hero-dark.png" alt="Hivra Memory: shared persistent memory across every AI coding agent" width="860" />',
+      "  </picture>",
+      "</p>",
+      "",
+      "# Hivra Memory",
+      "",
+      "Stop re-explaining your stack every time you open a fresh chat. Hivra Memory gives Claude Code, Codex, Cursor, OpenCode, and custom agents one shared memory store that runs offline on your machine or syncs across machines over an Ed25519-signed bridge.",
+      "",
+      "Save architecture rules once, pull compact wake-up briefs before turn 1, track episodic timelines, and pass workflow handoffs between agents with zero vendor lock-in.",
+    ],
+    "hivra-fleet": [
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />',
+      '    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />',
+      '    <img src="docs/assets/hero-dark.png" alt="Hivra Fleet: pool spare laptops and home servers for your AI agents" width="860" />',
+      "  </picture>",
+      "</p>",
+      "",
+      "# Hivra Fleet",
+      "",
+      "You shouldn't pay cloud rent for a spare laptop or Linux server sitting two feet away. Hivra Fleet turns machines you already own into pooled agent hosts with UDP LAN discovery, Tailscale detection, safe Docker subnets, and an outbound Python connector that needs zero open inbound ports.",
+    ],
+    "hivra-vault": [
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />',
+      '    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />',
+      '    <img src="docs/assets/hero-dark.png" alt="Hivra Vault: stop AI agent credential leaks with secret redaction, path brokering, and SSRF guard" width="860" />',
+      "  </picture>",
+      "</p>",
+      "",
+      "# Hivra Vault",
+      "",
+      "Live API keys don't belong sitting wide open inside an agent's `.env` file. Hivra Vault stops agent credential leaks at three layers: automatic secret redaction, a symlink-safe path broker that denies `.env` / `.ssh` / `.aws` reads, and an allowlist egress proxy that blocks cloud metadata SSRF targets.",
+    ],
+    "hivra-mesh": [
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />',
+      '    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />',
+      '    <img src="docs/assets/hero-dark.png" alt="Hivra Mesh: peer-to-peer local and cloud agent discovery and instant wake" width="860" />',
+      "  </picture>",
+      "</p>",
+      "",
+      "# Hivra Mesh",
+      "",
+      "Stop gluing multi-agent workflows together with brittle polling loops. Hivra Mesh connects your local and cloud coding agents over a zero-dependency local Unix-socket hub with clean peer IDs, instant wake queues, stdio MCP tools, and native OS autostart.",
+      "",
+      "When one agent finishes a build or review, the next agent gets the handoff right away instead of sitting idle waiting on a timer.",
+    ],
+    "hivra-beam": [
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />',
+      '    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />',
+      '    <img src="docs/assets/hero-dark.png" alt="Hivra Beam: move live coding-agent sessions between laptop and cloud without leaking secrets" width="860" />',
+      "  </picture>",
+      "</p>",
+      "",
+      "# Hivra Beam",
+      "",
+      "Start a task on your laptop, move the live workspace and coding session to a remote server when a heavy build hits, and close your lid without losing your place.",
+      "",
+      "Hivra Beam packs secret-scrubbed move bundles with SHA-256 verification, builds validated Mutagen sync plans, enforces explicit agent permission tiers, and ships a zero-dependency Go persistent PTY session runner (`hivra-sessiond`).",
+    ],
+    "hivra-verify": [
+      '<p align="center">',
+      "  <picture>",
+      '    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />',
+      '    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />',
+      '    <img src="docs/assets/hero-dark.png" alt="Hivra Verify: anti-cheat gates, goal contracts, and signed QA receipts for AI agents" width="860" />',
+      "  </picture>",
+      "</p>",
+      "",
+      "# Hivra Verify",
+      "",
+      'AI coding agents love saying "all fixed and tested" right before you open a broken build, or slipping `|| true` onto a failing test command.',
+      "",
+      "Hivra Verify enforces one simple rule: no proof, no done. Lock task contracts, block masked test exits (`|| true`, `--no-verify`) and diff cheats (`git diff | hivra-verify diff-audit --stdin`), and require SHA-256 or HMAC-signed QA receipts before work closes.",
+    ],
+  };
+
   const usageByRepo = {
     "hivra-memory": [
       '<p align="center">',
@@ -647,8 +823,6 @@ function buildStandaloneReadme(spec) {
       "  <br />",
       "  <sub>Real CLI execution showing the cross-agent Ed25519 sync workflow (<code>hivra-agent-link init</code>, <code>hivra-mem remember</code>, <code>recall</code>, <code>brief</code>, <code>status</code>) alongside zero-config local-first markdown memory below.</sub>",
       "</p>",
-      "",
-      "Give every AI coding agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, or custom agents) durable, cross-session memory, episodic zoom timelines, workflow handoffs, and a self-hostable knowledge graph with zero vendor lock-in.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
@@ -740,12 +914,10 @@ function buildStandaloneReadme(spec) {
     ],
     "hivra-fleet": [
       '<p align="center">',
-      '  <img src="docs/assets/demo.gif" alt="Hivra Fleet CLI hardware inspection, subnet, daemon, and UDP discovery demo" width="860" />',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Fleet CLI hardware inspection, subnet, host service, and UDP discovery demo" width="860" />',
       "  <br />",
-      "  <sub>Real CLI execution: <code>hivra-fleet inspect</code>, <code>subnet</code>, live <code>daemon</code>, UDP LAN <code>discover</code>, <code>pair-code</code>, and <code>python3 services/host-connector/hivra_connector.py version</code>.</sub>",
+      "  <sub>Real CLI execution: <code>hivra-fleet inspect</code>, <code>subnet</code>, live <code>hivra-fleet daemon</code>, UDP LAN <code>discover</code>, <code>pair-code</code>, and <code>python3 services/host-connector/hivra_connector.py --help</code>.</sub>",
       "</p>",
-      "",
-      "Turn spare laptops, desktops, and home/office Linux servers into pooled agent-compute hosts with LAN multicast auto-discovery, Tailscale detection, non-colliding Docker subnets, and an outbound NAT-friendly Python connector that needs zero open inbound ports.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+ & Python 3.8+)",
       "",
@@ -771,7 +943,7 @@ function buildStandaloneReadme(spec) {
       "hivra-fleet discover [--timeout 1500] [--json]        # UDP multicast LAN discovery for nearby hosts",
       "hivra-fleet pair-code [--json]                        # Generate one-time 8-char host pairing code (alias: pairing-code)",
       "hivra-fleet subnet [--existing 10.0.0.0/24] [--json]  # Pick non-colliding Docker agent subnet (supports: subnet plan)",
-      'hivra-fleet daemon --name "lab-box" --port 41235      # Start Host Mode HTTP + LAN beacon daemon (alias: up)',
+      'hivra-fleet daemon --name "lab-box" --port 41235      # Start Host Mode HTTP + LAN beacon service (alias: `up`)',
       "hivra-fleet --version                                 # Print CLI version",
       "```",
       "",
@@ -804,7 +976,7 @@ function buildStandaloneReadme(spec) {
       "",
       "| Component | Path | What it provides |",
       "| --- | --- | --- |",
-      "| **Fleet CLI** | `bin/hivra-fleet.mjs` | Zero-dep CLI for host inspection, tailnet check, LAN discovery, pairing codes, subnets, and daemon startup |",
+      "| **Fleet CLI** | `bin/hivra-fleet.mjs` | Zero-dep CLI for host inspection, tailnet check, LAN discovery, pairing codes, subnets, and Host Mode startup |",
       "| **Host Mode Core** | `services/hivra-cli/src/` | `host-daemon.mjs`, `host-bootstrap.mjs`, `lan-discovery.mjs`, and `tailnet.mjs` |",
       "| **Python Host Connector** | `services/host-connector/` | Stdlib-only outbound WebSocket SSH/bridge connector (`hivra_connector.py`, `hivra_bridge.py`, systemd/launchd templates) |",
       "",
@@ -822,10 +994,8 @@ function buildStandaloneReadme(spec) {
       '<p align="center">',
       '  <img src="docs/assets/demo.gif" alt="Hivra Vault CLI secret redaction, capability path broker, and SSRF egress guard demo" width="860" />',
       "  <br />",
-      "  <sub>Real CLI execution: <code>hivra-vault redact</code>, <code>check-path README.md</code>, <code>check-path .env</code> (DENIED), <code>check-egress 169.254.169.254</code> (BLOCKED), and <code>check-egress api.github.com</code> (ALLOWED).</sub>",
+      "  <sub>Real CLI execution: <code>hivra-vault redact</code>, <code>check-path</code> (allowing safe source files while denying sensitive local files), and <code>check-egress</code> blocking SSRF metadata targets.</sub>",
       "</p>",
-      "",
-      "Protect AI coding agents and automation runs with deterministic secret redaction, a capability-scoped filesystem path broker that blocks credential leaks, and a domain-allowlist HTTP/CONNECT egress proxy with DNS-rebinding SSRF protection.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
@@ -886,12 +1056,10 @@ function buildStandaloneReadme(spec) {
     ],
     "hivra-mesh": [
       '<p align="center">',
-      '  <img src="docs/assets/demo.gif" alt="Hivra Mesh CLI peer ID, live Unix-socket daemon, session discovery, and autostart preview demo" width="860" />',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Mesh zero-ID agent discovery, handoff, and instant inbox demo" width="860" />',
       "  <br />",
-      "  <sub>Real CLI execution: <code>hivra-mesh peer-id</code>, live <code>serve --no-cloud</code> daemon, <code>status</code>, <code>sessions</code>, <code>autostart preview</code>, and clean <code>stop</code>.</sub>",
+      "  <sub>Real CLI execution: <code>hivra-mesh start</code>, <code>link --dry-run</code>, <code>ls</code>, <code>send codex</code>, <code>inbox local:codex:acme-api --peek</code>, and clean <code>stop</code>.</sub>",
       "</p>",
-      "",
-      "Connect local and cloud coding-agent sessions over a zero-dependency Unix-socket HTTP mesh daemon with deterministic peer IDs, bounded hop depth, presence TTLs, wake queues, local session discovery, and OS login autostart.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
@@ -920,13 +1088,13 @@ function buildStandaloneReadme(spec) {
       "hivra-mesh inbox [--ack] [--json]                                     # Read unread mesh messages",
       "hivra-mesh sessions [--runtime all|claude-code|codex|antigravity]     # Discover recent local coding-agent sessions",
       "hivra-mesh mcp                                                        # Run focused JSON-RPC 2.0 stdio MCP server",
-      "hivra-mesh link [--dry-run] [--json]                                  # Auto-wire detected coding agents and start daemon",
-      "hivra-mesh doctor [--json]                                            # Verify daemon, autostart env, TCC safety, and runtimes",
-      "hivra-mesh status [--socket <path>] [--json]                          # Daemon health, socket path, and protocol invariants",
+      "hivra-mesh link [--dry-run] [--json]                                  # Auto-wire detected coding agents and start the local hub",
+      "hivra-mesh doctor [--json]                                            # Verify local hub health, autostart env, TCC safety, and runtimes",
+      "hivra-mesh status [--socket <path>] [--json]                          # Local hub health, socket path, and protocol invariants",
       "hivra-mesh peer-id [--runtime <name>] [--cwd <dir>] [--json]          # Deterministic local peer ID and git branch",
       "hivra-mesh autostart [status|preview|enable|disable] [--dry-run]      # Manage systemd / launchd / Windows startup unit",
-      "hivra-mesh serve [--socket <path>] [--no-cloud] [--json]              # Start local mesh HTTP daemon (Ctrl+C to stop; alias: daemon)",
-      "hivra-mesh stop [--socket <path>] [--json]                            # Gracefully stop a running mesh daemon",
+      "hivra-mesh serve [--socket <path>] [--no-cloud] [--json]              # Start the local mesh HTTP hub (Ctrl+C to stop; alias: `daemon`)",
+      "hivra-mesh stop [--socket <path>] [--json]                            # Gracefully stop the running local mesh hub",
       "hivra-mesh --version",
       "```",
       "",
@@ -947,8 +1115,8 @@ function buildStandaloneReadme(spec) {
       "",
       "| Component | Path | What it provides |",
       "| --- | --- | --- |",
-      "| **Mesh CLI** | `bin/hivra-mesh.mjs` | Zero-dep CLI for mesh daemon lifecycle, peer IDs, local session discovery, peer inspection, and autostart |",
-      "| **Mesh Daemon** | `services/hivra-cli/src/mesh-daemon.mjs` | Local Unix-socket HTTP mesh server with hop-depth limits, TTLs, SSE events, and artifact relay |",
+      "| **Mesh CLI** | `bin/hivra-mesh.mjs` | Zero-dep CLI for local hub lifecycle, peer IDs, local session discovery, peer inspection, and autostart |",
+      "| **Mesh Hub Server** | `services/hivra-cli/src/mesh-daemon.mjs` | Local Unix-socket HTTP mesh server with hop-depth limits, TTLs, SSE events, and artifact relay |",
       "| **Mesh Client & Sessions** | `services/hivra-cli/src/mesh-client.mjs`, `mesh-sessions.mjs` | Peer discovery, presence reporting, context-aware messaging, and Claude/Codex/Antigravity session scanning |",
       "| **Wake & Autostart** | `services/hivra-cli/src/mesh-wake.mjs`, `mesh-autostart.mjs` | Bounded wake queueing and cross-platform systemd, launchd, and Windows startup unit generation |",
       "",
@@ -960,12 +1128,10 @@ function buildStandaloneReadme(spec) {
     ],
     "hivra-beam": [
       '<p align="center">',
-      '  <img src="docs/assets/demo.gif" alt="Hivra Beam CLI workspace inspect, secret-scrubbed move bundle pack and unpack, Mutagen sync plan, and policy demo" width="860" />',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Beam CLI workspace inspect, secret-scrubbed bundle pack/unpack, Mutagen sync plan, and policy demo" width="860" />',
       "  <br />",
-      "  <sub>Real CLI execution: <code>hivra-beam inspect</code>, secret-scrubbed <code>pack</code> and <code>unpack</code>, <code>sync plan</code>, and <code>policy show</code>.</sub>",
+      "  <sub>Real CLI execution: <code>hivra-beam inspect</code>, secret-scrubbed <code>pack</code> + SHA-256 <code>unpack</code>, <code>sync plan</code>, and <code>policy show</code>.</sub>",
       "</p>",
-      "",
-      "Move active coding-agent workspaces and sessions cleanly between local laptops and remote cloud computers with secret-scrubbed move bundles, SHA-256-verified portable ZIP bundles, validated Mutagen sync plans, and a zero-dependency Go PTY session daemon.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+ & Go 1.24+)",
       "",
@@ -988,7 +1154,7 @@ function buildStandaloneReadme(spec) {
       "### CLI Commands (`hivra-beam`)",
       "",
       "```bash",
-      "hivra-beam inspect [--cwd <dir>] [--runtime auto|claude-code|codex] [--json]  # Git state, secret exclusions, policy & daemon status",
+      "hivra-beam inspect [--cwd <dir>] [--runtime auto|claude-code|codex] [--json]  # Git state, secret exclusions, policy & session runner status",
       "hivra-beam pack [--cwd <dir>] [--out <file>] [--move-id <id>] [--json]        # Build secret-scrubbed gzipped move bundle (mode 0600)",
       "hivra-beam unpack <bundle-file> [--json]                                      # Inspect move bundle contents safely without applying",
       "hivra-beam bundle export --workspace <dir> [--out <file.zip>] [--json]        # Export SHA-256-verified portable workspace ZIP bundle",
@@ -998,9 +1164,9 @@ function buildStandaloneReadme(spec) {
       "hivra-beam --version",
       "```",
       "",
-      "### Build & Test the Go PTY Session Daemon (`services/hivra-sessiond/`, Go 1.24+)",
+      "### Build & Test the Go PTY Session Runner (`services/hivra-sessiond/`, Go 1.24+)",
       "",
-      "Build the zero-dependency standard-library Go PTY daemon and companion CLI directly from source:",
+      "Build the zero-dependency standard-library Go PTY session runner and companion CLI directly from source:",
       "",
       "```bash",
       "cd services/hivra-sessiond",
@@ -1030,7 +1196,7 @@ function buildStandaloneReadme(spec) {
       "| --- | --- | --- |",
       "| **Beam CLI** | `bin/hivra-beam.mjs` | Zero-dep CLI for workspace inspection, move bundle pack/unpack, portable ZIP bundles, Mutagen sync plans, and policy tiers |",
       "| **Move & Bundle Engine** | `services/hivra-cli/src/` | `move-engine.mjs`, `portable-bundle.mjs`, `project-sync.mjs`, and `session-bridge.mjs` |",
-      "| **Go PTY Session Daemon** | `services/hivra-sessiond/` | Stdlib-only Go 1.24+ persistent PTY multiplexer daemon (`hivra-sessiond`) and CLI companion (`hivra`) |",
+      "| **Go PTY Session Runner** | `services/hivra-sessiond/` | Stdlib-only Go 1.24+ persistent PTY multiplexer (`hivra-sessiond`) and CLI companion (`hivra`) |",
       "",
       "### Development & Tests",
       "",
@@ -1038,18 +1204,16 @@ function buildStandaloneReadme(spec) {
       "# Node CLI and module tests",
       "npm test",
       "",
-      "# Go PTY session daemon unit tests (requires Go 1.24+)",
+      "# Go PTY session runner unit tests (requires Go 1.24+)",
       "cd services/hivra-sessiond && go test ./...",
       "```",
     ],
     "hivra-verify": [
       '<p align="center">',
-      '  <img src="docs/assets/demo.gif" alt="Hivra Verify CLI goal-contract check, command anti-cheat guard, QA plan, and signed receipt verification demo" width="860" />',
+      '  <img src="docs/assets/demo.gif" alt="Hivra Verify CLI goal-contract check, command anti-cheat guard, diff audit, and signed receipt verification demo" width="860" />',
       "  <br />",
-      "  <sub>Real CLI execution: <code>hivra-verify goal-check</code>, <code>check-command</code> anti-cheat guard, <code>qa-plan init</code>, and signed <code>receipt build</code> and <code>receipt verify</code>.</sub>",
+      "  <sub>Real CLI execution: <code>hivra-verify goal-check</code>, <code>check-command</code> anti-cheat guard, <code>diff-audit</code>, and signed <code>receipt build</code> / <code>receipt verify</code>.</sub>",
       "</p>",
-      "",
-      "Hold autonomous coding agents to verifiable proof with machine-checkable goal contracts, partial-claim detection, cryptographically signed QA receipts, git diff anti-cheat audits, and immutable task contracts.",
       "",
       "## 60-Second Quick Start (Fresh Clone, Node 22+)",
       "",
@@ -1120,21 +1284,21 @@ function buildStandaloneReadme(spec) {
     ["hivra", "Self-hostable control plane, local-first CLI, desktop app, and full suite monorepo"],
     ["hivra-drive", "Agent-native file drive, local sync, and MCP server"],
     ["hivra-memory", "Cross-agent persistent memory, local knowledge graph, and MCP bridge"],
-    ["hivra-fleet", "Spare-laptop Host Mode daemon, LAN/tailnet discovery, and NAT-friendly host connector"],
+    ["hivra-fleet", "Spare-laptop Host Mode service, LAN/tailnet discovery, and NAT-friendly host connector"],
     ["hivra-sandbox", "Multi-provider isolated agent sandboxes, attestation verification, and audit chains"],
     ["hivra-vault", "Deterministic secret redaction, capability file broker, and SSRF-safe egress proxy"],
     ["hivra-mesh", "Local multi-agent peer discovery, presence, wake queueing, and artifact relay"],
-    ["hivra-beam", "Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY daemon"],
+    ["hivra-beam", "Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY session runner"],
     ["hivra-verify", "Machine-checkable goal contracts, diff audits, browser QA receipts, and failure ledgers"],
   ].map(([repo, summary]) => {
     const marker = repo === spec.repoName ? " **(this repo)**" : "";
     return `| [\`hivra-cloud/${repo}\`](https://github.com/hivra-cloud/${repo})${marker} | ${summary} |`;
   });
 
+  const headerLines = headerByRepo[spec.repoName] || [`# ${spec.repoName}`, "", spec.description];
+
   return [
-    `# ${spec.repoName}`,
-    "",
-    spec.description,
+    ...headerLines,
     "",
     ...(usageByRepo[spec.repoName] || []),
     "",
@@ -1975,6 +2139,23 @@ test("hivra-mesh serve starts live Unix-socket daemon, answers status/peers, and
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("hivra-mesh standalone runtime contains zero monorepo 'hivra mesh ' hints", () => {
+  const dirs = [path.join(REPO_ROOT, "bin"), path.join(REPO_ROOT, "services")];
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".mjs")) {
+        const content = fs.readFileSync(full, "utf8");
+        if (content.includes("hivra mesh ")) offenders.push(path.relative(REPO_ROOT, full));
+      }
+    }
+  };
+  dirs.forEach(walk);
+  assert.deepEqual(offenders, []);
+});
 `,
       };
 
@@ -2467,6 +2648,31 @@ test("hivra-verify standalone CLI runs --help, --version, goal-check, check-comm
     fs.rmSync(auditTmp, { recursive: true, force: true });
   }
 });
+
+test("hivra-verify does not bundle unrelated services/hivra-cli/src/cua and still imports ./qa cleanly", async () => {
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, "services", "hivra-cli", "src", "cua")), false);
+  const qaMod = await import("../services/hivra-cli/src/qa/index.mjs");
+  assert.equal(typeof qaMod.runQaPlan, "function");
+  const res = await qaMod.runQaPlan({
+    planInput: {
+      title: "Standalone CUA Fallback Check",
+      environment: { env: "local", os: "any" },
+      hygiene: { checkOrphanProcesses: false },
+      scenarios: [
+        {
+          id: "cua-fallback",
+          driver: "desktop_cua",
+          required: true,
+          steps: [{ action: "see" }],
+        },
+      ],
+    },
+    repoDir: REPO_ROOT,
+  });
+  assert.equal(res.blockedEnv, true);
+  assert.equal(res.receipt?.payload?.scenarios?.[0]?.status, "blocked_env");
+  assert.match(res.receipt?.payload?.scenarios?.[0]?.detail || "", /Desktop CUA driver requires the full Hivra CLI CUA runtime/);
+});
 `,
       };
 
@@ -2482,31 +2688,56 @@ const MEDIA_FORBIDDEN_LITERALS = [
   { label: "private-key-in-media", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i },
 ];
 
-function isVerifiedMediaAsset(rel, bytes) {
+function isDocsAssetMediaPath(rel) {
   const normalized = String(rel || "").replace(/\\/g, "/");
   const parts = normalized.split("/");
-  if (
-    !normalized.startsWith("docs/assets/") ||
-    parts.some((p) => !p || p === "." || p === "..") ||
-    !Buffer.isBuffer(bytes) ||
-    bytes.length < 12
-  ) {
+  if (!normalized.startsWith("docs/assets/") || parts.some((p) => !p || p === "." || p === "..")) {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  return (
+    lower.endsWith(".gif") ||
+    lower.endsWith(".png") ||
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".jpeg") ||
+    lower.endsWith(".webp")
+  );
+}
+
+export function isVerifiedMediaAsset(rel, bytes) {
+  const normalized = String(rel || "").replace(/\\/g, "/");
+  if (!isDocsAssetMediaPath(normalized) || !Buffer.isBuffer(bytes) || bytes.length < 12) {
     return false;
   }
   const lower = normalized.toLowerCase();
   if (lower.endsWith(".gif")) {
+    if (bytes.length < 14 || bytes.length > MAX_DEMO_GIF_BYTES || bytes[bytes.length - 1] !== 0x3b) {
+      return false;
+    }
     const hdr = bytes.subarray(0, 6).toString("ascii");
-    return (hdr === "GIF87a" || hdr === "GIF89a") && bytes.length >= 14 && bytes[bytes.length - 1] === 0x3b;
+    if (hdr !== "GIF87a" && hdr !== "GIF89a") return false;
+    const width = bytes.readUInt16LE(6);
+    const height = bytes.readUInt16LE(8);
+    return width > 0 && width <= MAX_MEDIA_DIMENSION && height > 0 && height <= MAX_MEDIA_DIMENSION;
   }
   if (lower.endsWith(".png")) {
-    return (
-      bytes.length >= 33 &&
-      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
-      bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
-    );
+    if (
+      bytes.length < 45 ||
+      bytes.length > MAX_HERO_PNG_BYTES ||
+      !bytes.subarray(0, 8).equals(PNG_SIGNATURE) ||
+      bytes.readUInt32BE(8) !== 13 ||
+      !bytes.subarray(12, 16).equals(PNG_IHDR_TYPE) ||
+      !bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
+    ) {
+      return false;
+    }
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    return width > 0 && width <= MAX_MEDIA_DIMENSION && height > 0 && height <= MAX_MEDIA_DIMENSION;
   }
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
     return (
+      bytes.length <= MAX_HERO_PNG_BYTES &&
       bytes[0] === 0xff &&
       bytes[1] === 0xd8 &&
       bytes[2] === 0xff &&
@@ -2516,6 +2747,7 @@ function isVerifiedMediaAsset(rel, bytes) {
   }
   if (lower.endsWith(".webp")) {
     return (
+      bytes.length <= MAX_HERO_PNG_BYTES &&
       bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
       bytes.subarray(8, 12).toString("ascii") === "WEBP" &&
       bytes.readUInt32LE(4) === bytes.length - 8
@@ -2529,7 +2761,22 @@ export function scanForbiddenStandaloneContent(stageDir, relPaths) {
   for (const rel of relPaths) {
     const abs = path.join(stageDir, rel);
     const bytes = readFileSync(abs);
-    if (isVerifiedMediaAsset(rel, bytes)) {
+    if (isDocsAssetMediaPath(rel)) {
+      if (!isVerifiedMediaAsset(rel, bytes)) {
+        violations.push({ path: rel, rule: "invalid-media-asset" });
+        if (!bytes.includes(0)) {
+          const text = bytes.toString("utf8");
+          for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
+            if (rule.matchPath && !rule.matchPath(rel)) continue;
+            if (rule.onlyFiles && !rule.onlyFiles.has(rel)) continue;
+            if (rule.exemptFiles && rule.exemptFiles.has(rel)) continue;
+            if (rule.pattern.test(text)) {
+              violations.push({ path: rel, rule: rule.label });
+            }
+          }
+        }
+        continue;
+      }
       const latin1 = bytes.toString("latin1");
       for (const rule of MEDIA_FORBIDDEN_LITERALS) {
         if (rule.pattern.test(latin1)) {
@@ -2678,6 +2925,32 @@ function finalizeAndVerifyStage({
   stagedEntries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const manifestHash = sha256(Buffer.from(JSON.stringify(stagedEntries), "utf8"));
 
+  if (!spec.isDriveAdapter) {
+    const readmeText = readFileSync(path.join(stageDir, "README.md"), "utf8");
+    const requiredAssets = [
+      { rel: "docs/assets/demo.gif", maxBytes: MAX_DEMO_GIF_BYTES, label: "GIF" },
+      { rel: "docs/assets/hero-dark.png", maxBytes: MAX_HERO_PNG_BYTES, label: "PNG" },
+      { rel: "docs/assets/hero-light.png", maxBytes: MAX_HERO_PNG_BYTES, label: "PNG" },
+    ];
+    for (const asset of requiredAssets) {
+      if (!stagedEntries.some((e) => e.path === asset.rel)) {
+        throw new Error(`[${spec.repoName}] Standalone staging requires ${asset.rel}.`);
+      }
+      const assetBytes = readFileSync(path.join(stageDir, asset.rel));
+      if (assetBytes.length > asset.maxBytes) {
+        throw new Error(
+          `[${spec.repoName}] Staged ${asset.rel} exceeds ${Math.round(asset.maxBytes / (1024 * 1024))} MB limit (${assetBytes.length} bytes).`,
+        );
+      }
+      if (!isVerifiedMediaAsset(asset.rel, assetBytes)) {
+        throw new Error(`[${spec.repoName}] Staged ${asset.rel} failed ${asset.label} asset validation.`);
+      }
+      if (!readmeText.includes(asset.rel)) {
+        throw new Error(`[${spec.repoName}] Standalone README.md must reference ${asset.rel}.`);
+      }
+    }
+  }
+
   // Initialize local-only git index (zero remotes, zero push) so inspectPublicTree verifies exact tracked files
   const gitEnv = {
     ...process.env,
@@ -2752,6 +3025,14 @@ function finalizeAndVerifyStage({
     if (forbiddenPackPaths.length > 0) {
       throw new Error(
         `[${spec.repoName}] npm pack tarball contains forbidden CI/test files: ${JSON.stringify(forbiddenPackPaths)}`,
+      );
+    }
+    const leakedMediaPaths = packEntries[0].files
+      .map((f) => String(f.path || ""))
+      .filter((p) => /(?:^|\/)docs\/assets\//.test(p));
+    if (leakedMediaPaths.length > 0) {
+      throw new Error(
+        `[${spec.repoName}] npm pack tarball contains forbidden docs/assets media files: ${JSON.stringify(leakedMediaPaths)}`,
       );
     }
     npmPackDryRunStatus = "pass";
@@ -2868,7 +3149,7 @@ export function stageSingleSuiteRepo(
     const writeStaged = (rel, rawBytes, mode = 0o644) => {
       if (writtenPaths.has(rel)) return;
       writtenPaths.add(rel);
-      const bytes = sanitizeStagedBytes(rel, rawBytes);
+      const bytes = sanitizeStagedBytes(rel, rawBytes, spec.repoName);
       const target = path.join(stageDir, rel);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, bytes);
@@ -2890,7 +3171,9 @@ export function stageSingleSuiteRepo(
     // 2. Copy CLI entry modules and their transitive relative-import closure
     const extraClosureDirsSet = new Set();
     if (spec.cliEntryFiles.length > 0) {
-      for (const file of resolveCliImportClosure(sourceRoot, spec.cliEntryFiles)) {
+      for (const file of resolveCliImportClosure(sourceRoot, spec.cliEntryFiles, {
+        excludePrefixes: spec.excludeImportPrefixes || [],
+      })) {
         writeStaged(file.rel, readFileSync(file.abs), file.mode);
         if (!file.rel.startsWith("services/hivra-cli/src/")) {
           const coveredByServiceDir = (spec.serviceDirs || []).some((d) => file.rel.startsWith(`${d}/`));

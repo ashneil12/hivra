@@ -34,6 +34,10 @@ const REPO_ROOT = realpathSync(path.resolve(path.dirname(fileURLToPath(import.me
 const EXPECTED_APACHE_LICENSE_SHA256 =
   "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30";
 const MAX_DEMO_GIF_BYTES = 3 * 1024 * 1024;
+const MAX_HERO_PNG_BYTES = 2 * 1024 * 1024;
+const MAX_MEDIA_DIMENSION = 16384;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IHDR_TYPE = Buffer.from("IHDR", "ascii");
 
 // Pinned GitHub Action SHAs matching `.github/workflows/public-release-safety.yml`
 const PINNED_CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
@@ -91,31 +95,56 @@ function pathExistsIncludingSymlink(targetPath) {
   }
 }
 
-export function isVerifiedMediaAsset(rel, bytes) {
+function isDocsAssetMediaPath(rel) {
   const normalized = String(rel || "").replace(/\\/g, "/");
   const parts = normalized.split("/");
-  if (
-    !normalized.startsWith("docs/assets/") ||
-    parts.some((p) => !p || p === "." || p === "..") ||
-    !Buffer.isBuffer(bytes) ||
-    bytes.length < 12
-  ) {
+  if (!normalized.startsWith("docs/assets/") || parts.some((p) => !p || p === "." || p === "..")) {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  return (
+    lower.endsWith(".gif") ||
+    lower.endsWith(".png") ||
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".jpeg") ||
+    lower.endsWith(".webp")
+  );
+}
+
+export function isVerifiedMediaAsset(rel, bytes) {
+  const normalized = String(rel || "").replace(/\\/g, "/");
+  if (!isDocsAssetMediaPath(normalized) || !Buffer.isBuffer(bytes) || bytes.length < 12) {
     return false;
   }
   const lower = normalized.toLowerCase();
   if (lower.endsWith(".gif")) {
+    if (bytes.length < 14 || bytes.length > MAX_DEMO_GIF_BYTES || bytes[bytes.length - 1] !== 0x3b) {
+      return false;
+    }
     const hdr = bytes.subarray(0, 6).toString("ascii");
-    return (hdr === "GIF87a" || hdr === "GIF89a") && bytes.length >= 14 && bytes[bytes.length - 1] === 0x3b;
+    if (hdr !== "GIF87a" && hdr !== "GIF89a") return false;
+    const width = bytes.readUInt16LE(6);
+    const height = bytes.readUInt16LE(8);
+    return width > 0 && width <= MAX_MEDIA_DIMENSION && height > 0 && height <= MAX_MEDIA_DIMENSION;
   }
   if (lower.endsWith(".png")) {
-    return (
-      bytes.length >= 33 &&
-      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
-      bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
-    );
+    if (
+      bytes.length < 45 ||
+      bytes.length > MAX_HERO_PNG_BYTES ||
+      !bytes.subarray(0, 8).equals(PNG_SIGNATURE) ||
+      bytes.readUInt32BE(8) !== 13 ||
+      !bytes.subarray(12, 16).equals(PNG_IHDR_TYPE) ||
+      !bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
+    ) {
+      return false;
+    }
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    return width > 0 && width <= MAX_MEDIA_DIMENSION && height > 0 && height <= MAX_MEDIA_DIMENSION;
   }
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
     return (
+      bytes.length <= MAX_HERO_PNG_BYTES &&
       bytes[0] === 0xff &&
       bytes[1] === 0xd8 &&
       bytes[2] === 0xff &&
@@ -125,6 +154,7 @@ export function isVerifiedMediaAsset(rel, bytes) {
   }
   if (lower.endsWith(".webp")) {
     return (
+      bytes.length <= MAX_HERO_PNG_BYTES &&
       bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
       bytes.subarray(8, 12).toString("ascii") === "WEBP" &&
       bytes.readUInt32LE(4) === bytes.length - 8
@@ -259,7 +289,21 @@ export function scanForbiddenStandaloneContent(stageDir, relPaths) {
       continue;
     }
     const bytes = readFileSync(abs);
-    if (isVerifiedMediaAsset(normalizedRel, bytes)) {
+    if (isDocsAssetMediaPath(normalizedRel)) {
+      if (!isVerifiedMediaAsset(normalizedRel, bytes)) {
+        violations.push({ path: rel, rule: "invalid-media-asset" });
+        if (!bytes.includes(0)) {
+          const text = bytes.toString("utf8");
+          for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
+            if (rule.onlyFiles && !rule.onlyFiles.has(normalizedRel)) continue;
+            if (rule.exemptFiles && rule.exemptFiles.has(normalizedRel)) continue;
+            if (rule.pattern.test(text)) {
+              violations.push({ path: rel, rule: rule.label });
+            }
+          }
+        }
+        continue;
+      }
       const latin1 = bytes.toString("latin1");
       for (const rule of MEDIA_FORBIDDEN_LITERALS) {
         if (rule.pattern.test(latin1)) {
@@ -390,15 +434,31 @@ export function stageHivraSandboxRepo({
         throw new Error("Standalone hivra-sandbox requires docs/assets/demo.gif to be staged.");
       }
       const demoBytes = readFileSync(path.join(stageDir, "docs/assets/demo.gif"));
-      if (!isVerifiedMediaAsset("docs/assets/demo.gif", demoBytes)) {
-        throw new Error("Staged docs/assets/demo.gif failed GIF magic-byte validation.");
-      }
       if (demoBytes.length > MAX_DEMO_GIF_BYTES) {
         throw new Error(`Staged docs/assets/demo.gif exceeds 3 MB limit (${demoBytes.length} bytes).`);
+      }
+      if (!isVerifiedMediaAsset("docs/assets/demo.gif", demoBytes)) {
+        throw new Error("Staged docs/assets/demo.gif failed GIF magic-byte validation.");
       }
       const readmeText = readFileSync(path.join(stageDir, "README.md"), "utf8");
       if (!readmeText.includes("docs/assets/demo.gif")) {
         throw new Error("Standalone README.md must reference docs/assets/demo.gif.");
+      }
+      for (const heroRel of ["docs/assets/hero-dark.png", "docs/assets/hero-light.png"]) {
+        const heroEntry = stagedEntries.find((e) => e.path === heroRel);
+        if (!heroEntry) {
+          throw new Error(`Standalone hivra-sandbox requires ${heroRel} to be staged.`);
+        }
+        const heroBytes = readFileSync(path.join(stageDir, heroRel));
+        if (heroBytes.length > MAX_HERO_PNG_BYTES) {
+          throw new Error(`Staged ${heroRel} exceeds 2 MB limit (${heroBytes.length} bytes).`);
+        }
+        if (!isVerifiedMediaAsset(heroRel, heroBytes)) {
+          throw new Error(`Staged ${heroRel} failed PNG magic-byte validation.`);
+        }
+        if (!readmeText.includes(heroRel)) {
+          throw new Error(`Standalone README.md must reference ${heroRel}.`);
+        }
       }
     }
 
@@ -518,7 +578,7 @@ export function stageHivraSandboxRepo({
       const packedPaths = packEntries[0].files.map((f) => String(f.path || ""));
       const forbiddenPackPaths = packedPaths.filter(
         (p) =>
-          p.startsWith("docs/assets/") ||
+          /(?:^|\/)docs\/assets\//.test(p) ||
           p.startsWith(".github/") ||
           /(?:^|\/)test\//.test(p) ||
           /\.test\.[cm]?[jt]sx?$/.test(p),

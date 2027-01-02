@@ -1,11 +1,25 @@
 import crypto from "node:crypto";
+import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
-import { createCuaBackend, enforceCuaWindowSafety, handleCuaTool, runCuaScript, stopAllCuaBackends } from "../cua/index.mjs";
+const CUA_MODULE_URL = new URL("../cua/index.mjs", import.meta.url);
+let cachedCuaModulePromise = null;
+async function loadCuaModule() {
+  if (!cachedCuaModulePromise) {
+    cachedCuaModulePromise = import("../cua/index.mjs").catch((err) => {
+      if (err?.code === "ERR_MODULE_NOT_FOUND" && !existsSync(CUA_MODULE_URL)) {
+        return null;
+      }
+      cachedCuaModulePromise = null;
+      throw err;
+    });
+  }
+  return cachedCuaModulePromise;
+}
 import { detectPartialClaimsInTexts, evaluateGoalContract, extractGoalTargetsFromTitle, getJsonPath, normalizeGoalContract, tryParseJson } from "../goal-contract.mjs";
 import { createVerifiedCheckpoint } from "../local-memory.mjs";
 import { SecretRedactor } from "../redactor.mjs";
@@ -344,6 +358,17 @@ async function runDesktopCuaScenario({ scenario, target, cuaBackend, env = proce
       artifacts: [],
     };
   }
+  const cua = await loadCuaModule();
+  if (!cua) {
+    return {
+      status: "blocked_env",
+      detail: "Desktop CUA driver requires the full Hivra CLI CUA runtime (not bundled in standalone @hivra/verify).",
+      executedAgainst: "desktop_app",
+      evidence: {},
+      artifacts: [],
+    };
+  }
+  const { createCuaBackend, enforceCuaWindowSafety, handleCuaTool, runCuaScript } = cua;
   let backend = cuaBackend;
   let ownedBackend = false;
   if (!backend) {
@@ -788,7 +813,12 @@ export async function runQaPlan({
     }
 
     if (!cuaBackend && ranDesktopCua) {
-      await stopAllCuaBackends().catch(() => {});
+      const cua = await loadCuaModule().catch(() => null);
+      if (typeof cua?.stopAllCuaBackends === "function") {
+        try {
+          await cua.stopAllCuaBackends();
+        } catch {}
+      }
     }
 
     // 4. Orphan process hygiene check
@@ -916,7 +946,12 @@ export async function runQaPlan({
     }
   } finally {
     if (!cuaBackend && ranDesktopCua) {
-      await stopAllCuaBackends().catch(() => {});
+      const cua = await loadCuaModule().catch(() => null);
+      if (typeof cua?.stopAllCuaBackends === "function") {
+        try {
+          await cua.stopAllCuaBackends();
+        } catch {}
+      }
     }
     teardownResult = await target.teardown().catch((err) => ({
       attempted: target.env === "ephemeral_vm",
