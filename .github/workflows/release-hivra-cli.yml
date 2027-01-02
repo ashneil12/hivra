@@ -1,0 +1,268 @@
+name: Release @hivra/cli (Signed Manifest)
+
+# Builds, verifies, signs (ECDSA P-256 + SHA-256 atomic release.signed), and
+# publishes @hivra/cli GitHub Releases strictly from immutable hivra-cli-v* tags.
+#
+# Custody controls:
+#   - Tag-protected GitHub Actions Environment `cli-release` (hivra-cli-v* only;
+#     never workflow_dispatch, PRs, or branches).
+#   - All Actions pinned by 40-char commit SHA with `persist-credentials: false`.
+#   - Tarball staging runs in a separate step BEFORE signing secrets enter env.
+#   - Signing private key written only inside $RUNNER_TEMP (umask 077, mode 0600)
+#     and shredded/removed via EXIT trap + `if: always()` defense-in-depth step.
+#   - Rolling `cli-latest` pointer updated strictly with `make_latest: false` and
+#     anti-downgrade guard so desktop/skill /releases/latest is never clobbered.
+
+on:
+  push:
+    tags:
+      - "hivra-cli-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-hivra-cli-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign-release:
+    name: Build & Sign @hivra/cli Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: cli-release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+
+      - name: Validate tag, package.json version, tests, and stage tarball (zero secrets)
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG_NAME}" =~ ^hivra-cli-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag '${TAG_NAME}' must match hivra-cli-v<major.minor.patch>." >&2
+            exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+          PKG_VERSION="$(node -p "require('./services/hivra-cli/package.json').version")"
+          if [[ "${VERSION}" != "${PKG_VERSION}" ]]; then
+            echo "::error::Tag version (${VERSION}) does not match services/hivra-cli/package.json (${PKG_VERSION})." >&2
+            exit 1
+          fi
+          echo "RELEASE_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          (cd services/hivra-cli && npm test)
+          node --test scripts/release/install-sh.test.mjs
+
+          OUT_DIR="${RUNNER_TEMP}/hivra-cli-release"
+          mkdir -p "${OUT_DIR}"
+          if [[ -f services/hivra-cli/scripts/pack-npm.mjs ]]; then
+            PACK_JSON="$(node services/hivra-cli/scripts/pack-npm.mjs --out "${RUNNER_TEMP}/hivra-cli-stage" --pack --verify)"
+            SRC_TARBALL="$(node -e 'const d = JSON.parse(process.argv[1]); if (!d.tarballPath) process.exit(1); process.stdout.write(d.tarballPath);' "${PACK_JSON}")"
+            cp "${SRC_TARBALL}" "${OUT_DIR}/hivra-cli-${VERSION}.tgz"
+          else
+            echo "::error::services/hivra-cli/scripts/pack-npm.mjs is required before cutting a signed CLI release (#1652 prerequisite)." >&2
+            exit 1
+          fi
+
+      - name: Sign atomic release.signed (ECDSA P-256)
+        shell: bash
+        env:
+          HIVRA_CLI_RELEASE_SIGNING_KEY_PEM: ${{ secrets.HIVRA_CLI_RELEASE_SIGNING_KEY_PEM }}
+          HIVRA_CLI_RELEASE_SIGNING_KID: ${{ secrets.HIVRA_CLI_RELEASE_SIGNING_KID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "${HIVRA_CLI_RELEASE_SIGNING_KEY_PEM:-}" ]] || [[ -z "${HIVRA_CLI_RELEASE_SIGNING_KID:-}" ]]; then
+            echo "::error::Missing cli-release Environment signing secret(s)." >&2
+            exit 1
+          fi
+
+          KEY_FILE="${RUNNER_TEMP}/hivra-cli-signing.key"
+          PUB_FILE="${RUNNER_TEMP}/hivra-cli-signing.pub"
+          OUT_DIR="${RUNNER_TEMP}/hivra-cli-release"
+          trap 'shred -u "${KEY_FILE}" 2>/dev/null || rm -f "${KEY_FILE}"' EXIT
+
+          printf '%s\n' "${HIVRA_CLI_RELEASE_SIGNING_KEY_PEM}" > "${KEY_FILE}"
+          chmod 0600 "${KEY_FILE}"
+          openssl pkey -in "${KEY_FILE}" -pubout -out "${PUB_FILE}"
+
+          node scripts/release/sign-cli-release.mjs \
+            --version "${RELEASE_VERSION}" \
+            --tarball "${OUT_DIR}/hivra-cli-${RELEASE_VERSION}.tgz" \
+            --kid "${HIVRA_CLI_RELEASE_SIGNING_KID}" \
+            --private-key "${KEY_FILE}" \
+            --public-key "${PUB_FILE}" \
+            --out "${OUT_DIR}/release.signed"
+
+          node scripts/release/sign-cli-release.mjs \
+            --verify "${OUT_DIR}/release.signed" \
+            --public-key "${PUB_FILE}"
+
+      - name: Shred temporary signing private key (defense-in-depth)
+        if: always()
+        shell: bash
+        run: |
+          shred -u "${RUNNER_TEMP}/hivra-cli-signing.key" 2>/dev/null || rm -f "${RUNNER_TEMP}/hivra-cli-signing.key"
+
+      - name: Upload signed release artifacts for cross-OS verification
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hivra-cli-signed-release
+          path: |
+            ${{ runner.temp }}/hivra-cli-release/hivra-cli-${{ env.RELEASE_VERSION }}.tgz
+            ${{ runner.temp }}/hivra-cli-release/release.signed
+            ${{ runner.temp }}/hivra-cli-signing.pub
+          retention-days: 1
+
+  verify-cross-os:
+    name: Verify signature & key pin on ${{ matrix.os }} (OpenSSL / LibreSSL)
+    needs: sign-release
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+
+      - name: Download signed release artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: hivra-cli-signed-release
+          path: ${{ runner.temp }}/verify-release
+
+      - name: Verify ECDSA P-256 signature, tarball SHA-256, and scripts/install.sh pin parity
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#hivra-cli-v}"
+          DIR="${RUNNER_TEMP}/verify-release"
+          openssl version
+
+          node scripts/release/sign-cli-release.mjs \
+            --verify "${DIR}/release.signed" \
+            --tarball "${DIR}/hivra-cli-${VERSION}.tgz" \
+            --public-key "${DIR}/hivra-cli-signing.pub"
+
+          # Verify signing public key + kid are pinned inside scripts/install.sh
+          PUB_PEM="$(tr -d '\r' < "${DIR}/hivra-cli-signing.pub")"
+          INSTALL_SH="$(tr -d '\r' < scripts/install.sh)"
+          if [[ "${INSTALL_SH}" != *"${PUB_PEM}"* ]]; then
+            echo "::error::Signing public key is not pinned inside scripts/install.sh release_keys()." >&2
+            exit 1
+          fi
+
+          node --test scripts/release/install-sh.test.mjs
+
+  publish-github-release:
+    name: Publish versioned release & rolling cli-latest pointer
+    needs: [sign-release, verify-cross-os]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cli-release
+    concurrency:
+      group: release-hivra-cli-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout exact tagged commit (verifier script only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+
+      - name: Download signed release artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: hivra-cli-signed-release
+          path: ${{ runner.temp }}/publish-release
+
+      - name: Verify artifact integrity and publish versioned + rolling cli-latest (make_latest=false)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#hivra-cli-v}"
+          DIR="${RUNNER_TEMP}/publish-release"
+          TARBALL="${DIR}/hivra-cli-${VERSION}.tgz"
+          MANIFEST="${DIR}/release.signed"
+
+          node scripts/release/sign-cli-release.mjs \
+            --verify "${MANIFEST}" \
+            --tarball "${TARBALL}" \
+            --public-key "${DIR}/hivra-cli-signing.pub"
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" "${TARBALL}" "${MANIFEST}" --clobber
+          else
+            gh release create "${TAG_NAME}" "${TARBALL}" "${MANIFEST}" \
+              --target "${TARGET_SHA}" \
+              --title "Hivra CLI v${VERSION}" \
+              --notes "Signed @hivra/cli v${VERSION} release tarball and atomic ECDSA P-256 release.signed manifest." \
+              --latest=false
+          fi
+
+          # Anti-downgrade guard: only advance cli-latest when VERSION >= current cli-latest version
+          SHOULD_UPDATE_LATEST=1
+          if gh release view cli-latest >/dev/null 2>&1; then
+            CUR_MANIFEST="${RUNNER_TEMP}/current-cli-latest.signed"
+            if gh release download cli-latest -p release.signed -O "${CUR_MANIFEST}" >/dev/null 2>&1; then
+              CUR_VERSION="$(awk -F= '$1 == "version" { print $2; exit }' "${CUR_MANIFEST}")"
+              if [[ "${CUR_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                if ! node -e '
+                  const [a, b] = process.argv.slice(1).map((v) => v.split(".").map(Number));
+                  for (let i = 0; i < 3; i += 1) {
+                    if (a[i] > b[i]) process.exit(0);
+                    if (a[i] < b[i]) process.exit(1);
+                  }
+                  process.exit(0);
+                ' "${VERSION}" "${CUR_VERSION}"; then
+                  echo "Skipping cli-latest update: ${VERSION} < current ${CUR_VERSION}."
+                  SHOULD_UPDATE_LATEST=0
+                fi
+              fi
+            fi
+            if [[ "${SHOULD_UPDATE_LATEST}" -eq 1 ]]; then
+              gh release upload cli-latest "${MANIFEST}" --clobber
+            fi
+          else
+            gh release create cli-latest "${MANIFEST}" \
+              --target "${TARGET_SHA}" \
+              --title "Hivra CLI Latest Pointer" \
+              --notes "Rolling pointer holding the latest signed release.signed manifest for scripts/install.sh (never marks /releases/latest)." \
+              --latest=false
+          fi

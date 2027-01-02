@@ -64,6 +64,12 @@ const ALLOWLIST = Object.freeze({
           "Creates GitHub Releases and uploads Windows/Linux desktop installers and updater manifests.",
       }),
     }),
+    "release-hivra-cli.yml": Object.freeze({
+      "job:publish-github-release": Object.freeze({
+        contents:
+          "Publishes tag-triggered signed @hivra/cli GitHub Releases and updates the rolling cli-latest pointer (make_latest=false) from tag-protected cli-release environment.",
+      }),
+    }),
     "security-cve-scan.yml": Object.freeze({
       "job:scheduled-alert": Object.freeze({
         issues:
