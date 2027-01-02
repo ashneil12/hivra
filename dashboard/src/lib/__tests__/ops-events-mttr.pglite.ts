@@ -6,7 +6,7 @@ const { openMigratedDatabase, readMigration } = require("../../../scripts/lib/pg
   readMigration: (filename: string) => string;
 };
 
-const MIGRATION_FILE = "20270102050000_ops_events_resolved_at_mttr.sql";
+const MIGRATION_FILE = "20270102052000_ops_events_resolved_at_mttr.sql";
 
 const at = (minutesOffset: number) =>
   new Date(Date.UTC(2027, 0, 2, 12, minutesOffset, 0)).toISOString();
@@ -54,7 +54,7 @@ async function insertOpenEvent(params: {
   return res.rows[0].id;
 }
 
-describe("20270102050000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
+describe("20270102052000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
   it("enforces immutable search_path, RLS, and service_role-only privileges on ops_event_resolutions and functions", async () => {
     const rls = await pg.query<{ relrowsecurity: boolean }>(
       `select relrowsecurity
