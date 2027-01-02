@@ -107,6 +107,7 @@ import { lifecycleBusyResponse, lifecycleFailureResponse } from "@/lib/hivra/lif
 import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
 import { markAgentAwake, wakeForUserAction, type WakeForActionResult } from "@/lib/hivra/sleep-aware";
 import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import { clampCpu, clampInt, clampStr, stopOutcome, stopOutcomeEvent } from "./action-helpers";
 
 // Force off: switch the computer off at once, without asking it to shut
@@ -161,19 +162,17 @@ async function probeBoxBrowserEnabled(
   }
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const touched: { agentId?: string; userId?: string } = {}, res = await handleActionPost(req, context, touched);
+  if (res.status >= 200 && res.status < 300 && touched.agentId && touched.userId) await touchHivraAgentLastActivity(supabaseAdmin, { agentId: touched.agentId, userId: touched.userId });
+  return res;
+}
+async function handleActionPost(req: NextRequest, { params }: { params: Promise<{ id: string }> }, touched: { agentId?: string; userId?: string }) {
   try {
-    const { id } = await params;
-    const { userId } = await auth();
-    if (!userId) return apiError("Unauthorized", 401);
-    if (!supabaseAdmin) return apiError("Database not configured", 500);
-
-    const rawBody = await req.json().catch(() => ({}));
-    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
-    const action = String(body.action || "");
-
-    const baseAgentQuery = supabaseAdmin.from("hivra_agents").select("*").eq("id", id).eq("user_id", userId);
-    const activeAgentQuery = typeof baseAgentQuery.neq === "function" ? baseAgentQuery.neq("status", "deleted") : baseAgentQuery;
+    const { id } = await params, { userId } = await auth();
+    if (!userId) return apiError("Unauthorized", 401); if (!supabaseAdmin) return apiError("Database not configured", 500);
+    const rawBody = await req.json().catch(() => ({})), body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>, action = String(body.action || "");
+    const baseAgentQuery = supabaseAdmin.from("hivra_agents").select("*").eq("id", id).eq("user_id", userId), activeAgentQuery = typeof baseAgentQuery.neq === "function" ? baseAgentQuery.neq("status", "deleted") : baseAgentQuery;
     const { data: loadedAgent, error: agentError } = await activeAgentQuery.single();
     let agent = loadedAgent;
     // .single() reports zero rows as PGRST116 and a malformed id as 22P02: both
@@ -182,6 +181,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return apiError("Could not load this computer.", 503);
     }
     if (!agent) return apiError("Agent not found", 404);
+    if (action !== "delete") { touched.agentId = String(agent.id); touched.userId = userId; }
 
     // rename is metadata-only — no box required.
     if (action === "rename") {

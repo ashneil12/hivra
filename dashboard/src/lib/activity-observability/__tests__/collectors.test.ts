@@ -1,25 +1,35 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { resetAgentLastActivityThrottleForTests } from "@/lib/hivra/agent-last-activity";
 import { parseActivityCollectorMarker, recordCollectorEvents, recordCollectorHeartbeat, recordCollectorInstallResult, recordCollectorRejected, recordCollectorRenewed } from "../collectors";
 
 const A="00000000-0000-4000-8000-000000000001";
 function client(result:unknown={error:null}){
   const upsert=jest.fn().mockResolvedValue(result);
   const from=jest.fn(()=>({upsert}));
-  return {db:{from} as unknown as SupabaseClient,from,upsert};
+  const rpc=jest.fn().mockResolvedValue({data:true,error:null});
+  return {db:{from,rpc} as unknown as SupabaseClient,from,upsert,rpc};
 }
 
 describe("activity collector state recorders",()=>{
-  it("records a heartbeat at the given server time with the presented credential's expiry",async()=>{
-    const {db,from,upsert}=client();
+  beforeEach(()=>{resetAgentLastActivityThrottleForTests();});
+  it("records a bare heartbeat without bumping hivra_agents.last_activity_at, and bumps only when hasRealActivity is true",async()=>{
+    const {db,from,upsert,rpc}=client();
     await expect(recordCollectorHeartbeat(db,{agentId:A,userId:"user_1",receivedAt:new Date("2026-09-22T12:00:00Z"),credentialExpiresAt:"2026-09-29T12:00:00.000Z"})).resolves.toBe(true);
     expect(from).toHaveBeenCalledWith("hivra_activity_collectors");
     expect(upsert).toHaveBeenCalledWith({agent_id:A,user_id:"user_1",last_heartbeat_at:"2026-09-22T12:00:00.000Z",credential_expires_at:"2026-09-29T12:00:00.000Z",updated_at:"2026-09-22T12:00:00.000Z"},{onConflict:"agent_id"});
+    expect(rpc).not.toHaveBeenCalled();
+
+    await expect(recordCollectorHeartbeat(db,{agentId:A,userId:"user_1",receivedAt:new Date("2026-09-22T12:00:00Z"),credentialExpiresAt:"2026-09-29T12:00:00.000Z",hasRealActivity:true})).resolves.toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity",{p_agent_id:A,p_user_id:"user_1",p_activity_at:"2026-09-22T12:00:00.000Z",p_throttle_seconds:900});
   });
 
-  it("writes only the columns each signal owns",async()=>{
-    const {db,upsert}=client();
+  it("writes only the columns each signal owns and bumps last_activity_at on real collector events",async()=>{
+    const {db,upsert,rpc}=client();
     await recordCollectorEvents(db,{agentId:A,userId:"user_1",receivedAt:"2026-09-22T12:00:00Z"});
     expect(upsert.mock.calls[0][0]).toEqual({agent_id:A,user_id:"user_1",last_event_at:"2026-09-22T12:00:00.000Z",updated_at:"2026-09-22T12:00:00.000Z"});
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity",{p_agent_id:A,p_user_id:"user_1",p_activity_at:"2026-09-22T12:00:00.000Z",p_throttle_seconds:900});
     await recordCollectorRejected(db,{agentId:A,userId:"user_1",reason:"expired",rejectedAt:new Date("2026-09-22T12:01:00Z")});
     expect(upsert.mock.calls[1][0]).toEqual({agent_id:A,user_id:"user_1",last_rejected_at:"2026-09-22T12:01:00.000Z",last_rejected_reason:"expired",updated_at:"2026-09-22T12:01:00.000Z"});
     await recordCollectorRenewed(db,{agentId:A,userId:"user_1",expiresAt:"2026-09-29T12:00:00.000Z",issuedAt:new Date("2026-09-22T12:00:00Z")});

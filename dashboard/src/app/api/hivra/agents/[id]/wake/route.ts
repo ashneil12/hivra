@@ -19,6 +19,7 @@ import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
 import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
 import { allowsOwnerChatPrewake } from "@/lib/hivra/owner-chat-prewake";
 import { waitForPublicChatGateway } from "@/lib/hivra/public-chat-wake";
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 
 const WAKE_WAIT_MS = 45_000;
 const CHAT_GATEWAY_WAIT_MS = 8_000;
@@ -117,6 +118,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           });
         }
       }
+      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: String(agent.id), userId });
       const response = apiSuccess({
         state: result.state,
         ...(result.wakeMs !== undefined ? { wakeMs: result.wakeMs } : {}),

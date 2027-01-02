@@ -2,6 +2,7 @@
 import { NextRequest } from "next/server";
 import { GET } from "../route";
 import { BINDING_TAG, USAGE_LINE_1113 } from "@/lib/hivra/__tests__/fixtures/proxmox-usage-captures";
+import { resetAgentLastActivityThrottleForTests } from "@/lib/hivra/agent-last-activity";
 
 // GET /api/hivra/agents/[id]/usage: owner-scoped like its neighbours, one host
 // read per computer per 20 s through the cache's single-flight claim, the
@@ -74,10 +75,12 @@ function get(query = "", id = ID) {
     { params: Promise.resolve({ id }) });
 }
 const rpcNames = () => mockRpc.mock.calls.map(([name]) => name);
+const usageRpcNames = () => rpcNames().filter((name) => name !== "touch_hivra_agent_last_activity");
 const rpcArgs = (name: string) => mockRpc.mock.calls.find(([called]) => called === name)?.[1];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetAgentLastActivityThrottleForTests();
   agentQueries.length = 0;
   mockAuth.mockResolvedValue({ userId: "owner" });
   mockRow = { ...running };
@@ -86,6 +89,7 @@ beforeEach(() => {
   mockMatchPrepared.mockReturnValue(null);
   mockRun.mockResolvedValue({ ok: true, stdout: `${USAGE_LINE_1113}\n`, stderr: "" });
   mockRpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+    if (name === "touch_hivra_agent_last_activity") return { data: true, error: null };
     if (name === "claim_hivra_computer_usage_refresh") return { data: { claimed: true, refreshing: false, sample: mockCache?.sample ?? null, observedAt: mockCache?.observed_at ?? null, lastErrorCode: null }, error: null };
     if (name === "record_hivra_computer_usage") {
       return { data: { sample: args.p_clear_sample ? null : args.p_sample ?? mockCache?.sample ?? null, observedAt: args.p_sample ? new Date().toISOString() : args.p_clear_sample ? null : mockCache?.observed_at ?? null, lastErrorCode: args.p_error_code }, error: null };
@@ -133,7 +137,8 @@ describe("GET /api/hivra/agents/[id]/usage", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("Cache-Control")).toBe("no-store, private");
       expect((await response.json()).data).toMatchObject({ supported: true, stale: false, refreshing: false, cpu: { percent: 1.1, vcpus: 4 } });
-      expect(mockRpc).not.toHaveBeenCalled();
+      expect(usageRpcNames()).toEqual([]);
+      expect(rpcArgs("touch_hivra_agent_last_activity")).toMatchObject({ p_agent_id: ID, p_user_id: "owner", p_throttle_seconds: 900 });
       expect(mockRun).not.toHaveBeenCalled();
     });
 
@@ -141,7 +146,7 @@ describe("GET /api/hivra/agents/[id]/usage", () => {
       const response = await get("?cached=1");
       expect(response.status).toBe(200);
       expect((await response.json()).data).toMatchObject({ observedAt: null, stale: true, power: { observed: "unknown" } });
-      expect(mockRpc).not.toHaveBeenCalled();
+      expect(usageRpcNames()).toEqual([]);
       expect(mockRun).not.toHaveBeenCalled();
     });
 
@@ -149,7 +154,7 @@ describe("GET /api/hivra/agents/[id]/usage", () => {
       mockCache = { sample: stored(), observed_at: secondsAgo(45), last_error_code: null };
       const response = await get();
       expect(response.status).toBe(200);
-      expect(rpcNames()).toEqual(["claim_hivra_computer_usage_refresh", "record_hivra_computer_usage"]);
+      expect(usageRpcNames()).toEqual(["claim_hivra_computer_usage_refresh", "record_hivra_computer_usage"]);
       expect(rpcArgs("claim_hivra_computer_usage_refresh")).toEqual({ p_agent_id: ID, p_user_id: "owner", p_source: "proxmox", p_fresh_seconds: 20, p_claim_seconds: 20 });
       expect(rpcArgs("record_hivra_computer_usage")).toEqual({ p_agent_id: ID, p_user_id: "owner", p_sample: stored(), p_error_code: null, p_clear_sample: false });
       expect(mockRun).toHaveBeenCalledTimes(1);
@@ -382,7 +387,8 @@ describe("GET /api/hivra/agents/[id]/usage", () => {
       const body = await response.json();
       expect(body.data).toMatchObject({ supported: false, source, reason: expect.stringMatching(/^Live usage isn't available/), size, power: { recorded: "running" } });
       expect(mockRun).not.toHaveBeenCalled();
-      expect(mockRpc).not.toHaveBeenCalled();
+      expect(usageRpcNames()).toEqual([]);
+      expect(rpcArgs("touch_hivra_agent_last_activity")).toMatchObject({ p_agent_id: ID, p_user_id: "owner", p_throttle_seconds: 900 });
       expect(JSON.stringify(body)).not.toContain("192.0.2.80");
     });
   });

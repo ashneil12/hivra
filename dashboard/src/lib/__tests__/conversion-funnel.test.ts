@@ -171,19 +171,50 @@ describe("buildWeeklyCohorts", () => {
 });
 
 describe("hivraAgentToFunnelInstance", () => {
-  it("treats provisioned_at as the boot stamp and has no activity timestamp", () => {
+  it("maps provisioned_at and last_activity_at onto the funnel instance shape", () => {
     expect(
       hivraAgentToFunnelInstance({
         user_id: "u1",
         created_at: "2026-06-08T10:00:00Z",
         provisioned_at: "2026-06-08T10:04:00Z",
+        last_activity_at: "2026-06-10T10:05:00Z",
       })
     ).toEqual({
       user_id: "u1",
       created_at: "2026-06-08T10:00:00Z",
       first_active_at: "2026-06-08T10:04:00Z",
+      last_activity_at: "2026-06-10T10:05:00Z",
+    });
+
+    expect(
+      hivraAgentToFunnelInstance({
+        user_id: "u2",
+        created_at: "2026-06-08T10:00:00Z",
+        provisioned_at: "2026-06-08T10:04:00Z",
+      })
+    ).toEqual({
+      user_id: "u2",
+      created_at: "2026-06-08T10:00:00Z",
+      first_active_at: "2026-06-08T10:04:00Z",
       last_activity_at: null,
     });
+  });
+});
+
+describe("buildWeeklyCohorts PAYG buyers", () => {
+  it("counts PAYG sandbox-credit buyers on free plan in paidNow without double-counting paid subscribers", () => {
+    const weekStarts = lastNWeekStarts(8, NOW);
+    const cohorts = buildWeeklyCohorts(
+      [
+        sub({ user_id: "u_sub", plan: "operator", created_at: "2026-06-08T10:00:00Z" }),
+        sub({ user_id: "u_payg", plan: "free", created_at: "2026-06-09T10:00:00Z" }),
+        sub({ user_id: "u_free", plan: "free", created_at: "2026-06-10T10:00:00Z" }),
+      ],
+      new Map(),
+      weekStarts,
+      new Set(["u_sub", "u_payg"])
+    );
+    expect(cohorts[7]).toMatchObject({ signups: 3, paidNow: 2 });
   });
 });
 
@@ -245,7 +276,7 @@ describe("isPaidPlan", () => {
 type MockResponse = { data?: unknown; error?: unknown; count?: number | null };
 type RecordedQuery = { table: string; calls: Array<[string, unknown[]]> };
 
-const BUILDER_METHODS = ["select", "gte", "lt", "eq", "in", "or", "not", "order", "limit", "range"];
+const BUILDER_METHODS = ["select", "gte", "gt", "lt", "eq", "in", "or", "not", "order", "limit", "range"];
 
 function has(query: RecordedQuery, method: string, matcher?: (args: unknown[]) => boolean): boolean {
   return query.calls.some(([m, args]) => m === method && (!matcher || matcher(args)));
@@ -344,6 +375,7 @@ describe("getConversionFunnel", () => {
         return { data: [{ created_at: "2026-06-08T11:00:00Z" }] };
       }
       if (query.table === "hivra_agents") return { data: [] };
+      if (query.table === "sandbox_credit_ledger_entries") return { data: [] };
       throw new Error(`unexpected table ${query.table}`);
     });
 
@@ -373,7 +405,7 @@ describe("getConversionFunnel", () => {
     expect(stats.upgradeSplit).toEqual({ day0: 0, later: 1, unclear: 0 });
   });
 
-  it("counts Hivra-lane agents as deploys and activations", async () => {
+  it("counts Hivra-lane agents as deploys, activations, Day-1+ retention, and includes PAYG buyers in paidNow", async () => {
     mockSupabase((query) => {
       if (query.table === "hermes_subscriptions") {
         if (has(query, "limit")) return { data: [] };
@@ -385,6 +417,7 @@ describe("getConversionFunnel", () => {
           data: [
             sub({ user_id: "hermes_user", created_at: "2026-06-08T10:00:00Z" }),
             sub({ user_id: "hivra_user", plan: "operator", created_at: "2026-06-09T10:00:00Z" }),
+            sub({ user_id: "payg_user", plan: "free", created_at: "2026-06-09T12:00:00Z" }),
           ],
         };
       }
@@ -395,14 +428,19 @@ describe("getConversionFunnel", () => {
         return { data: [] };
       }
       if (query.table === "hivra_agents") {
+        if (has(query, "limit")) return { data: [] };
+        if (has(query, "eq", (args) => args[0] === "status" && args[1] === "running")) {
+          return { data: [] };
+        }
         if (has(query, "in")) {
-          expect(selectCols(query)).toBe("user_id, created_at, provisioned_at");
+          expect(selectCols(query)).toBe("user_id, created_at, provisioned_at, last_activity_at");
           return {
             data: [
               {
                 user_id: "hivra_user",
                 created_at: "2026-06-09T11:00:00Z",
                 provisioned_at: "2026-06-09T11:05:00Z",
+                last_activity_at: "2026-06-10T11:06:00Z",
               },
             ],
           };
@@ -412,20 +450,85 @@ describe("getConversionFunnel", () => {
         }
         return { data: [{ created_at: "2026-06-09T11:00:00Z" }] };
       }
+      if (query.table === "sandbox_credit_ledger_entries") {
+        expect(has(query, "eq", (args) => args[0] === "entry_type" && args[1] === "payg_topup")).toBe(true);
+        expect(has(query, "gt", (args) => args[0] === "amount_micro_usd" && args[1] === 0)).toBe(true);
+        return { data: [{ user_id: "payg_user" }, { user_id: "hivra_user" }] };
+      }
       throw new Error(`unexpected table ${query.table}`);
     });
 
     const stats = await getConversionFunnel(NOW);
 
     expect(stats.weeklyCohorts[7]).toMatchObject({
-      signups: 2,
+      signups: 3,
       deployed: 2,
       wentActive: 2,
-      usedPastDay1: 0,
-      paidNow: 1,
+      usedPastDay1: 1,
+      paidNow: 2,
     });
     const june9 = stats.daily.find((d) => d.date === "2026-06-09")!;
     expect(june9).toMatchObject({ deploys: 1, activations: 1 });
+  });
+
+  it("degrades gracefully when hivra_agents.last_activity_at or sandbox_credit_ledger_entries is absent", async () => {
+    mockSupabase((query) => {
+      if (query.table === "hermes_subscriptions") {
+        if (has(query, "limit")) return { data: [] };
+        if (has(query, "select", (args) => (args[1] as { head?: boolean })?.head === true)) {
+          return { count: 0 };
+        }
+        if (has(query, "or") || has(query, "eq")) return { data: [] };
+        return { data: [sub({ user_id: "u1", plan: "free", created_at: "2026-06-09T10:00:00Z" })] };
+      }
+      if (query.table === "hermes_instances") return { data: [] };
+      if (query.table === "hivra_agents") {
+        if (has(query, "limit")) {
+          return { error: { code: "42703", message: 'column "last_activity_at" does not exist' } };
+        }
+        if (has(query, "in")) {
+          expect(selectCols(query)).toBe("user_id, created_at, provisioned_at");
+          return { data: [{ user_id: "u1", created_at: "2026-06-09T11:00:00Z", provisioned_at: "2026-06-09T11:05:00Z" }] };
+        }
+        return { data: [] };
+      }
+      if (query.table === "sandbox_credit_ledger_entries") {
+        return { error: { code: "42P01", message: 'relation "public.sandbox_credit_ledger_entries" does not exist' } };
+      }
+      throw new Error(`unexpected table ${query.table}`);
+    });
+
+    const stats = await getConversionFunnel(NOW);
+    expect(stats.weeklyCohorts[7]).toMatchObject({
+      signups: 1,
+      deployed: 1,
+      wentActive: 1,
+      usedPastDay1: 0,
+      paidNow: 0,
+    });
+  });
+
+  it("does not swallow non-schema DB errors (such as 42501 permission denied) on sandbox_credit_ledger_entries", async () => {
+    mockSupabase((query) => {
+      if (query.table === "hermes_subscriptions") {
+        if (has(query, "limit")) return { data: [] };
+        if (has(query, "select", (args) => (args[1] as { head?: boolean })?.head === true)) {
+          return { count: 0 };
+        }
+        if (has(query, "or") || has(query, "eq")) return { data: [] };
+        return { data: [sub({ user_id: "u1", plan: "operator", created_at: "2026-06-09T10:00:00Z" })] };
+      }
+      if (query.table === "hermes_instances") return { data: [] };
+      if (query.table === "hivra_agents") return { data: [] };
+      if (query.table === "sandbox_credit_ledger_entries") {
+        return { error: { code: "42501", message: "permission denied for table sandbox_credit_ledger_entries" } };
+      }
+      throw new Error(`unexpected table ${query.table}`);
+    });
+
+    const stats = await getConversionFunnel(NOW);
+    // Error is surfaced through getConversionFunnel's top-level catch (returns zeroed stats), not silently masked.
+    expect(stats.weeklyCohorts.every((c) => c.signups === 0)).toBe(true);
   });
 
   it("falls back to current_period_start when upgraded_at does not exist", async () => {
@@ -456,6 +559,7 @@ describe("getConversionFunnel", () => {
       }
       if (query.table === "hermes_instances") return { data: [] };
       if (query.table === "hivra_agents") return { data: [] };
+      if (query.table === "sandbox_credit_ledger_entries") return { data: [] };
       throw new Error(`unexpected table ${query.table}`);
     });
 
@@ -469,6 +573,7 @@ describe("getConversionFunnel", () => {
   it("returns zeroed stats when a query fails", async () => {
     mockSupabase((query) => {
       if (query.table === "hermes_subscriptions" && has(query, "limit")) return { data: [] };
+      if (query.table === "hivra_agents" && has(query, "limit")) return { data: [] };
       return { error: { message: "boom" } };
     });
 
@@ -504,6 +609,7 @@ describe("getConversionFunnel", () => {
       }
       if (query.table === "hermes_instances") return { data: [] };
       if (query.table === "hivra_agents") return { data: [] };
+      if (query.table === "sandbox_credit_ledger_entries") return { data: [] };
       throw new Error(`unexpected table ${query.table}`);
     });
 
@@ -536,9 +642,13 @@ describe("fetchEngagedFreeUserIds", () => {
       if (query.table === "hermes_subscriptions") {
         expect(has(query, "eq", (args) => args[0] === "plan" && args[1] === "free")).toBe(true);
         // user_b is on a paid plan → not in the free membership result
-        return { data: [{ user_id: "user_c" }, { user_id: "user_a" }] };
+        return { data: [{ user_id: "user_c" }, { user_id: "user_a" }, { user_id: "user_d" }] };
       }
-      if (query.table === "hivra_agents") return { data: [] };
+      if (query.table === "hivra_agents") {
+        expect(has(query, "eq", (args) => args[0] === "status" && args[1] === "running")).toBe(true);
+        expect(has(query, "gte", (args) => args[0] === "last_activity_at")).toBe(true);
+        return { data: [{ user_id: "user_d" }] };
+      }
       throw new Error(`unexpected table ${query.table}`);
     });
 
@@ -546,6 +656,6 @@ describe("fetchEngagedFreeUserIds", () => {
       supabaseAdmin as NonNullable<typeof supabaseAdmin>,
       "2026-06-03T12:00:00.000Z"
     );
-    expect(ids).toEqual(["user_a", "user_c"]);
+    expect(ids).toEqual(["user_a", "user_c", "user_d"]);
   });
 });

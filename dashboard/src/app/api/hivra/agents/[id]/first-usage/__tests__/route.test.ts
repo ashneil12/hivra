@@ -1,7 +1,9 @@
 import { POST } from "../route";
+import { resetAgentLastActivityThrottleForTests } from "@/lib/hivra/agent-last-activity";
 
 const mockAuth = jest.fn();
 const mockSupabaseFrom = jest.fn();
+const mockSupabaseRpc = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
@@ -10,6 +12,7 @@ jest.mock("@clerk/nextjs/server", () => ({
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {
     from: (...args: unknown[]) => mockSupabaseFrom(...args),
+    rpc: (...args: unknown[]) => mockSupabaseRpc(...args),
   },
 }));
 
@@ -26,7 +29,9 @@ function makeRequest(id: string = AGENT_ID) {
 describe("POST /api/hivra/agents/[id]/first-usage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAgentLastActivityThrottleForTests();
     mockAuth.mockResolvedValue({ userId: "user-1" });
+    mockSupabaseRpc.mockResolvedValue({ data: true, error: null });
   });
 
   it("stamps first_usage_at write-once for the authenticated user's agent", async () => {
@@ -47,6 +52,11 @@ describe("POST /api/hivra/agents/[id]/first-usage", () => {
     expect(eq1Mock).toHaveBeenCalledWith("id", AGENT_ID);
     expect(eq2Mock).toHaveBeenCalledWith("user_id", "user-1");
     expect(isMock).toHaveBeenCalledWith("first_usage_at", null);
+    expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+      p_agent_id: AGENT_ID,
+      p_user_id: "user-1",
+      p_throttle_seconds: 900,
+    }));
   });
 
   it("is idempotent when first_usage_at was already stamped", async () => {

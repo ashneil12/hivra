@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { resetAgentLastActivityThrottleForTests } from "@/lib/hivra/agent-last-activity";
 import { POST } from "../route";
 
 // Force off and Force restart, and a Stop that tells the truth about how it
@@ -75,11 +76,13 @@ function send(body: Record<string, unknown>, sameOrigin = true) {
     { params: Promise.resolve({ id: "agent-1" }) });
 }
 const rpcNames = () => mockRpc.mock.calls.map(([name]) => name);
+const lifecycleRpcNames = () => rpcNames().filter((name) => name !== "touch_hivra_agent_last_activity");
 const claimArgs = () => mockRpc.mock.calls.find(([name]) => name === "claim_hivra_agent_operation")?.[1];
 const script = () => String(mockRun.mock.calls[0]?.[0] ?? "");
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetAgentLastActivityThrottleForTests();
   mockRow = { ...managed };
   mockAuth.mockResolvedValue({ userId: "owner" });
   mockReadiness.mockResolvedValue({ ok: true });
@@ -96,7 +99,8 @@ describe("force_stop", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, data: { status: "stopped", forced: true } });
     expect(claimArgs()).toMatchObject({ p_operation_kind: "stop", p_desired_state: "stopped" });
-    expect(rpcNames()).toEqual(["claim_hivra_agent_operation", "complete_hivra_agent_operation"]);
+    expect(lifecycleRpcNames()).toEqual(["claim_hivra_agent_operation", "complete_hivra_agent_operation"]);
+    expect(rpcNames()).toContain("touch_hivra_agent_last_activity");
     const body = script();
     expect(body).toContain("flock -w 60 8");
     expect(body).toContain(`EXPECTED_BINDING_TAG='hivra-bind-${"b".repeat(32)}'`);

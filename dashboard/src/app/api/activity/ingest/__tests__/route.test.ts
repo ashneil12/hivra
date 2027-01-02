@@ -2,10 +2,11 @@ import { randomBytes } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { mintActivityCollectorToken } from "@/lib/activity-observability/auth";
 import { buildActivitySnapshot, type ActivityEventRow } from "@/lib/activity-observability/feed";
+import { resetAgentLastActivityThrottleForTests } from "@/lib/hivra/agent-last-activity";
 import { supabaseAdmin } from "@/lib/supabase";
 import { POST } from "../route";
 
-jest.mock("@/lib/supabase",()=>({supabaseAdmin:{from:jest.fn()}}));
+jest.mock("@/lib/supabase",()=>({supabaseAdmin:{from:jest.fn(),rpc:jest.fn().mockResolvedValue({data:true,error:null})}}));
 const A="00000000-0000-4000-8000-000000000001",B="00000000-0000-4000-8000-000000000002";
 const SECRET=randomBytes(32).toString("hex"); const ORIGINAL_ENV=process.env;
 const ns=()=>String(BigInt(Date.now())*1_000_000n);
@@ -30,7 +31,7 @@ function database(agent:unknown=OWNED,inserted:{rows?:InsertedRow[]}={}){
 }
 
 describe("POST /api/activity/ingest",()=>{
-  beforeEach(()=>{process.env={...ORIGINAL_ENV,ACTIVITY_COLLECTOR_SIGNING_SECRET:SECRET};jest.clearAllMocks();});
+  beforeEach(()=>{process.env={...ORIGINAL_ENV,ACTIVITY_COLLECTOR_SIGNING_SECRET:SECRET};jest.clearAllMocks();resetAgentLastActivityThrottleForTests();(supabaseAdmin!.rpc as jest.Mock).mockResolvedValue({data:true,error:null});});
   afterAll(()=>{process.env=ORIGINAL_ENV;});
   it("rejects missing auth and resources outside the signed allowlist",async()=>{
     expect((await POST(request(payload(),A,"bad"))).status).toBe(401);
@@ -79,6 +80,8 @@ describe("POST /api/activity/ingest",()=>{
     const exp=JSON.parse(Buffer.from(bearer.split(".")[1],"base64url").toString("utf8")).exp;
     expect(row.credential_expires_at).toBe(new Date(exp*1000).toISOString());
     expect(row).not.toHaveProperty("last_event_at");
+    // Bare collector liveness pings MUST NOT bump hivra_agents.last_activity_at.
+    expect(supabaseAdmin!.rpc).not.toHaveBeenCalled();
   });
 
   it("records a heartbeat from a computer whose clock is 6 minutes fast, and says why its run records were refused",async()=>{
@@ -129,6 +132,7 @@ describe("POST /api/activity/ingest",()=>{
     expect(await response.json()).toEqual({partialSuccess:{rejectedLogRecords:1,errorMessage:expect.any(String)}});
     expect(JSON.stringify(state.rows)).not.toContain("rm -rf");
     expect(db.collectorUpsert).toHaveBeenCalledWith(expect.objectContaining({agent_id:A,last_event_at:expect.any(String),credential_expires_at:expect.any(String)}),{onConflict:"agent_id"});
+    expect(supabaseAdmin!.rpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity",expect.objectContaining({p_agent_id:A,p_user_id:"user_1",p_throttle_seconds:900}));
     const snapshot=buildActivitySnapshot({limit:10,now:new Date(),sessionRows:[],agentRows:[{id:A,name:"Fixture",type:"codex",status:"running",created_at:new Date().toISOString()}],eventRows:state.rows as unknown as ActivityEventRow[]});
     const byRole=Object.fromEntries(snapshot.events.map(e=>[e.role,e]));
     expect(byRole["run.started"]).toMatchObject({title:"Codex started a task",runId:"turn-1",conversationId:"thread-1",needsAttention:false});
