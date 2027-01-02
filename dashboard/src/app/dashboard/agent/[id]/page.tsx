@@ -177,7 +177,7 @@ const HivraTelegram = dynamic(
   { loading: () => <LoadingState compact label="Loading Telegram…" /> },
 );
 const HivraChat = dynamic(() => import("@/components/hivra/HivraChat").then((mod) => mod.HivraChat, surfaceCodeUnavailable), { ssr: false, loading: () => <LoadingState compact label="Opening chat…" /> });
-const HivraLogin = dynamic(() => import("@/components/hivra/HivraLogin").then((mod) => mod.HivraLogin, surfaceCodeUnavailable), { ssr: false, loading: () => <LoadingState compact label="Opening sign-in…" /> });
+const ChatLoginGate = dynamic(() => import("@/components/hivra/CodexChatAccessGate").then((mod) => mod.CodexChatAccessGate, surfaceCodeUnavailable), { ssr: false, loading: () => <LoadingState compact label="Opening sign-in…" /> });
 const HivraGitHubConnect = dynamic(() => import("@/components/hivra/HivraGitHubConnect").then((mod) => mod.HivraGitHubConnect, surfaceCodeUnavailable), { ssr: false, loading: () => <LoadingState compact label="Opening GitHub connect…" /> });
 /**
  * Starts downloading a desktop's code before the page knows which computer it
@@ -1932,7 +1932,7 @@ function AuthenticatedAgentPage() {
           ) : loggedIn === null ? (
             <LoadingState compact label="Checking access…" />
           ) : loggedIn ? null : (
-            <SurfaceCodeBoundary><HivraLogin boxUrl={agent.chat_url} onDone={refreshChatReadiness} agentKind={cliKind} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} /></SurfaceCodeBoundary>
+            <SurfaceCodeBoundary><ChatLoginGate agentId={agent.id} ready={agent.status === "running" && !agent.activity} onManageModel={() => openManageSection("model")} boxUrl={agent.chat_url} onDone={refreshChatReadiness} agentKind={cliKind} productName={def?.name} displayName={agent.name} emoji={agent.emoji} token={agent.api_token} /></SurfaceCodeBoundary>
           )
         ) : effectiveTab === "desktop" ? (
           !isComputer ? (

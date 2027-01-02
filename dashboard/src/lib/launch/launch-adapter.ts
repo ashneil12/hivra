@@ -829,10 +829,10 @@ export function launchResultHref(draft: LaunchDraft, agentId: string): string {
     // request a second installation (or bypass explicit preparation holds).
     return `/dashboard/agent/${id}?tab=desktop`;
   }
-  // A Codex model key is delivered after the computer is ready; its Settings
-  // show that delivery and anything it needs.
+  // Codex delivers its credits/BYOK model connection on boot (and guards Chat
+  // if delivery is still settling), so it opens directly in Hivra chat.
   if (draft.profileId === "codex" && accessOf(draft).mode !== "native") {
-    return `/dashboard/agent/${id}?welcome=1&tab=manage&section=model#model-settings`;
+    return `/dashboard/agent/${id}?welcome=1&tab=chat`;
   }
   // Dashboard agents open their own dashboard; CLI agents their terminal.
   const surface = draft.profileId ? getCatalogAgent(PROFILE_DETAILS[draft.profileId].runtimeId)?.surface : undefined;

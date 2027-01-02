@@ -59,12 +59,67 @@ export async function getAgentModelSettings(agentId: string, options?: Options):
   if (!result.success) throw new AgentModelSettingsError("The saved model settings could not be read. Refresh before making a change.");
   return result.data;
 }
-async function mutate(agentId: string, operationId: string, body: unknown, options?: Options): Promise<AgentModelOutcome> {
-  const result = Outcome.safeParse(await request(agentId, body, options));
-  if (!result.success || result.data.operationId !== operationId) {
-    throw new AgentModelSettingsError("The result did not match your change. Refresh the saved model settings.");
+export const AGENT_MODEL_SETTINGS_CHANGED_EVENT = "hivra:agent-model-settings-changed";
+
+function notifyModelSettingsChanged(agentId: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(AGENT_MODEL_SETTINGS_CHANGED_EVENT, { detail: { agentId } }));
+}
+
+type SharedAutoLaunch = {
+  promise: Promise<z.infer<typeof LaunchOutcome>>;
+  controller: AbortController;
+  waiters: number;
+};
+
+const inFlightAutoLaunch = new Map<string, SharedAutoLaunch>();
+
+function attachToSharedLaunch(entry: SharedAutoLaunch, signal?: AbortSignal): Promise<z.infer<typeof LaunchOutcome>> {
+  if (!signal) {
+    entry.waiters += 1;
+    return entry.promise;
   }
-  return result.data;
+  if (signal.aborted) {
+    return Promise.reject(new AgentModelSettingsError("Connection interrupted. Refresh model settings to check whether your change was saved."));
+  }
+  entry.waiters += 1;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (entry.waiters === 0) entry.controller.abort();
+      reject(new AgentModelSettingsError("Connection interrupted. Refresh model settings to check whether your change was saved."));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function mutate(agentId: string, operationId: string, body: unknown, options?: Options): Promise<AgentModelOutcome> {
+  try {
+    const result = Outcome.safeParse(await request(agentId, body, options));
+    if (!result.success || result.data.operationId !== operationId) {
+      throw new AgentModelSettingsError("The result did not match your change. Refresh the saved model settings.");
+    }
+    return result.data;
+  } finally {
+    if (!options?.signal?.aborted) notifyModelSettingsChanged(agentId);
+  }
 }
 export const setAgentModelSettings = (agentId: string, operationId: string, llm: AgentLlmInput | null, options?: Options) =>
   mutate(agentId, operationId, { action: "apply", operationId, llm }, options);
@@ -72,16 +127,45 @@ export const resumeAgentModelSettings = (agentId: string, operationId: string, o
   mutate(agentId, operationId, { action: "resume", operationId }, options);
 
 export async function continueAgentLaunchModel(agentId: string, requestId: string, operationId: string, automatic: boolean, options?: Options) {
-  const result = LaunchOutcome.safeParse(await request(agentId, { action: "continue_launch", requestId, automatic }, options));
-  if (!result.success || result.data.requestId !== requestId || result.data.operationId !== operationId) {
-    throw new AgentModelSettingsError("The result did not match this launch. Refresh the saved model settings.");
+  const run = async (reqOptions?: Options) => {
+    try {
+      const result = LaunchOutcome.safeParse(await request(agentId, { action: "continue_launch", requestId, automatic }, reqOptions));
+      if (!result.success || result.data.requestId !== requestId || result.data.operationId !== operationId) {
+        throw new AgentModelSettingsError("The result did not match this launch. Refresh the saved model settings.");
+      }
+      return result.data;
+    } finally {
+      if (!reqOptions?.signal?.aborted) notifyModelSettingsChanged(agentId);
+    }
+  };
+  if (!automatic) return run(options);
+  if (options?.signal?.aborted) {
+    throw new AgentModelSettingsError("Connection interrupted. Refresh model settings to check whether your change was saved.");
   }
-  return result.data;
+  const key = `${agentId}:${requestId}:${operationId}`;
+  let entry = inFlightAutoLaunch.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    // Coalesce concurrent automatic continue_launch calls across retained Manage
+    // and visible Chat panels so only one request claims the single-shot lease.
+    const promise = run({ signal: controller.signal }).finally(() => {
+      if (inFlightAutoLaunch.get(key)?.promise === promise) inFlightAutoLaunch.delete(key);
+    });
+    // Prevent unhandled rejection when all attached waiters abort independently.
+    promise.catch(() => undefined);
+    entry = { promise, controller, waiters: 0 };
+    inFlightAutoLaunch.set(key, entry);
+  }
+  return attachToSharedLaunch(entry, options?.signal);
 }
 export async function cancelAgentLaunchModel(agentId: string, requestId: string, options?: Options) {
-  const result = CancelOutcome.safeParse(await request(agentId, { action: "cancel_launch", requestId }, options));
-  if (!result.success || result.data.requestId !== requestId) {
-    throw new AgentModelSettingsError("The result did not match this launch. Refresh the saved model settings.");
+  try {
+    const result = CancelOutcome.safeParse(await request(agentId, { action: "cancel_launch", requestId }, options));
+    if (!result.success || result.data.requestId !== requestId) {
+      throw new AgentModelSettingsError("The result did not match this launch. Refresh the saved model settings.");
+    }
+    return result.data;
+  } finally {
+    if (!options?.signal?.aborted) notifyModelSettingsChanged(agentId);
   }
-  return result.data;
 }

@@ -37,6 +37,7 @@ import { trimTrailingSlashes } from "@/lib/string-utils";
 import { randomUUID } from "node:crypto";
 
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
+import { reconcileCodexLaunchModelAfterBoot } from "@/lib/hivra/reconcile-codex-launch-model";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
 import { scheduleProvisionAppReadySpan } from "@/lib/telemetry/workspace-open-latency";
@@ -725,6 +726,7 @@ async function flipToRunning(
     hasApiToken: Boolean(fields.api_token || row.api_token),
   });
   await reconcileWalletIfRunning(row, "running", fields.ip);
+  if (isFirstProvision && row.type === "codex") await reconcileCodexLaunchModelAfterBoot({ userId: row.user_id, agentId: row.id, agentType: row.type, trigger: "recovery" });
   return true;
 }
 

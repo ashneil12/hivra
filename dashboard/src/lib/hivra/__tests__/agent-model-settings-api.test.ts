@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cancelAgentLaunchModel, continueAgentLaunchModel, getAgentModelSettings, resumeAgentModelSettings, setAgentModelSettings } from "../agent-model-settings-api";
+import { AGENT_MODEL_SETTINGS_CHANGED_EVENT, cancelAgentLaunchModel, continueAgentLaunchModel, getAgentModelSettings, resumeAgentModelSettings, setAgentModelSettings } from "../agent-model-settings-api";
 
 const op = randomUUID(), originalFetch = global.fetch;
 const input = { provider: "venice" as const, mode: "byok" as const, apiKey: "synthetic-fixture-key" };
@@ -91,4 +91,95 @@ it("cancels only the identified launch choice", async () => {
 it("does not accept cancellation of a different launch", async () => {
   respond({ requestId: randomUUID(), status: "cancelled" });
   await expect(cancelAgentLaunchModel("agent", requestId)).rejects.toThrow("did not match this launch");
+});
+it("coalesces concurrent automatic continue_launch calls into one network request", async () => {
+  let resolveFetch!: (res: unknown) => void;
+  global.fetch = jest.fn().mockImplementation(
+    () => new Promise((resolve) => { resolveFetch = resolve; }),
+  );
+  const first = continueAgentLaunchModel("agent", requestId, op, true);
+  const second = continueAgentLaunchModel("agent", requestId, op, true);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  resolveFetch({
+    ok: true,
+    status: 200,
+    json: async () => ({ success: true, data: { requestId, operationId: op, status: "applied" } }),
+  });
+  await expect(Promise.all([first, second])).resolves.toEqual([
+    { requestId, operationId: op, status: "applied" },
+    { requestId, operationId: op, status: "applied" },
+  ]);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+it("short-circuits pre-aborted automatic continue_launch without sending a POST", async () => {
+  global.fetch = jest.fn();
+  const controller = new AbortController();
+  controller.abort();
+  await expect(
+    continueAgentLaunchModel("agent", requestId, op, true, { signal: controller.signal }),
+  ).rejects.toThrow("Connection interrupted");
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+it("keeps coalesced automatic continue_launch alive while another waiter remains, and aborts only when all waiters abort", async () => {
+  let resolveFetch!: (res: unknown) => void;
+  let observedSignal: AbortSignal | undefined;
+  global.fetch = jest.fn().mockImplementation((_url, init) => {
+    observedSignal = init?.signal as AbortSignal | undefined;
+    return new Promise((resolve) => { resolveFetch = resolve; });
+  });
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const p1 = continueAgentLaunchModel("agent", requestId, op, true, { signal: c1.signal });
+  const p2 = continueAgentLaunchModel("agent", requestId, op, true, { signal: c2.signal });
+
+  c1.abort();
+  await expect(p1).rejects.toThrow("Connection interrupted");
+  expect(observedSignal?.aborted).toBe(false);
+
+  resolveFetch({
+    ok: true,
+    status: 200,
+    json: async () => ({ success: true, data: { requestId, operationId: op, status: "applied" } }),
+  });
+  await expect(p2).resolves.toEqual({ requestId, operationId: op, status: "applied" });
+
+  // Now verify aborting the sole waiter aborts the underlying fetch cleanly.
+  const sole = new AbortController();
+  let soleSignal: AbortSignal | undefined;
+  global.fetch = jest.fn().mockImplementation((_url, init) => {
+    soleSignal = init?.signal as AbortSignal | undefined;
+    return new Promise((_resolve, reject) => {
+      soleSignal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    });
+  });
+  const p3 = continueAgentLaunchModel("agent", requestId, op, true, { signal: sole.signal });
+  sole.abort();
+  await expect(p3).rejects.toThrow("Connection interrupted");
+  expect(soleSignal?.aborted).toBe(true);
+});
+it("dispatches AGENT_MODEL_SETTINGS_CHANGED_EVENT on post-claim server errors as well as successes", async () => {
+  const dispatched: string[] = [];
+  const fakeWindow = { dispatchEvent: (event: { type: string; detail?: { agentId?: string } }) => {
+    if (event.type === AGENT_MODEL_SETTINGS_CHANGED_EVENT && event.detail?.agentId) {
+      dispatched.push(event.detail.agentId);
+    }
+    return true;
+  } };
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const originalCustomEvent = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+  (globalThis as { window?: unknown }).window = fakeWindow;
+  (globalThis as { CustomEvent?: unknown }).CustomEvent = class FakeCustomEvent {
+    constructor(readonly type: string, init?: { detail?: unknown }) { this.detail = init?.detail; }
+    readonly detail?: unknown;
+  };
+  try {
+    jest.mocked(fetch).mockResolvedValueOnce(
+      Response.json({ success: false, error: "Guest unavailable.", code: "guest_unavailable" }, { status: 503 }),
+    );
+    await expect(continueAgentLaunchModel("agent-err", requestId, op, false)).rejects.toMatchObject({ code: "guest_unavailable" });
+    expect(dispatched).toEqual(["agent-err"]);
+  } finally {
+    (globalThis as { window?: unknown }).window = originalWindow;
+    (globalThis as { CustomEvent?: unknown }).CustomEvent = originalCustomEvent;
+  }
 });

@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, Loader2, RefreshCw } from "lucide-react";
 import type { AgentLlmInput } from "@/lib/hivra/agent-api";
-import { AgentModelSettingsError, cancelAgentLaunchModel, continueAgentLaunchModel, getAgentModelSettings, resumeAgentModelSettings, setAgentModelSettings,
+import { AGENT_MODEL_SETTINGS_CHANGED_EVENT, AgentModelSettingsError, cancelAgentLaunchModel, continueAgentLaunchModel, getAgentModelSettings, resumeAgentModelSettings, setAgentModelSettings,
   type AgentModelSettings as Settings } from "@/lib/hivra/agent-model-settings-api";
+import { useWindowEvent } from "@/hooks/primitives";
 import { VeniceModelList } from "./VeniceModelList";
 import { AgentSpendLimit } from "./AgentSpendLimit";
 import { AgentPrivateModelsOnly } from "./AgentPrivateModelsOnly";
@@ -79,6 +80,14 @@ export function AgentModelSettings({ agentId, agentName, ready, disabled, onChan
     if (signal && !signal.aborted) void refresh(signal);
   }, [ready, acting, refresh]);
 
+  // Keep a retained Manage panel in sync when Chat-tab actions complete or cancel model setup.
+  useWindowEvent(AGENT_MODEL_SETTINGS_CHANGED_EVENT as keyof WindowEventMap, (event) => {
+    const detail = (event as CustomEvent<{ agentId?: string }>).detail;
+    if (detail?.agentId !== agentId || busyRef.current) return;
+    const signal = lifetime.current?.signal;
+    if (signal && !signal.aborted) void refresh(signal);
+  });
+
   const launchAction = useCallback(async (action: "continue" | "cancel", automatic = false) => {
     const signal = lifetime.current?.signal, launch = settings?.launch;
     if (!signal || signal.aborted || busyRef.current || disabled || loading || !launch || settings.pending
@@ -91,12 +100,15 @@ export function AgentModelSettings({ agentId, agentName, ready, disabled, onChan
     }
     busyRef.current = true; setActing(true); onBusyChange(true); setError(null); setNotice(null);
     let message: string | null = null;
+    let shouldNotifyChanged = !automatic;
     try {
       if (action === "cancel") {
         await cancelAgentLaunchModel(agentId, launch.requestId, { signal });
+        shouldNotifyChanged = true;
         message = "Saved launch connection removed. Your computer is kept; use native sign-in when it is ready.";
       } else {
         const result = await continueAgentLaunchModel(agentId, launch.requestId, launch.operationId, automatic, { signal });
+        if (result.status === "applied") shouldNotifyChanged = true;
         message = result.status === "applied" ? "Setting confirmed on this computer. It applies to new messages."
           : "Setup is not yet confirmed. The saved state below shows what you can do next.";
       }
@@ -109,7 +121,14 @@ export function AgentModelSettings({ agentId, agentName, ready, disabled, onChan
       if (!signal.aborted) {
         setApiKey("");
         await refresh(signal);
-        if (!signal.aborted) { setNotice(message); setActing(false); onBusyChange(false); onChanged(); }
+        if (!signal.aborted) {
+          setNotice(message);
+          setActing(false);
+          onBusyChange(false);
+          // Avoid triggering a parent Chat readiness reload on a rejected
+          // automatic attempt from a retained Manage panel.
+          if (shouldNotifyChanged) onChanged();
+        }
       }
       busyRef.current = false;
     }
