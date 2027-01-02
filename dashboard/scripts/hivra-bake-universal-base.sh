@@ -91,6 +91,8 @@ cleanup_bake() {
   if [ -n "${VMID_TMP:-}" ]; then rm -f -- "$VMID_TMP" 2>/dev/null || true; fi
   rm -rf -- "$WORK_DIR"
 }
+trap 'exit 130' INT
+trap 'exit 143' TERM
 trap cleanup_bake EXIT
 
 VERIFIED_BASE_IMG="$WORK_DIR/base.qcow2"
@@ -109,7 +111,7 @@ import json, sys
 d = json.load(sys.stdin)
 vsize = d.get("virtual-size", 0)
 sys.exit(0 if d.get("format") == "qcow2"
-         and isinstance(vsize, int) and 0 < vsize <= 8 * 1024**3
+         and isinstance(vsize, int) and not isinstance(vsize, bool) and 0 < vsize <= 8 * 1024**3
          and not any(k in d for k in ("backing-filename", "full-backing-filename"))
          and not d.get("format-specific", {}).get("data", {}).get("data-file") else 1)
 ' || { echo "source image must be a standalone qcow2 (<= 8 GiB) without backing/data files" >&2; exit 1; }
@@ -250,7 +252,7 @@ echo "[bake] installed immutable universal base image: $FINAL_IMG"
 echo "[bake] set HIVRA_UNIVERSAL_BASE_IMAGE_SHA256=$SHA in dashboard env"
 
 if [ -n "$TEMPLATE_VMID" ]; then
-  install -d -o root -g root -m 0755 /run/lock
+  [ -d /run/lock ] && [ ! -L /run/lock ] || install -d -o root -g root -m 1777 /run/lock
   exec 8>/run/lock/hivra-allocation.lock
   flock -w 60 8 || { echo "[bake] timed out waiting for /run/lock/hivra-allocation.lock" >&2; exit 1; }
   TEMPLATE_CONF="/etc/pve/qemu-server/${TEMPLATE_VMID}.conf"

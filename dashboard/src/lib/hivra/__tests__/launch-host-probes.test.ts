@@ -522,11 +522,22 @@ esac`,
         const cleanupCfgFile = path.join(root, "cleanup-qm.cfg");
         // Multi-line realistic Proxmox config (>64 KiB padding) ensures pipe/SIGPIPE
         // regressions under `set -euo pipefail` + `grep -Eq` fail deterministically.
-        const multiLinePadding = Array.from({ length: 120 }, (_, i) => `unused${i}: local-lvm:vm-9000-disk-${i},size=8G`).join("\n");
+        const realisticConfigLines = [
+          "agent: enabled=1",
+          "boot: order=scsi0",
+          "cores: 2",
+          "memory: 2048",
+          "ostype: l26",
+          "scsi0: local-lvm:base-9000-disk-0,discard=on,size=8G,ssd=1",
+          "scsihw: virtio-scsi-single",
+          "serial0: socket",
+          "vga: serial0",
+          ...Array.from({ length: 1600 }, (_, i) => `unused${i}: local-lvm:vm-9000-disk-${i},size=8G`),
+        ].join("\n");
         writeFileSync(existingCfgFile, scenario.qmConfigOutput ?? "");
         writeFileSync(
           cleanupCfgFile,
-          scenario.cleanupConfigOutput ?? `name: hivra-universal-base\ndescription: hivra-image-sha256%3D${srcSha}\n${multiLinePadding}\n`,
+          scenario.cleanupConfigOutput ?? `name: hivra-universal-base\ndescription: hivra-image-sha256%3D${srcSha}\n${realisticConfigLines}\n`,
         );
 
         writeStub(
@@ -598,7 +609,14 @@ esac`,
         templateVmid: "9000",
         existingConf: true,
         qmStatusExit: 0,
-        qmConfigOutput: "template: 1\nname: hivra-hermes-base\ndescription: hivra-image-sha256=deadbeef\n",
+        qmConfigOutput: [
+          "template: 1",
+          "name: hivra-hermes-base",
+          "description: hivra-image-sha256=deadbeef",
+          "agent: enabled=1",
+          "memory: 2048",
+          ...Array.from({ length: 1600 }, (_, i) => `unused${i}: local-lvm:vm-9000-disk-${i},size=8G`),
+        ].join("\n") + "\n",
       });
       expect(res.status).toBe(1);
       expect(res.stderr).toContain("not a hivra-universal-base template");
@@ -654,7 +672,15 @@ esac`,
     });
 
     it("replaces an existing verified hivra-universal-base template (including multi-line qm config without SIGPIPE) with --purge 1 --destroy-unreferenced-disks 1 and writes .vmid", () => {
-      const multiLinePadding = Array.from({ length: 120 }, (_, i) => `unused${i}: local-lvm:vm-9000-disk-${i},size=8G`).join("\n");
+      const multiLinePadding = [
+        "agent: enabled=1",
+        "boot: order=scsi0",
+        "cores: 2",
+        "memory: 2048",
+        "ostype: l26",
+        "scsi0: local-lvm:base-9000-disk-0,discard=on,size=8G,ssd=1",
+        ...Array.from({ length: 1600 }, (_, i) => `unused${i}: local-lvm:vm-9000-disk-${i},size=8G`),
+      ].join("\n");
       const res = runMockedBake({
         templateVmid: "9000",
         existingConf: true,
