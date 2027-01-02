@@ -1,7 +1,27 @@
 import { createHash } from 'node:crypto';
 
 import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
+import {
+  OPS_EVENT_RESOLUTION_REASONS,
+  sanitizeOpsActorId,
+  sanitizeReleaseSha,
+  type OpsEventResolutionReason,
+} from '@/lib/ops-event-mttr';
 import { supabaseAdmin } from '@/lib/supabase';
+
+export {
+  OPS_EVENT_RESOLUTION_REASONS,
+  NON_MTTR_RESOLUTION_REASONS,
+  computeOpsEventsMttrSummary,
+  getOpsEventsMttr,
+  isMttrEligibleResolutionReason,
+  resolveOpsEvents,
+  type GetOpsEventsMttrInput,
+  type OpsEventResolutionReason,
+  type OpsEventResolutionRecord,
+  type OpsEventsMttrSummary,
+  type ResolveOpsEventsInput,
+} from '@/lib/ops-event-mttr';
 
 // SCRIPTURE_ANCHOR: ops-honest | 2 Corinthians 8:21 | Verse: We have regard for honorable things, not only in the sight of the Lord, but also in the sight of men.
 
@@ -85,6 +105,8 @@ export interface OpsEventInput {
 export interface ArchiveOpsEventsInput {
   ids: string[];
   archivedByUserId: string;
+  resolutionReason?: OpsEventResolutionReason;
+  releaseSha?: string | null;
 }
 
 export interface DeleteOpsEventsInput {
@@ -251,7 +273,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
 
     const { data: existing, error: lookupError } = await supabaseAdmin
       .from('ops_events')
-      .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at')
+      .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at, incident_opened_at, resolved_at, resolved_by, resolution_reason, release_sha')
       .eq('fingerprint', fingerprint)
       .maybeSingle();
 
@@ -270,6 +292,12 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
         occurrence_count: number | null;
         archived_at: string | null;
         archived_by_user_id: string | null;
+        last_seen_at?: string | null;
+        incident_opened_at?: string | null;
+        resolved_at?: string | null;
+        resolved_by?: string | null;
+        resolution_reason?: string | null;
+        release_sha?: string | null;
       }): Promise<OpsEventReport | null> => {
         // A row closed AT-or-AFTER the observation was resolved by a newer
         // verdict; reopening it from this stale report would resurrect a
@@ -302,6 +330,11 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
             ...payload,
             archived_at: null,
             archived_by_user_id: null,
+            resolved_at: null,
+            resolved_by: null,
+            resolution_reason: null,
+            release_sha: null,
+            incident_opened_at: now,
             last_seen_at: now,
             occurrence_count: (row.occurrence_count || 0) + 1,
             ...(input.resetFirstSeenOnReopen ? { first_seen_at: now } : {}),
@@ -327,13 +360,40 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
           // reopen, so a later writer's own verdict is never clobbered)
           // and answer superseded: no page for a verdict already gone.
           if (input.verdictGuard && (await checkVerdictGuard()) === "moved") {
+            const hasResolutionColumns =
+              row.resolved_at !== undefined || row.incident_opened_at !== undefined;
+            const compensatePatch: Record<string, unknown> = {
+              archived_at: row.archived_at,
+              archived_by_user_id: row.archived_by_user_id ?? null,
+            };
+            if (hasResolutionColumns) {
+              if (row.incident_opened_at !== undefined) {
+                compensatePatch.incident_opened_at = row.incident_opened_at;
+              }
+              if (row.resolved_at !== undefined) {
+                compensatePatch.resolved_at = row.resolved_at;
+              }
+              if (row.resolved_by !== undefined) {
+                compensatePatch.resolved_by = row.resolved_by;
+              }
+              if (row.resolution_reason !== undefined) {
+                compensatePatch.resolution_reason = row.resolution_reason;
+              }
+              if (row.release_sha !== undefined) {
+                compensatePatch.release_sha = row.release_sha;
+              }
+              if (row.last_seen_at !== undefined && row.last_seen_at !== null) {
+                compensatePatch.last_seen_at = row.last_seen_at;
+              }
+              if (row.occurrence_count !== null && row.occurrence_count !== undefined) {
+                compensatePatch.occurrence_count = row.occurrence_count;
+              }
+            }
             const { error: compensateError } = await db
               .from('ops_events')
-              .update({
-                archived_at: row.archived_at,
-                archived_by_user_id: row.archived_by_user_id ?? null,
-              })
+              .update(compensatePatch)
               .eq('id', row.id)
+              .eq('last_seen_at', now)
               .is('archived_at', null);
             // A failed compensation is NOT a clean refusal: the stale row
             // is still open while the caller believes the report stood
@@ -468,7 +528,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       // handled by the same fallback as before).
       const { data: current, error: rereadError } = await supabaseAdmin
         .from('ops_events')
-        .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at')
+        .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at, incident_opened_at, resolved_at, resolved_by, resolution_reason, release_sha')
         .eq('fingerprint', fingerprint)
         .maybeSingle();
       if (rereadError) {
@@ -507,9 +567,13 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
         .update({
           archived_at: now,
           archived_by_user_id: null,
+          resolved_at: now,
+          resolved_by: null,
+          resolution_reason: 'superseded_verdict',
           metadata: { ...payload.metadata, closed_reason: "superseded_verdict" },
         })
         .eq('id', data.id)
+        .eq('last_seen_at', now)
         .is('archived_at', null);
       // A failed archive leaves the stale row open while the caller
       // believes the report stood down — answer failure, not a clean
@@ -660,21 +724,40 @@ export async function reportOpsEventOnce(input: OpsEventInput): Promise<OpsEvent
 }
 
 export async function archiveOpsEvents(input: ArchiveOpsEventsInput): Promise<{ archivedCount: number; error?: string }> {
-  if (!supabaseAdmin) return { archivedCount: 0, error: 'supabase admin client unavailable' };
-
-  const ids = Array.from(new Set(input.ids.filter((id) => id.trim().length > 0)));
-  if (ids.length === 0) return { archivedCount: 0 };
-
-  const archivedAt = new Date().toISOString();
-
   try {
+    if (!supabaseAdmin) return { archivedCount: 0, error: 'supabase admin client unavailable' };
+
+    if (!Array.isArray(input.ids)) return { archivedCount: 0, error: 'invalid ids list' };
+    const ids = Array.from(
+      new Set(
+        input.ids
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0),
+      ),
+    );
+    if (ids.length === 0) return { archivedCount: 0 };
+
+    const archivedAt = new Date().toISOString();
+    const resolutionReason = input.resolutionReason ?? 'manual_archive';
+    if (!OPS_EVENT_RESOLUTION_REASONS.includes(resolutionReason)) {
+      return { archivedCount: 0, error: 'invalid resolution reason' };
+    }
+    const actorId = sanitizeOpsActorId(input.archivedByUserId);
+    const releaseSha = sanitizeReleaseSha(input.releaseSha);
+
     const { data, error } = await supabaseAdmin
       .from('ops_events')
       .update({
         archived_at: archivedAt,
-        archived_by_user_id: input.archivedByUserId,
+        archived_by_user_id: actorId,
+        resolved_at: archivedAt,
+        resolved_by: actorId,
+        resolution_reason: resolutionReason,
+        ...(releaseSha !== null ? { release_sha: releaseSha } : {}),
       })
       .in('id', ids)
+      .is('archived_at', null)
       .select('id');
 
     if (error) return { archivedCount: 0, error: error.message };
