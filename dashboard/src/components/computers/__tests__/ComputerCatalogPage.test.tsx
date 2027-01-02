@@ -346,6 +346,9 @@ describe("ComputerCatalogPage", () => {
           agents: [
             { id: "lin", type: "linux-desktop", computer_profile: "ubuntu-server", name: "Build box", status: "running", cpu: 1, ram: 2 },
             { id: "ubu", type: "linux-desktop", computer_profile: "ubuntu-desktop", name: "Workstation", status: "running", cpu: 2, ram: 4 },
+            { id: "sbx", type: "linux-terminal", computer_profile: "linux-terminal", name: "Sandbox box", status: "running", cpu: 1, ram: 1 },
+            { id: "sbx2", type: "linux-desktop", computer_profile: "linux-terminal", name: "Sandbox profile box", status: "running", cpu: 1, ram: 1 },
+            { id: "unk", type: "linux-desktop", computer_profile: "plan9", name: "Unknown box", status: "running", cpu: 1, ram: 2 },
           ],
         },
       }),
@@ -354,6 +357,12 @@ describe("ComputerCatalogPage", () => {
     await screen.findByText("Build box");
     expect(screen.getByRole("link", { name: /Build box/ })).toHaveAttribute("href", "/dashboard/agent/lin?tab=files");
     expect(screen.getByRole("link", { name: /Workstation/ })).toHaveAttribute("href", "/dashboard/agent/ubu?tab=desktop");
+    expect(screen.getByRole("link", { name: /Sandbox box/ })).toHaveAttribute("href", "/dashboard/agent/sbx?tab=manage");
+    expect(screen.getByRole("link", { name: /Sandbox box/ })).toHaveTextContent("Linux Sandbox");
+    expect(screen.getByRole("link", { name: /Sandbox profile box/ })).toHaveAttribute("href", "/dashboard/agent/sbx2?tab=manage");
+    expect(screen.getByRole("link", { name: /Sandbox profile box/ })).toHaveTextContent("Linux Sandbox");
+    expect(screen.getByRole("link", { name: /Unknown box/ })).toHaveAttribute("href", "/dashboard/agent/unk?tab=files");
+    expect(screen.getByRole("link", { name: /Unknown box/ })).toHaveTextContent("Linux computer");
   });
 
   it("searches operating systems, filters status, and keeps each native desktop route", async () => {

@@ -57,7 +57,7 @@ export function agentSurfacesFor(subject: AgentSurfaceSubject): AgentSurfaceId[]
   const def = catalogAgent(subject.type);
   if (subject.computer_substrate === "do-managed-session") return ["chat", "files"];
   if (def?.surface === "computer") {
-    if (subject.computer_substrate === "gvisor") return ["manage"];
+    if (isSandboxComputer(subject)) return ["manage"];
     const hasWorkspace = subject.status === "running"
       && subject.computer_profile !== "windows"
       && Boolean(subject.chat_url?.trim());
@@ -253,4 +253,105 @@ export function agentLaunchWatchRow(
   const surfaces = agentSurfacesFor(subject);
   return listPhrase(WATCH_ORDER.filter((id) => surfaces.includes(id) && (id !== "browser" || options.browser))
     .map((id) => id === "browser" ? "Browser (view-only)" : agentSurfaceLabel(id, def)));
+}
+
+export function isSandboxComputer(subject: {
+  type?: string | null;
+  computerProfile?: string | null;
+  computerSubstrate?: string | null;
+  computer_profile?: string | null;
+  computer_substrate?: string | null;
+}): boolean {
+  const substrate = subject.computerSubstrate ?? subject.computer_substrate;
+  const profile = subject.computerProfile ?? subject.computer_profile;
+  return substrate === "gvisor"
+    || subject.type === "linux-terminal"
+    || profile === "linux-terminal";
+}
+
+/**
+ * The requested `?tab=` query value when the URL names a surface this resource
+ * does not have and should be canonicalized to its landing view, or null when
+ * the URL is valid or waiting on provisioning, stopped-host startup, or
+ * attached-agent readiness.
+ *
+ * While a non-sandbox computer is provisioning, its workspace tabs (`files`,
+ * `box`) are not exposed yet; rewriting them to `manage` during setup would
+ * strand the page on Manage once the computer becomes running. Likewise, a
+ * stopped non-sandbox computer keeps `?tab=chat` (attach state is only read
+ * while running) and non-Windows workspace links (`?tab=files`, `?tab=box`,
+ * `?tab=git`) intact so starting a stopped computer reopens the intended view.
+ */
+export function unavailableRequestedTab(params: {
+  isComputer: boolean;
+  type?: string | null;
+  status: string | null | undefined;
+  computerProfile?: string | null;
+  computerSubstrate: string | null | undefined;
+  requestedTab: string | null | undefined;
+  availableTabs: readonly AgentSurfaceId[];
+  attachedChecking?: boolean;
+}): AgentSurfaceId | null {
+  const { isComputer, type, status, computerProfile, computerSubstrate, requestedTab, availableTabs, attachedChecking } = params;
+  if (!requestedTab || !(AGENT_SURFACE_IDS as readonly string[]).includes(requestedTab)) return null;
+  const known = requestedTab as AgentSurfaceId;
+  if (isComputer) {
+    const sandbox = isSandboxComputer({ type, computerProfile, computerSubstrate });
+    // Wait for provisioning to finish on non-sandbox computers so neither valid
+    // workspace deep links (?tab=files, ?tab=box) nor stale links get rewritten
+    // to the transient Manage fallback and stranded there once running.
+    if (!sandbox && status === "provisioning") return null;
+    if (!sandbox && status !== "running" && status !== "error") {
+      // ?tab=chat waits while a non-sandbox computer is stopped (attach gate is
+      // only read while running).
+      if (known === "chat") return null;
+      // Non-Windows workspace links wait while stopped so opening a stopped
+      // headless computer from the sidebar doesn't strand on Manage after Start.
+      if (computerProfile !== "windows" && (known === "files" || known === "box" || known === "git")) {
+        return null;
+      }
+    }
+    if (known === "chat" && !sandbox && status === "running" && attachedChecking) {
+      return null;
+    }
+  }
+  // ?tab=git is no tab but still a good link: it opens Files › Changes.
+  const effective = known === "git" ? "files" : known;
+  return availableTabs.includes(effective) ? null : known;
+}
+
+/**
+ * The tab recorded in Recents for a resource view. While a non-sandbox
+ * computer is provisioning or stopped, `shownTab` falls back to `"manage"`
+ * transiently; keep an explicit non-Windows `"files"`/`"box"` choice in Recents
+ * instead of overwriting it with `"manage"`, and skip recording stale/pending
+ * tabs (including stopped attached `?tab=chat`) until settled.
+ */
+export function visitTabForResource(params: {
+  isComputer: boolean;
+  type?: string | null;
+  status: string | null | undefined;
+  computerProfile: string | null | undefined;
+  computerSubstrate: string | null | undefined;
+  tab: AgentSurfaceId;
+  resolvedTab: AgentSurfaceId;
+  attachedChecking?: boolean;
+}): AgentSurfaceId | null {
+  const { isComputer, type, status, computerProfile, computerSubstrate, tab, resolvedTab, attachedChecking } = params;
+  const sandbox = isSandboxComputer({ type, computerProfile, computerSubstrate });
+  if (isComputer && !sandbox && tab === "chat" && status === "running" && attachedChecking) {
+    return null;
+  }
+  if (resolvedTab === "manage" && tab !== "manage") {
+    if (isComputer && !sandbox && status !== "running" && status !== "error") {
+      if (computerProfile !== "windows" && COMPUTER_WORKSPACE_SURFACES.includes(tab)) {
+        return tab;
+      }
+      return null;
+    }
+    if (status === "provisioning") {
+      return null;
+    }
+  }
+  return resolvedTab;
 }

@@ -16,6 +16,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { MessageSquareText, TerminalSquare, SquareTerminal, Settings2, ExternalLink, ArrowLeft, FolderTree, Sparkles, Send, Monitor, LayoutDashboard, GitBranch, CalendarClock, Plus, X, Globe, Computer } from "lucide-react";
 
 import { getAgent as catalogAgent } from "@/lib/hivra/agent-catalog";
+import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
 import { CATALOG_APP_GATEWAY_ENTRY } from "@/lib/hivra/catalog-manifests/ids";
 import {
   AGENT_SURFACE_IDS,
@@ -25,6 +26,9 @@ import {
   agentSurfaceGroups,
   agentSurfaceLabel,
   agentSurfacesFor,
+  isSandboxComputer,
+  unavailableRequestedTab,
+  visitTabForResource,
   type AgentSurfaceGroupId,
   type AgentSurfaceId,
 } from "@/lib/agent-computers/agent-surfaces";
@@ -192,7 +196,6 @@ function startDesktopDownload(windows: boolean) {
 // Computer Contract and the launch Review read it too, so what the agent is
 // told and what its owner can open cannot drift apart.
 type Tab = AgentSurfaceId;
-const COMPUTER_WORKSPACE_TABS: Tab[] = ["files", "box"];
 
 const labelStyle: React.CSSProperties = {
   fontFamily: "var(--font-mono)",
@@ -271,10 +274,10 @@ function shownTab(agent: HivraAgent, tab: Tab): Tab {
   // link lands on Files (which opens Changes for it).
   if (tab === "git" && surfaces.includes("files")) return "files";
   if (def?.surface === "computer") {
-    // gVisor sandboxes are terminal-only: they have no desktop to land on, so
+    // Sandboxes are terminal-only: they have no desktop to land on, so
     // they open on Manage. Every other computer defers to the shared landing
     // decision rather than hardcoding "desktop" a second time.
-    if (agent.computer_substrate === "gvisor") return "manage";
+    if (isSandboxComputer(agent)) return "manage";
     if (surfaces.includes(tab)) return tab;
     const landing = resolveResourceLanding({
       source: "hivra",
@@ -1189,11 +1192,15 @@ function AuthenticatedAgentPage() {
   // value doesn't affect the loading render, so there's no hydration flash.
   const [tab, setTab] = useState<Tab>(() => openingTab(id, searchParams?.get("tab"), launchWelcome));
   const requestedTab = searchParams?.get("tab");
+  // The agent whose Manage the owner chose here (its tab, or Open Manage on
+  // the setup progress). Only that choice, or a link to one of Manage's
+  // sections, replaces the setup progress while it is being set up.
+  const [manageChosenFor, setManageChosenFor] = useState<string | null>(null);
   // Another agent in the same page instance starts from its own opening tab,
   // not from the surface the previous agent was left on.
   const [tabAgentId, setTabAgentId] = useState(id);
   if (tabAgentId !== id) {
-    setTabAgentId(id);
+    setTabAgentId(id); setManageChosenFor(null);
     setTab(openingTab(id, requestedTab, launchWelcome));
   }
   const [lastRequestedTab, setLastRequestedTab] = useState(requestedTab);
@@ -1202,7 +1209,8 @@ function AuthenticatedAgentPage() {
     setLastRequestedTab(requestedTab);
     if (requestedTab && TABS.some((candidate) => candidate.id === requestedTab)) {
       setTab(requestedTab as Tab);
-    }
+      if (requestedTab !== "manage") setManageChosenFor(null);
+    } else if (!requestedTab) setManageChosenFor(null);
   }
   // Chat turns are tied to the open request, so unmounting the chat would stop
   // every running conversation. Once opened, keep it mounted (hidden) while the
@@ -1218,10 +1226,6 @@ function AuthenticatedAgentPage() {
   // confirmation) while the owner looks at another surface: once opened for
   // this agent, it stays mounted and hidden.
   const [manageOpenedFor, setManageOpenedFor] = useState<string | null>(null);
-  // The agent whose Manage the owner chose here (its tab, or Open Manage on
-  // the setup progress). Only that choice, or a link to one of Manage's
-  // sections, replaces the setup progress while it is being set up.
-  const [manageChosenFor, setManageChosenFor] = useState<string | null>(null);
   const [browserState, setBrowserState] = useState<{ agentId: string; enabled: boolean } | null>(null);
   const browserOn = browserState?.agentId === id ? browserState.enabled : null;
   const setBrowserOn = useCallback((enabled: boolean | null) => setBrowserState(enabled === null ? null : { agentId: id, enabled }), [id]);
@@ -1463,7 +1467,7 @@ function AuthenticatedAgentPage() {
   // retained sessions or adding a Back entry for every local tab click.
   const selectTab = useCallback((t: Tab) => {
     setTab(t);
-    if (t === "manage") setManageChosenFor(id);
+    setManageChosenFor(t === "manage" ? id : null);
     const nextURL = new URL(window.location.href);
     nextURL.searchParams.set("tab", t);
     window.history.replaceState(null, "", `${nextURL.pathname}${nextURL.search}${nextURL.hash}`);
@@ -1504,8 +1508,11 @@ function AuthenticatedAgentPage() {
   // While that agent's Chat is on screen, the visit is the agent's own
   // (`a-<attachment id>`), not the computer's Desktop.
   const attachedVisit = Boolean(attachedAgent && agent?.id === id && tab === "chat");
-  const visitTab: Tab | null = agent && agent.id === id && agent.status !== "deleted"
+  const resolvedVisitTab: Tab | null = agent && agent.id === id && agent.status !== "deleted"
     ? attachedVisit || agent.computer_substrate === "do-managed-session" ? "chat" : shownTab(agent, tab)
+    : null;
+  const visitTab: Tab | null = agent && resolvedVisitTab
+    ? visitTabForResource({ isComputer: catalogAgent(agent.type)?.surface === "computer", type: agent.type, status: agent.status, computerProfile: agent.computer_profile, computerSubstrate: agent.computer_substrate, tab, resolvedTab: resolvedVisitTab, attachedChecking: requestedTab === "chat" && attachedRead.checking })
     : null;
   useRecordVisit(
     attachedVisit && attachedAgent ? `a-${attachedAgent.attachmentId}` : id ? hivraRuntimeUid(id) : null,
@@ -1522,7 +1529,7 @@ function AuthenticatedAgentPage() {
   useEffect(() => {
     if (!agent || agent.status !== "running" || agent.id !== id || !awake) return;
     if (catalogAgent(agent.type)?.surface !== "computer") return;
-    if (agent.computer_substrate === "gvisor") return;
+    if (isSandboxComputer(agent)) return;
     // No desktop, so no desktop capability to read.
     if (!computerHasDesktop(agent.computer_profile)) return;
     if (capabilityPrefetchRef.current === agent.id) return;
@@ -1534,7 +1541,7 @@ function AuthenticatedAgentPage() {
   // so opening a terminal or another session tab doesn't wait for it. Windows
   // computers and provider desktops have no surface that uses it.
   const checksSurfaceAccess = agent?.id === id && awake && agent.status === "running" && agent.computer_profile !== "windows"
-    && !(agent.computer_substrate === "provider-vm" && agent.type === "linux-desktop");
+    && !isSandboxComputer(agent) && !(agent.computer_substrate === "provider-vm" && agent.type === "linux-desktop");
   const surfaceCheckUrl = checksSurfaceAccess ? agent.chat_url : null;
   const surfaceCheckToken = checksSurfaceAccess ? agent.api_token : null;
   useEffect(() => {
@@ -1658,20 +1665,10 @@ function AuthenticatedAgentPage() {
   // The attached agent's Chat (design 5.8). Its deep link waits for the
   // computer's attach read rather than open the landing surface (and start a
   // Desktop session) only to replace it a moment later.
-  const attachedChatShown = isComputer && tab === "chat"
+  const attachedChatShown = isComputer && !isSandboxComputer(agent) && tab === "chat"
     && (computerTabs.includes("chat") || (requestedTab === "chat" && attachedRead.checking));
   const effectiveTab: Tab = attachedChatShown ? "chat" : shownTab(agent, tab);
-  const requestedKnownTab = requestedTab && TABS.some((t) => t.id === requestedTab) ? requestedTab as Tab : null;
-  const unavailableTab = isComputer
-    // A stale ?tab=desktop on a computer with no desktop is replaced by the tab
-    // it opens on instead of lingering in the address.
-    ? (COMPUTER_WORKSPACE_TABS.includes(requestedTab as Tab)
-        || (requestedTab === "desktop" && !computerHasDesktop(agent.computer_profile)))
-      && !computerTabs.includes(requestedTab as Tab)
-        ? requestedTab as Tab
-        : null
-    // ?tab=git is no tab but still a good link: it opens Files › Changes.
-    : requestedKnownTab && !tabs.some((t) => t.id === (requestedKnownTab === "git" ? "files" : requestedKnownTab)) ? requestedKnownTab : null;
+  const unavailableTab = unavailableRequestedTab({ isComputer, type: agent.type, status: agent.status, computerProfile: agent.computer_profile, computerSubstrate: agent.computer_substrate, requestedTab, availableTabs: isComputer ? computerTabs : tabs.map((t) => t.id), attachedChecking: attachedRead.checking });
   const provisioning = agent.status === "provisioning";
   const chatSurfaceReady = !isDashboard && !isComputer && agent.status === "running" && Boolean(agent.chat_url)
     && chatReadiness !== "upgrade_required" && chatReadiness !== "unavailable" && loggedIn === true;
@@ -1694,7 +1691,8 @@ function AuthenticatedAgentPage() {
   const showManage = effectiveTab === "manage" && (!provisioning || manageAsked);
   if (showManage && manageOpenedFor !== agent.id) setManageOpenedFor(agent.id);
   const manageMounted = manageOpenedFor === agent.id;
-  const activity = agentActivityPresentation(agent, def?.name || "the agent");
+  const activityProductName = isSandboxComputer(agent) ? "Linux Sandbox" : (agent.computer_profile && getComputerTemplate(agent.computer_profile)?.name) || (agent.type === "linux-desktop" && agent.computer_profile ? "Linux computer" : def?.name) || "the agent";
+  const activity = agentActivityPresentation(agent, activityProductName);
   const setupIssue = provisioning && activity.freshLaunch && Boolean(agent.error?.trim());
   // Every surface verifies the running gateway's auth capability, then POSTs
   // its bearer in the body for an opaque HttpOnly cookie and clean URL.
@@ -1755,7 +1753,7 @@ function AuthenticatedAgentPage() {
             among local surfaces. Only computers have a desktop. */}
         <DesktopTabOpen.Provider value={effectiveTab === "desktop"}>
         <SurfaceCodeBoundary visible={effectiveTab === "desktop"}>
-        {isComputer && agent.status === "running" && awake ? (
+        {isComputer && !isSandboxComputer(agent) && agent.status === "running" && awake ? (
           agent.computer_profile === "omarchy" ? (
             <HivraOmarchyDesktop key={`omarchy:${agent.id}${surfaceEpoch}`} computerId={agent.id} name={agent.name}
               active={effectiveTab === "desktop"}

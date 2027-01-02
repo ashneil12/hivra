@@ -66,6 +66,33 @@ describe('dashboard resource projection', () => {
     expect(computer.href).toBe('/dashboard/agent/win?tab=desktop&open=fast');
   });
 
+  it('routes headless Linux computers and unknown profiles to ?tab=files and Linux sandboxes to ?tab=manage without Desktop labels', () => {
+    const feed = parseDashboardResources(envelope('hivra', [
+      { id: 'srv', name: 'Linux Box', type: 'linux-desktop', computer_profile: 'ubuntu-server', status: 'provisioning' },
+      { id: 'unknown', name: 'Unknown Box', type: 'linux-desktop', computer_profile: 'plan9', status: 'running' },
+      { id: 'sbx', name: 'Sandbox', type: 'linux-terminal', computer_profile: 'linux-terminal', status: 'running' },
+      { id: 'sbx-null', name: 'Sandbox Null', type: 'linux-terminal', computer_profile: null, status: 'running' },
+      { id: 'sbx-desktop-type', name: 'Sandbox Profile', type: 'linux-desktop', computer_profile: 'linux-terminal', status: 'running' },
+    ]), 'hivra');
+    expect(feed.find((resource) => resource.id === 'srv')).toMatchObject({
+      kind: 'computer',
+      description: 'Linux computer',
+      href: '/dashboard/agent/srv?tab=files',
+    });
+    expect(feed.find((resource) => resource.id === 'unknown')).toMatchObject({
+      kind: 'computer',
+      description: 'Linux computer',
+      href: '/dashboard/agent/unknown?tab=files',
+    });
+    for (const id of ['sbx', 'sbx-null', 'sbx-desktop-type']) {
+      expect(feed.find((resource) => resource.id === id)).toMatchObject({
+        kind: 'computer',
+        description: 'Linux Sandbox',
+        href: `/dashboard/agent/${id}?tab=manage`,
+      });
+    }
+  });
+
   it('keeps unknown states truthful and removes deleted resources from either lifecycle field', () => {
     expect(parseDashboardResources(envelope('hermes', [
       { id: 'new', name: 'New state', status: 'awaiting_restore' },

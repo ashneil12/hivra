@@ -26,6 +26,7 @@ import {
 } from "@/components/dashboard/command-center/HivraAgentsPanel";
 import { listAgentsResult, type HivraAgent } from "@/lib/hivra/agent-api";
 import { getAgent as getCatalogAgent } from "@/lib/hivra/agent-catalog";
+import { isSandboxComputer } from "@/lib/agent-computers/agent-surfaces";
 import { computerHasDesktop } from "@/lib/hivra/resource-landing";
 import {
   OMARCHY_TEMPLATE,
@@ -64,11 +65,12 @@ function statusTone(state: ComputerState): string {
 }
 
 function computerTypeLabel(computer: HivraAgent): string {
+  if (isSandboxComputer(computer)) return getCatalogAgent("linux-terminal")?.name || "Linux Sandbox";
   return (
     (computer.computer_profile
       ? getComputerTemplate(computer.computer_profile)?.name
       : null) ||
-    getCatalogAgent(computer.type)?.name ||
+    (computer.type === "linux-desktop" && computer.computer_profile ? "Linux computer" : getCatalogAgent(computer.type)?.name) ||
     "Cloud computer"
   );
 }
@@ -77,10 +79,11 @@ function computerTypeLabel(computer: HivraAgent): string {
  * reason where it gave one, otherwise what kind of computer can. */
 function ineligibleReason(computer: HivraAgent, serverReasons: Record<string, string>): string {
   if (Object.hasOwn(serverReasons, computer.id)) return serverReasons[computer.id];
-  const ubuntuDesktop = computer.type === "linux-desktop" && (computer.computer_profile ?? "ubuntu-desktop") === "ubuntu-desktop";
+  const ubuntuDesktop = computer.type === "linux-desktop" && !isSandboxComputer(computer) && (computer.computer_profile ?? "ubuntu-desktop") === "ubuntu-desktop";
+  const label = computerTypeLabel(computer);
   return ubuntuDesktop
     ? "This computer can't take an agent yet."
-    : `${computerTypeLabel(computer)} computers can't take an agent yet. Ubuntu Desktop computers can.`;
+    : `${/computer$/i.test(label) ? `${label}s` : `${label} computers`} can't take an agent yet. Ubuntu Desktop computers can.`;
 }
 
 function ComputerRow({ computer, addingAgent = false, canTakeAgent = false, attachReason = null, gateReason = false }: {
@@ -91,9 +94,11 @@ function ComputerRow({ computer, addingAgent = false, canTakeAgent = false, atta
   gateReason?: boolean;
 }) {
   const isDesktop = getCatalogAgent(computer.type)?.resourceKind === "computer";
-  // A computer with no desktop opens on its files, not on a desktop it lacks.
+  // A sandbox opens on Manage; a headless Linux computer opens on its files.
   const hasDesktop = computerHasDesktop(computer.computer_profile);
-  const desktopQuery = !hasDesktop
+  const desktopQuery = isSandboxComputer(computer)
+    ? "?tab=manage"
+    : !hasDesktop
     ? "?tab=files"
     : computer.computer_profile === "windows"
     ? "?tab=desktop&open=fast"

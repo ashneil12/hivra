@@ -471,12 +471,18 @@ export function getAgent(id: AgentId | string): AgentDef | undefined {
 // Factual runtime and credential guidance shared by launch and Manage views.
 // Native authentication is not a promise that a managed host operator cannot
 // access guest storage. Keep the infrastructure boundary explicit.
-export function hostingDisclaimer(def?: AgentDef, deploymentMode: "hivra-managed" | "self-managed" = "hivra-managed"): string {
+export function hostingDisclaimer(def?: AgentDef, deploymentMode: "hivra-managed" | "self-managed" = "hivra-managed", options?: { headless?: boolean }): string {
   if (!def) return "";
   const credentialNotice = deploymentMode === "self-managed"
     ? "Credentials may be stored on the agent computer. Whoever controls the connected host can access its infrastructure; Hivra does not become the host operator."
     : "Credentials may be stored on the agent computer. Hivra administrators retain infrastructure access on Hivra-managed hosts.";
+  if (def.id === "linux-terminal") {
+    return `This creates an isolated Linux sandbox with shell and lifecycle controls. No desktop is attached. ${credentialNotice}`;
+  }
   if (def.resourceKind === "computer") {
+    if (options?.headless) {
+      return `This creates an isolated Linux VM with shared terminal, files, lifecycle, and recovery surfaces. No desktop is attached. ${credentialNotice}`;
+    }
     return `This creates an isolated Linux VM with Hivra's contained authenticated desktop plus shared terminal, files, lifecycle, and recovery surfaces. ${credentialNotice}`;
   }
   if (def.id === "hermes") {

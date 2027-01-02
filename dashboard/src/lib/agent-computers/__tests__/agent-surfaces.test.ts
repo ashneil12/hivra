@@ -10,6 +10,9 @@ import {
   agentSurfacesFor,
   computerPlacementFor,
   computerSizeLabel,
+  isSandboxComputer,
+  unavailableRequestedTab,
+  visitTabForResource,
 } from "../agent-surfaces";
 import { getAgent } from "@/lib/hivra/agent-catalog";
 
@@ -38,7 +41,15 @@ describe("agentSurfacesFor", () => {
     expect(agentSurfacesFor({ type: "linux-desktop", computer_profile: "ubuntu-desktop", ...RUNNING })).toEqual(["desktop", "box", "files", "manage"]);
     expect(agentSurfacesFor({ type: "linux-desktop", computer_profile: "ubuntu-desktop", status: "running" })).toEqual(["desktop", "manage"]);
     expect(agentSurfacesFor({ type: "linux-desktop", computer_profile: "windows", ...RUNNING })).toEqual(["desktop", "manage"]);
-    expect(agentSurfacesFor({ type: "linux-terminal", computer_substrate: "gvisor", ...RUNNING })).toEqual(["manage"]);
+    for (const sandbox of [
+      { type: "linux-terminal", computer_profile: "linux-terminal", computer_substrate: "gvisor" },
+      { type: "linux-terminal", computer_profile: null, computer_substrate: null },
+      { type: "linux-desktop", computer_profile: "linux-terminal", computer_substrate: undefined },
+    ]) {
+      expect(isSandboxComputer(sandbox)).toBe(true);
+      expect(agentSurfacesFor({ ...sandbox, status: "provisioning", chat_url: null })).toEqual(["manage"]);
+      expect(agentSurfacesFor({ ...sandbox, ...RUNNING })).toEqual(["manage"]);
+    }
   });
 
   it("never lists Desktop for a Linux computer (ubuntu-server) or an unknown profile", () => {
@@ -181,5 +192,371 @@ describe("agentComputerPair (ATT-11)", () => {
     expect(agentComputerPair({ cpu: 2, ram: 4 }).placement).toBeNull();
     expect(agentComputerPairLabel({ cpu: 2, ram: 4 })).toBe("on its own computer (2 CPU / 4 GB)");
     expect(agentComputerPairLabel({})).toBe("on its own computer");
+  });
+});
+
+describe("unavailableRequestedTab", () => {
+  it("defers canonicalization for non-gVisor computers while provisioning so workspace tabs survive setup", () => {
+    for (const requestedTab of ["files", "box", "desktop", "telegram"]) {
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        status: "provisioning",
+        computerSubstrate: "proxmox-kvm",
+        requestedTab,
+        availableTabs: ["manage"],
+      })).toBeNull();
+    }
+  });
+
+  it("canonicalizes genuinely invalid tabs on settled computers while keeping valid workspace and git links", () => {
+    const runningHeadlessTabs = ["box", "files", "manage"] as const;
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "files",
+      availableTabs: runningHeadlessTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "box",
+      availableTabs: runningHeadlessTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "git",
+      availableTabs: runningHeadlessTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: runningHeadlessTabs,
+      attachedChecking: true,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: runningHeadlessTabs,
+      attachedChecking: false,
+    })).toBe("chat");
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: ["chat", ...runningHeadlessTabs],
+      attachedChecking: false,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "desktop",
+      availableTabs: runningHeadlessTabs,
+    })).toBe("desktop");
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "telegram",
+      availableTabs: runningHeadlessTabs,
+    })).toBe("telegram");
+  });
+
+  it("defers ?tab=chat and non-Windows workspace tabs on stopped non-sandbox computers while still canonicalizing stale desktop, Windows, error, and sandboxes", () => {
+    for (const requestedTab of ["files", "box", "git", "chat"]) {
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        type: "linux-desktop",
+        status: "stopped",
+        computerProfile: "ubuntu-server",
+        computerSubstrate: "proxmox-kvm",
+        requestedTab,
+        availableTabs: agentSurfacesFor({ type: "linux-desktop", computer_profile: "ubuntu-server", status: "stopped" }),
+        attachedChecking: false,
+      })).toBeNull();
+    }
+    for (const staleTab of ["desktop", "telegram"]) {
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        type: "linux-desktop",
+        status: "stopped",
+        computerProfile: "ubuntu-server",
+        computerSubstrate: "proxmox-kvm",
+        requestedTab: staleTab,
+        availableTabs: agentSurfacesFor({ type: "linux-desktop", computer_profile: "ubuntu-server", status: "stopped" }),
+        attachedChecking: false,
+      })).toBe(staleTab);
+    }
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "ubuntu-desktop",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: agentSurfacesFor({ type: "linux-desktop", computer_profile: "ubuntu-desktop", status: "stopped" }),
+      attachedChecking: false,
+    })).toBeNull();
+    for (const workspaceTab of ["files", "box", "git"]) {
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        type: "linux-desktop",
+        status: "stopped",
+        computerProfile: "windows",
+        computerSubstrate: "proxmox-kvm",
+        requestedTab: workspaceTab,
+        availableTabs: agentSurfacesFor({ type: "linux-desktop", computer_profile: "windows", status: "stopped" }),
+        attachedChecking: false,
+      })).toBe(workspaceTab);
+    }
+    for (const erroredTab of ["files", "box", "git", "chat", "desktop"]) {
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        type: "linux-desktop",
+        status: "error",
+        computerProfile: "ubuntu-server",
+        computerSubstrate: "proxmox-kvm",
+        requestedTab: erroredTab,
+        availableTabs: agentSurfacesFor({ type: "linux-desktop", computer_profile: "ubuntu-server", status: "error" }),
+        attachedChecking: false,
+      })).toBe(erroredTab);
+    }
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      type: "linux-terminal",
+      status: "stopped",
+      computerProfile: "linux-terminal",
+      computerSubstrate: null,
+      requestedTab: "chat",
+      availableTabs: agentSurfacesFor({ type: "linux-terminal", computer_profile: "linux-terminal", computer_substrate: null, status: "stopped" }),
+      attachedChecking: false,
+    })).toBe("chat");
+  });
+
+  it("canonicalizes invalid tabs immediately on sandboxes even while provisioning or when computerSubstrate is omitted", () => {
+    for (const sandbox of [
+      { type: "linux-terminal", computerProfile: "linux-terminal", computerSubstrate: "gvisor" },
+      { type: "linux-terminal", computerProfile: null, computerSubstrate: null },
+      { type: "linux-desktop", computerProfile: "linux-terminal", computerSubstrate: undefined },
+    ]) {
+      const availableTabs = agentSurfacesFor({
+        type: sandbox.type,
+        computer_profile: sandbox.computerProfile,
+        computer_substrate: sandbox.computerSubstrate,
+        status: "provisioning",
+      });
+      expect(availableTabs).toEqual(["manage"]);
+      for (const requestedTab of ["files", "box", "git", "desktop", "chat"]) {
+        expect(unavailableRequestedTab({
+          isComputer: true,
+          status: "provisioning",
+          ...sandbox,
+          requestedTab,
+          availableTabs,
+        })).toBe(requestedTab);
+      }
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        status: "provisioning",
+        ...sandbox,
+        requestedTab: "manage",
+        availableTabs,
+      })).toBeNull();
+    }
+  });
+
+  it("keeps ?tab=git on agents with Files and flags unknown/unavailable agent surfaces", () => {
+    const cliTabs = ["chat", "terminal", "box", "files", "skills", "telegram", "manage", "desktop"] as const;
+    expect(unavailableRequestedTab({
+      isComputer: false,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "git",
+      availableTabs: cliTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: false,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "aeon",
+      availableTabs: cliTabs,
+    })).toBe("aeon");
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "not-a-real-tab",
+      availableTabs: ["box", "files", "manage"],
+    })).toBeNull();
+  });
+});
+
+describe("visitTabForResource", () => {
+  it("preserves explicit workspace tabs in Recents while provisioning without poisoning with manage", () => {
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBe("files");
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "box",
+      resolvedTab: "manage",
+    })).toBe("box");
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "desktop",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "windows",
+      computerSubstrate: "proxmox-kvm",
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-terminal",
+      status: "provisioning",
+      computerProfile: "linux-terminal",
+      computerSubstrate: "gvisor",
+      tab: "manage",
+      resolvedTab: "manage",
+    })).toBe("manage");
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-terminal",
+      status: "provisioning",
+      computerProfile: "linux-terminal",
+      computerSubstrate: null,
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "provisioning",
+      computerProfile: "linux-terminal",
+      computerSubstrate: null,
+      tab: "box",
+      resolvedTab: "manage",
+    })).toBeNull();
+  });
+
+  it("preserves non-Windows workspace tabs and avoids poisoning Recents with manage while stopped", () => {
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBe("files");
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "box",
+      resolvedTab: "manage",
+    })).toBe("box");
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "ubuntu-desktop",
+      computerSubstrate: "proxmox-kvm",
+      tab: "chat",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "desktop",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "windows",
+      computerSubstrate: "proxmox-kvm",
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "manage",
+      resolvedTab: "manage",
+    })).toBe("manage");
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "error",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBe("manage");
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-terminal",
+      status: "stopped",
+      computerProfile: null,
+      computerSubstrate: null,
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBe("manage");
+    // While a running computer's attach gate is still checking for ?tab=chat,
+    // do not overwrite host Recents with Desktop or Files before Chat mounts.
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "running",
+      computerProfile: "ubuntu-desktop",
+      computerSubstrate: "proxmox-kvm",
+      tab: "chat",
+      resolvedTab: "desktop",
+      attachedChecking: true,
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "running",
+      computerProfile: "ubuntu-desktop",
+      computerSubstrate: "proxmox-kvm",
+      tab: "chat",
+      resolvedTab: "desktop",
+      attachedChecking: false,
+    })).toBe("desktop");
   });
 });
