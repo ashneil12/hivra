@@ -73,18 +73,21 @@ export function mapHostLaunchStageToProvisionStage(rawStage: string): ProvisionS
       return "vm_booting";
     case "guest_ssh_ready":
     case "ssh_attested":
+    case "standby_guest_attested":
     case "cloud_init_ready":
       return "guest_ssh_wait";
     case "bundle_transferred":
     case "guest_bundle_transferred":
       return "bundle_handoff";
     case "base_installed":
+    case "encrypted_workspace_mounted":
       return "installing_base";
     case "app_installed":
     case "guest_runtime_installed":
       return "installing_app";
     case "tunnel_ready":
     case "public_tunnel_ready":
+    case "lockdown_verified":
       return "starting_tunnel";
     default:
       return null;

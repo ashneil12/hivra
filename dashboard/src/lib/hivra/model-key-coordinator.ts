@@ -12,7 +12,7 @@ import { getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
 import { publicLlmConfig, readStoredLlmConfig, VENICE_DIRECT_BASE_URL } from "./agent-llm";
 import { validateHivraChatOrigin } from "./agent-host-result";
 import { applyGuestLlmApplication, expectedGuestLlmReceipt, inspectGuestLlmApplication,
-  type GuestLlmApplication, type GuestLlmDelivery, type GuestLlmTarget } from "./guest-llm-transport";
+  type GuestLlmApplication, type GuestLlmDelivery, type GuestLlmPreflightProof, type GuestLlmTarget } from "./guest-llm-transport";
 import { createModelKeyStore, modelKeyBinding, type ModelKeyAgent, type ModelKeyOperation, type ModelKeyStore } from "./model-key-store";
 import { ModelKeySelectionSchema as Selection } from "./model-key-selection";
 import { readAgentProviderDirectAccess } from "./provider-direct-access";
@@ -82,14 +82,28 @@ type Dependencies = {
 export function createModelKeyCoordinator(deps: Dependencies = {}) {
   const store = deps.store ?? createModelKeyStore();
   const inspect = deps.inspect ?? inspectGuestLlmApplication;
+  const usingDefaultInspect = !deps.inspect;
   const encrypt = deps.encrypt ?? encryptSecret, decrypt = deps.decrypt ?? decryptSecret;
-  const deliver = deps.deliver ?? ((application, signal, notAfter, wallNotAfter) => applyGuestLlmApplication(application,
-    (...args: Parameters<typeof ssrfSafeFetch>) => {
-      // Check at EACH network boundary, even if a suspended worker resumes
-      // before its queued timeout callback has had a chance to run.
-      if (performance.now() >= notAfter || Date.now() >= wallNotAfter) return Promise.reject(new ModelKeyError("computer_not_ready"));
-      return ssrfSafeFetch(...args);
-    }, signal));
+  const deliverWithProof = (
+    application: GuestLlmApplication,
+    signal: AbortSignal,
+    notAfter: number,
+    wallNotAfter: number,
+    preflightProof?: GuestLlmPreflightProof,
+  ) => {
+    if (deps.deliver) return deps.deliver(application, signal, notAfter, wallNotAfter);
+    return applyGuestLlmApplication(
+      application,
+      (...args: Parameters<typeof ssrfSafeFetch>) => {
+        // Check at EACH network boundary, even if a suspended worker resumes
+        // before its queued timeout callback has had a chance to run.
+        if (performance.now() >= notAfter || Date.now() >= wallNotAfter) return Promise.reject(new ModelKeyError("computer_not_ready"));
+        return ssrfSafeFetch(...args);
+      },
+      signal,
+      preflightProof ? { preflightProof } : undefined,
+    );
+  };
   async function agent(userId: string, agentId: string) {
     const row = await store.agent(userId, agentId);
     if (!row || row.status === "deleted") throw new ModelKeyError("not_found");
@@ -104,7 +118,12 @@ export function createModelKeyCoordinator(deps: Dependencies = {}) {
       return input;
     } catch { throw new ModelKeyError("stored_setting_unavailable"); }
   }
-  async function resume(userId: string, agentId: string, operationId: string): Promise<ModelKeyOutcome> {
+  async function resumeInternal(
+    userId: string,
+    agentId: string,
+    operationId: string,
+    preflightProof?: GuestLlmPreflightProof,
+  ): Promise<ModelKeyOutcome> {
     requireScope(userId, agentId, operationId);
     const a = await agent(userId, agentId);
     const original = await store.operation(userId, agentId, operationId);
@@ -128,7 +147,7 @@ export function createModelKeyCoordinator(deps: Dependencies = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), duration);
     let result: GuestLlmDelivery;
-    try { result = await deliver(input, controller.signal, notAfter, wallNotAfter); }
+    try { result = await deliverWithProof(input, controller.signal, notAfter, wallNotAfter, preflightProof); }
     catch { return { operationId, status: "pending", reason: "delivery_unconfirmed" }; }
     finally { clearTimeout(timer); controller.abort(); }
     if (result.status !== "applied") return { operationId, status: "pending", reason: result.reason };
@@ -139,6 +158,9 @@ export function createModelKeyCoordinator(deps: Dependencies = {}) {
     try { settled = await store.settle(userId, agentId, operationId, lease.lease_id!, result.receipt); }
     catch { /* A lost settlement acknowledgement is not a failed guest write. */ }
     return { operationId, status: settled ? "applied" : "pending", ...(settled ? {} : { reason: "settlement_unconfirmed" }) };
+  }
+  function resume(userId: string, agentId: string, operationId: string): Promise<ModelKeyOutcome> {
+    return resumeInternal(userId, agentId, operationId);
   }
   return {
     async summary(userId: string, agentId: string) {
@@ -176,8 +198,17 @@ export function createModelKeyCoordinator(deps: Dependencies = {}) {
         expectedGuestLlmReceipt({ target: recipient, operationId, expectedStateDigest: "0".repeat(64),
           payload: selection ? { provider: "venice", baseUrl: baseUrl!, model: selection.model, apiKey: "configuration-check" } : null });
       } catch { throw new ModelKeyError("configuration_unavailable"); }
+      const inspectStartedAtMs = performance.now();
       const observed = await inspect(recipient);
       if (!observed.ok) throw new ModelKeyError(observed.reason === "unsupported_guest" ? "guest_upgrade_required" : "guest_unavailable");
+      const preflightProof: GuestLlmPreflightProof | undefined = usingDefaultInspect
+        ? {
+            hostname: recipient.hostname,
+            apiToken: recipient.apiToken,
+            runtime: recipient.runtime,
+            verifiedAtMs: inspectStartedAtMs,
+          }
+        : undefined;
       let config: Record<string, unknown> | null = null, payload: GuestLlmApplication["payload"] = null;
       let encryptedKey: string | null = null, managedKey: ManagedCandidate["record"] | null = null;
       if (selection) {
@@ -203,7 +234,8 @@ export function createModelKeyCoordinator(deps: Dependencies = {}) {
           payload: payload ? { provider: payload.provider, baseUrl: payload.baseUrl, model: payload.model } : null,
           encryptedKey, managedKey, expectedStateDigest: observed.receipt.stateDigest, expectedReceipt });
       } catch { throw new ModelKeyError("save_unconfirmed"); }
-      if (result === "pending" || result === "applied") return resume(userId, agentId, operationId);
+      if (result === "pending") return resumeInternal(userId, agentId, operationId, preflightProof);
+      if (result === "applied") return resume(userId, agentId, operationId);
       if (result === "pending_conflict") throw new ModelKeyError("pending_change");
       if (result === "not_ready" || result === "target_changed") throw new ModelKeyError("computer_not_ready");
       if (result === "not_found") throw new ModelKeyError("not_found");

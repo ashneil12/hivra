@@ -15,9 +15,15 @@ import {
 import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
 import {
   formatProvisionStageLabel,
-  isProvisionStage,
   mapHostLaunchStageToProvisionStage,
 } from "@/lib/hivra/provision-callback";
+import {
+  clearProxmoxProvisionPollThrottle,
+  evaluateCallbackBackedPollThrottle,
+  resetProxmoxProvisionPollThrottleForTests,
+} from "@/lib/hivra/provision-poll-throttle";
+
+export { resetProxmoxProvisionPollThrottleForTests };
 import { validateHivraHostRunningResult } from "@/lib/hivra/agent-host-result";
 import {
   describeHivraAgentExecutionContextError,
@@ -98,7 +104,9 @@ export async function advanceProxmoxProvisionPoll(
       // Once desired_state changes, never persist a stale host result. The
       // provision lease owner verifies/compensates its allocation; start-like
       // leases release so a retrying DELETE can claim teardown exclusively.
+      const callbackPollKey = `${String(current.id)}:${provisionOperationId}`;
       if (!provisionStillCurrent) {
+        clearProxmoxProvisionPollThrottle(callbackPollKey);
         if (current.desired_state === "deleted") {
           if (convergenceOperationKind === "provision") {
             const allocationOperationId =
@@ -169,6 +177,26 @@ export async function advanceProxmoxProvisionPoll(
         return { agent: current, stop: true };
       }
       const vmid = Number(current.vmid);
+      const compatibilityPayload =
+        current.operation_payload && typeof current.operation_payload === "object"
+          ? current.operation_payload as Record<string, unknown>
+          : null;
+      const throttleDecision = evaluateCallbackBackedPollThrottle({
+        convergenceOperationKind,
+        pollKey: callbackPollKey,
+        payload: compatibilityPayload,
+      });
+      if (throttleDecision.throttle) {
+        return {
+          agent: {
+            ...current,
+            provision_stage: throttleDecision.stage,
+            provision_stage_label: throttleDecision.stageLabel,
+          },
+          stop: false,
+        };
+      }
+      const payloadStage = throttleDecision.payloadStage;
       // A Linux computer with no desktop is stored as a linux-desktop row with
       // its own profile. Only that exact profile skips the desktop receipt; a
       // missing or unknown profile keeps the desktop requirement.
@@ -189,10 +217,6 @@ export async function advanceProxmoxProvisionPoll(
         ? provisionLog
         : startLog;
       const provisionSecret = hivraAgentProvisionSecretPath(context, vmid);
-      const compatibilityPayload =
-        current.operation_payload && typeof current.operation_payload === "object"
-          ? current.operation_payload as Record<string, unknown>
-          : null;
       const nMinusOneCompatibility =
         current.deployment_mode === "hivra-managed" &&
         current.infrastructure_binding_token_enforced === false &&
@@ -276,11 +300,10 @@ fi` : ""}`;
       const parsedHostStage = hostStageMatch?.[1]
         ? mapHostLaunchStageToProvisionStage(hostStageMatch[1])
         : null;
-      const payloadStage =
-        typeof compatibilityPayload?.stage === "string" && isProvisionStage(compatibilityPayload.stage)
-          ? compatibilityPayload.stage
-          : null;
       const liveStage = parsedHostStage ?? payloadStage;
+      if (line) {
+        clearProxmoxProvisionPollThrottle(callbackPollKey);
+      }
       if (!line && liveStage) {
         current = {
           ...current,
@@ -547,13 +570,34 @@ fi` : ""}`;
                 .maybeSingle();
               return { agent: superseded || current, stop: true };
             }
-            if (provisionSecret && returnedSecret) {
-              const cleanupResult = await runProxmoxHostScript(
-                `rm -f -- ${shellQuote(provisionSecret)} && [ ! -e ${shellQuote(provisionSecret)} ]`,
-                context.env,
-              );
-              if (!cleanupResult.ok) {
-                log.warn("hivra provision secret cleanup failed", {
+            // Once atomic completion wins, run the independent post-completion
+            // side effects (one-shot secret file cleanup, collector install
+            // record, event log, activation telemetry, and completed row reload)
+            // in parallel instead of 5 sequential awaits.
+            const collectorInstall = supportsNativeTracing(current)
+              ? parseActivityCollectorMarker(outputLines)
+              : null;
+            const cleanupSecretTask = async () => {
+              if (!provisionSecret || !returnedSecret) return;
+              try {
+                const cleanupResult = await runProxmoxHostScript(
+                  `rm -f -- ${shellQuote(provisionSecret)} && [ ! -e ${shellQuote(provisionSecret)} ]`,
+                  context.env,
+                );
+                if (!cleanupResult.ok) {
+                  log.warn("hivra provision secret cleanup failed", {
+                    source: "hivra/agents/[id]",
+                    failureType: "hivra_agent_provision_secret_cleanup_failed",
+                    userId,
+                    agentId: current.id,
+                    agentType: current.type,
+                    vmid,
+                    proxmoxHost: context.host,
+                    errorMessage: cleanupResult.error ?? cleanupResult.stderr?.slice(0, 300) ?? null,
+                  });
+                }
+              } catch (cleanupError) {
+                log.warn("hivra provision secret cleanup threw", {
                   source: "hivra/agents/[id]",
                   failureType: "hivra_agent_provision_secret_cleanup_failed",
                   userId,
@@ -561,39 +605,41 @@ fi` : ""}`;
                   agentType: current.type,
                   vmid,
                   proxmoxHost: context.host,
-                  errorMessage: cleanupResult.error ?? cleanupResult.stderr?.slice(0, 300) ?? null,
+                  errorMessage: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
                 });
               }
-            }
-            // Only the completion winner records the reporter install outcome,
-            // separately from issuance (recorded when the credential was
-            // staged). Best effort: it never holds up or fails convergence.
-            const collectorInstall = supportsNativeTracing(current)
-              ? parseActivityCollectorMarker(outputLines)
-              : null;
-            if (collectorInstall) {
-              const recorded = await recordCollectorInstallResult(supabaseAdmin, {
-                agentId: String(current.id),
-                userId,
-                status: collectorInstall.status,
-                ...(collectorInstall.reason ? { reason: collectorInstall.reason } : {}),
-              });
-              if (!recorded) {
-                log.warn("hivra agent-run reporter install result could not be recorded", {
+            };
+            const recordCollectorTask = async () => {
+              if (!collectorInstall) return;
+              try {
+                const recorded = await recordCollectorInstallResult(supabaseAdmin, {
+                  agentId: String(current.id),
+                  userId,
+                  status: collectorInstall.status,
+                  ...(collectorInstall.reason ? { reason: collectorInstall.reason } : {}),
+                });
+                if (!recorded) {
+                  log.warn("hivra agent-run reporter install result could not be recorded", {
+                    source: "hivra/agents/[id]",
+                    failureType: "hivra_activity_collector_install_record_failed",
+                    userId,
+                    agentId: current.id,
+                    operationKind: convergenceOperationKind,
+                  });
+                }
+              } catch (collectorError) {
+                log.warn("hivra agent-run reporter install result threw", {
                   source: "hivra/agents/[id]",
                   failureType: "hivra_activity_collector_install_record_failed",
                   userId,
                   agentId: current.id,
                   operationKind: convergenceOperationKind,
+                  errorMessage: collectorError instanceof Error ? collectorError.message : String(collectorError),
                 });
               }
-            }
-            await logHivraAgentEvent({ userId, event: "provisioned", agentId: current.id, agentType: current.type, detail: { vmid: current.vmid } });
-            // completeHivraAgentRunning is an atomic operation-lease claim. Only
-            // its winner may report first activation, and only after the host's
-            // ready result, provider ownership, endpoint and bearer have passed
-            // validation above. Start/restart/resize transitions never re-fire.
-            if (isFirstProvision) {
+            };
+            const activationTelemetryTask = async () => {
+              if (!isFirstProvision) return;
               const readinessEvidence =
                 current.type === "linux-desktop" && !headlessComputer
                   ? "remote_desktop_capability_receipt"
@@ -626,13 +672,20 @@ fi` : ""}`;
                 agentId: String(current.id),
                 agentName: typeof current.name === "string" ? current.name : null,
               }).catch(() => undefined);
-            }
-            const { data: updated, error: reloadError } = await supabaseAdmin
-              .from("hivra_agents")
-              .select("*")
-              .eq("id", current.id)
-              .eq("user_id", userId)
-              .single();
+            };
+            const [, , , , reloadResult] = await Promise.all([
+              cleanupSecretTask(),
+              recordCollectorTask(),
+              logHivraAgentEvent({ userId, event: "provisioned", agentId: current.id, agentType: current.type, detail: { vmid: current.vmid } }),
+              activationTelemetryTask(),
+              supabaseAdmin
+                .from("hivra_agents")
+                .select("*")
+                .eq("id", current.id)
+                .eq("user_id", userId)
+                .single(),
+            ]);
+            const { data: updated, error: reloadError } = reloadResult;
             if (reloadError || !updated) {
               throw new Error("Could not reload the completed provision result");
             }

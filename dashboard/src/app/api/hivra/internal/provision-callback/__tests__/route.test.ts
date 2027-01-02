@@ -5,6 +5,9 @@ const mockUpdateSelectMaybeSingle = jest.fn();
 const mockUpdate = jest.fn();
 const mockAdvanceProxmoxProvisionPoll = jest.fn();
 const mockScheduleWorkspaceOpenSpan = jest.fn();
+const mockAfterResponse = jest.fn();
+const mockRunAgentPostReadySeedsOnce = jest.fn();
+const mockResolveHivraAgentExecutionContext = jest.fn();
 
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {
@@ -21,6 +24,19 @@ jest.mock("@/lib/supabase", () => ({
 
 jest.mock("@/lib/hivra/proxmox-provision-poll", () => ({
   advanceProxmoxProvisionPoll: (...args: unknown[]) => mockAdvanceProxmoxProvisionPoll(...args),
+}));
+
+jest.mock("@/lib/hivra/after-response", () => ({
+  runAfterResponse: (...args: unknown[]) => mockAfterResponse(...args),
+}));
+
+jest.mock("@/lib/hivra/agent-bootstrap-upkeep", () => ({
+  ...jest.requireActual("@/lib/hivra/agent-bootstrap-upkeep"),
+  runAgentPostReadySeedsOnce: (...args: unknown[]) => mockRunAgentPostReadySeedsOnce(...args),
+}));
+
+jest.mock("@/lib/hivra/agent-execution-context", () => ({
+  resolveHivraAgentExecutionContext: (...args: unknown[]) => mockResolveHivraAgentExecutionContext(...args),
 }));
 
 jest.mock("@/lib/telemetry/workspace-open-latency", () => ({
@@ -450,5 +466,109 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     const res = await POST(req);
     expect(res.status).toBe(413);
     expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it.each([
+    ["standby_guest_attested", "guest_ssh_wait"],
+    ["encrypted_workspace_mounted", "installing_base"],
+    ["lockdown_verified", "starting_tunnel"],
+  ] as const)("maps host launch stage %s to %s without stamping container_ready_at", async (rawStage, expectedStage) => {
+    const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
+    const row = {
+      id: "agent-1",
+      user_id: "user-1",
+      status: "provisioning",
+      operation_id: "op-1",
+      operation_kind: "provision",
+      operation_payload: {},
+    };
+    mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+
+    const res = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: rawStage }),
+    }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).data).toMatchObject({ ok: true, stage: expectedStage, converged: false });
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation_payload: expect.not.objectContaining({ container_ready_at: expect.anything() }),
+      }),
+    );
+  });
+
+  it("triggers immediate convergence when stage is failed", async () => {
+    const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
+    const row = {
+      id: "agent-1",
+      user_id: "user-1",
+      status: "provisioning",
+      operation_id: "op-1",
+      operation_kind: "provision",
+      operation_payload: {},
+    };
+    mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockAdvanceProxmoxProvisionPoll.mockResolvedValueOnce({
+      agent: { ...row, status: "error" },
+      stop: false,
+    });
+
+    const res = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "failed" }),
+    }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).data).toMatchObject({ ok: true, stage: "failed", converged: true });
+    expect(mockAdvanceProxmoxProvisionPoll).toHaveBeenCalledWith("user-1", row, expect.any(Function));
+    expect(mockAfterResponse).not.toHaveBeenCalled();
+  });
+
+  it("schedules single-flight post-ready seeds after response when ready converges to running", async () => {
+    const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
+    const row = {
+      id: "agent-1",
+      user_id: "user-1",
+      type: "codex",
+      status: "provisioning",
+      ip: "10.253.0.42",
+      operation_id: "op-1",
+      operation_kind: "provision",
+      bootstrapped_at: null,
+      bankr_skills_seeded_at: null,
+      operation_payload: {},
+    };
+    const runningRow = { ...row, status: "running", operation_id: null, operation_kind: null };
+    const execCtx = { kind: "managed", host: "pve-test", env: { PROXMOX_NODE: "pve-test" } };
+    mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockResolveHivraAgentExecutionContext.mockResolvedValueOnce(execCtx);
+    mockRunAgentPostReadySeedsOnce.mockResolvedValueOnce(true);
+    mockAdvanceProxmoxProvisionPoll.mockImplementationOnce(async (_uid, _agent, getCtx) => {
+      await getCtx();
+      return { agent: runningRow, stop: false };
+    });
+
+    const res = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "ready" }),
+    }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).data.converged).toBe(true);
+    expect(mockAfterResponse).toHaveBeenCalledTimes(1);
+    expect(mockAfterResponse.mock.calls[0][1]).toMatchObject({
+      failureType: "provision_callback_post_ready_seed_failed",
+      agentId: "agent-1",
+      operationId: "op-1",
+    });
+
+    // Running the scheduled background callback reuses the memoized execution context.
+    await (mockAfterResponse.mock.calls[0][0] as () => Promise<void>)();
+    expect(mockResolveHivraAgentExecutionContext).toHaveBeenCalledTimes(1);
+    expect(mockRunAgentPostReadySeedsOnce).toHaveBeenCalledWith(runningRow, "user-1", execCtx);
   });
 });

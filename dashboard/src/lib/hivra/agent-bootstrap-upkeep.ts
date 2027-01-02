@@ -21,8 +21,16 @@ import { bankrSkillsDirForType, seedBankrSkillsOntoBox } from "@/lib/hivra/bankr
 import { seedBrainLinkOntoBox } from "@/lib/hivra/brain-link-seed";
 import { installCuratedSkillsOnBox } from "@/lib/hivra/skill-install";
 import { coerceSkillIds } from "@/lib/hivra/template-skills";
+import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
+
+const MAX_IN_FLIGHT_POST_READY_SEEDS = 500;
+const inFlightPostReadySeeds = new Map<string, Promise<boolean>>();
+
+export function resetInFlightPostReadySeedsForTests(): void {
+  inFlightPostReadySeeds.clear();
+}
 
 export async function maybeSeedBootstrap(
   agent: Record<string, unknown>,
@@ -292,6 +300,72 @@ export async function maybeSeedTemplateSkills(
     detail: { count: res.installed.length, installed: res.installed, skipped: res.skipped },
   });
   return true;
+}
+
+export function agentPostReadySeedNeeds(agent: Record<string, unknown>): {
+  needsBootstrap: boolean;
+  needsBankrSkills: boolean;
+  needsTemplateSkills: boolean;
+} {
+  const awake = isAgentAwake(agent);
+  const runningWithIp = awake && agent.status === "running" && Boolean(agent.ip);
+  const supportsBoxSkills = Boolean(bankrSkillsDirForType(agent.type as string | null));
+  return {
+    needsBootstrap: runningWithIp && agent.type !== "linux-desktop" && !agent.bootstrapped_at,
+    needsBankrSkills: runningWithIp && !agent.bankr_skills_seeded_at && supportsBoxSkills,
+    needsTemplateSkills:
+      runningWithIp &&
+      !agent.template_skills_seeded_at &&
+      supportsBoxSkills &&
+      coerceSkillIds(agent.template_skills).length > 0,
+  };
+}
+
+/**
+ * Single-flight post-ready bootstrap & skills seeder shared between the
+ * host-pushed `ready` callback and `GET /api/hivra/agents/[id]`.
+ *
+ * Identity bootstrap runs in parallel with skills seeding (different files),
+ * while Bankr skills strictly precede template skills (same skills directory).
+ * Deduplicating concurrent runs per `(userId, agentId)` lets the `ready`
+ * callback start seeding immediately without duplicating SSH work if a browser
+ * poll lands mid-flight.
+ */
+export async function runAgentPostReadySeedsOnce(
+  agent: Record<string, unknown>,
+  userId: string,
+  context: HivraAgentExecutionContext,
+): Promise<boolean> {
+  const { needsBootstrap, needsBankrSkills, needsTemplateSkills } = agentPostReadySeedNeeds(agent);
+  if (!needsBootstrap && !needsBankrSkills && !needsTemplateSkills) return false;
+  const seedKey = `${userId}:${String(agent.id)}`;
+  const existing = inFlightPostReadySeeds.get(seedKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<boolean> => {
+    const seeds = await Promise.allSettled([
+      needsBootstrap ? maybeSeedBootstrap(agent, userId, context) : false,
+      (async () => {
+        const bankrStamped = needsBankrSkills && await maybeSeedBankrSkills(agent, userId, context);
+        const templateStamped = needsTemplateSkills && await maybeSeedTemplateSkills(agent, userId, context);
+        return bankrStamped || templateStamped;
+      })(),
+    ]);
+    const seedFailure = seeds.find((seed): seed is PromiseRejectedResult => seed.status === "rejected");
+    if (seedFailure) throw seedFailure.reason;
+    return seeds.some((seed) => seed.status === "fulfilled" && seed.value);
+  })().finally(() => {
+    if (inFlightPostReadySeeds.get(seedKey) === task) {
+      inFlightPostReadySeeds.delete(seedKey);
+    }
+  });
+
+  if (inFlightPostReadySeeds.size >= MAX_IN_FLIGHT_POST_READY_SEEDS) {
+    const oldestKey = inFlightPostReadySeeds.keys().next().value;
+    if (oldestKey !== undefined) inFlightPostReadySeeds.delete(oldestKey);
+  }
+  inFlightPostReadySeeds.set(seedKey, task);
+  return task;
 }
 
 export async function runAgentBootstrapUpkeep(

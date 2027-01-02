@@ -5,6 +5,8 @@ import path from "node:path";
 import { NextRequest } from "next/server";
 
 import { DELETE, GET } from "../route";
+import { resetProxmoxProvisionPollThrottleForTests } from "@/lib/hivra/proxmox-provision-poll";
+import { resetInFlightPostReadySeedsForTests } from "@/lib/hivra/agent-bootstrap-upkeep";
 import {
   DESKTOP_PROVISION_UNVERIFIED_MESSAGE,
   DESKTOP_START_OUTDATED_MESSAGE,
@@ -2127,6 +2129,154 @@ describe("GET /api/hivra/agents/[id]", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ success: true, data: { agent: { id: "agent-1", status: "running" } } });
       expect(mockReconcileWalletEnv).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("callback-backed SSH poll throttling & single-flight post-ready seeding (#1938 Slice 1C)", () => {
+    const OPERATION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const READY = `{"vmid":1090,"ready":true,"chat_url":"https://box.example.com","ip":"10.253.0.90","api_token":"${"b".repeat(64)}"}`;
+    const poll = () => GET(makeGetRequest() as never, { params: Promise.resolve({ id: "agent-1" }) });
+
+    beforeEach(() => {
+      resetProxmoxProvisionPollThrottleForTests();
+      resetInFlightPostReadySeedsForTests();
+      mockRunProxmoxHostScript.mockReset().mockResolvedValue({ ok: true, stdout: "", stderr: "" });
+      mockResolveProxmoxTargetConfiguration.mockClear();
+      mockAgentRow = {
+        ...mockAgentRow,
+        status: "provisioning",
+        vmid: 1090,
+        operation_id: OPERATION_ID,
+        operation_kind: "provision",
+        allocation_operation_id: OPERATION_ID,
+        infrastructure_binding_token_enforced: false,
+      };
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      resetProxmoxProvisionPollThrottleForTests();
+      resetInFlightPostReadySeedsForTests();
+    });
+
+    it("skips redundant Proxmox SSH polls when a fresh non-terminal callback stage is present", async () => {
+      const now = 1_800_000_000_000;
+      jest.spyOn(Date, "now").mockReturnValue(now);
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_payload: {
+          stage: "installing_app",
+          stage_label: "Installing your app",
+          stage_updated_at: new Date(now - 3_000).toISOString(),
+        },
+      };
+
+      const res = await poll();
+      expect(res.status).toBe(200);
+      const { data } = await res.json();
+      expect(data.agent.provision_stage).toBe("installing_app");
+      expect(data.agent.provision_stage_label).toBe("Installing your app");
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      expect(mockResolveProxmoxTargetConfiguration).not.toHaveBeenCalled();
+    });
+
+    it("uses a tighter 4s skip window on starting_tunnel and caps fallback SSH probes to 10s", async () => {
+      let now = 1_800_000_000_000;
+      jest.spyOn(Date, "now").mockImplementation(() => now);
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_payload: {
+          stage: "starting_tunnel",
+          stage_updated_at: new Date(now - 2_000).toISOString(),
+        },
+      };
+
+      // At 2s: skipped within 4s starting_tunnel window.
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+
+      // Advance 3s (now 5s after callback): fallback SSH poll runs once.
+      now += 3_000;
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(1);
+
+      // Next 2s poll within 10s fallback cooldown: skipped.
+      now += 2_000;
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(1);
+
+      // After 10s cooldown: fallback SSH runs again and converges on terminal marker.
+      now += 9_000;
+      mockRunProxmoxHostScript.mockResolvedValueOnce({ ok: true, stdout: `${READY}\n`, stderr: "" });
+      const converged = await poll();
+      expect(converged.status).toBe(200);
+      expect((await converged.json()).data.agent.status).toBe("running");
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(2);
+    });
+
+    it("never throttles terminal callback stages, future-skewed timestamps, or non-provision operations", async () => {
+      const now = 1_800_000_000_000;
+      jest.spyOn(Date, "now").mockReturnValue(now);
+
+      // Terminal ready stage bypasses throttle.
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_payload: { stage: "ready", stage_updated_at: new Date(now - 500).toISOString() },
+      };
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(1);
+
+      // Future-skewed timestamp (> 5s ahead) does not suppress SSH.
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_payload: { stage: "installing_app", stage_updated_at: new Date(now + 20_000).toISOString() },
+      };
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(2);
+
+      // Non-provision operation (start) never throttles.
+      mockAgentRow = {
+        ...mockAgentRow,
+        operation_kind: "start",
+        operation_payload: { stage: "vm_booting", stage_updated_at: new Date(now - 500).toISOString() },
+      };
+      expect((await poll()).status).toBe(200);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(3);
+    });
+
+    it("deduplicates concurrent post-ready bootstrap seeds per (userId, agentId)", async () => {
+      let finishBootstrap: (value: { ok: boolean }) => void = () => undefined;
+      mockSeedAgentBox.mockReset().mockImplementation(
+        () => new Promise((resolve) => { finishBootstrap = resolve; }),
+      );
+      mockRunProxmoxHostScript.mockResolvedValue({ ok: true, stdout: "HIVRA_BANKR_SKILLS_OK\n", stderr: "" });
+      mockAgentRow = {
+        ...mockAgentRow,
+        type: "codex",
+        status: "running",
+        operation_id: null,
+        operation_kind: null,
+        computer_substrate: "proxmox-kvm",
+        infrastructure_binding_token_enforced: true,
+        bootstrapped_at: null,
+        bankr_skills_seeded_at: null,
+        template_skills_seeded_at: null,
+        template_skills: null,
+      };
+
+      const p1 = poll();
+      const p2 = poll();
+      for (let i = 0; i < 30 && mockSeedAgentBox.mock.calls.length === 0; i += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(mockSeedAgentBox).toHaveBeenCalledTimes(1);
+      finishBootstrap({ ok: true });
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      expect(mockSeedAgentBox).toHaveBeenCalledTimes(1);
+      expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -1,7 +1,11 @@
 import { randomUUID, createHash } from "node:crypto";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createRequire } from "node:module";
 import { createModelKeyCoordinator } from "../model-key-coordinator";
 import { modelKeyBinding, type ModelKeyAgent, type ModelKeyOperation, type ModelKeyStore } from "../model-key-store";
-import { expectedGuestLlmReceipt, type GuestLlmApplication, type GuestLlmDelivery } from "../guest-llm-transport";
+import { expectedGuestLlmReceipt, GUEST_LLM_APPLICATION_PROTOCOL, type GuestLlmApplication, type GuestLlmDelivery, type GuestLlmReceipt } from "../guest-llm-transport";
 import { ensureManagedVeniceWalletAccount } from "@/lib/billing/managed-venice-wallets";
 import { generateManagedVenicePlaintextKey, hashManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 
@@ -280,4 +284,64 @@ it.each(["pepper", "encryption"])("fails before wallet/credit effects when %s is
   await expect(c.start(owner, f.a.id, f.op, managed)).rejects.toMatchObject({ code: "configuration_unavailable" });
   expect(ensureManagedVeniceWalletAccount).not.toHaveBeenCalled();
   expect(f.store.admit).not.toHaveBeenCalled();
+});
+
+it("cuts fresh start() round-trips from 7 to 5 by reusing its verified preflight while keeping full inspect on resume()", async () => {
+  const { createLlmApplicationStore } = createRequire(__filename)(join(process.cwd(), "provisioner/hivra-chat/llm-application.js"));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "hivra-coord-preflight-")));
+  try {
+    const f = fixture();
+    const guestStore: { inspect(): GuestLlmReceipt; apply(input: unknown): GuestLlmReceipt } =
+      createLlmApplicationStore({ directory, apiToken: f.a.api_token!, runtime: "codex" });
+    const receiptResponse = (r: GuestLlmReceipt) => Response.json({ ok: true, ...r }, { headers: { "Cache-Control": "no-store" } });
+    const calls: string[] = [];
+    let dropFirstPostAck = false;
+    jest.mocked(ssrfSafeFetch).mockImplementation(async (url, options) => {
+      const pathname = new URL(String(url)).pathname;
+      const headers = (options?.headers ?? {}) as Record<string, string>;
+      calls.push(`${options?.method ?? "GET"} ${pathname}${headers.Authorization ? " [auth]" : ""}`);
+      if (pathname === "/api/meta") {
+        return Response.json({ agentKind: "codex", surfaceAuth: "post-cookie-v1", llmApplication: GUEST_LLM_APPLICATION_PROTOCOL });
+      }
+      if (!headers.Authorization) return Response.json({ error: "unauthorized" }, { status: 401 });
+      if (options?.method === "POST") {
+        const applied = guestStore.apply(JSON.parse(options.body as string));
+        if (dropFirstPostAck) {
+          dropFirstPostAck = false;
+          throw new Error("simulated dropped ACK");
+        }
+        return receiptResponse(applied);
+      }
+      return receiptResponse(guestStore.inspect());
+    });
+
+    const coordinator = createModelKeyCoordinator({ ...f.deps, inspect: undefined, deliver: undefined });
+    await expect(coordinator.start(owner, f.a.id, f.op, byok)).resolves.toEqual({ operationId: f.op, status: "applied" });
+    expect(calls).toEqual([
+      "GET /api/meta",
+      "GET /api/llm/application",
+      "GET /api/llm/application [auth]",
+      "GET /api/llm/application [auth]",
+      "POST /api/llm/application [auth]",
+    ]);
+
+    // On an explicit resume() after an unconfirmed POST, full 3-step inspect runs and reconciles without re-posting.
+    calls.length = 0;
+    dropFirstPostAck = true;
+    const op2 = randomUUID();
+    await expect(coordinator.start(owner, f.a.id, op2, null)).resolves.toEqual({
+      operationId: op2,
+      status: "pending",
+      reason: "delivery_unconfirmed",
+    });
+    calls.length = 0;
+    await expect(coordinator.resume(owner, f.a.id, op2)).resolves.toEqual({ operationId: op2, status: "applied" });
+    expect(calls).toEqual([
+      "GET /api/meta",
+      "GET /api/llm/application",
+      "GET /api/llm/application [auth]",
+    ]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

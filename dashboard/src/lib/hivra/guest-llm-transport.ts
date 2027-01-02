@@ -12,6 +12,7 @@ export const GUEST_LLM_APPLICATION_PROTOCOL = "hivra-llm-apply-v1" as const;
 const MAX_RESPONSE_BYTES = 8192;
 const DEADLINE_MS = 12000;
 const MIN_APPLY_BUDGET_MS = 3000;
+const MAX_PREFLIGHT_REUSE_MS = 5000;
 const INSPECT_TRANSIENT_BACKOFF_MS = [300, 600] as const;
 const TRANSIENT_INSPECT_STATUSES = new Set([502, 503, 504]);
 const Digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -57,6 +58,12 @@ const ResponseReceipt = z.object({ ok: z.literal(true), ...ReceiptBase.shape }).
 export type GuestLlmTarget = z.infer<typeof Target>;
 export type GuestLlmApplication = z.input<typeof Application>;
 export type GuestLlmReceipt = z.infer<typeof Receipt>;
+export type GuestLlmPreflightProof = {
+  hostname: string;
+  apiToken: string;
+  runtime: GuestLlmTarget["runtime"];
+  verifiedAtMs: number;
+};
 type UnsentReason = "invalid_request" | "unsupported_guest" | "unavailable" | "state_conflict" | "operation_conflict";
 export type GuestLlmInspection = { ok: true; receipt: GuestLlmReceipt }
   | { ok: false; reason: "invalid_request" | "unsupported_guest" | "unavailable" };
@@ -203,6 +210,9 @@ function transport(target: GuestLlmTarget, fetcher: typeof ssrfSafeFetch, parent
       if (authGate.status !== 401) throw new Error("Missing guest authentication");
       return receipt(await requestGetWithTransientRetry("/api/llm/application", true));
     },
+    async inspectReceiptOnly() {
+      return receipt(await requestGetWithTransientRetry("/api/llm/application", true));
+    },
     async apply(input: z.infer<typeof Application>) {
       return receipt(await request("/api/llm/application", true, JSON.stringify({ protocol: GUEST_LLM_APPLICATION_PROTOCOL,
         operationId: input.operationId, expectedStateDigest: input.expectedStateDigest, payload: input.payload })));
@@ -228,20 +238,32 @@ export async function inspectGuestLlmApplication(raw: GuestLlmTarget, fetcher = 
   finally { client?.close(); }
 }
 
+function preflightProofMatches(target: GuestLlmTarget, proof?: GuestLlmPreflightProof): boolean {
+  if (!proof) return false;
+  if (proof.hostname !== target.hostname || proof.runtime !== target.runtime) return false;
+  if (!Digest.safeParse(proof.apiToken).success) return false;
+  const ageMs = performance.now() - proof.verifiedAtMs;
+  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > MAX_PREFLIGHT_REUSE_MS) return false;
+  return timingSafeEqual(Buffer.from(proof.apiToken, "hex"), Buffer.from(target.apiToken, "hex"));
+}
+
 /** Deliver at most one POST. Admission must already durably bind this exact
  * operation, original allocation and encrypted payload, and exclude conflicting
  * lifecycle/model operations. Unknown replies MUST retain that journal/key.
  * Explicit reconciliation reuses the same operation; it never mints a key.
  * This transport has no DB authority and does not activate/revoke managed keys. */
 export async function applyGuestLlmApplication(raw: GuestLlmApplication, fetcher = ssrfSafeFetch,
-  signal?: AbortSignal): Promise<GuestLlmDelivery> {
+  signal?: AbortSignal, options?: { preflightProof?: GuestLlmPreflightProof }): Promise<GuestLlmDelivery> {
   const parsed = Application.safeParse(raw);
   if (!parsed.success) return { status: "not_sent", reason: "invalid_request" };
   const input = parsed.data, expected = expectedGuestLlmReceipt(input);
+  const useVerifiedPreflight = preflightProofMatches(input.target, options?.preflightProof);
   let client: ReturnType<typeof transport> | undefined, writeAttempted = false;
   try {
     client = transport(input.target, fetcher, signal);
-    const observed = await client.inspect();
+    const observed = useVerifiedPreflight
+      ? await client.inspectReceiptOnly()
+      : await client.inspect();
     if (matches(observed, expected)) return { status: "applied", receipt: observed, writeAttempted: false };
     if (observed.operationId === input.operationId) return { status: "not_sent", reason: "operation_conflict" };
     if (observed.stateDigest !== input.expectedStateDigest) return { status: "not_sent", reason: "state_conflict" };

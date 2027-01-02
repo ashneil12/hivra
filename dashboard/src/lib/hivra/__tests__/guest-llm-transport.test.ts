@@ -256,3 +256,33 @@ it("stops retrying transient GET 503 after the bounded retry cap, cancels mid-ba
   expect(slow.fetcher.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
   expect(jest.getTimerCount()).toBe(0);
 });
+
+it("reuses a matching fresh preflightProof to skip redundant /api/meta and unauth 401 probes while still inspecting receipt before POST", async () => {
+  const { input, fetcher, store } = fixture(payload);
+  const expected = expectedGuestLlmReceipt(input);
+  const proof = { ...input.target, verifiedAtMs: performance.now() };
+  await expect(applyGuestLlmApplication(input, fetcher, undefined, { preflightProof: proof }))
+    .resolves.toEqual({ status: "applied", receipt: expected, writeAttempted: true });
+  expect(store.inspect()).toEqual(expected);
+  // Only authenticated GET /api/llm/application + POST /api/llm/application (2 calls instead of 4).
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls.map(([url, init]) => `${init?.method} ${new URL(url).pathname}`)).toEqual([
+    "GET /api/llm/application",
+    "POST /api/llm/application",
+  ]);
+  expect((fetcher.mock.calls[0][1]!.headers as Record<string, string>).Authorization).toBe(`Bearer ${input.target.apiToken}`);
+});
+
+it.each([
+  ["expired_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now() - 6000 })],
+  ["future_proof", (t: typeof target) => ({ ...t, verifiedAtMs: performance.now() + 1000 })],
+  ["hostname_mismatch", (t: typeof target) => ({ ...t, hostname: "other.hermesos.cloud", verifiedAtMs: performance.now() })],
+  ["token_mismatch", (t: typeof target) => ({ ...t, apiToken: "b".repeat(64), verifiedAtMs: performance.now() })],
+])("falls back to full 3-step inspect when preflightProof is invalid (%s)", async (_label, makeProof) => {
+  const { input, fetcher, store } = fixture(payload);
+  const expected = expectedGuestLlmReceipt(input);
+  await expect(applyGuestLlmApplication(input, fetcher, undefined, { preflightProof: makeProof(input.target) }))
+    .resolves.toEqual({ status: "applied", receipt: expected, writeAttempted: true });
+  expect(store.inspect()).toEqual(expected);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
