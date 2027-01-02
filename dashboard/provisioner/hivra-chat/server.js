@@ -747,6 +747,42 @@ function createAuthSession() {
   persistAuthSessions();
   return session;
 }
+const AUTH_ROTATED_FROM = new Map();
+const AUTH_ROTATED_TTL_MS = 5000;
+const AUTH_ROTATED_MAX = 16;
+function reuseOrCreateAuthSession(req) {
+  const now = Date.now();
+  const existing = cookieVal(req, AUTH_COOKIE);
+  if (existing && AUTH_SESSION_SECRET.test(existing)) {
+    const digest = authSessionDigest(existing);
+    const expiresAt = AUTH_SESSIONS.get(digest);
+    if (expiresAt && expiresAt > now) {
+      if (expiresAt <= now + Math.floor(AUTH_SESSION_TTL_MS / 2)) {
+        AUTH_SESSIONS.set(digest, now + AUTH_SESSION_TTL_MS);
+        persistAuthSessions();
+        return { session: existing, maxAge: Math.floor(AUTH_SESSION_TTL_MS / 1000) };
+      }
+      return { session: existing, maxAge: Math.max(60, Math.floor((expiresAt - now) / 1000)) };
+    }
+    for (const [oldDigest, entry] of AUTH_ROTATED_FROM) {
+      if (entry.expiresAt <= now) AUTH_ROTATED_FROM.delete(oldDigest);
+    }
+    const rotated = AUTH_ROTATED_FROM.get(digest);
+    if (rotated && validAuthSession(rotated.session)) {
+      const rotatedExpires = AUTH_SESSIONS.get(authSessionDigest(rotated.session)) || (now + AUTH_SESSION_TTL_MS);
+      return { session: rotated.session, maxAge: Math.max(60, Math.floor((rotatedExpires - now) / 1000)) };
+    }
+    const session = createAuthSession();
+    while (AUTH_ROTATED_FROM.size >= AUTH_ROTATED_MAX) {
+      const oldest = AUTH_ROTATED_FROM.keys().next().value;
+      if (oldest === undefined) break;
+      AUTH_ROTATED_FROM.delete(oldest);
+    }
+    AUTH_ROTATED_FROM.set(digest, { session, expiresAt: now + AUTH_ROTATED_TTL_MS });
+    return { session, maxAge: Math.floor(AUTH_SESSION_TTL_MS / 1000) };
+  }
+  return { session: createAuthSession(), maxAge: Math.floor(AUTH_SESSION_TTL_MS / 1000) };
+}
 // Hot path (every proxied request, and once a second per live DeepSeek stream):
 // memory only. An expiry dropped here needs no write, since every load prunes it.
 function validAuthSession(session) {
@@ -842,7 +878,7 @@ function nativeBoxHome() {
   return "/";
 }
 function directSigninDestination(destination) {
-  const target = destination === "/" ? nativeBoxHome() : destination;
+  const target = (destination === "/" || destination === "/index.html") ? nativeBoxHome() : destination;
   return hermesEntry(target) ? HERMES_SIGN_IN : target;
 }
 function handleAuthBootstrap(req, res) {
@@ -856,10 +892,12 @@ function handleAuthBootstrap(req, res) {
     const form = new URLSearchParams(body);
     const destination = safeBootstrapDestination(form.get("destination"));
     if (!destination || !safeEq(form.get("token") || "", API_TOKEN)) return denyHtml(res);
-    const session = createAuthSession();
+    const { session, maxAge } = reuseOrCreateAuthSession(req);
     const target = hermesEntry(destination) ? HERMES_SIGN_IN : destination;
-    const cookies = [AUTH_COOKIE + "=" + session + "; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=43200"];
-    if (hermesEntryDestination(destination)) cookies.push(hermesEntryCookieForOwner("cookie:" + authSessionDigest(session)));
+    const cookies = [AUTH_COOKIE + "=" + session + "; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=" + maxAge];
+    if (hermesEntryDestination(destination)) {
+      cookies.push(hermesEntryCookieForOwner("cookie:" + authSessionDigest(session), HERMES_SIGNIN_MAX_CONCURRENT));
+    }
     res.setHeader("Set-Cookie", cookies.length === 1 ? cookies[0] : cookies);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -1148,11 +1186,15 @@ function handleLoginPage(req, res, q) {
   }
   return serveLoginPage(res, next, null);
 }
-function answerConnectSession(res, destination) {
+function answerConnectSession(res, destination, req = null) {
   const session = createAuthSession();
   const target = directSigninDestination(destination);
   const cookies = [AUTH_COOKIE + "=" + session + "; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=" + Math.floor(AUTH_SESSION_TTL_MS / 1000)];
-  if (target === HERMES_SIGN_IN || hermesEntryDestination(destination)) cookies.push(hermesEntryCookieForOwner("cookie:" + authSessionDigest(session)));
+  const fetchSite = req ? String(req.headers["sec-fetch-site"] || "").trim().toLowerCase() : "";
+  const allowedSite = fetchSite === "same-origin" || fetchSite === "none";
+  if (!allowedSite && (target === HERMES_SIGN_IN || hermesEntryDestination(destination))) {
+    cookies.push(hermesEntryCookieForOwner("cookie:" + authSessionDigest(session), 1));
+  }
   res.setHeader("Set-Cookie", cookies.length === 1 ? cookies[0] : cookies);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
@@ -1192,7 +1234,7 @@ function handleConnectRedeem(req, res, rawCode) {
   const separator = code.indexOf(":");
   const destination = separator > 0 ? redeemConnectGrant(code.slice(0, separator), code.slice(separator + 1)) : null;
   if (!destination) return denyHtml(res);
-  return answerConnectSession(res, destination);
+  return answerConnectSession(res, destination, req);
 }
 // POST /login — Agent Zero's own sign-in form. A remote-Instance client (the
 // A0 desktop app) POSTs {username, password, next} exactly as it would to a
@@ -1257,7 +1299,7 @@ function handleConnectLogin(req, res) {
         // Agent Zero's own semantics: honour the form's `next` when it points at a
         // real path on this box; its default "/" (what a self-hosted A0 root would
         // be) means the surface the grant was minted for.
-        return answerConnectSession(res, next && next !== "/" ? next : granted);
+        return answerConnectSession(res, next && next !== "/" ? next : granted, req);
       }
       verifying = true;
       verifySigninPasswordAsync(password, SIGNIN_PASSWORD_HASH, (ok) => {
@@ -1267,7 +1309,7 @@ function handleConnectLogin(req, res) {
           loginBlockedUntil = 0;
           finish();
           if (res.writableEnded || res.destroyed) return;
-          return answerConnectSession(res, next || "/");
+          return answerConnectSession(res, next || "/", req);
         }
         loginFails += 1;
         loginBlockedUntil = Date.now() + Math.min(loginFails * LOGIN_FAIL_UNIT_MS, LOGIN_FAIL_CAP_MS);
@@ -3671,7 +3713,7 @@ const HERMES_WEBAPP_EAGER_COOLDOWN_MS = 500;
 const HERMES_WEBAPP_RESTART_HOLD_MS = 60 * 1000;
 const HERMES_LAND_TTL_MS = 30 * 1000;
 const HERMES_LAUNCH_TTL_MS = 60 * 1000;
-const HERMES_ENTRY_TTL_MS = 60 * 1000;
+const HERMES_ENTRY_TTL_MS = 30 * 1000;
 const HERMES_FLOW_MAX_TOKENS = 64;
 const HERMES_SIGNIN_MAX_CONCURRENT = 4;
 const HERMES_FLOW_TOKEN_RE = /^[a-f0-9]{48}$/;
@@ -3721,7 +3763,7 @@ function pruneHermesFlowStore(store, now) {
     if (entry.expiresAt <= now) store.delete(key);
   }
 }
-function issueHermesFlowToken(store, owner, port, ttlMs) {
+function issueHermesFlowToken(store, owner, port, ttlMs, uses = 1) {
   const now = Date.now();
   pruneHermesFlowStore(store, now);
   while (store.size >= HERMES_FLOW_MAX_TOKENS) {
@@ -3730,11 +3772,11 @@ function issueHermesFlowToken(store, owner, port, ttlMs) {
     store.delete(oldest);
   }
   const token = crypto.randomBytes(24).toString("hex");
-  store.set(token, { owner, port, expiresAt: now + ttlMs });
+  store.set(token, { owner, port, expiresAt: now + ttlMs, remaining: uses });
   return token;
 }
-function hermesEntryCookieForOwner(owner) {
-  const token = issueHermesFlowToken(HERMES_ENTRY_TOKENS, owner, 0, HERMES_ENTRY_TTL_MS);
+function hermesEntryCookieForOwner(owner, uses = 1) {
+  const token = issueHermesFlowToken(HERMES_ENTRY_TOKENS, owner, 0, HERMES_ENTRY_TTL_MS, uses);
   return hermesCookieHeader(HERMES_ENTRY_COOKIE, token, Math.ceil(HERMES_ENTRY_TTL_MS / 1000));
 }
 function sendHermesSignInBusyPage(req, res, extraCookies = []) {
@@ -3764,7 +3806,9 @@ function peekHermesFlowToken(store, token, owner) {
 }
 function consumeHermesFlowToken(store, token, owner) {
   const entry = peekHermesFlowToken(store, token, owner);
-  if (entry) store.delete(token);
+  if (!entry) return null;
+  entry.remaining = (entry.remaining || 1) - 1;
+  if (entry.remaining <= 0) store.delete(token);
   return entry;
 }
 function hermesWebappConfigured() {
@@ -3881,6 +3925,13 @@ function recordHermesWebappDown(now, fromProbe = false) {
   } else if (prevServing) {
     hermesWebappLastFailedProbeAt = 0;
   }
+  if (prevServing && !agentAppUpdating()) {
+    if (!hermesWebappDownSince
+      || (!hermesDashboardFallbackServed && hermesWebappLastDownAt && now - hermesWebappLastDownAt > HERMES_WEBAPP_RESTART_HOLD_MS * 2)) {
+      hermesWebappDownSince = now;
+    }
+    hermesWebappLastDownAt = now;
+  }
   if (hermesWebappActiveProbe) {
     const active = hermesWebappActiveProbe;
     hermesWebappActiveProbe = null;
@@ -3889,12 +3940,6 @@ function recordHermesWebappDown(now, fromProbe = false) {
       try { waiter(false); } catch {}
     }
   }
-  if (!prevServing || agentAppUpdating()) return;
-  if (!hermesWebappDownSince
-    || (!hermesDashboardFallbackServed && hermesWebappLastDownAt && now - hermesWebappLastDownAt > HERMES_WEBAPP_RESTART_HOLD_MS * 2)) {
-    hermesWebappDownSince = now;
-  }
-  hermesWebappLastDownAt = now;
 }
 function checkHermesWebapp(done) {
   if (hermesWebappActiveProbe) {
@@ -4011,7 +4056,6 @@ function hermesSignIn(req, res) {
   if (!authed(req)) return denyHtml(req, res);
   const owner = hermesFlowOwner(req);
   const cookieAuthed = !bearerAuthed(req);
-  let consumedEntry = false;
   let allowedSite = true;
   if (cookieAuthed) {
     const fetchMode = String(req.headers["sec-fetch-mode"] || "").trim().toLowerCase();
@@ -4021,30 +4065,27 @@ function hermesSignIn(req, res) {
     }
     const fetchSite = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
     allowedSite = fetchSite === "same-origin" || fetchSite === "none";
-    const entryRaw = cookieVal(req, HERMES_ENTRY_COOKIE);
-    const hasEntry = Boolean(entryRaw && consumeHermesFlowToken(HERMES_ENTRY_TOKENS, entryRaw, owner));
-    consumedEntry = Boolean(entryRaw);
-    if (!allowedSite && !hasEntry) {
-      const fetchDest = String(req.headers["sec-fetch-dest"] || "").trim().toLowerCase();
-      if (fetchDest === "document") {
-        const headers = {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-          "Referrer-Policy": "no-referrer",
-          "X-Frame-Options": "DENY",
-          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        };
-        if (consumedEntry) appendSetCookieHeader(headers, hermesCookieHeader(HERMES_ENTRY_COOKIE, "", 0));
-        res.writeHead(200, headers);
-        return res.end("<!doctype html><meta charset=\"utf-8\"><title>Continue to Hermes</title><p style=\"font:15px system-ui;margin:2em\">Open Hermes for this computer. <a href=\"" + HERMES_SIGN_IN + "\">Continue to Hermes</a></p>");
+    if (!allowedSite) {
+      const entryRaw = cookieVal(req, HERMES_ENTRY_COOKIE);
+      const hasEntry = Boolean(entryRaw && consumeHermesFlowToken(HERMES_ENTRY_TOKENS, entryRaw, owner));
+      if (!hasEntry) {
+        const fetchDest = String(req.headers["sec-fetch-dest"] || "").trim().toLowerCase();
+        if (fetchDest === "document") {
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+          });
+          return res.end("<!doctype html><meta charset=\"utf-8\"><title>Continue to Hermes</title><p style=\"font:15px system-ui;margin:2em\">Open Hermes for this computer. <a href=\"" + HERMES_SIGN_IN + "\">Continue to Hermes</a></p>");
+        }
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end("forbidden");
       }
-      const headers = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
-      if (consumedEntry) appendSetCookieHeader(headers, hermesCookieHeader(HERMES_ENTRY_COOKIE, "", 0));
-      res.writeHead(403, headers);
-      return res.end("forbidden");
     }
   }
-  const holdEntryCookies = () => (cookieAuthed && !allowedSite ? [hermesEntryCookieForOwner(owner)] : []);
+  const holdEntryCookies = () => (cookieAuthed && !allowedSite ? [hermesEntryCookieForOwner(owner, 1)] : []);
   if (agentAppHold(req, res, "update_lock", holdEntryCookies)) return;
   if (hermesSignInInFlight >= HERMES_SIGNIN_MAX_CONCURRENT) {
     return sendHermesSignInBusyPage(req, res, holdEntryCookies());
@@ -4053,8 +4094,15 @@ function hermesSignIn(req, res) {
   let slotHeld = true;
   let execPending = false;
   let activeChild = null;
+  let killEscalationTimer = null;
   let activeMint = null;
   let activeProbeWaiter = null;
+  const clearKillTimer = () => {
+    if (killEscalationTimer) {
+      clearTimeout(killEscalationTimer);
+      killEscalationTimer = null;
+    }
+  };
   const onClientClose = () => {
     if (!res.writableEnded) {
       if (activeProbeWaiter && hermesWebappActiveProbe) {
@@ -4063,7 +4111,18 @@ function hermesSignIn(req, res) {
       }
       activeProbeWaiter = null;
       if (activeChild && typeof activeChild.kill === "function") {
-        try { activeChild.kill("SIGTERM"); } catch {}
+        const childToKill = activeChild;
+        try { childToKill.kill("SIGTERM"); } catch {}
+        if (activeChild === childToKill) {
+          clearKillTimer();
+          killEscalationTimer = setTimeout(() => {
+            killEscalationTimer = null;
+            if (activeChild === childToKill) {
+              try { childToKill.kill("SIGKILL"); } catch {}
+            }
+          }, 2000);
+          if (killEscalationTimer && typeof killEscalationTimer.unref === "function") killEscalationTimer.unref();
+        }
       }
       if (activeMint) {
         try { activeMint(); } catch {}
@@ -4073,18 +4132,13 @@ function hermesSignIn(req, res) {
     if (!execPending) releaseSlot();
   };
   const releaseSlot = () => {
+    clearKillTimer();
     if (!slotHeld) return;
     slotHeld = false;
     res.removeListener("close", onClientClose);
     hermesSignInInFlight = Math.max(0, hermesSignInInFlight - 1);
   };
   res.once("close", onClientClose);
-  const clearCookies = () => {
-    const out = [];
-    if (consumedEntry) out.push(hermesCookieHeader(HERMES_ENTRY_COOKIE, "", 0));
-    if (cookieVal(req, HERMES_LAUNCH_COOKIE)) out.push(hermesCookieHeader(HERMES_LAUNCH_COOKIE, "", 0));
-    return out;
-  };
   const go = (location, extraCookies = []) => {
     releaseSlot();
     if (res.destroyed || res.writableEnded) return;
@@ -4105,7 +4159,6 @@ function hermesSignIn(req, res) {
     const land = issueHermesFlowToken(HERMES_LAND_TOKENS, owner, targetPort, HERMES_LAND_TTL_MS);
     go(HERMES_MOUNT + "/", [
       hermesCookieHeader(HERMES_LAND_COOKIE, land, Math.ceil(HERMES_LAND_TTL_MS / 1000)),
-      ...clearCookies(),
     ]);
   };
   const fallbackToDashboard = () => {
@@ -4117,10 +4170,10 @@ function hermesSignIn(req, res) {
       if (res.destroyed || res.writableEnded) { releaseSlot(); return; }
       if (agentAppHold(req, res, "update_lock", holdEntryCookies)) { releaseSlot(); return; }
       if (!ticket) return goDirectWithLand(HERMES_PORT);
-      const launch = issueHermesFlowToken(HERMES_LAUNCH_TOKENS, owner, HERMES_PORT, HERMES_LAUNCH_TTL_MS);
-      const cookies = [hermesCookieHeader(HERMES_LAUNCH_COOKIE, launch, Math.ceil(HERMES_LAUNCH_TTL_MS / 1000))];
-      if (consumedEntry) cookies.push(hermesCookieHeader(HERMES_ENTRY_COOKIE, "", 0));
-      go(HERMES_MOUNT + "/webapp/launch#ticket=" + ticket, cookies);
+      const launch = issueHermesFlowToken(HERMES_LAUNCH_TOKENS, owner, HERMES_PORT, HERMES_LAUNCH_TTL_MS, HERMES_SIGNIN_MAX_CONCURRENT);
+      go(HERMES_MOUNT + "/webapp/launch#ticket=" + ticket, [
+        hermesCookieHeader(HERMES_LAUNCH_COOKIE, launch, Math.ceil(HERMES_LAUNCH_TTL_MS / 1000)),
+      ]);
     });
   };
   const handleWebappFailure = (transientMsg) => {
@@ -4160,8 +4213,9 @@ function hermesSignIn(req, res) {
     }
     try {
       execPending = true;
-      activeChild = execFile(HERMES_BIN, ["webapp", "--no-open", "--skip-build"], { env: AGENT_ENV, cwd: HOME, timeout: 30000, maxBuffer: 64 * 1024 },
+      activeChild = execFile(HERMES_BIN, ["webapp", "--no-open", "--skip-build"], { env: AGENT_ENV, cwd: HOME, timeout: 30000, maxBuffer: 64 * 1024, killSignal: "SIGKILL" },
         (err, stdout, stderr) => {
+          clearKillTimer();
           execPending = false;
           activeChild = null;
           if (res.destroyed || res.writableEnded) { releaseSlot(); return; }
@@ -4173,12 +4227,12 @@ function hermesSignIn(req, res) {
             hermesSignInFailedSince = 0;
             hermesSignInLastFailAt = 0;
             if (cookieAuthed && !allowedSite) {
-              const launch = issueHermesFlowToken(HERMES_LAUNCH_TOKENS, owner, HERMES_WEBAPP_PORT, HERMES_LAUNCH_TTL_MS);
-              const cookies = [hermesCookieHeader(HERMES_LAUNCH_COOKIE, launch, Math.ceil(HERMES_LAUNCH_TTL_MS / 1000))];
-              if (consumedEntry) cookies.push(hermesCookieHeader(HERMES_ENTRY_COOKIE, "", 0));
-              return go(HERMES_MOUNT + "/webapp/launch#" + match[1], cookies);
+              const launch = issueHermesFlowToken(HERMES_LAUNCH_TOKENS, owner, HERMES_WEBAPP_PORT, HERMES_LAUNCH_TTL_MS, HERMES_SIGNIN_MAX_CONCURRENT);
+              return go(HERMES_MOUNT + "/webapp/launch#" + match[1], [
+                hermesCookieHeader(HERMES_LAUNCH_COOKIE, launch, Math.ceil(HERMES_LAUNCH_TTL_MS / 1000)),
+              ]);
             }
-            return go(HERMES_MOUNT + "/webapp/launch#" + match[1], clearCookies());
+            return go(HERMES_MOUNT + "/webapp/launch#" + match[1]);
           }
           if (!err && /sign in with your dashboard account/i.test(combined)) {
             hermesSignInFailedSince = 0;
@@ -4226,23 +4280,48 @@ function hermesProxy(req, res, pathname) {
   const isWindowSession = req.method === "POST" && pathname === HERMES_MOUNT + "/webapp/window-session";
   const launchCookieRaw = (isLaunchPage || isWindowSession) ? cookieVal(req, HERMES_LAUNCH_COOKIE) : "";
   const cookieAuthed = !bearerAuthed(req);
+  const fetchMode = String(req.headers["sec-fetch-mode"] || "").trim().toLowerCase();
   const fetchSite = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
   const allowedSite = fetchSite === "same-origin" || fetchSite === "none";
+  if (cookieAuthed && !allowedSite) {
+    if (hermesEntry(pathname) && isHtmlNavigation(req) && !surfaceWatchdogProbe(req)) {
+      const hasValidLand = Boolean(peekHermesFlowToken(HERMES_LAND_TOKENS, cookieVal(req, HERMES_LAND_COOKIE), owner));
+      if (!hasValidLand && fetchMode === "navigate") {
+        res.writeHead(303, {
+          Location: HERMES_SIGN_IN, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+          "Content-Security-Policy": "default-src 'none'",
+        });
+        return res.end();
+      }
+    }
+    if (isLaunchPage && !peekHermesFlowToken(HERMES_LAUNCH_TOKENS, launchCookieRaw, owner)) {
+      if (fetchMode === "navigate") {
+        res.writeHead(303, {
+          Location: HERMES_SIGN_IN, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+          "Content-Security-Policy": "default-src 'none'",
+        });
+        return res.end();
+      }
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end("forbidden");
+    }
+  }
   let consumedLand = false;
   const proxyHoldCookies = () => {
     if (!cookieAuthed || allowedSite) return [];
     if (isLaunchPage && launchCookieRaw) {
-      const consumed = consumeHermesFlowToken(HERMES_LAUNCH_TOKENS, launchCookieRaw, owner);
-      if (!consumed) return [];
+      const launch = peekHermesFlowToken(HERMES_LAUNCH_TOKENS, launchCookieRaw, owner);
+      if (!launch) return [];
+      HERMES_LAUNCH_TOKENS.delete(launchCookieRaw);
       return [
         hermesCookieHeader(HERMES_LAUNCH_COOKIE, "", 0),
-        hermesEntryCookieForOwner(owner),
+        hermesEntryCookieForOwner(owner, 1),
       ];
     }
     if (consumedLand) {
       return [
         hermesCookieHeader(HERMES_LAND_COOKIE, "", 0),
-        hermesEntryCookieForOwner(owner),
+        hermesEntryCookieForOwner(owner, 1),
       ];
     }
     if (hermesEntry(pathname)) {
@@ -4250,7 +4329,7 @@ function hermesProxy(req, res, pathname) {
       if (landRaw && consumeHermesFlowToken(HERMES_LAND_TOKENS, landRaw, owner)) {
         return [
           hermesCookieHeader(HERMES_LAND_COOKIE, "", 0),
-          hermesEntryCookieForOwner(owner),
+          hermesEntryCookieForOwner(owner, 1),
         ];
       }
     }
@@ -4265,7 +4344,7 @@ function hermesProxy(req, res, pathname) {
       consumedLand = true;
       forcedPort = land.port;
       extraSetCookies.push(hermesCookieHeader(HERMES_LAND_COOKIE, "", 0));
-    } else if (cookieAuthed && String(req.headers["sec-fetch-mode"] || "").trim().toLowerCase() === "navigate") {
+    } else if (cookieAuthed && fetchMode === "navigate") {
       res.writeHead(303, {
         Location: HERMES_SIGN_IN, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": "default-src 'none'",
@@ -4278,8 +4357,10 @@ function hermesProxy(req, res, pathname) {
     if (launch) forcedPort = launch.port;
   } else if (isWindowSession && launchCookieRaw) {
     const launch = consumeHermesFlowToken(HERMES_LAUNCH_TOKENS, launchCookieRaw, owner);
-    if (launch) forcedPort = launch.port;
-    extraSetCookies.push(hermesCookieHeader(HERMES_LAUNCH_COOKIE, "", 0));
+    if (launch) {
+      forcedPort = launch.port;
+      if (launch.remaining <= 0) extraSetCookies.push(hermesCookieHeader(HERMES_LAUNCH_COOKIE, "", 0));
+    }
   }
   const pinned = hermesPinnedWebappRoute(req, pathname);
   const port = forcedPort || hermesPort(req, pathname);

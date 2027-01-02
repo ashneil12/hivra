@@ -249,8 +249,8 @@
     },
     {
       "path": "hivra-chat/server.js",
-      "bytes": 360516,
-      "sha256": "22b56739220933df6bd8b0eed7ba16073515bd0df3804d0734e79fb8fee963a9"
+      "bytes": 363900,
+      "sha256": "980c91be82dc847f2d6b061b1943291ec181329cacb07de309cde36e6bd55ff1"
     },
     {
       "path": "hivra-chat/workspace-access-policy.cjs",
