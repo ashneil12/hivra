@@ -2,18 +2,20 @@
 import "@testing-library/jest-dom";
 import { act, render, screen } from "@testing-library/react";
 import {
+  createSurfaceMetadataCache,
   SURFACE_NATIVE_START_LIMIT_MS,
   SURFACE_RECHECK_INTERVAL_MS,
   SURFACE_STARTING_BACKOFF_MS,
   useSurfaceBootstrap,
+  type SurfaceMetadataCache,
 } from "../useSurfaceBootstrap";
 
 jest.mock("@/lib/client/logger", () => ({
   clientLog: { warn: jest.fn(), info: jest.fn(), error: jest.fn() },
 }));
 
-function Harness({ url, token }: { url: string; token: string }) {
-  const state = useSurfaceBootstrap({ url, token, active: true, surface: "agent-runtime" });
+function Harness({ url, token, metadataCache = null, surface = "agent-runtime" }: { url: string; token: string | null; metadataCache?: SurfaceMetadataCache | null; surface?: string }) {
+  const state = useSurfaceBootstrap({ url, token, active: true, surface, metadataCache });
   return (
     <div>
       <span data-testid="status">{state.status}</span>
@@ -256,5 +258,128 @@ describe("useSurfaceBootstrap gateway entry readiness", () => {
       await jest.advanceTimersByTimeAsync(SURFACE_RECHECK_INTERVAL_MS + 100);
     });
     expect(screen.getByTestId("generation")).toHaveTextContent("1");
+  });
+
+  it("opens a non-entry-gated surface synchronously on mount when metadataCache already verified post-cookie-v1", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/meta")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ agentKind: "claude", surfaceAuth: "post-cookie-v1", bootId: "boot_12345678" }),
+        } as unknown as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const cache = createSurfaceMetadataCache();
+    await cache.read("https://box.example.com/api/meta", "tok-123");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // First synchronous render is already ready with generation 1 and zero extra /api/meta calls.
+    render(<Harness url="https://box.example.com/terminal/" token="tok-123" metadataCache={cache} />);
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("generation")).toHaveTextContent("1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("still runs entry readiness checks for /app/ even when metadataCache is already warm", async () => {
+    const calls: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith("/api/meta")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ agentKind: "catalog-app", surfaceAuth: "post-cookie-v1", bootId: "boot_12345678" }),
+        } as unknown as Response;
+      }
+      if (url.endsWith("/app/")) {
+        return { ok: true, status: 200, text: async () => "<h1>Starting openbot…</h1>" } as unknown as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const cache = createSurfaceMetadataCache();
+    await cache.read("https://box.example.com/api/meta", "tok-123");
+    expect(calls).toEqual(["https://box.example.com/api/meta"]);
+
+    render(<Harness url="https://box.example.com/app/" token="tok-123" metadataCache={cache} />);
+    expect(screen.getByTestId("status")).toHaveTextContent("checking");
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId("status")).toHaveTextContent("starting");
+    expect(calls).toEqual(["https://box.example.com/api/meta", "https://box.example.com/app/"]);
+  });
+
+  it("drops ready state synchronously when a mounted warm surface switches to an entry-gated path", async () => {
+    const calls: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith("/api/meta")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ agentKind: "claude", surfaceAuth: "post-cookie-v1", bootId: "boot_12345678" }),
+        } as unknown as Response;
+      }
+      if (url.endsWith("/app/")) {
+        return { ok: true, status: 200, text: async () => "<h1>Starting…</h1>" } as unknown as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const cache = createSurfaceMetadataCache();
+    await cache.read("https://box.example.com/api/meta", "tok-123");
+
+    const view = render(<Harness url="https://box.example.com/terminal/" token="tok-123" metadataCache={cache} surface="terminal" />);
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
+
+    // Switching pathname to /app/ must invalidate ready synchronously before /app/ is verified.
+    view.rerender(<Harness url="https://box.example.com/app/" token="tok-123" metadataCache={cache} surface="agent-runtime" />);
+    expect(screen.getByTestId("status")).toHaveTextContent("checking");
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId("status")).toHaveTextContent("starting");
+    expect(calls).toEqual(["https://box.example.com/api/meta", "https://box.example.com/app/"]);
+  });
+
+  it("re-verifies /api/meta when a warm surface loses and later regains its token after cache expiry", async () => {
+    let metaCalls = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/meta")) {
+        metaCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ agentKind: "claude", surfaceAuth: "post-cookie-v1", bootId: `boot_1234567${metaCalls}` }),
+        } as unknown as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const cache = createSurfaceMetadataCache();
+    await cache.read("https://box.example.com/api/meta", "tok-123");
+    expect(metaCalls).toBe(1);
+
+    const view = render(<Harness url="https://box.example.com/terminal/" token="tok-123" metadataCache={cache} surface="terminal" />);
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
+
+    // Drop token and let cached metadata expire.
+    view.rerender(<Harness url="https://box.example.com/terminal/" token={null} metadataCache={cache} surface="terminal" />);
+    expect(screen.getByTestId("status")).toHaveTextContent("unavailable");
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(SURFACE_RECHECK_INTERVAL_MS + 1_000);
+    });
+
+    // Regaining the same token must start in "checking" and re-verify /api/meta before becoming ready.
+    view.rerender(<Harness url="https://box.example.com/terminal/" token="tok-123" metadataCache={cache} surface="terminal" />);
+    expect(screen.getByTestId("status")).toHaveTextContent("checking");
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(metaCalls).toBe(2);
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
   });
 });

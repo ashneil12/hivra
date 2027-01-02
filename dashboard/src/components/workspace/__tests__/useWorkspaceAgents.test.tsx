@@ -285,6 +285,8 @@ describe("useWorkspaceAgents", () => {
     expect(result.current).toMatchObject({
       agents: [],
       loading: true,
+      hermesSettled: false,
+      hivraSettled: false,
       hermesError: null,
       hivraError: null,
       attachedError: null,
@@ -292,11 +294,20 @@ describe("useWorkspaceAgents", () => {
     });
 
     await act(async () => {
+      hivra.resolve(hivraResult([hivraRow("fast")]));
+      await hivra.promise;
+    });
+    await waitFor(() => expect(result.current.hivraSettled).toBe(true));
+    expect(result.current.hermesSettled).toBe(false);
+    expect(result.current.loading).toBe(true);
+    expect(result.current.agents.map(({ uid }) => uid)).toEqual(["x-fast"]);
+
+    await act(async () => {
       hermes.resolve(hermesEnvelope([]));
-      hivra.resolve(hivraResult([]));
-      await Promise.all([hermes.promise, hivra.promise]);
+      await hermes.promise;
     });
     await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.hermesSettled).toBe(true);
   });
 
   it("retries only Hermes while preserving Hivra and replacing source rows", async () => {
