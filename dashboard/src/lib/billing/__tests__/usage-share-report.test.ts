@@ -203,6 +203,47 @@ describe("integer micro-USD host cost normalization (zero FLOAT)", () => {
     expect(costs.missingRateHosts).toEqual(["h-gbp"]);
     expect(costs.unpricedHosts).toEqual(["h-missing"]);
   });
+
+  it("respects proxmox_hosts.status, terminating 0 rows, gVisor sentinel, and non-compute storage/edge rows (#2048)", async () => {
+    const { db } = fakeDb(
+      {
+        hermes_subscriptions: [{ user_id: "a", plan: "operator", stripe_subscription_id: "sub_1" }],
+        hivra_host_costs: [
+          // Three active compute hosts billed in USD incl. VAT ($73.44/mo each = $220.32/mo)
+          { host_id: "fixturenode1", monthly_cost_minor: 7344, currency: "USD", effective_from: "2026-11-01" },
+          { host_id: "fixturenode2", monthly_cost_minor: 7344, currency: "USD", effective_from: "2026-11-01" },
+          { host_id: "fixturenode3", monthly_cost_minor: 7344, currency: "USD", effective_from: "2026-11-01" },
+          // Cancelled host present in proxmox_hosts as maintenance (must be excluded even without a 0 row)
+          { host_id: "fixturenode-maint", monthly_cost_minor: 7344, currency: "USD", effective_from: "2026-11-01" },
+          // Cancelled host NOT in proxmox_hosts but terminated via monthly_cost_minor = 0 row on 2026-12-01
+          { host_id: "fixturenode-term", monthly_cost_minor: 5424, currency: "USD", effective_from: "2026-11-01" },
+          { host_id: "fixturenode-term", monthly_cost_minor: 0, currency: "USD", effective_from: "2026-12-01" },
+          // Managed gVisor sentinel & non-compute storage/edge rows must never double-count into compute totals
+          { host_id: "__hivra_managed_gvisor_no_ambient_authority__", monthly_cost_minor: 7344, currency: "USD", effective_from: "2026-11-01" },
+          { host_id: "hetzner-bx21-storage", monthly_cost_minor: 1560, currency: "USD", effective_from: "2026-11-01" },
+          { host_id: "cloudflare-pro-edge", monthly_cost_minor: 2500, currency: "USD", effective_from: "2026-11-01" },
+        ],
+        proxmox_hosts: [
+          { id: "fixturenode1", status: "active" },
+          { id: "fixturenode2", status: "active" },
+          { id: "fixturenode3", status: "active" },
+          { id: "fixturenode-maint", status: "maintenance" },
+          { id: "__hivra_managed_gvisor_no_ambient_authority__", status: "active" },
+        ],
+      },
+      [],
+    );
+
+    const jan2027 = parseUsageShareMonth("2027-01");
+    const report = await loadUsageShareReport(db, jan2027, plainInputs);
+    expect(report.serverCosts.includedMicroUsd).toBe(220_320_000);
+    expect(report.serverCosts.includedMinorUsd).toBe(22032);
+    expect(report.serverCosts.byCurrency).toEqual({ USD: 22032 });
+    expect(report.serverCosts.hostsPriced).toBe(3);
+    expect(report.serverCosts.activeHosts).toBe(3);
+    expect(report.serverCosts.unpricedHosts).toEqual([]);
+    expect(report.serverCosts.missingRates).toEqual([]);
+  });
 });
 
 describe("loadUsageShareReport", () => {

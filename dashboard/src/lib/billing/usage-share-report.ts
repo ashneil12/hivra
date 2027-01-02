@@ -31,6 +31,17 @@ export const VAT_BPS_DENOMINATOR = 10_000n;
 export const MAX_USD_RATE_MICROS = 100_000_000n; // 100.000000 USD per unit
 export const MAX_VAT_BPS = 10_000n; // 100.00%
 
+/** Sentinel proxmox_host marker for managed gVisor workers running on existing bare-metal hosts. */
+export const MANAGED_GVISOR_HOST_SENTINEL = "__hivra_managed_gvisor_no_ambient_authority__";
+
+/** Non-compute storage/edge cost rows kept separate from bare-metal compute totals. */
+const NON_COMPUTE_HOST_COST_RE = /^(?:hetzner-bx\d+|cloudflare-)/i;
+
+export function isExcludedNonComputeHostId(hostId: string): boolean {
+  const trimmed = hostId.trim();
+  return trimmed === MANAGED_GVISOR_HOST_SENTINEL || NON_COMPUTE_HOST_COST_RE.test(trimmed);
+}
+
 export type SupportedHostCurrency = "USD" | "EUR" | "GBP";
 
 export interface HostCostRowInput {
@@ -269,21 +280,43 @@ export type NormalizedUsageShareServerCosts = UsageShareServerCosts & {
   vatBps: number;
 };
 
+export interface NormalizeHostCostsOptions {
+  /** Hosts known to be non-active in proxmox_hosts (e.g. maintenance/decommissioned/offline). */
+  inactiveHostIds?: Iterable<string> | null;
+}
+
 /**
  * Normalizes monthly host costs in EUR, GBP, or USD + VAT to exact integer
  * micro-USD and USD minor cents using BigInt arithmetic (zero FLOAT money math).
- * Picks the newest `effective_from` per host regardless of input row order.
+ * Picks the newest `effective_from` per host regardless of input row order,
+ * excludes known inactive/non-compute/sentinel rows, and honors terminating
+ * `monthly_cost_minor = 0` rows without inflating priced host counts.
  */
 export function normalizeHostCostsToUsd(
   costRows: HostCostRowInput[],
   activeHostIds: string[] | null,
   inputs: Pick<UsageShareInputs, "usdRates" | "usdRateMicros" | "vatPercent" | "vatByCurrency">,
+  options?: NormalizeHostCostsOptions,
 ): NormalizedUsageShareServerCosts {
-  // Pick the newest effective_from per server even if costRows is unsorted.
+  const filteredActiveHostIds = activeHostIds
+    ? activeHostIds
+        .map((id) => String(id ?? "").trim())
+        .filter((id) => id.length > 0 && !isExcludedNonComputeHostId(id))
+    : null;
+  const activeHostSet = filteredActiveHostIds ? new Set(filteredActiveHostIds) : null;
+  const inactiveHostSet = new Set<string>();
+  if (options?.inactiveHostIds) {
+    for (const rawId of options.inactiveHostIds) {
+      const id = String(rawId ?? "").trim();
+      if (id) inactiveHostSet.add(id);
+    }
+  }
+
+  // Pick the newest effective_from per compute host even if costRows is unsorted.
   const latestByHost = new Map<string, HostCostRowInput>();
   for (const row of costRows) {
     const hostId = String(row.host_id ?? "").trim();
-    if (!hostId) continue;
+    if (!hostId || isExcludedNonComputeHostId(hostId) || inactiveHostSet.has(hostId)) continue;
     const prev = latestByHost.get(hostId);
     if (!prev || String(row.effective_from ?? "") > String(prev.effective_from ?? "")) {
       latestByHost.set(hostId, row);
@@ -295,12 +328,21 @@ export function normalizeHostCostsToUsd(
   const missingRateHosts: string[] = [];
   const byHost: NormalizedHostCost[] = [];
   let totalMicroUsd = 0n;
+  let hostsPriced = 0;
 
   const sortedHostIds = [...latestByHost.keys()].sort((a, b) => a.localeCompare(b));
   for (const hostId of sortedHostIds) {
     const row = latestByHost.get(hostId)!;
     const currency = String(row.currency ?? "USD").trim().toUpperCase();
     const netMonthlyMinor = normalizeNonNegativeInt(row.monthly_cost_minor);
+
+    // Terminating monthly_cost_minor = 0 row on a non-active historical host:
+    // contributes $0 and does not inflate hostsPriced or byCurrency.
+    if (netMonthlyMinor === 0 && activeHostSet !== null && !activeHostSet.has(hostId)) {
+      continue;
+    }
+
+    hostsPriced += 1;
     byCurrency[currency] = (byCurrency[currency] ?? 0) + netMonthlyMinor;
 
     const vatBps = resolveHostVatBps(currency, row.vat_bps, inputs);
@@ -359,9 +401,9 @@ export function normalizeHostCostsToUsd(
     missingRates: [...missingRateSet].sort(),
     missingRateHosts: missingRateHosts.sort(),
     vatBps: defaultVatBps,
-    hostsPriced: latestByHost.size,
-    activeHosts: activeHostIds ? activeHostIds.length : null,
-    unpricedHosts: activeHostIds ? activeHostIds.filter((id) => !latestByHost.has(id)).sort() : [],
+    hostsPriced,
+    activeHosts: filteredActiveHostIds ? filteredActiveHostIds.length : null,
+    unpricedHosts: filteredActiveHostIds ? filteredActiveHostIds.filter((id) => !latestByHost.has(id)).sort() : [],
   };
 }
 
@@ -459,8 +501,17 @@ export async function loadUsageShareReport(
     runEvents: Number(row.run_events) || 0,
   }));
 
-  const activeHostIds = hostRows ? hostRows.filter((row) => row.status === "active").map((row) => row.id) : null;
-  const serverCosts = normalizeHostCostsToUsd(costRows, activeHostIds, inputs);
+  const activeHostIds = hostRows
+    ? hostRows
+        .filter((row) => row.status === "active" && !isExcludedNonComputeHostId(String(row.id ?? "")))
+        .map((row) => row.id)
+    : null;
+  const inactiveHostIds = hostRows
+    ? hostRows
+        .filter((row) => row.status !== "active" && row.status !== "draining")
+        .map((row) => row.id)
+    : null;
+  const serverCosts = normalizeHostCostsToUsd(costRows, activeHostIds, inputs, { inactiveHostIds });
 
   const assumptions: UsageShareAssumptions = {
     sharePercent: inputs.sharePercent,
