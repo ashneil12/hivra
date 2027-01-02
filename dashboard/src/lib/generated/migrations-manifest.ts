@@ -635,4 +635,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261229100000", name: "provider_release_admission_2026_12_29_2" },
   { version: "20270101090000", name: "allow_pending_deletion_to_cold_archived_revert" },
   { version: "20270102003000", name: "provider_release_admission_2027_01_02_1" },
+  { version: "20270102051500", name: "cloud_infra_startup_and_capacity_history" },
 ];

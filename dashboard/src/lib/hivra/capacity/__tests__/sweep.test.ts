@@ -597,6 +597,139 @@ describe("real host telemetry, counter deltas, and multi-lane seats", () => {
     expect(written.densityReport?.slots4Gib.blockingWall).toBe("pressure");
     expect(written.densityReport?.pressureRefusals.map((r) => r.code)).toContain("host_swap_out_detected");
   });
+
+  it("writes append-only hourly capacity history with reboot-safe deltas and fails open without blocking capacity_reading", async () => {
+    const prevReading = stored({
+      at: new Date(NOW - 5 * 60_000).toISOString(),
+      vmstatCounters: { swapOutPages: 100, oomKills: 2 },
+    });
+    const probeOut = {
+      ok: true,
+      stderr: "",
+      stdout: [
+        "HIVRA_CAPACITY mem total_mb=131072 available_mb=80000",
+        "HIVRA_CAPACITY pool source=lvm name=vg0/pool size_mb=900000 used_percent=42.5 metadata_percent=18.2",
+        "HIVRA_CAPACITY vms running=5 paused=1 stopped=2",
+        "HIVRA_CAPACITY host physical_cores=16 ksm_run=0 mem_psi_some_avg10=2.1 mem_psi_full_avg10=0.4 swap_out_pages=107 oom_kills=3",
+      ].join("\n"),
+    };
+    const db = Object.assign(
+      fakeDb({
+        proxmox_hosts: [host("nodea", { capacity_reading: prevReading })],
+        hivra_agents: [agent("nodea", 4, "awake", { cpu: 2 })],
+      }),
+      { rpc: jest.fn().mockResolvedValue({ data: true, error: null }) },
+    );
+
+    const summary = await runHostCapacitySweep({
+      db,
+      env: ON,
+      now: () => NOW,
+      report: jest.fn().mockResolvedValue(null),
+      runHostScript: jest.fn(async () => probeOut) as never,
+    });
+
+    expect(summary).toMatchObject({ read: 1, errors: 0 });
+    expect(db.updates).toHaveLength(1);
+    expect(db.rpc).toHaveBeenCalledTimes(1);
+    expect(db.rpc).toHaveBeenCalledWith("record_proxmox_host_capacity_sample", expect.objectContaining({
+      p_host_id: "nodea",
+      p_recorded_at: "2026-11-17T12:00:00.000Z",
+      p_level: "ok",
+      p_mem_total_mb: 131072,
+      p_mem_available_mb: 80000,
+      p_physical_cores: 16,
+      p_pool_name: "vg0/pool",
+      p_pool_data_used_pct: 42.5,
+      p_pool_metadata_used_pct: 18.2,
+      p_vmstat_oom_kills_raw: 3,
+      p_vmstat_swap_out_pages_raw: 107,
+      p_oom_kills_delta: 1,
+      p_swap_out_pages_delta: 7,
+      p_running_vms: 5,
+      p_paused_vms: 1,
+      p_stopped_vms: 2,
+      p_agents_total: 1,
+    }));
+
+    // Fail-open check: history RPC failure increments summary.errors but still saves proxmox_hosts.capacity_reading.
+    const failingDb = Object.assign(
+      fakeDb({ proxmox_hosts: [host("nodea")] }),
+      { rpc: jest.fn().mockResolvedValue({ data: null, error: { code: "08006", message: "db blip" } }) },
+    );
+    const failSummary = await runHostCapacitySweep({
+      db: failingDb,
+      env: ON,
+      now: () => NOW,
+      report: jest.fn().mockResolvedValue(null),
+      runHostScript: jest.fn(async () => probeOut) as never,
+    });
+    expect(failSummary).toMatchObject({ read: 1, errors: 1 });
+    expect(failingDb.updates).toHaveLength(1);
+
+    // Daily 03:00 UTC retention prune runs fail-open in bounded batches for BOTH capacity history and startup events,
+    // keyed off sweep startedAt so a slow probe finishing past 03:04 UTC does not drift out of the window.
+    const pruneDb = Object.assign(
+      fakeDb({ proxmox_hosts: [host("nodea")] }),
+      {
+        rpc: jest
+          .fn()
+          .mockResolvedValueOnce({ data: true, error: null })
+          .mockResolvedValueOnce({ data: 12, error: null })
+          .mockResolvedValueOnce({ data: 7, error: null }),
+      },
+    );
+    let clockMs = Date.parse("2026-11-17T03:04:00.000Z");
+    const pruneSummary = await runHostCapacitySweep({
+      db: pruneDb,
+      env: ON,
+      now: () => clockMs,
+      report: jest.fn().mockResolvedValue(null),
+      runHostScript: jest.fn(async () => {
+        clockMs = Date.parse("2026-11-17T03:05:30.000Z");
+        return probeOut;
+      }) as never,
+    });
+    expect(pruneSummary).toMatchObject({ read: 1, errors: 0 });
+    expect(pruneDb.rpc).toHaveBeenCalledWith("prune_proxmox_host_capacity_history", { p_retention_days: 90, p_limit: 5000 });
+    expect(pruneDb.rpc).toHaveBeenCalledWith("prune_sandbox_startup_events", { p_retention_days: 90, p_limit: 5000 });
+
+    // Decoupled startup-events retention: even with HIVRA_HOST_CAPACITY_ALERTS=off, the 03:00 UTC tick still prunes
+    // sandbox_startup_events while preserving the skipped/flag_off sweep contract and skipping host probes.
+    const flagOffPruneDb = Object.assign(
+      fakeDb({ proxmox_hosts: [host("nodea")] }),
+      { rpc: jest.fn().mockResolvedValue({ data: 5, error: null }) },
+    );
+    const flagOffScript = jest.fn(async () => probeOut);
+    const flagOffSummary = await runHostCapacitySweep({
+      db: flagOffPruneDb,
+      env: { HIVRA_HOST_CAPACITY_ALERTS: "off" },
+      now: () => Date.parse("2026-11-17T03:02:00.000Z"),
+      report: jest.fn().mockResolvedValue(null),
+      runHostScript: flagOffScript as never,
+    });
+    expect(flagOffSummary).toMatchObject({ skipped: true, reason: "flag_off", read: 0 });
+    expect(flagOffScript).not.toHaveBeenCalled();
+    expect(flagOffPruneDb.rpc).toHaveBeenCalledTimes(1);
+    expect(flagOffPruneDb.rpc).toHaveBeenCalledWith("prune_sandbox_startup_events", { p_retention_days: 90, p_limit: 5000 });
+
+    // Absent physicalCores in probe must pass null (never synthetic fallback 6) and 03:05 UTC skips prune.
+    const noCoresDb = Object.assign(
+      fakeDb({ proxmox_hosts: [host("nodea")] }),
+      { rpc: jest.fn().mockResolvedValue({ data: true, error: null }) },
+    );
+    await runHostCapacitySweep({
+      db: noCoresDb,
+      env: ON,
+      now: () => Date.parse("2026-11-17T03:05:00.000Z"),
+      report: jest.fn().mockResolvedValue(null),
+      runHostScript: jest.fn(async () => out(80_000, 40, 131_072)) as never,
+    });
+    expect(noCoresDb.rpc).toHaveBeenCalledTimes(1);
+    expect(noCoresDb.rpc).toHaveBeenCalledWith("record_proxmox_host_capacity_sample", expect.objectContaining({
+      p_physical_cores: null,
+    }));
+  });
 });
 
 describe("launch wiring", () => {
