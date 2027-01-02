@@ -16,74 +16,20 @@
  */
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
-  "return",
-  "throw",
-  "break",
-  "continue",
-  "debugger",
-  "case",
-  "default",
-  "in",
-  "typeof",
-  "void",
-  "delete",
-  "new",
-  "else",
-  "do",
-  "yield",
-  "await",
+  "return", "throw", "break", "continue", "debugger", "case", "default", "in",
+  "typeof", "void", "delete", "new", "else", "do", "yield", "await",
 ]);
 
 const PAREN_REGEX_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
 const REGEX_PRECEDING_CHARS = new Set([
-  "(",
-  "[",
-  "{",
-  ",",
-  ";",
-  ":",
-  "=",
-  "!",
-  "?",
-  "&",
-  "|",
-  "^",
-  "~",
-  "+",
-  "-",
-  "*",
-  "%",
-  "<",
-  ">",
+  "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">",
 ]);
 
 function maskKeepingNewlines(slice) {
   let out = "";
   for (let k = 0; k < slice.length; k += 1) {
     out += slice[k] === "\n" ? "\n" : " ";
-  }
-  return out;
-}
-
-function stripRegexCharClasses(body) {
-  let out = "";
-  let inClass = false;
-  for (let k = 0; k < body.length; k += 1) {
-    const c = body[k];
-    if (c === "\\") {
-      k += 1;
-      continue;
-    }
-    if (!inClass && c === "[") {
-      inClass = true;
-      continue;
-    }
-    if (inClass) {
-      if (c === "]") inClass = false;
-      continue;
-    }
-    out += c;
   }
   return out;
 }
@@ -154,7 +100,14 @@ function scanJsTsSource(source, filePath = "test.ts") {
   let justClosedBrace = false;
   let canPostfixBang = false;
   let afterDot = false;
-  let unclosedRegexClassLimit = -1;
+  let noCloseBracketFrom = -1;
+  let noCloseBracketLineEnd = -1;
+  let cachedBracketStart = -1;
+  let cachedBracketEnd = -1;
+  let noSlashFrom = -1;
+  let noSlashLineEnd = -1;
+  let cachedNextSlashFrom = -1;
+  let cachedNextSlashAt = -1;
 
   const hasClosingQuoteOnLine = (startIdx, quote) => {
     let j = startIdx + 1;
@@ -169,38 +122,61 @@ function scanJsTsSource(source, filePath = "test.ts") {
     return false;
   };
 
-  const isAfterJsxOpenTagOnLine = (startIdx) => {
+  const isJsxOpenTagAtEndOfPrefix = (prefix) => {
+    const trimmed = prefix.trimEnd();
+    if (!trimmed.endsWith(">")) return false;
+    const lastGt = trimmed.length - 1;
+    const beforeGt = trimmed.slice(0, lastGt);
+    if (beforeGt.endsWith("=") || beforeGt.trimEnd().endsWith("/")) return false;
+    const lastLt = beforeGt.lastIndexOf("<");
+    if (lastLt === -1 || (lastLt > 0 && /[A-Za-z0-9_$]/.test(beforeGt[lastLt - 1]))) return false;
+    const tagHead = beforeGt.slice(lastLt + 1);
+    if (/&&|\|\||;/.test(tagHead)) return false;
+    let bDepth = 0;
+    let q = "";
+    for (let k = 0; k < tagHead.length; k += 1) {
+      const c = tagHead[k];
+      if (q) {
+        if (c === "\\") k += 1;
+        else if (c === q) q = "";
+      } else if (c === "'" || c === '"' || c === "`") q = c;
+      else if (c === "{") bDepth += 1;
+      else if (c === "}") {
+        if (bDepth === 0) return false;
+        bDepth -= 1;
+      } else if (c === ">" && bDepth === 0) return false;
+    }
+    if (bDepth !== 0 || q) return false;
+    return lastLt === beforeGt.length - 1 || /[A-Za-z]/.test(beforeGt[lastLt + 1]);
+  };
+
+  const isAfterJsxOpenTagOnLine = (startIdx, allowUrlScheme = false) => {
     const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
     const linePrefix = text.slice(lineStart, startIdx);
     const lastGt = linePrefix.lastIndexOf(">");
     if (lastGt === -1) return false;
-    if (lastGt > 0 && linePrefix[lastGt - 1] === "=") return false;
-    const afterGt = linePrefix.slice(lastGt + 1);
-    if (/[=({[\];]|=>/.test(afterGt)) return false;
-    const beforeGt = linePrefix.slice(0, lastGt);
-    const lastLt = beforeGt.lastIndexOf("<");
-    if (lastLt === -1) return false;
-    // Reject TS generic calls/comparisons like `tag<Props>` or `a<b && c >`
-    if (lastLt > 0 && /[A-Za-z0-9_$]/.test(beforeGt[lastLt - 1])) return false;
-    const tagHead = beforeGt.slice(lastLt + 1);
-    if (/&&|\|\||;/.test(tagHead)) return false;
-    if (lastLt === beforeGt.length - 1) return true; // `<>` fragment
-    return /[A-Za-z]/.test(beforeGt[lastLt + 1]);
+    let afterGt = linePrefix.slice(lastGt + 1);
+    if (allowUrlScheme) afterGt = afterGt.replace(/\b(?:https?|wss?|ftp):$/i, "");
+    if (/[=({[\];?:&|]|=>/.test(afterGt)) return false;
+    return isJsxOpenTagAtEndOfPrefix(linePrefix.slice(0, lastGt + 1));
   };
 
   const isMultilineJsxTextQuote = (startIdx, quote) => {
     const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
     const linePrefix = text.slice(lineStart, startIdx);
-    if (/[=({[\];,]|=>|\b(?:return|case|const|let|var|import|export|throw)\b/.test(linePrefix)) {
+    if (
+      /[=({[\];,?:+&|]|=>|\b(?:return|case|const|let|var|import|export|throw|await|yield|typeof|void|delete|new|default)\b/.test(
+        linePrefix
+      )
+    ) {
       return false;
     }
-    // Check that we are inside indented JSX text (preceded by JSX text or newline)
-    // and the quote span contains `{...}` (JSX expression interpolation).
     const trimmed = linePrefix.trim();
-    if (trimmed && !/[A-Za-z0-9.,!?:;\-]$/.test(trimmed)) return false;
+    if (trimmed && !/[A-Za-z0-9.,!\-]$/.test(trimmed)) return false;
     let j = startIdx + 1;
     let sawOpenBrace = false;
     let sawCloseBrace = false;
+    let closeQuoteIdx = -1;
     while (j < len && text[j] !== "\n") {
       const c = text[j];
       if (c === "\\") {
@@ -208,11 +184,39 @@ function scanJsTsSource(source, filePath = "test.ts") {
         continue;
       }
       if (c === quote) {
-        return sawOpenBrace && sawCloseBrace;
+        closeQuoteIdx = j;
+        break;
       }
-      if (c === "{") sawOpenBrace = true;
+      if (c === "{" && text[j - 1] !== "$") sawOpenBrace = true;
       else if (c === "}" && sawOpenBrace) sawCloseBrace = true;
       j += 1;
+    }
+    if (closeQuoteIdx === -1 || !sawOpenBrace || !sawCloseBrace) return false;
+    // Reject normal JS string literals followed by delimiters/operators (`,`, `;`, `)`, `]`, `:`, `?`, `+`, `.`, etc.)
+    let after = closeQuoteIdx + 1;
+    while (after < len && (text[after] === " " || text[after] === "\t")) after += 1;
+    if (after < len && text[after] !== "\n") {
+      const ac = text[after];
+      if (/[,;)\]}:?+.[\](=&|!]/.test(ac)) return false;
+      if (ac === "<" && text[after + 1] !== "/") return false;
+    }
+    // Require an enclosing JSX open tag on a preceding non-empty line within 5 lines,
+    // without crossing any JS expression/container boundary (`[`, `(`, `{`, `,`, `;`, `=`, `:`, `?`, `/>`, `</...>`).
+    let scanPos = lineStart - 1;
+    let checked = 0;
+    while (scanPos > 0 && checked < 5) {
+      const prevLineStart = Math.max(text.lastIndexOf("\n", scanPos - 1) + 1, scanPos - 512);
+      const prevLine = text.slice(prevLineStart, scanPos).trim();
+      scanPos = prevLineStart - 1;
+      if (!prevLine) continue;
+      checked += 1;
+      if (isJsxOpenTagAtEndOfPrefix(prevLine)) return true;
+      if (
+        /[[({,;=:?+&|]$|=>$|\/>$|<\/[A-Za-z0-9_$.-]*>$/.test(prevLine) ||
+        /^(?:const|let|var|return|export|import|case|throw)\b/.test(prevLine)
+      ) {
+        return false;
+      }
     }
     return false;
   };
@@ -235,6 +239,11 @@ function scanJsTsSource(source, filePath = "test.ts") {
   const looksLikeJsxTextBacktick = (startIdx) => {
     if (!isJsx) return false;
     const inJsxText = isAfterJsxOpenTagOnLine(startIdx);
+    if (!inJsxText && startIdx > 0 && text[startIdx - 1] === "}") {
+      const nl = text.indexOf("\n", startIdx + 1);
+      const rest = text.slice(startIdx + 1, nl === -1 ? Math.min(len, startIdx + 256) : Math.min(nl, startIdx + 256));
+      if (/^\s*<\/(?:[A-Za-z][A-Za-z0-9_$.-]*)?>/.test(rest)) return true;
+    }
     if (!inJsxText) {
       if (canStartRegex) return false;
       if (startIdx > 0 && /[A-Za-z0-9_$)\]]/.test(text[startIdx - 1])) return false;
@@ -342,6 +351,12 @@ function scanJsTsSource(source, filePath = "test.ts") {
     const next = text[i + 1];
 
     if (ch === "/" && next === "/") {
+      if (isJsx && isAfterJsxOpenTagOnLine(i, true)) {
+        outNoComments += "//";
+        outNoStrings += "  ";
+        i += 2;
+        continue;
+      }
       const start = i;
       i += 2;
       while (i < len && text[i] !== "\n" && text[i] !== "\u2028" && text[i] !== "\u2029") i += 1;
@@ -352,6 +367,12 @@ function scanJsTsSource(source, filePath = "test.ts") {
     }
 
     if (ch === "/" && next === "*") {
+      if (isJsx && isAfterJsxOpenTagOnLine(i)) {
+        outNoComments += "/*";
+        outNoStrings += "  ";
+        i += 2;
+        continue;
+      }
       const start = i;
       i += 2;
       let sawNewline = false;
@@ -479,43 +500,91 @@ function scanJsTsSource(source, filePath = "test.ts") {
       continue;
     }
 
-    if (ch === "/" && canStartRegex && i >= unclosedRegexClassLimit) {
+    if (ch === "/" && canStartRegex) {
       let j = i + 1;
       let inClass = false;
+      let classOpenIdx = -1;
       let closed = false;
-      let hitTrailingBackslash = false;
+      let outsideSegStart = i + 1;
+      let lastPostClassStart = i + 1;
+      let hitMemoizedMiss = false;
+      const outsideSpans = [];
       while (j < len && text[j] !== "\n") {
-        const rc = text[j];
-        if (rc === "\\") {
-          if (j + 1 >= len || text[j + 1] === "\n") {
-            hitTrailingBackslash = true;
+        if (!inClass) {
+          if (j >= noSlashFrom && j < noSlashLineEnd) {
+            hitMemoizedMiss = true;
             break;
           }
+          if (j >= cachedNextSlashFrom && j < cachedNextSlashAt) {
+            if (j > outsideSegStart) outsideSpans.push([outsideSegStart, j]);
+            j = cachedNextSlashAt;
+            outsideSegStart = j;
+          }
+        }
+        const rc = text[j];
+        if (rc === "\\") {
+          if (j + 1 >= len || text[j + 1] === "\n") break;
           j += 2;
           continue;
         }
-        if (rc === "[") inClass = true;
-        else if (rc === "]") inClass = false;
-        else if (rc === "/" && !inClass) {
+        if (!inClass && rc === "[") {
+          if (j >= noCloseBracketFrom && j < noCloseBracketLineEnd) {
+            hitMemoizedMiss = true;
+            break;
+          }
+          if (j > outsideSegStart) outsideSpans.push([outsideSegStart, j]);
+          if (j >= cachedBracketStart && j < cachedBracketEnd) {
+            j = cachedBracketEnd + 1;
+            outsideSegStart = j;
+            lastPostClassStart = j;
+            continue;
+          }
+          inClass = true;
+          classOpenIdx = j;
+        } else if (inClass && rc === "]") {
+          inClass = false;
+          if (classOpenIdx !== -1 && i > cachedBracketEnd) {
+            cachedBracketStart = classOpenIdx;
+            cachedBracketEnd = j;
+          }
+          classOpenIdx = -1;
+          outsideSegStart = j + 1;
+          lastPostClassStart = j + 1;
+        } else if (rc === "/" && !inClass) {
+          if (lastPostClassStart > i + 1 && j - lastPostClassStart > 64 && cachedNextSlashAt < j) {
+            cachedNextSlashFrom = lastPostClassStart;
+            cachedNextSlashAt = j;
+          }
           if (regexPositionIsAmbiguous) {
-            const body = text.slice(i + 1, j);
-            const hitsLineCommentAfterRegex = text[j + 1] === "/" && text[j + 2] === "/" && !/^\s/.test(body);
+            const firstBodyChar = j > i + 1 ? text[i + 1] : "";
+            const startsWithWs = /\s/.test(firstBodyChar);
+            const hitsLineCommentAfterRegex =
+              text[j + 1] === "/" && text[j + 2] === "/" && !startsWithWs;
             const hitsComment =
               !hitsLineCommentAfterRegex && (text[j + 1] === "*" || text[j + 1] === "/");
             let afterFlags = j + 1;
             while (afterFlags < len && /[dgimsuvy]/.test(text[afterFlags])) afterFlags += 1;
             const nextAfterRegex = afterFlags < len ? text[afterFlags] : "";
             const invalidPostRegexToken = /[A-Za-z0-9_$'"`]/.test(nextAfterRegex);
-            // Strip `[...]` character classes linearly so `/[/*].*[*/]/` passes without regex backtracking.
-            const bodyOutsideClasses = stripRegexCharClasses(body);
+            const hitsJsxClosingTag =
+              isJsx &&
+              text[j - 1] === "<" &&
+              (text[j + 1] === ">" || /[A-Za-z]/.test(text[j + 1] || ""));
+            if (hitsComment || invalidPostRegexToken || hitsJsxClosingTag) {
+              closed = false;
+              break;
+            }
+            if (j > outsideSegStart) outsideSpans.push([outsideSegStart, j]);
+            let bodyOutsideClasses = "";
+            for (const [s, e] of outsideSpans) bodyOutsideClasses += text.slice(s, e);
             const hasCommentInBody =
               (bodyOutsideClasses.includes("/*") && bodyOutsideClasses.includes("*/")) ||
               /(?:^|\s)\/\//.test(bodyOutsideClasses);
-            const openQuoteInBody = findUnbalancedQuote(body);
+            const openQuoteInBody = findUnbalancedQuote(bodyOutsideClasses);
             let closesQuoteAfterSlash = false;
             if (openQuoteInBody) {
-              const qIdx = body.indexOf(openQuoteInBody);
-              const prefix = qIdx > 0 ? body.slice(0, qIdx) : "";
+              const qIdx = bodyOutsideClasses.indexOf(openQuoteInBody);
+              const prefix = qIdx > 0 ? bodyOutsideClasses.slice(0, qIdx) : "";
               const hasCodeBeforeQuote =
                 qIdx > 0 &&
                 /[A-Za-z0-9_$)\]]/.test(prefix) &&
@@ -550,31 +619,16 @@ function scanJsTsSource(source, filePath = "test.ts") {
                     k += 1;
                     continue;
                   }
-                  if (tc === openQuoteInBody) {
-                    inTarget = true;
-                  } else if (tc === "'" || tc === '"' || tc === "`") {
-                    otherQuote = tc;
-                  }
+                  if (tc === openQuoteInBody) inTarget = true;
+                  else if (tc === "'" || tc === '"' || tc === "`") otherQuote = tc;
                 }
                 closesQuoteAfterSlash = !inTarget;
               }
             }
             const hasCodeAfterSemicolon =
-              /^\s/.test(body) && /;\s*\S/.test(body) && nextAfterRegex !== ".";
-            const hitsJsxClosingTag =
-              isJsx &&
-              text[j - 1] === "<" &&
-              (text[j + 1] === ">" || /[A-Za-z]/.test(text[j + 1] || ""));
-            const hasJsxExprInBody = isJsx && regexAfterGt && hasNonQuantifierBraceExpr(body);
-            if (
-              hitsComment ||
-              invalidPostRegexToken ||
-              hasCommentInBody ||
-              closesQuoteAfterSlash ||
-              hasCodeAfterSemicolon ||
-              hitsJsxClosingTag ||
-              hasJsxExprInBody
-            ) {
+              startsWithWs && /;\s*\S/.test(bodyOutsideClasses) && nextAfterRegex !== ".";
+            const hasJsxExprInBody = isJsx && regexAfterGt && hasNonQuantifierBraceExpr(bodyOutsideClasses);
+            if (hasCommentInBody || closesQuoteAfterSlash || hasCodeAfterSemicolon || hasJsxExprInBody) {
               closed = false;
               break;
             }
@@ -586,9 +640,16 @@ function scanJsTsSource(source, filePath = "test.ts") {
         }
         j += 1;
       }
-      if (!closed && (j >= len || text[j] === "\n" || hitTrailingBackslash)) {
-        const semiIdx = text.indexOf(";", i + 1);
-        unclosedRegexClassLimit = semiIdx !== -1 && semiIdx < j ? semiIdx : j;
+      const reachedLineEnd =
+        j >= len || text[j] === "\n" || (text[j] === "\\" && (j + 1 >= len || text[j + 1] === "\n"));
+      if (!closed && !hitMemoizedMiss && reachedLineEnd) {
+        if (inClass && classOpenIdx !== -1) {
+          noCloseBracketFrom = classOpenIdx;
+          noCloseBracketLineEnd = j;
+        } else if (!inClass && lastPostClassStart < j) {
+          noSlashFrom = lastPostClassStart;
+          noSlashLineEnd = j;
+        }
       }
       if (closed) {
         const slice = text.slice(i, j);

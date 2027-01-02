@@ -8,7 +8,8 @@ const {
   countLines,
   formatPrBloatFailure,
   isTestFilePath,
-  scanJsTsSource,
+  readGitBlob,
+  resolveCommitRange,
   stripJsCommentsAndStrings,
 } = require("./pr-bloat-ratchet.cjs");
 let ts = null;
@@ -51,43 +52,70 @@ const API_PATH_RE = /^src\/app\/api\//;
 
 function stripCommentsAndStrings(source, relPath = "file.tsx") {
   if (!ts) return stripJsCommentsAndStrings(source, relPath);
-  const srcNoComments = scanJsTsSource(source, relPath).codeWithoutComments;
+  const text = String(source || "");
   const isTsx = relPath.endsWith(".tsx") || relPath.endsWith(".jsx");
   const sf = ts.createSourceFile(
     relPath,
-    srcNoComments,
+    text,
     ts.ScriptTarget.Latest,
     false,
     isTsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   );
   const ranges = [];
-  const collectComments = (pos) => {
-    if (pos < 0 || pos > srcNoComments.length) return;
-    const leading = ts.getLeadingCommentRanges(srcNoComments, pos) || [];
-    for (const c of leading) ranges.push([c.pos, c.end]);
-    const trailing = ts.getTrailingCommentRanges(srcNoComments, pos) || [];
-    for (const c of trailing) ranges.push([c.pos, c.end]);
-  };
-  const visit = (node) => {
-    collectComments(node.pos);
-    collectComments(node.end);
-    if (
-      ts.isStringLiteral(node) ||
-      ts.isNoSubstitutionTemplateLiteral(node) ||
-      ts.isRegularExpressionLiteral(node) ||
-      ts.isJsxText(node)
-    ) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-      return;
+  const collectTriviaComments = (fullStart, start) => {
+    if (fullStart < 0 || start <= fullStart || start > text.length) return;
+    let idx = fullStart;
+    while (idx < start) {
+      const ch = text[idx];
+      const next = text[idx + 1];
+      if (ch === "/" && next === "/") {
+        const s = idx;
+        idx += 2;
+        while (idx < start && text[idx] !== "\n" && text[idx] !== "\u2028" && text[idx] !== "\u2029") {
+          idx += 1;
+        }
+        ranges.push([s, idx]);
+      } else if (ch === "/" && next === "*") {
+        const s = idx;
+        idx += 2;
+        while (idx < start && !(text[idx] === "*" && text[idx + 1] === "/")) {
+          idx += 1;
+        }
+        idx = idx + 1 < start ? idx + 2 : start;
+        ranges.push([s, idx]);
+      } else {
+        idx += 1;
+      }
     }
-    if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-      return;
-    }
-    ts.forEachChild(node, visit);
   };
-  visit(sf);
-  if (ranges.length === 0) return srcNoComments;
+  const stack = [sf];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (ts.isJsxText(node)) {
+      ranges.push([node.pos, node.end]);
+      continue;
+    }
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      const start = node.getStart(sf, false);
+      collectTriviaComments(node.pos, start);
+      if (
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isRegularExpressionLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)
+      ) {
+        ranges.push([start, node.end]);
+      }
+      continue;
+    }
+    for (let idx = children.length - 1; idx >= 0; idx -= 1) {
+      stack.push(children[idx]);
+    }
+  }
+  if (ranges.length === 0) return text;
   ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   const merged = [];
   for (const r of ranges) {
@@ -100,13 +128,13 @@ function stripCommentsAndStrings(source, relPath = "file.tsx") {
   let out = "";
   let cursor = 0;
   for (const [start, end] of merged) {
-    if (start > cursor) out += srcNoComments.slice(cursor, start);
-    const chunk = srcNoComments.slice(start, end);
+    if (start > cursor) out += text.slice(cursor, start);
+    const chunk = text.slice(start, end);
     const newlines = chunk.match(/\n/g);
     out += newlines ? " " + "\n".repeat(newlines.length) + " " : " ";
     cursor = end;
   }
-  if (cursor < srcNoComments.length) out += srcNoComments.slice(cursor);
+  if (cursor < text.length) out += text.slice(cursor);
   return out;
 }
 
@@ -341,11 +369,26 @@ function main(argv = process.argv.slice(2)) {
   const baseline = loadBaseline(BASELINE_PATH);
   const result = evaluateRatchet(baseline, current);
 
-  const exemptedGodFiles = hotfixExempt
-    ? result.violations.filter((v) => v.category === "godFileLines" && v.allowed > 0)
-    : [];
+  const repoRoot = path.resolve(DASHBOARD_ROOT, "..");
+  let effectiveBaseForHotfix = "";
+  if (hotfixExempt && baseRef) {
+    try {
+      effectiveBaseForHotfix = resolveCommitRange(repoRoot, baseRef, headRef).effectiveBase;
+    } catch {
+      effectiveBaseForHotfix = "";
+    }
+  }
+  const isHotfixWaivableGodFile = (v) => {
+    if (v.category !== "godFileLines") return false;
+    if (v.allowed > 0) return true;
+    if (!effectiveBaseForHotfix) return false;
+    const repoRel = v.file.startsWith("src/") ? `dashboard/${v.file}` : v.file;
+    return readGitBlob(repoRoot, effectiveBaseForHotfix, repoRel) !== null;
+  };
+
+  const exemptedGodFiles = hotfixExempt ? result.violations.filter(isHotfixWaivableGodFile) : [];
   const blockingViolations = hotfixExempt
-    ? result.violations.filter((v) => !(v.category === "godFileLines" && v.allowed > 0))
+    ? result.violations.filter((v) => !isHotfixWaivableGodFile(v))
     : result.violations;
 
   if (exemptedGodFiles.length > 0) {

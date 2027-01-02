@@ -348,10 +348,10 @@ function analyzePrBloatDiff({
 
     const rawNewPath = rec.rawNewPath || rec.newPath;
     const rawOldPath = rec.rawOldPath || rec.oldPath;
+    const headMode = getGitTreeMode(repoRoot, headSha, rawNewPath);
+    if (headMode === "120000" || headMode === "160000") continue;
     const headBlob = readGitBlob(repoRoot, headSha, rawNewPath);
     if (headBlob === null) {
-      const mode = getGitTreeMode(repoRoot, headSha, rawNewPath);
-      if (mode === "120000" || mode === "160000") continue;
       throw new Error(
         `Fail-closed: unable to read git blob for non-deleted regular file "${rawNewPath}" at ${headSha.slice(0, 12)}.`
       );
@@ -452,7 +452,7 @@ function analyzePrBloatDiff({
         file,
         actual: headSourceGreps,
         allowed: 0,
-        message: `New non-exempt test ${file} uses readFileSync/readFile source-grepping (${headSourceGreps} call(s)). Use ESLint (dashboard/eslint-rules/hivra-guards.cjs), TypeScript types, or real behavior tests instead (compliance/route-inventory scanners like token-geo-surfaces.test.ts are exempt).`,
+        message: `New non-exempt test ${file} uses readFileSync/readFile source-grepping (${headSourceGreps} call(s)). Use ESLint (dashboard/eslint-rules/hivra-guards.cjs), TypeScript types, or real behavior tests instead (compliance/route-inventory/migration scanners are exempt).`,
       });
     } else if (!isNewFile && headSourceGreps > baseSourceGreps) {
       violations.push({

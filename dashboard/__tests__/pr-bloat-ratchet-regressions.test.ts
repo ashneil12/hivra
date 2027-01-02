@@ -420,4 +420,52 @@ describe("pr-bloat-ratchet Stage 2 regression guards (#1870)", () => {
     expect(prBloat.countSourceGrepCalls('import fs from "node:fs"; import { tmpdir } from "node:os"; const d = tmpdir(); fs.readFileSync(path.join(d, "..", "src", "a.ts"), "utf8");', "a.test.ts")).toBe(1);
     expect(prBloat.findMaxPbtNumRuns('fc.assert(prop, { "numRuns": 1000 });', "a.test.ts")).toBe(1000);
   });
+
+  test("Pass 4: TSX normal strings stay masked, slop-ratchet passes raw source to TS, same-line regex & O(N) bracket memo, and fs/decl edge cases", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const slopRatchet = require("../scripts/check-slop-ratchet.cjs");
+    // [P1-1] Self-closing JSX ternary & indented JS array/arg strings with `{...}` stay masked (0 mocks)
+    expect(prBloat.countMockSpyCalls('const s = ok ? <Foo /> : "call {foo} jest.fn()";\n', "a.test.tsx")).toBe(0);
+    expect(prBloat.countMockSpyCalls('const arr = [\n  "call {foo} jest.fn()",\n];\n', "a.test.tsx")).toBe(0);
+    expect(prBloat.countMockSpyCalls('fn(\n  "call {foo} jest.fn()"\n);\n', "a.test.tsx")).toBe(0);
+    // [P1-1] check-slop-ratchet preserves metrics after `"glob /* {id}"`, JSX `http://` and `/*`, while masking JSX `{/* ... */}` & trailing comments before `}`
+    const tsxGlobSrc = [
+      'const pat = [\n  "glob /* {id}",\n];',
+      "export function Demo(x: any) { useEffect(() => { setTimeout(() => {}, 10); }, []); return pat[0] + x; }",
+    ].join("\n");
+    expect(slopRatchet.scanSourceMetrics("src/components/Demo.tsx", tsxGlobSrc)).toMatchObject({ useEffect: 1, rawTimers: 1, explicitAny: 1 });
+    expect(slopRatchet.scanSourceMetrics("src/components/Url.tsx", "export function A() { return <div><code>http://127.0.0.1:*</code><code>/*</code>{/* useEffect(() => {}, []) */}</div>; }\nexport function B(x: any) { useEffect(() => { setTimeout(() => {}, 10); }, []); return x; /* setTimeout(() => {}, 5) */ }\n")).toMatchObject({ useEffect: 1, rawTimers: 1, explicitAny: 1 });
+    expect(prBloat.countMockSpyCalls('const cfg = {\n  glob: "/*/{id}",\n};\nrender(<div><code>http://127.0.0.1:*</code><code>src/*</code>{/* jest.fn() */}</div>);\nconst fn = jest.fn();\n', "a.test.tsx")).toBe(1);
+
+    // [P1-2] Same-line comma-separated regex, O(N) on `> /[;` / `;/[` / `}/[`, and optional `?.<T>()` / `!()`
+    expect(prBloat.countMockSpyCalls('const x = { a: 1 } / f("["), re = /`/;\nconst fn = jest.fn();\n', "a.test.ts")).toBe(1);
+    expect(prBloat.countMockSpyCalls("const a = jest.fn?.<string>(); const b = jest['fn']?.<string>(); const c = jest.fn!();", "a.test.ts")).toBe(3);
+    const t0 = Date.now();
+    prBloat.scanJsTsSource("> /[;".repeat(10000), "a.ts");
+    prBloat.scanJsTsSource(";/[".repeat(10000), "a.ts");
+    prBloat.scanJsTsSource("}/[".repeat(8000) + "]/a", "a.ts");
+    prBloat.countSourceGrepCalls("fs.readFileSync(".repeat(10000), "a.test.ts");
+    expect(Date.now() - t0).toBeLessThan(300);
+
+    // [P1-3] Multi-arg path.join, path.posix.join, `(target)`/chained `as`/`satisfies`, `fs.readFileSync?.()`, bracket/destructured fs, skip decls
+    expect(prBloat.countSourceGrepCalls("function readFile(p: string) { return p; }\nclass R { readFile(p: string) { return p; } }\n", "a.test.ts")).toBe(0);
+    expect(prBloat.countSourceGrepCalls('import fs from "node:fs"; import { tmpdir } from "node:os"; const d = tmpdir(); void d; const r = __dirname; fs.readFileSync(path.join("dashboard", "src", "app", "page.tsx"), "utf8"); fs.readFileSync(path.posix.join(r, "a.ts"), "utf8"); fs.readFileSync((r as unknown as string) satisfies string, "utf8");', "a.test.ts")).toBe(3);
+    expect(prBloat.countSourceGrepCalls('import fs from "node:fs"; fs.readFileSync?.("src/a.ts", "utf8"); fs["readFileSync"]("src/a.ts", "utf8"); const { readFileSync: rf } = fs; rf("src/b.ts", "utf8");', "a.test.ts")).toBe(3);
+
+    // Stage 1 audit regressions: ternaries/ASI, paired JSX backticks, JSX `{a > b}` / `{cond && "..."}`, `as string` inside path.join, O(N) bracket+tail+nested calls
+    expect(prBloat.countSourceGrepCalls('import fs from "node:fs";\nconst x = ok ? fs.readFileSync("src/app/page.tsx", "utf8") : { a: 1 };\n', "a.test.ts")).toBe(1);
+    expect(prBloat.countSourceGrepCalls('import fs from "node:fs";\nfs.readFileSync("src/app/page.tsx", "utf8")\n{ expect(1).toBe(1) }\n', "a.test.ts")).toBe(1);
+    expect(prBloat.countMockSpyCalls('const { fn } = jest;\nconst x = ok ? fn() : { a: 1 };\n', "a.test.ts")).toBe(1);
+    expect(prBloat.countMockSpyCalls('export const el = <p>Use `cmd {jest.fn()}`</p>;\nconst a = jest.fn();\n', "a.test.tsx")).toBe(2);
+    expect(prBloat.countMockSpyCalls('export const el = <div>{a > b /* jest.fn() */}</div>;\n', "a.test.tsx")).toBe(0);
+    expect(prBloat.countMockSpyCalls('export const el = <div>{a > b && "call {jest.fn()}"}</div>;\n', "a.test.tsx")).toBe(0);
+    expect(prBloat.countMockSpyCalls('<div>\n  {cond &&\n    "glob /* {id}"\n  }\n</div>\nconst fn = jest.fn();\n', "a.test.tsx")).toBe(1);
+    expect(prBloat.countSourceGrepCalls('import fs from "node:fs";\nimport { tmpdir } from "node:os";\nconst d = tmpdir(); void d;\nfs.readFileSync(path.join("dashboard", "src/app/page.tsx" as string), "utf8");\n', "a.test.ts")).toBe(1);
+    const t1 = Date.now();
+    prBloat.scanJsTsSource("}/[".repeat(8000) + "][a]", "a.ts");
+    prBloat.scanJsTsSource("}/[".repeat(8000) + "]" + "a".repeat(16000), "a.ts");
+    prBloat.scanJsTsSource("}/ [".repeat(4000) + "] " + "a".repeat(16000) + "; x /", "a.ts");
+    prBloat.countSourceGrepCalls("fs.readFileSync(".repeat(4000) + '"a"' + ")".repeat(4000), "a.test.ts");
+    expect(Date.now() - t1).toBeLessThan(250);
+  });
 });
