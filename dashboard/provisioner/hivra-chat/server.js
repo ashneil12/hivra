@@ -778,7 +778,12 @@ function reuseOrCreateAuthSession(req) {
       if (oldest === undefined) break;
       AUTH_ROTATED_FROM.delete(oldest);
     }
-    AUTH_ROTATED_FROM.set(digest, { session, expiresAt: now + AUTH_ROTATED_TTL_MS });
+    const rotatedEntry = { session, expiresAt: now + AUTH_ROTATED_TTL_MS };
+    AUTH_ROTATED_FROM.set(digest, rotatedEntry);
+    const cleanupTimer = setTimeout(() => {
+      if (AUTH_ROTATED_FROM.get(digest) === rotatedEntry) AUTH_ROTATED_FROM.delete(digest);
+    }, AUTH_ROTATED_TTL_MS);
+    if (cleanupTimer && typeof cleanupTimer.unref === "function") cleanupTimer.unref();
     return { session, maxAge: Math.floor(AUTH_SESSION_TTL_MS / 1000) };
   }
   return { session: createAuthSession(), maxAge: Math.floor(AUTH_SESSION_TTL_MS / 1000) };
@@ -3692,15 +3697,16 @@ function hermesHeaders(req, port, mount = HERMES_MOUNT, allowForeignOrigin = fal
   }
   return set;
 }
+const HERMES_ENCODED_UNRESERVED_RE = /%(?:2[de]|3[0-9]|4[1-9a-f]|5[0-9af]|6[1-9a-f]|7[0-9ae])/i;
 function hermesMounted(u) {
-  return AGENT_KIND === "hermes" && isCanonicalPath(u) && !u.includes("//") && mountedAt(u, HERMES_MOUNT);
+  return AGENT_KIND === "hermes" && isCanonicalPath(u) && !u.includes("//") && !HERMES_ENCODED_UNRESERVED_RE.test(u) && mountedAt(u, HERMES_MOUNT);
 }
 function hermesEntry(destination) {
   return AGENT_KIND === "hermes" && (destination === HERMES_MOUNT || destination === HERMES_MOUNT + "/");
 }
 function hermesEntryDestination(destination) {
   if (AGENT_KIND !== "hermes") return false;
-  const pathname = String(destination || "").split("?", 1)[0];
+  const pathname = String(destination || "").split(/[?#]/, 1)[0];
   return pathname === "/" || pathname === "/index.html" || pathname === HERMES_SIGN_IN || hermesEntry(pathname);
 }
 // Whether Hermes's gateway serves the Webapp: its page answers 200 on the
@@ -3813,7 +3819,7 @@ function consumeHermesFlowToken(store, token, owner) {
 }
 function hermesWebappConfigured() {
   const now = Date.now();
-  if (hermesConfigCheckedAt && now - hermesConfigCheckedAt < HERMES_WEBAPP_EAGER_COOLDOWN_MS) {
+  if (hermesConfigCheckedAt && now >= hermesConfigCheckedAt && now - hermesConfigCheckedAt < HERMES_WEBAPP_EAGER_COOLDOWN_MS) {
     return hermesConfigLastEnabled;
   }
   hermesConfigCheckedAt = now;
@@ -4226,10 +4232,19 @@ function hermesSignIn(req, res) {
           if (!err && match) {
             hermesSignInFailedSince = 0;
             hermesSignInLastFailAt = 0;
+            const existingLaunchRaw = cookieVal(req, HERMES_LAUNCH_COOKIE);
+            const existingLaunch = peekHermesFlowToken(HERMES_LAUNCH_TOKENS, existingLaunchRaw, owner);
+            const hadStaleLaunch = Boolean(existingLaunch && existingLaunch.port !== HERMES_WEBAPP_PORT);
+            if (hadStaleLaunch) HERMES_LAUNCH_TOKENS.delete(existingLaunchRaw);
             if (cookieAuthed && !allowedSite) {
               const launch = issueHermesFlowToken(HERMES_LAUNCH_TOKENS, owner, HERMES_WEBAPP_PORT, HERMES_LAUNCH_TTL_MS, HERMES_SIGNIN_MAX_CONCURRENT);
               return go(HERMES_MOUNT + "/webapp/launch#" + match[1], [
                 hermesCookieHeader(HERMES_LAUNCH_COOKIE, launch, Math.ceil(HERMES_LAUNCH_TTL_MS / 1000)),
+              ]);
+            }
+            if (hadStaleLaunch) {
+              return go(HERMES_MOUNT + "/webapp/launch#" + match[1], [
+                hermesCookieHeader(HERMES_LAUNCH_COOKIE, "", 0),
               ]);
             }
             return go(HERMES_MOUNT + "/webapp/launch#" + match[1]);
@@ -4309,6 +4324,7 @@ function hermesProxy(req, res, pathname) {
   let consumedLand = false;
   const proxyHoldCookies = () => {
     if (!cookieAuthed || allowedSite) return [];
+    if (req.method !== "GET" || fetchMode !== "navigate" || surfaceWatchdogProbe(req)) return [];
     if (isLaunchPage && launchCookieRaw) {
       const launch = peekHermesFlowToken(HERMES_LAUNCH_TOKENS, launchCookieRaw, owner);
       if (!launch) return [];
@@ -4401,7 +4417,7 @@ function hermesDesktopToken(dashboardToken) {
     .update("hermes-desktop:v1:" + dashboardToken).digest("hex");
 }
 function hermesDesktopMounted(pathname) {
-  return AGENT_KIND === "hermes" && isCanonicalPath(pathname) && !pathname.includes("//") && pathname.startsWith(HERMES_DESKTOP_MOUNT + "/api/");
+  return AGENT_KIND === "hermes" && isCanonicalPath(pathname) && !pathname.includes("//") && !HERMES_ENCODED_UNRESERVED_RE.test(pathname) && pathname.startsWith(HERMES_DESKTOP_MOUNT + "/api/");
 }
 function hermesDesktopAuthed(req, token, queryToken = "") {
   return Boolean(token && [req.headers["x-hermes-session-token"], queryToken].some(
@@ -6196,11 +6212,11 @@ const server = http.createServer((req, res) => {
       && String(req.headers["x-hivra-background"] || "").trim() !== "1";
     if (interactiveHermesMeta) {
       const now = Date.now();
-      const updating = agentAppUpdating();
-      const stale = now - hermesWebappCheckedAt > HERMES_WEBAPP_RECHECK_MS;
+      const stale = now < hermesWebappCheckedAt || now - hermesWebappCheckedAt > HERMES_WEBAPP_RECHECK_MS;
       const activeProbe = hermesWebappActiveProbe;
       const needsRecoveryProbe = !hermesWebappServing || hermesWebappDownSince > 0 || Boolean(activeProbe);
-      const eagerCooldownOk = !hermesWebappLastFailedProbeAt || now - hermesWebappLastFailedProbeAt >= HERMES_WEBAPP_EAGER_COOLDOWN_MS;
+      const eagerCooldownOk = !hermesWebappLastFailedProbeAt || now < hermesWebappLastFailedProbeAt || now - hermesWebappLastFailedProbeAt >= HERMES_WEBAPP_EAGER_COOLDOWN_MS;
+      const updating = (needsRecoveryProbe || stale) ? agentAppUpdating() : false;
       const eagerRecovery = needsRecoveryProbe && !activeProbe && !stale && eagerCooldownOk
         && !updating && !hermesDashboardFallbackServed
         && (hermesWebappEverServed || hermesWebappConfigured());

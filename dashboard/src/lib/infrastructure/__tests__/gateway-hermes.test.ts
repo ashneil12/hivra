@@ -1858,5 +1858,173 @@ describe("gateway Hermes mount", () => {
     expect(sameOriginLogin.status).toBe(303);
     expect(sameOriginLogin.headers.location).toBe("/hermes-sign-in");
     expect((sameOriginLogin.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_entry="))).toBe(false);
+
+    // 10. Percent-encoded unreserved ASCII under /hermes and /hermes-desktop cannot bypass exact-string route guards.
+    expect((await request(port, "/hermes/%77ebapp/launch", { Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin" }, { auth: false })).status).toBe(404);
+    expect((await request(port, "/hermes-desktop/api/%61uth/me", {}, { auth: false })).status).toBe(404);
+    // Legitimate non-unreserved percent-encoding (e.g. %20 space) remains mounted.
+    expect((await request(port, "/hermes/api/sessions/my%20chat", { Cookie: sessionCookie }, { auth: false })).status).toBe(200);
+  });
+
+  it("clears stale port-9119 launch cookies on same-origin/direct port-9120 recovery and preserves launch cookies across non-navigation 503 holds", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    fs.mkdirSync(path.join(home, ".hermes"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".hermes", "config.yaml"), "webapp:\n  enabled: true\n");
+    fs.mkdirSync(path.join(home, ".hivra"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".hivra", "hermes-desktop-token"), `${DASHBOARD_TOKEN}\n`, { mode: 0o600 });
+
+    const dashTicket = "9".repeat(43);
+    const webTicket = "w".repeat(43);
+    const dashWindowSessions: string[] = [];
+    const webWindowSessions: string[] = [];
+    const dashServer = http.createServer((req, res) => {
+      const urlPath = (req.url ?? "/").split("?", 1)[0];
+      if (req.method === "POST" && urlPath === "/api/webapp/window-ticket") {
+        if (req.headers["x-hermes-session-token"] === DASHBOARD_TOKEN) {
+          res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ticket: dashTicket }));
+          return;
+        }
+        res.writeHead(401).end("unauthorized");
+        return;
+      }
+      if (req.method === "POST" && urlPath === "/webapp/window-session") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { ticket?: string };
+          dashWindowSessions.push(String(parsed.ticket ?? ""));
+          if (parsed.ticket === dashTicket) {
+            res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, backend: "dashboard" }));
+          } else {
+            res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ error: "invalid_dashboard_ticket" }));
+          }
+        });
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Dashboard</title>");
+    });
+    dashServer.listen(0, "127.0.0.1");
+    await once(dashServer, "listening");
+    const dashPort = (dashServer.address() as AddressInfo).port;
+    closers.push(() => new Promise<void>((r) => dashServer.close(() => r())));
+
+    let webUp = true;
+    const webSockets = new Set<net.Socket>();
+    const webServer = http.createServer((req, res) => {
+      if (!webUp) { req.socket.destroy(); return; }
+      const urlPath = (req.url ?? "/").split("?", 1)[0];
+      if (req.method === "POST" && urlPath === "/webapp/window-session") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { ticket?: string };
+          webWindowSessions.push(String(parsed.ticket ?? ""));
+          if (parsed.ticket === webTicket) {
+            res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, backend: "webapp" }));
+          } else {
+            res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ error: "invalid_webapp_ticket" }));
+          }
+        });
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Webapp</title>");
+    });
+    webServer.on("connection", (s) => webSockets.add(s));
+    webServer.listen(0, "127.0.0.1");
+    await once(webServer, "listening");
+    const webPort = (webServer.address() as AddressInfo).port;
+    const stopWeb = async () => { webUp = false; for (const s of webSockets) s.destroy(); if (webServer.listening) await new Promise<void>((r) => webServer.close(() => r())); };
+    const startWeb = async () => { webUp = true; webServer.listen(webPort, "127.0.0.1"); await once(webServer, "listening"); };
+    closers.push(stopWeb);
+
+    webappExecHook = (_args, cb) => {
+      setImmediate(() => cb(null, `http://127.0.0.1:${webPort}/webapp/launch#ticket=${webTicket}\n`, ""));
+      return { kill: () => undefined };
+    };
+
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashPort), HERMES_WEBAPP_PORT: String(webPort) }, clock);
+    const bootRes = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const sessionCookie = (bootRes.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_auth=")) ?? "";
+    expect(sessionCookie).toBeTruthy();
+
+    // Wait for initial port-9120 startup probe to mark webapp serving.
+    expect((await request(port, "/hermes-sign-in", {
+      Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin",
+    }, { auth: false })).status).toBe(303);
+
+    // Take port 9120 down past the 60s hold window so /hermes-sign-in falls back to port 9119 with a multi-use launch cookie.
+    await stopWeb();
+    now += 10_000;
+    const holdRes = await request(port, "/hermes-sign-in", {
+      Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin",
+    }, { auth: false });
+    expect(holdRes.status).toBe(503);
+    now += 61_000;
+    const fallback9119 = await request(port, "/hermes-sign-in", {
+      Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin",
+    }, { auth: false });
+    expect(fallback9119.status).toBe(303);
+    expect(fallback9119.headers.location).toBe(`/hermes/webapp/launch#ticket=${dashTicket}`);
+    const launch9119 = (fallback9119.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_launch=")) ?? "";
+    expect(launch9119).toBeTruthy();
+
+    // Land on port 9119 (uses 1 of 4 launch cookie slots, leaving 3 remaining in the jar).
+    const dashWs = await request(port, "/hermes/webapp/window-session", {
+      Cookie: `${sessionCookie}; ${launch9119}`, Origin: "https://box.hivra.test", "Content-Type": "application/json",
+    }, { auth: false, method: "POST", body: JSON.stringify({ ticket: dashTicket }) });
+    expect(dashWs.status).toBe(200);
+    expect(dashWindowSessions).toEqual([dashTicket]);
+
+    // Non-navigation GET (cors) and HEAD during update_lock must NOT burn the pending launch cookie or mint an entry cookie.
+    fs.writeFileSync(files().lock, "");
+    for (const method of ["GET", "HEAD"] as const) {
+      const nonNavLocked = await request(port, "/hermes/webapp/launch", {
+        Cookie: `${sessionCookie}; ${launch9119}`, "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site",
+      }, { auth: false, method });
+      expect(nonNavLocked.status).toBe(503);
+      expect((nonNavLocked.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_entry="))).toBe(false);
+    }
+    fs.unlinkSync(files().lock);
+
+    // Port 9120 recovers within 60s; same-origin /hermes-sign-in carrying the stale 9119 launch cookie clears it
+    // and deletes the stale server-side token so window-session routes to port 9120 (200), never 9119 (401).
+    await startWeb();
+    now += 5_000;
+    const recover9120 = await request(port, "/hermes-sign-in", {
+      Cookie: `${sessionCookie}; ${launch9119}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin",
+    }, { auth: false });
+    expect(recover9120.status).toBe(303);
+    expect(recover9120.headers.location).toBe(`/hermes/webapp/launch#ticket=${webTicket}`);
+    expect((recover9120.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_launch=;") && c.includes("Max-Age=0"))).toBe(true);
+
+    // Even if a concurrent same-origin request still sends the old 9119 launch cookie header, server-side deletion prevents hijacking.
+    const webWs = await request(port, "/hermes/webapp/window-session", {
+      Cookie: `${sessionCookie}; ${launch9119}`, Origin: "https://box.hivra.test", "Content-Type": "application/json",
+    }, { auth: false, method: "POST", body: JSON.stringify({ ticket: webTicket }) });
+    expect(webWs.status).toBe(200);
+    expect(webWindowSessions).toEqual([webTicket]);
+    expect(dashWindowSessions).toEqual([dashTicket]);
+
+    // While healthy (hermesWebappServing === true), a stale /api/meta during update_lock must NOT probe port 9120 or flip down.
+    await stopWeb();
+    fs.writeFileSync(files().lock, "");
+    now += 10_000;
+    const epochBeforeHealthyLock = (await request(port, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch;
+    await startWeb();
+    fs.unlinkSync(files().lock);
+    now += 10_000;
+    expect((await request(port, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch).toBe(epochBeforeHealthyLock);
+
+    // Normal same-origin / Sec-Fetch-Site: none port-9120 sign-in without a stale 9119 launch cookie emits zero Set-Cookie headers.
+    for (const site of ["same-origin", "none"]) {
+      const clean9120 = await request(port, "/hermes-sign-in", {
+        Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": site,
+      }, { auth: false });
+      expect(clean9120.status).toBe(303);
+      expect(clean9120.headers["set-cookie"]).toBeUndefined();
+    }
   });
 });
