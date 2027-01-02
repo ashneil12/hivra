@@ -1,6 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { loadUsageShareReport, parseUsageShareInputs, parseUsageShareMonth } from "../usage-share-report";
+import {
+  loadUsageShareReport,
+  normalizeHostCostsToUsd,
+  parseDecimalToScaledBigInt,
+  parseUsageShareInputs,
+  parseUsageShareMonth,
+  parseUsdRateToMicros,
+  parseVatPercentToBps,
+} from "../usage-share-report";
 
 type Row = Record<string, unknown>;
 
@@ -59,13 +67,141 @@ describe("parseUsageShareMonth", () => {
 
 describe("parseUsageShareInputs", () => {
   it("has no share until one is typed in, and card-style fees by default", () => {
-    expect(parseUsageShareInputs({})).toEqual({ sharePercent: 0, feePercent: 2.9, feeFixedMinor: 30, appStoreFeePercent: 30, usdRates: { USD: 1 } });
+    expect(parseUsageShareInputs({})).toEqual({
+      sharePercent: 0,
+      feePercent: 2.9,
+      feeFixedMinor: 30,
+      appStoreFeePercent: 30,
+      usdRates: { USD: 1 },
+      usdRateMicros: { USD: 1_000_000 },
+      vatPercent: 0,
+    });
   });
 
-  it("reads and limits what was typed", () => {
-    expect(parseUsageShareInputs({ share: "250", fee: "-1", fixed: "0.5", appfee: "15", eur: "1.08", gbp: "abc" })).toEqual({
-      sharePercent: 100, feePercent: 0, feeFixedMinor: 50, appStoreFeePercent: 15, usdRates: { USD: 1, EUR: 1.08 },
+  it("reads and limits what was typed including EUR/GBP rates and VAT percent", () => {
+    expect(parseUsageShareInputs({ share: "250", fee: "-1", fixed: "0.5", appfee: "15", eur: "1.08", gbp: "abc", vat: "19" })).toEqual({
+      sharePercent: 100,
+      feePercent: 0,
+      feeFixedMinor: 50,
+      appStoreFeePercent: 15,
+      usdRates: { USD: 1, EUR: 1.08 },
+      usdRateMicros: { USD: 1_000_000, EUR: 1_080_000 },
+      vatPercent: 19,
     });
+    expect(parseUsageShareInputs({ vat: "150", eur: "-2", gbp: "1.275" })).toMatchObject({
+      usdRates: { USD: 1, GBP: 1.275 },
+      usdRateMicros: { USD: 1_000_000, GBP: 1_275_000 },
+      vatPercent: 100,
+    });
+  });
+});
+
+describe("integer micro-USD host cost normalization (zero FLOAT)", () => {
+  it("parses decimals, FX rates, and VAT basis points with deterministic half-up rounding", () => {
+    expect(parseDecimalToScaledBigInt("1.08", 6, 0n, 100_000_000n)).toBe(1_080_000n);
+    expect(parseDecimalToScaledBigInt("1.0000005", 6, 0n, 100_000_000n)).toBe(1_000_001n);
+    expect(parseDecimalToScaledBigInt("1.0000004", 6, 0n, 100_000_000n)).toBe(1_000_000n);
+    expect(parseDecimalToScaledBigInt(1.000000499, 6, 0n, 100_000_000n)).toBe(1_000_000n);
+    expect(parseDecimalToScaledBigInt("1e3", 6, 0n, 100_000_000n)).toBeNull();
+    expect(parseDecimalToScaledBigInt(Number.NaN, 6, 0n, 100_000_000n)).toBeNull();
+    expect(parseUsdRateToMicros("-1.08")).toBeNull();
+    expect(parseUsdRateToMicros("0")).toBeNull();
+    expect(parseUsdRateToMicros("150")).toBeNull();
+    expect(parseUsdRateToMicros(1e21)).toBeNull();
+    expect(parseUsdRateToMicros("1.085")).toBe(1_085_000n);
+    expect(parseVatPercentToBps("19")).toBe(1900n);
+    expect(parseVatPercentToBps("7.5")).toBe(750n);
+    expect(parseVatPercentToBps("19.255")).toBe(1926n);
+    expect(parseVatPercentToBps("-5")).toBe(0n);
+    expect(parseVatPercentToBps("120")).toBe(10_000n);
+  });
+
+  it("picks newest effective_from on unsorted input and honors caller overrides of usdRates over cloned usdRateMicros", () => {
+    const parsed = parseUsageShareInputs({ eur: "1.08" });
+    const overridden = { ...parsed, usdRates: { ...parsed.usdRates, EUR: 1.15 } };
+    const costs = normalizeHostCostsToUsd(
+      [
+        { host_id: "host-eu-1", monthly_cost_minor: 1000, currency: "EUR", effective_from: "2026-01-01" },
+        { host_id: "host-eu-1", monthly_cost_minor: 2000, currency: "EUR", effective_from: "2027-01-01" },
+      ],
+      ["host-eu-1"],
+      overridden,
+    );
+    expect(costs.includedMicroUsd).toBe(23_000_000); // 2000 EUR cents * 1.15 = $23.00
+    expect(costs.includedMinorUsd).toBe(2300);
+  });
+
+  it("normalizes EUR, GBP, and USD + VAT to exact integer micro-USD without cent-drift", () => {
+    const costs = normalizeHostCostsToUsd(
+      [
+        // €39.00 net + 19% DE VAT = €46.41 gross * 1.08 = $50.1228 = 50_122_800 micro-USD
+        { host_id: "host-eu-1", monthly_cost_minor: 3900, currency: "eur", effective_from: "2027-01-01" },
+        // £50.00 net + 20% UK VAT = £60.00 gross * 1.27 = $76.2000 = 76_200_000 micro-USD
+        { host_id: "host-uk-1", monthly_cost_minor: 5000, currency: "GBP", effective_from: "2027-01-01" },
+        // $40.00 USD with 0% USD VAT = 40_000_000 micro-USD
+        { host_id: "host-us-1", monthly_cost_minor: 4000, currency: "USD", effective_from: "2027-01-01" },
+      ],
+      ["host-eu-1", "host-uk-1", "host-us-1", "host-unpriced"],
+      {
+        usdRates: { USD: 1, EUR: 1.08, GBP: 1.27 },
+        usdRateMicros: { USD: 1_000_000, EUR: 1_080_000, GBP: 1_270_000 },
+        vatPercent: 0,
+        vatByCurrency: { EUR: 19, GBP: 20, USD: 0 },
+      },
+    );
+
+    expect(costs.includedMicroUsd).toBe(50_122_800 + 76_200_000 + 40_000_000);
+    expect(costs.includedMinorUsd).toBe(16_632); // $166.3228 -> 16632 cents
+    expect(costs.byCurrency).toEqual({ EUR: 3900, GBP: 5000, USD: 4000 });
+    expect(costs.missingRates).toEqual([]);
+    expect(costs.missingRateHosts).toEqual([]);
+    expect(costs.unpricedHosts).toEqual(["host-unpriced"]);
+    expect(costs.activeHosts).toBe(4);
+    expect(costs.hostsPriced).toBe(3);
+    expect(costs.byHost.find((h) => h.hostId === "host-eu-1")).toEqual({
+      hostId: "host-eu-1",
+      currency: "EUR",
+      effectiveFrom: "2027-01-01",
+      netMonthlyMinor: 3900,
+      vatBps: 1900,
+      fxUsdMicros: 1_080_000,
+      monthlyMicroUsd: 50_122_800,
+      monthlyMinorUsd: 5012,
+      missingRate: false,
+    });
+  });
+
+  it("sums exact micro-USD across hosts before rounding to USD cents and respects row-level vat_bps/fx_usd_micros", () => {
+    // Two hosts each at €0.33 net * 1.01 = 333_300 micro-USD ($0.3333 -> 33c individually, but 66.66c -> 67c combined)
+    const costs = normalizeHostCostsToUsd(
+      [
+        { host_id: "h1", monthly_cost_minor: 33, currency: "EUR", effective_from: "2027-01-01", vat_bps: 0, fx_usd_micros: 1_010_000 },
+        { host_id: "h2", monthly_cost_minor: 33, currency: "EUR", effective_from: "2027-01-01", vat_bps: 0, fx_usd_micros: 1_010_000 },
+      ],
+      ["h1", "h2"],
+      { usdRates: { USD: 1 }, vatPercent: 19 }, // row vat_bps=0 & fx_usd_micros override defaults
+    );
+
+    expect(costs.includedMicroUsd).toBe(666_600);
+    expect(costs.includedMinorUsd).toBe(67);
+    expect(costs.missingRates).toEqual([]);
+  });
+
+  it("reports missing FX hosts separately from unpriced active hosts and ignores zero-cost missing FX", () => {
+    const costs = normalizeHostCostsToUsd(
+      [
+        { host_id: "h-gbp", monthly_cost_minor: 5000, currency: "GBP", effective_from: "2027-01-01" },
+        { host_id: "h-eur-zero", monthly_cost_minor: 0, currency: "EUR", effective_from: "2027-01-01" },
+      ],
+      ["h-gbp", "h-eur-zero", "h-missing"],
+      { usdRates: { USD: 1 } },
+    );
+
+    expect(costs.includedMicroUsd).toBe(0);
+    expect(costs.includedMinorUsd).toBe(0);
+    expect(costs.missingRates).toEqual(["GBP"]);
+    expect(costs.missingRateHosts).toEqual(["h-gbp"]);
+    expect(costs.unpricedHosts).toEqual(["h-missing"]);
   });
 });
 
@@ -106,9 +242,47 @@ describe("loadUsageShareReport", () => {
     expect(report.preview.appStorePeople).toBe(1);
     expect(report.preview.feesMinor).toBe(2970); // only b, at the App Store's 30%
     expect(report.serverCosts).toEqual({
-      includedMinorUsd: 31000, // 20000 USD + 10000 EUR at 1.1; GBP has no rate
+      includedMicroUsd: 310_000_000, // 20000 USD + 10000 EUR at 1.1; GBP has no rate
+      includedMinorUsd: 31000,
       byCurrency: { USD: 20000, EUR: 10000, GBP: 5000 },
+      byHost: [
+        {
+          hostId: "host-a",
+          currency: "USD",
+          effectiveFrom: "2026-11-01",
+          netMonthlyMinor: 20000,
+          vatBps: 0,
+          fxUsdMicros: 1_000_000,
+          monthlyMicroUsd: 200_000_000,
+          monthlyMinorUsd: 20000,
+          missingRate: false,
+        },
+        {
+          hostId: "host-b",
+          currency: "EUR",
+          effectiveFrom: "2026-01-01",
+          netMonthlyMinor: 10000,
+          vatBps: 0,
+          fxUsdMicros: 1_100_000,
+          monthlyMicroUsd: 110_000_000,
+          monthlyMinorUsd: 11000,
+          missingRate: false,
+        },
+        {
+          hostId: "host-c",
+          currency: "GBP",
+          effectiveFrom: "2026-01-01",
+          netMonthlyMinor: 5000,
+          vatBps: 0,
+          fxUsdMicros: null,
+          monthlyMicroUsd: null,
+          monthlyMinorUsd: null,
+          missingRate: true,
+        },
+      ],
       missingRates: ["GBP"],
+      missingRateHosts: ["host-c"],
+      vatBps: 0,
       hostsPriced: 3,
       activeHosts: 3,
       unpricedHosts: ["host-d"],
