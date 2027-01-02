@@ -779,10 +779,12 @@ describe("AgentPage", () => {
       window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=desktop");
       mockSearchGet.mockImplementation((key: string) => new URLSearchParams(window.location.search).get(key));
       mockGetAgent.mockResolvedValue(LINUX_COMPUTER);
-      render(<AgentPage />);
+      const view = render(<AgentPage />);
       expect(await screen.findByText("Files panel")).toBeInTheDocument();
       expect(screen.queryByTestId("remote-desktop")).not.toBeInTheDocument();
       await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("files"));
+      view.rerender(<AgentPage />);
+      expect(screen.getByText("Files panel")).toBeVisible();
     });
 
     it.each([
@@ -880,7 +882,7 @@ describe("AgentPage", () => {
           provisioned_at: "2027-01-01T00:00:00Z",
         });
 
-        render(<AgentPage />);
+        const view = render(<AgentPage />);
         expect(await screen.findByText(/Setting up LINUX_COMPUTER/)).toBeVisible();
         expect(screen.queryByTestId("remote-desktop")).not.toBeInTheDocument();
         expect(new URLSearchParams(window.location.search).get("tab")).toBe("desktop");
@@ -891,6 +893,9 @@ describe("AgentPage", () => {
         expect(screen.queryByText("Manage panel")).not.toBeInTheDocument();
         expect(screen.queryByTestId("remote-desktop")).not.toBeInTheDocument();
         await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("files"));
+        view.rerender(<AgentPage />);
+        expect(screen.getByText("Files panel")).toBeVisible();
+        expect(screen.queryByText("Manage panel")).not.toBeInTheDocument();
       } finally {
         mockGetAgent.mockReset();
         jest.useRealTimers();
@@ -952,13 +957,15 @@ describe("AgentPage", () => {
           error: "Provisioning failed",
         });
 
-        render(<AgentPage />);
+        const view = render(<AgentPage />);
         expect(await screen.findByText(/Setting up LINUX_COMPUTER/)).toBeVisible();
         expect(new URLSearchParams(window.location.search).get("tab")).toBe("files");
 
         await act(async () => { jest.advanceTimersByTime(5000); });
         expect(await screen.findByText("Manage panel")).toBeVisible();
         await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("manage"));
+        view.rerender(<AgentPage />);
+        expect(screen.getByText("Manage panel")).toBeVisible();
       } finally {
         mockGetAgent.mockReset();
         jest.useRealTimers();
@@ -2997,6 +3004,41 @@ describe("AgentPage", () => {
       await waitFor(() => expect(mockFetchAttachGate).toHaveBeenCalled());
       expect(await chatTab()).toBeNull();
       expect(screen.queryByTestId("attached-chat")).not.toBeInTheDocument();
+    });
+
+    it("preserves ?tab=chat across stopped -> provisioning -> running so starting a stopped host reopens attached Chat", async () => {
+      jest.useFakeTimers();
+      try {
+        window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=chat");
+        mockSearchGet.mockImplementation((key: string) => new URLSearchParams(window.location.search).get(key));
+        const stopped = { ...CONNECTED_UBUNTU, status: "stopped", activity: null };
+        const starting = { ...CONNECTED_UBUNTU, status: "provisioning", activity: "start" };
+        mockGetAgent
+          .mockResolvedValueOnce(stopped)
+          .mockResolvedValueOnce(starting)
+          .mockResolvedValue(CONNECTED_UBUNTU);
+        mockFetchAttachGate.mockResolvedValue(gateWith({ phase: "attached", installationId: INSTALLATION, agentName: "Codex" }));
+
+        const view = render(<AgentPage />);
+        expect(await screen.findByText("Manage panel")).toBeVisible();
+        // While stopped, ?tab=chat stays intact instead of being rewritten to ?tab=manage.
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+        view.rerender(<AgentPage />);
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+
+        await act(async () => { jest.advanceTimersByTime(SETTLED_AGENT_POLL_MS); });
+        expect(await screen.findByText(/Starting UBUNTU/)).toBeVisible();
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+        view.rerender(<AgentPage />);
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+
+        await act(async () => { jest.advanceTimersByTime(5000); });
+        expect(await screen.findByTestId("attached-chat")).toHaveTextContent(`Codex ${INSTALLATION} via https://box.example.com`);
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+      } finally {
+        mockGetAgent.mockReset();
+        jest.useRealTimers();
+      }
     });
   });
 

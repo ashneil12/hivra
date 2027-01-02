@@ -49,9 +49,8 @@ import { agentActivityPresentation } from "@/lib/hivra/agent-activity";
 import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";
 import { providerRuntimeUpdateMessage } from "@/lib/hivra/provider-runtime-update-contract";
 import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
-import {
-  COMPUTER_PLACEMENT_LABEL, agentComputerPairLabel, computerPlacementFor,
-} from "@/lib/agent-computers/agent-surfaces";
+import { computerHasDesktop } from "@/lib/hivra/resource-landing";
+import { COMPUTER_PLACEMENT_LABEL, agentComputerPairLabel, computerPlacementFor } from "@/lib/agent-computers/agent-surfaces";
 import {
   capAvailable, capReason, capShown,
   type ManageCap, type ManageSectionId,
@@ -594,7 +593,7 @@ function HivraManageContent({
   const computerTemplate = agent.computer_profile && agent.computer_profile !== "linux-terminal" ? getComputerTemplate(agent.computer_profile) : undefined;
   const preparedComputer = computerTemplate?.launchMode === "prepared-canary";
   const isComputerOnly = manage ? manage.kind === "computer" : agent.type === "linux-desktop" || Boolean(agent.computer_profile);
-  const headlessComputer = agent.type === "linux-desktop" && agent.computer_profile === "ubuntu-server";
+  const headlessComputer = agent.type === "linux-desktop" && !computerHasDesktop(agent.computer_profile);
 
   // What the server says this computer supports. An older server that sends
   // no map gets the controls this page offered before sections existed.
@@ -810,7 +809,7 @@ function HivraManageContent({
     </>
   );
 
-  const productName = computerTemplate?.name || def?.name || "the agent";
+  const productName = computerTemplate?.name || (agent.type === "linux-desktop" && agent.computer_profile ? "Linux computer" : def?.name) || "the agent";
   // A running agent that is not awake reads "Asleep" (or "Waking up"), with a calm dot.
   const sleepView = agentSleepView(agent);
   const statusKey = lifecyclePending || sleepView === "awake" ? agent.status : sleepView;

@@ -64,7 +64,9 @@ export function parseDashboardResources(value: unknown, source: DashboardResourc
           : profile?.id === "windows" ? "?tab=desktop&open=fast"
             : !computerHasDesktop(profileId) ? "?tab=files"
               : "?tab=desktop";
-      const computerDescription = profile?.name ?? (isSandbox ? definition?.name ?? "Linux Sandbox" : "Desktop computer");
+      const computerDescription = isSandbox
+        ? getAgent("linux-terminal")?.name ?? "Linux Sandbox"
+        : profile?.name ?? (!computerHasDesktop(profileId) ? "Linux computer" : "Desktop computer");
       resources.push({ uid: `x-${id}`, id, source, kind, name, status, attention: resourceAttention(status, row.inbox_prompt),
         description: kind === "computer" ? computerDescription : definition?.name ?? type,
         href: `/dashboard/agent/${encodeURIComponent(id)}${computerQuery}` });

@@ -1465,7 +1465,7 @@ function AuthenticatedAgentPage() {
   // retained sessions or adding a Back entry for every local tab click.
   const selectTab = useCallback((t: Tab) => {
     setTab(t);
-    if (t === "manage") setManageChosenFor(id);
+    setManageChosenFor(t === "manage" ? id : null);
     const nextURL = new URL(window.location.href);
     nextURL.searchParams.set("tab", t);
     window.history.replaceState(null, "", `${nextURL.pathname}${nextURL.search}${nextURL.hash}`);
@@ -1510,7 +1510,7 @@ function AuthenticatedAgentPage() {
     ? attachedVisit || agent.computer_substrate === "do-managed-session" ? "chat" : shownTab(agent, tab)
     : null;
   const visitTab: Tab | null = agent && resolvedVisitTab
-    ? visitTabForResource({ isComputer: catalogAgent(agent.type)?.surface === "computer", status: agent.status, computerProfile: agent.computer_profile, computerSubstrate: agent.computer_substrate, tab, resolvedTab: resolvedVisitTab })
+    ? visitTabForResource({ isComputer: catalogAgent(agent.type)?.surface === "computer", type: agent.type, status: agent.status, computerProfile: agent.computer_profile, computerSubstrate: agent.computer_substrate, tab, resolvedTab: resolvedVisitTab })
     : null;
   useRecordVisit(
     attachedVisit && attachedAgent ? `a-${attachedAgent.attachmentId}` : id ? hivraRuntimeUid(id) : null,
@@ -1666,7 +1666,7 @@ function AuthenticatedAgentPage() {
   const attachedChatShown = isComputer && tab === "chat"
     && (computerTabs.includes("chat") || (requestedTab === "chat" && attachedRead.checking));
   const effectiveTab: Tab = attachedChatShown ? "chat" : shownTab(agent, tab);
-  const unavailableTab = unavailableRequestedTab({ isComputer, status: agent.status, computerSubstrate: agent.computer_substrate, requestedTab, availableTabs: isComputer ? computerTabs : tabs.map((t) => t.id), attachedChecking: attachedRead.checking });
+  const unavailableTab = unavailableRequestedTab({ isComputer, type: agent.type, status: agent.status, computerProfile: agent.computer_profile, computerSubstrate: agent.computer_substrate, requestedTab, availableTabs: isComputer ? computerTabs : tabs.map((t) => t.id), attachedChecking: attachedRead.checking });
   const provisioning = agent.status === "provisioning";
   const chatSurfaceReady = !isDashboard && !isComputer && agent.status === "running" && Boolean(agent.chat_url)
     && chatReadiness !== "upgrade_required" && chatReadiness !== "unavailable" && loggedIn === true;

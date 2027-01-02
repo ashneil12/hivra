@@ -262,23 +262,62 @@ describe("unavailableRequestedTab", () => {
     })).toBe("telegram");
   });
 
-  it("canonicalizes invalid tabs immediately on gVisor sandboxes even while provisioning", () => {
-    for (const requestedTab of ["files", "box", "desktop"]) {
+  it("defers ?tab=chat canonicalization on stopped non-sandbox computers while still canonicalizing on error or sandboxes", () => {
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "stopped",
+      computerProfile: "ubuntu-desktop",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: ["desktop", "manage"],
+      attachedChecking: false,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "error",
+      computerProfile: "ubuntu-desktop",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: ["desktop", "manage"],
+      attachedChecking: false,
+    })).toBe("chat");
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      type: "linux-terminal",
+      status: "stopped",
+      computerProfile: "linux-terminal",
+      computerSubstrate: null,
+      requestedTab: "chat",
+      availableTabs: ["manage"],
+      attachedChecking: false,
+    })).toBe("chat");
+  });
+
+  it("canonicalizes invalid tabs immediately on sandboxes even while provisioning or when computerSubstrate is omitted", () => {
+    for (const sandbox of [
+      { type: "linux-terminal", computerProfile: "linux-terminal", computerSubstrate: "gvisor" },
+      { type: "linux-terminal", computerProfile: null, computerSubstrate: null },
+      { type: "linux-desktop", computerProfile: "linux-terminal", computerSubstrate: undefined },
+    ]) {
+      for (const requestedTab of ["files", "box", "desktop", "chat"]) {
+        expect(unavailableRequestedTab({
+          isComputer: true,
+          status: "provisioning",
+          ...sandbox,
+          requestedTab,
+          availableTabs: ["manage"],
+        })).toBe(requestedTab);
+      }
       expect(unavailableRequestedTab({
         isComputer: true,
         status: "provisioning",
-        computerSubstrate: "gvisor",
-        requestedTab,
+        ...sandbox,
+        requestedTab: "manage",
         availableTabs: ["manage"],
-      })).toBe(requestedTab);
+      })).toBeNull();
     }
-    expect(unavailableRequestedTab({
-      isComputer: true,
-      status: "provisioning",
-      computerSubstrate: "gvisor",
-      requestedTab: "manage",
-      availableTabs: ["manage"],
-    })).toBeNull();
   });
 
   it("keeps ?tab=git on agents with Files and flags unknown/unavailable agent surfaces", () => {
@@ -343,11 +382,30 @@ describe("visitTabForResource", () => {
     })).toBeNull();
     expect(visitTabForResource({
       isComputer: true,
+      type: "linux-terminal",
       status: "provisioning",
       computerProfile: "linux-terminal",
       computerSubstrate: "gvisor",
       tab: "manage",
       resolvedTab: "manage",
     })).toBe("manage");
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-terminal",
+      status: "provisioning",
+      computerProfile: "linux-terminal",
+      computerSubstrate: null,
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      type: "linux-desktop",
+      status: "provisioning",
+      computerProfile: "linux-terminal",
+      computerSubstrate: null,
+      tab: "box",
+      resolvedTab: "manage",
+    })).toBeNull();
   });
 });
