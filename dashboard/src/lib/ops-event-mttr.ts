@@ -30,6 +30,7 @@ const VALID_REASON_SET: ReadonlySet<string> = new Set(OPS_EVENT_RESOLUTION_REASO
 
 const MAX_RESOLVE_BATCH_IDS = 100;
 const MAX_ACTOR_ID_LENGTH = 128;
+const MAX_RELEASE_SHA_LENGTH = 128;
 const MAX_ENVIRONMENT_LENGTH = 64;
 const MAX_MTTR_WINDOW_MS = 366 * 24 * 60 * 60 * 1000;
 const MIN_RESOLVED_AT_MS = Date.UTC(2020, 0, 1, 0, 0, 0);
@@ -38,7 +39,7 @@ const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 const OCI_DIGEST_RE = /^sha256:[0-9a-f]{64}$/i;
-const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/;
+const RELEASE_TAG_RE = /^v?\d{1,12}\.\d{1,12}\.\d{1,12}(?:-[0-9A-Za-z.-]{1,32})?$/;
 const SAFE_ACTOR_ID_RE = /^[A-Za-z0-9._:/-]{1,128}$/;
 
 export interface ResolveOpsEventsInput {
@@ -47,6 +48,59 @@ export interface ResolveOpsEventsInput {
   resolutionReason: OpsEventResolutionReason;
   resolvedAt?: string;
   releaseSha?: string | null;
+}
+
+export interface ArchiveOpsEventsInput {
+  ids: string[];
+  archivedByUserId: string;
+  resolutionReason?: OpsEventResolutionReason;
+  releaseSha?: string | null;
+}
+
+export interface DeleteOpsEventsInput {
+  ids: string[];
+}
+
+export const OPS_EVENT_SELECT_WITH_MTTR =
+  'id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at, incident_opened_at, resolved_at, resolved_by, resolution_reason, release_sha';
+export const OPS_EVENT_SELECT_LEGACY =
+  'id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at';
+
+export function isMissingOpsResolutionColumnError(
+  error: { code?: string | null } | null | undefined,
+): boolean {
+  return error?.code === '42703' || error?.code === 'PGRST204';
+}
+
+export function buildOpsReopenCompensatePatch(
+  row: {
+    archived_at: string | null;
+    archived_by_user_id: string | null;
+    last_seen_at?: string | null;
+    occurrence_count: number | null;
+    incident_opened_at?: string | null;
+    resolved_at?: string | null;
+    resolved_by?: string | null;
+    resolution_reason?: string | null;
+    release_sha?: string | null;
+  },
+  includeResolutionCols: boolean,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {
+    archived_at: row.archived_at,
+    archived_by_user_id: row.archived_by_user_id ?? null,
+  };
+  if (!includeResolutionCols) return patch;
+  if (row.incident_opened_at !== undefined) patch.incident_opened_at = row.incident_opened_at;
+  if (row.resolved_at !== undefined) patch.resolved_at = row.resolved_at;
+  if (row.resolved_by !== undefined) patch.resolved_by = row.resolved_by;
+  if (row.resolution_reason !== undefined) patch.resolution_reason = row.resolution_reason;
+  if (row.release_sha !== undefined) patch.release_sha = row.release_sha;
+  if (row.last_seen_at !== undefined && row.last_seen_at !== null) patch.last_seen_at = row.last_seen_at;
+  if (row.occurrence_count !== null && row.occurrence_count !== undefined) {
+    patch.occurrence_count = row.occurrence_count;
+  }
+  return patch;
 }
 
 export interface OpsEventResolutionRecord {
@@ -86,7 +140,7 @@ export function isMttrEligibleResolutionReason(reason: string): boolean {
 export function sanitizeReleaseSha(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > MAX_RELEASE_SHA_LENGTH) return null;
   const redacted = redactSensitiveCommandOutput(trimmed, Math.max(trimmed.length, 256));
   if (redacted !== trimmed) return null;
   if (GIT_SHA_RE.test(trimmed) || OCI_DIGEST_RE.test(trimmed)) {
@@ -359,5 +413,82 @@ export async function getOpsEventsMttr(
     };
   } catch (err) {
     return { summary: null, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function archiveOpsEvents(
+  input: ArchiveOpsEventsInput,
+): Promise<{ archivedCount: number; error?: string }> {
+  try {
+    if (!supabaseAdmin) return { archivedCount: 0, error: 'supabase admin client unavailable' };
+    if (!Array.isArray(input.ids)) return { archivedCount: 0, error: 'invalid ids list' };
+
+    const ids = Array.from(
+      new Set(
+        input.ids
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0),
+      ),
+    );
+    if (ids.length === 0) return { archivedCount: 0 };
+
+    const archivedAt = new Date().toISOString();
+    const resolutionReason = input.resolutionReason ?? 'manual_archive';
+    if (!VALID_REASON_SET.has(resolutionReason)) {
+      return { archivedCount: 0, error: 'invalid resolution reason' };
+    }
+    const actorId = sanitizeOpsActorId(input.archivedByUserId);
+    const releaseSha = sanitizeReleaseSha(input.releaseSha);
+
+    const legacyPatch = { archived_at: archivedAt, archived_by_user_id: actorId };
+    let { data, error } = await supabaseAdmin
+      .from('ops_events')
+      .update({
+        ...legacyPatch,
+        resolved_at: archivedAt,
+        resolved_by: actorId,
+        resolution_reason: resolutionReason,
+        ...(releaseSha !== null ? { release_sha: releaseSha } : {}),
+      })
+      .in('id', ids)
+      .is('archived_at', null)
+      .select('id');
+
+    if (isMissingOpsResolutionColumnError(error)) {
+      ({ data, error } = await supabaseAdmin
+        .from('ops_events')
+        .update(legacyPatch)
+        .in('id', ids)
+        .is('archived_at', null)
+        .select('id'));
+    }
+
+    if (error) return { archivedCount: 0, error: error.message };
+    return { archivedCount: data?.length || 0 };
+  } catch (err) {
+    return { archivedCount: 0, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function deleteOpsEvents(
+  input: DeleteOpsEventsInput,
+): Promise<{ deletedCount: number; error?: string }> {
+  if (!supabaseAdmin) return { deletedCount: 0, error: 'supabase admin client unavailable' };
+
+  const ids = Array.from(new Set(input.ids.filter((id) => id.trim().length > 0)));
+  if (ids.length === 0) return { deletedCount: 0 };
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('ops_events')
+      .delete()
+      .in('id', ids)
+      .select('id');
+
+    if (error) return { deletedCount: 0, error: error.message };
+    return { deletedCount: data?.length || 0 };
+  } catch (err) {
+    return { deletedCount: 0, error: err instanceof Error ? err.message : String(err) };
   }
 }

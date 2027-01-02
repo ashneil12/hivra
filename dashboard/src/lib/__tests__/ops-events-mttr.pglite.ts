@@ -91,6 +91,10 @@ describe("20270102050000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
       anon_rpc: boolean;
       auth_rpc: boolean;
       svc_rpc: boolean;
+      svc_trg_imm: boolean;
+      svc_trg_ins: boolean;
+      svc_trg_upd: boolean;
+      svc_trg_aft: boolean;
     }>(
       `select
          has_table_privilege('anon', 'public.ops_event_resolutions', 'SELECT') as anon_sel,
@@ -101,7 +105,11 @@ describe("20270102050000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
          has_table_privilege('service_role', 'public.ops_event_resolutions', 'DELETE') as svc_del,
          has_function_privilege('anon', 'public.get_ops_events_mttr(timestamptz, timestamptz, text, text)', 'EXECUTE') as anon_rpc,
          has_function_privilege('authenticated', 'public.get_ops_events_mttr(timestamptz, timestamptz, text, text)', 'EXECUTE') as auth_rpc,
-         has_function_privilege('service_role', 'public.get_ops_events_mttr(timestamptz, timestamptz, text, text)', 'EXECUTE') as svc_rpc`,
+         has_function_privilege('service_role', 'public.get_ops_events_mttr(timestamptz, timestamptz, text, text)', 'EXECUTE') as svc_rpc,
+         has_function_privilege('service_role', 'public.ops_event_resolutions_immutable_guard()', 'EXECUTE') as svc_trg_imm,
+         has_function_privilege('service_role', 'public.ops_events_init_cycle_before_insert()', 'EXECUTE') as svc_trg_ins,
+         has_function_privilege('service_role', 'public.ops_events_track_lifecycle_before_update()', 'EXECUTE') as svc_trg_upd,
+         has_function_privilege('service_role', 'public.ops_events_record_resolution_after_write()', 'EXECUTE') as svc_trg_aft`,
     );
     expect(privs.rows[0]).toEqual({
       anon_sel: false,
@@ -113,6 +121,10 @@ describe("20270102050000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
       anon_rpc: false,
       auth_rpc: false,
       svc_rpc: true,
+      svc_trg_imm: false,
+      svc_trg_ins: false,
+      svc_trg_upd: false,
+      svc_trg_aft: false,
     });
 
     await expect(
@@ -442,5 +454,232 @@ describe("20270102050000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
     await expect(
       pg.query("select * from public.get_ops_events_mttr($1, $2, 'bogus', null)", [at(0), at(60)]),
     ).rejects.toThrow(/invalid severity/i);
+
+    await expect(
+      pg.query("select * from public.get_ops_events_mttr($1, $2, 'fatal', '   ')", [at(0), at(60)]),
+    ).rejects.toThrow(/invalid environment/i);
+
+    // Trimmed environment matches cleanly.
+    const trimmedEnv = await pg.query<{ resolved_count: string; open_count: string }>(
+      "select resolved_count::text, open_count::text from public.get_ops_events_mttr($1, $2, 'fatal', '  production  ')",
+      [at(0), at(180)],
+    );
+    expect(trimmedEnv.rows[0]).toEqual({ resolved_count: "2", open_count: "1" });
+  });
+
+  it("supports p_until-only get_ops_events_mttr calls across historical and sliding 7-day windows", async () => {
+    // Historical p_until older than now() - 7d must NOT throw p_since > p_until.
+    const hist = await pg.query<{ resolved_count: string }>(
+      "select resolved_count::text from public.get_ops_events_mttr(p_until => '2026-06-01T00:00:00Z')",
+    );
+    expect(hist.rows[0]).toEqual({ resolved_count: "0" });
+
+    // Event resolved 8 days ago must be included when p_until = now() - 3 days (window [now-10d, now-3d]).
+    await pg.exec(`
+      insert into public.ops_events (
+        fingerprint, source, severity, title, message, environment,
+        first_seen_at, last_seen_at, occurrence_count,
+        resolved_at, resolution_reason
+      ) values (
+        'fp_until_only_8d', 'test.until', 'fatal', 'Historical', 'Msg', 'production',
+        pg_catalog.now() - interval '8 days 5 minutes',
+        pg_catalog.now() - interval '8 days 5 minutes',
+        1,
+        pg_catalog.now() - interval '8 days',
+        'fixed'
+      )
+    `);
+
+    const sliding = await pg.query<{ resolved_count: string; mean_mttr_ms: string }>(
+      `select resolved_count::text, mean_mttr_ms::text
+         from public.get_ops_events_mttr(p_until => pg_catalog.now() - interval '3 days')`,
+    );
+    expect(sliding.rows[0]).toEqual({
+      resolved_count: "1",
+      mean_mttr_ms: String(5 * 60_000),
+    });
+  });
+
+  it("clamps both resolved_at and archived_at up to incident_opened_at on backdated insert and Case B close", async () => {
+    // Direct INSERT with resolved_at & archived_at earlier than first_seen_at.
+    const ins = await pg.query<{ incident_opened_at: Date; resolved_at: Date; archived_at: Date }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count,
+         archived_at, resolved_at, resolution_reason
+       ) values (
+         'fp_backdated_ins', 'test.clamp', 'fatal', 'T', 'M', 'production',
+         $1, $1, 1, $2, $2, 'fixed'
+       )
+       returning incident_opened_at, resolved_at, archived_at`,
+      [at(5), at(0)],
+    );
+    expect(ins.rows[0]).toEqual({
+      incident_opened_at: new Date(at(5)),
+      resolved_at: new Date(at(5)),
+      archived_at: new Date(at(5)),
+    });
+
+    // Case B UPDATE with backdated resolved_at & archived_at earlier than incident_opened_at.
+    const id = await insertOpenEvent({
+      fingerprint: "fp_backdated_upd",
+      severity: "fatal",
+      openedAt: at(5),
+    });
+    const upd = await pg.query<{ incident_opened_at: Date; resolved_at: Date; archived_at: Date }>(
+      `update public.ops_events
+          set resolved_at = $2, archived_at = $2, resolution_reason = 'fixed'
+        where id = $1
+        returning incident_opened_at, resolved_at, archived_at`,
+      [id, at(0)],
+    );
+    expect(upd.rows[0]).toEqual({
+      incident_opened_at: new Date(at(5)),
+      resolved_at: new Date(at(5)),
+      archived_at: new Date(at(5)),
+    });
+  });
+
+  it("strips stale metadata.closed_reason on Case A bare reopen and prioritizes operator resolved_by over metadata.closed_reason", async () => {
+    const id = await insertOpenEvent({
+      fingerprint: "fp_stale_closed_reason",
+      severity: "fatal",
+      openedAt: at(0),
+    });
+    await pg.query(
+      `update public.ops_events
+          set archived_at = $2,
+              metadata = '{"closed_reason":"expired_unresolved","host":"node-test-1"}'::jsonb
+        where id = $1`,
+      [id, at(10)],
+    );
+    // Bare SQL reopen without rewriting metadata must strip closed_reason while keeping host.
+    await pg.query(
+      `update public.ops_events
+          set archived_at = null, last_seen_at = $2, occurrence_count = 2
+        where id = $1`,
+      [id, at(20)],
+    );
+    const reopenedMeta = await pg.query<{ metadata: Record<string, unknown> }>(
+      "select metadata from public.ops_events where id = $1",
+      [id],
+    );
+    expect(reopenedMeta.rows[0].metadata).toEqual({ host: "node-test-1" });
+
+    // Cycle 2 sweeper archive must classify as auto_recovered (NOT Cycle 1's expired_unresolved).
+    await pg.query("update public.ops_events set archived_at = $2 where id = $1", [id, at(25)]);
+
+    const ledger = await pg.query<{ resolution_reason: string; duration_ms: string }>(
+      `select resolution_reason, duration_ms::text
+         from public.ops_event_resolutions
+        where fingerprint = 'fp_stale_closed_reason'
+        order by opened_at asc`,
+    );
+    expect(ledger.rows).toEqual([
+      { resolution_reason: "expired_unresolved", duration_ms: String(10 * 60_000) },
+      { resolution_reason: "auto_recovered", duration_ms: String(5 * 60_000) },
+    ]);
+
+    // Operator archive must classify as manual_archive even if untrusted metadata carries closed_reason.
+    const spoofId = await insertOpenEvent({
+      fingerprint: "fp_spoof_closed_reason",
+      severity: "error",
+      openedAt: at(0),
+    });
+    await pg.query(
+      `update public.ops_events
+          set metadata = '{"closed_reason":"false_positive"}'::jsonb
+        where id = $1`,
+      [spoofId],
+    );
+    await pg.query(
+      `update public.ops_events
+          set archived_at = $2, archived_by_user_id = 'user_ops_1'
+        where id = $1`,
+      [spoofId, at(12)],
+    );
+    const spoofRow = await pg.query<{ resolution_reason: string }>(
+      "select resolution_reason from public.ops_events where id = $1",
+      [spoofId],
+    );
+    expect(spoofRow.rows[0].resolution_reason).toBe("manual_archive");
+  });
+
+  it("handles Case C 0-occurrence sentinel backfills and post-migration verdictGuard reopen compensation cleanly", async () => {
+    // Legacy pre-migration 0-occurrence archived sentinels.
+    const q1 = await pg.query<{ id: string }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count, archived_at
+       ) values ('fp_case_c_quota', 'platform.quota', 'info', 'Quota', 'Counter', 'production', $1, $1, 0, $2)
+       returning id`,
+      [at(0), at(5)],
+    );
+    const q2 = await pg.query<{ id: string }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count, archived_at
+       ) values ('fp_case_c_superseded', 'platform.probe', 'warn', 'Probe', 'Superseded', 'production', $1, $1, 0, $2)
+       returning id`,
+      [at(0), at(5)],
+    );
+    // Forcing 'fixed' on a 0-occurrence sentinel coerces to quota_counter; explicit non-MTTR reason is preserved.
+    await pg.query(
+      "update public.ops_events set resolved_at = $2, resolution_reason = 'fixed' where id = $1",
+      [q1.rows[0].id, at(5)],
+    );
+    await pg.query(
+      "update public.ops_events set resolved_at = $2, resolution_reason = 'superseded_verdict' where id = $1",
+      [q2.rows[0].id, at(5)],
+    );
+    const backfilled = await pg.query<{ fingerprint: string; resolution_reason: string }>(
+      `select fingerprint, resolution_reason
+         from public.ops_events
+        where fingerprint in ('fp_case_c_quota', 'fp_case_c_superseded')
+        order by fingerprint asc`,
+    );
+    expect(backfilled.rows).toEqual([
+      { fingerprint: "fp_case_c_quota", resolution_reason: "quota_counter" },
+      { fingerprint: "fp_case_c_superseded", resolution_reason: "superseded_verdict" },
+    ]);
+
+    // Post-migration (resolved_at IS NOT NULL) verdictGuard reopen compensation must not create a phantom Cycle 2 row.
+    const postId = await insertOpenEvent({
+      fingerprint: "fp_post_mig_comp",
+      source: "incident.box_unreachable",
+      severity: "fatal",
+      openedAt: at(0),
+    });
+    await pg.query(
+      `update public.ops_events
+          set resolved_at = $2, archived_at = $2, resolved_by = 'user_ops', resolution_reason = 'fixed'
+        where id = $1`,
+      [postId, at(10)],
+    );
+    await pg.query(
+      `update public.ops_events
+          set archived_at = null, archived_by_user_id = null,
+              resolved_at = null, resolved_by = null, resolution_reason = null, release_sha = null,
+              incident_opened_at = $2, last_seen_at = $2, occurrence_count = 2
+        where id = $1`,
+      [postId, at(30)],
+    );
+    await pg.query(
+      `update public.ops_events
+          set archived_at = $2, archived_by_user_id = 'user_ops',
+              incident_opened_at = $3, resolved_at = $2, resolved_by = 'user_ops',
+              resolution_reason = 'fixed', last_seen_at = $3, occurrence_count = 1
+        where id = $1 and archived_at is null`,
+      [postId, at(10), at(0)],
+    );
+
+    const postLedger = await pg.query<{ opened_at: Date; resolved_at: Date; resolution_reason: string }>(
+      `select opened_at, resolved_at, resolution_reason
+         from public.ops_event_resolutions
+        where fingerprint = 'fp_post_mig_comp'`,
+    );
+    expect(postLedger.rows).toEqual([
+      { opened_at: new Date(at(0)), resolved_at: new Date(at(10)), resolution_reason: "fixed" },
+    ]);
   });
 });

@@ -217,13 +217,14 @@ begin
         if NEW.resolved_at < NEW.incident_opened_at then
             NEW.resolved_at := NEW.incident_opened_at;
         end if;
-        if NEW.archived_at is null then
+        if NEW.archived_at is null or NEW.archived_at < NEW.resolved_at then
             NEW.archived_at := NEW.resolved_at;
         end if;
         NEW.resolved_by := left(nullif(btrim(coalesce(NEW.resolved_by, NEW.archived_by_user_id)), ''), 128);
         if NEW.resolution_reason is null then
             v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
             NEW.resolution_reason := case
+                when NEW.resolved_by is not null then 'manual_archive'
                 when v_closed_reason in (
                     'fixed',
                     'rollback',
@@ -235,7 +236,6 @@ begin
                     'expired_unresolved',
                     'stale_no_new_receipts'
                 ) then v_closed_reason
-                when NEW.resolved_by is not null then 'manual_archive'
                 else 'auto_recovered'
             end;
         end if;
@@ -281,6 +281,12 @@ begin
         NEW.resolved_by := null;
         NEW.resolution_reason := null;
         NEW.release_sha := null;
+        if NEW.metadata is not distinct from OLD.metadata
+           and pg_catalog.jsonb_typeof(NEW.metadata) = 'object'
+           and NEW.metadata ? 'closed_reason'
+        then
+            NEW.metadata := NEW.metadata - 'closed_reason';
+        end if;
         return NEW;
     end if;
 
@@ -304,7 +310,7 @@ begin
         end if;
 
         NEW.resolved_at := v_effective_resolved_at;
-        if NEW.archived_at is null then
+        if NEW.archived_at is null or NEW.archived_at < v_effective_resolved_at then
             NEW.archived_at := v_effective_resolved_at;
         end if;
         NEW.resolved_by := left(nullif(btrim(coalesce(NEW.resolved_by, NEW.archived_by_user_id)), ''), 128);
@@ -312,6 +318,7 @@ begin
         if NEW.resolution_reason is null then
             v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
             NEW.resolution_reason := case
+                when NEW.resolved_by is not null then 'manual_archive'
                 when v_closed_reason in (
                     'fixed',
                     'rollback',
@@ -323,7 +330,6 @@ begin
                     'expired_unresolved',
                     'stale_no_new_receipts'
                 ) then v_closed_reason
-                when NEW.resolved_by is not null then 'manual_archive'
                 else 'auto_recovered'
             end;
         end if;
@@ -342,19 +348,38 @@ begin
         if NEW.resolved_at < v_opened_at then
             NEW.resolved_at := v_opened_at;
         end if;
+        if NEW.archived_at < NEW.resolved_at then
+            NEW.archived_at := NEW.resolved_at;
+        end if;
         NEW.resolved_by := left(nullif(btrim(coalesce(NEW.resolved_by, NEW.archived_by_user_id)), ''), 128);
         v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
         if v_closed_reason = 'quota_counter' or coalesce(OLD.occurrence_count, 0) = 0 then
             NEW.resolution_reason := coalesce(
                 case
-                    when v_closed_reason in ('quota_counter', 'superseded_verdict', 'false_positive')
-                    then v_closed_reason
+                    when NEW.resolution_reason in (
+                        'quota_counter',
+                        'superseded_verdict',
+                        'false_positive',
+                        'expired_unresolved',
+                        'stale_no_new_receipts'
+                    ) then NEW.resolution_reason
+                    else null
+                end,
+                case
+                    when v_closed_reason in (
+                        'quota_counter',
+                        'superseded_verdict',
+                        'false_positive',
+                        'expired_unresolved',
+                        'stale_no_new_receipts'
+                    ) then v_closed_reason
                     else null
                 end,
                 'quota_counter'
             );
         elsif NEW.resolution_reason is null then
             NEW.resolution_reason := case
+                when NEW.resolved_by is not null then 'manual_archive'
                 when v_closed_reason in (
                     'fixed',
                     'rollback',
@@ -366,7 +391,6 @@ begin
                     'expired_unresolved',
                     'stale_no_new_receipts'
                 ) then v_closed_reason
-                when NEW.resolved_by is not null then 'manual_archive'
                 else 'auto_recovered'
             end;
         end if;
@@ -479,8 +503,8 @@ create trigger ops_events_record_resolution_after_write_trg
 --    validation, consistent half-away-from-zero numeric rounding, and explicit
 --    non-MTTR reason exclusions.
 create or replace function public.get_ops_events_mttr(
-    p_since timestamptz default (pg_catalog.now() - interval '7 days'),
-    p_until timestamptz default pg_catalog.now(),
+    p_since timestamptz default null,
+    p_until timestamptz default null,
     p_severity text default 'fatal',
     p_environment text default null
 )
@@ -502,6 +526,7 @@ as $$
 declare
     v_until timestamptz := coalesce(p_until, pg_catalog.now());
     v_since timestamptz := coalesce(p_since, v_until - interval '7 days');
+    v_environment text := null;
 begin
     if v_since > v_until then
         raise exception 'p_since must be less than or equal to p_until';
@@ -512,8 +537,11 @@ begin
     if p_severity is not null and p_severity not in ('info', 'warn', 'error', 'fatal') then
         raise exception 'invalid severity filter';
     end if;
-    if p_environment is not null and char_length(p_environment) > 64 then
-        raise exception 'invalid environment filter';
+    if p_environment is not null then
+        v_environment := btrim(p_environment);
+        if v_environment = '' or char_length(v_environment) > 64 then
+            raise exception 'invalid environment filter';
+        end if;
     end if;
 
     return query
@@ -525,7 +553,7 @@ begin
         where r.resolved_at >= v_since
           and r.resolved_at <= v_until
           and (p_severity is null or r.severity = p_severity)
-          and (p_environment is null or r.environment = p_environment)
+          and (v_environment is null or r.environment = v_environment)
     ),
     eligible as (
         select w.duration_ms
@@ -555,7 +583,7 @@ begin
         where e.archived_at is null
           and e.resolved_at is null
           and (p_severity is null or e.severity = p_severity)
-          and (p_environment is null or e.environment = p_environment)
+          and (v_environment is null or e.environment = v_environment)
     )
     select
         count(e.duration_ms)::bigint as resolved_count,
@@ -570,12 +598,16 @@ begin
 end;
 $$;
 
--- 6. Defense-in-depth privilege hardening (Surface 2: service_role only).
+-- 6. Defense-in-depth privilege hardening (Surface 2: service_role only for RPC;
+--    trigger functions require no direct EXECUTE grant by any API role).
 revoke all on function
     public.ops_event_resolutions_immutable_guard(),
     public.ops_events_init_cycle_before_insert(),
     public.ops_events_track_lifecycle_before_update(),
-    public.ops_events_record_resolution_after_write(),
+    public.ops_events_record_resolution_after_write()
+    from public, anon, authenticated, service_role;
+
+revoke all on function
     public.get_ops_events_mttr(timestamptz, timestamptz, text, text)
     from public, anon, authenticated;
 

@@ -2,20 +2,24 @@ import { createHash } from 'node:crypto';
 
 import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import {
-  OPS_EVENT_RESOLUTION_REASONS,
-  sanitizeOpsActorId,
-  sanitizeReleaseSha,
-  type OpsEventResolutionReason,
+  OPS_EVENT_SELECT_LEGACY,
+  OPS_EVENT_SELECT_WITH_MTTR,
+  buildOpsReopenCompensatePatch,
+  isMissingOpsResolutionColumnError,
 } from '@/lib/ops-event-mttr';
 import { supabaseAdmin } from '@/lib/supabase';
 
 export {
   OPS_EVENT_RESOLUTION_REASONS,
   NON_MTTR_RESOLUTION_REASONS,
+  archiveOpsEvents,
   computeOpsEventsMttrSummary,
+  deleteOpsEvents,
   getOpsEventsMttr,
   isMttrEligibleResolutionReason,
   resolveOpsEvents,
+  type ArchiveOpsEventsInput,
+  type DeleteOpsEventsInput,
   type GetOpsEventsMttrInput,
   type OpsEventResolutionReason,
   type OpsEventResolutionRecord,
@@ -100,17 +104,6 @@ export interface OpsEventInput {
     /** The first_seen_at the verdict row must still carry: the outage start this report observed. */
     firstSeenAt: string;
   };
-}
-
-export interface ArchiveOpsEventsInput {
-  ids: string[];
-  archivedByUserId: string;
-  resolutionReason?: OpsEventResolutionReason;
-  releaseSha?: string | null;
-}
-
-export interface DeleteOpsEventsInput {
-  ids: string[];
 }
 
 const SENSITIVE_KEY_PATTERN = /token|secret|password|authorization|cookie|api[-_]?key|session|bearer|pepper|credentials|private[-_]?key|webhook/i;
@@ -271,11 +264,40 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       return (data?.length ?? 0) > 0 ? "current" : "moved";
     };
 
-    const { data: existing, error: lookupError } = await supabaseAdmin
-      .from('ops_events')
-      .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at, incident_opened_at, resolved_at, resolved_by, resolution_reason, release_sha')
-      .eq('fingerprint', fingerprint)
-      .maybeSingle();
+    let resolutionColumnsAvailable = true;
+    const lookupOpsEventRow = async () => {
+      const first = await supabaseAdmin!
+        .from('ops_events')
+        .select(resolutionColumnsAvailable ? OPS_EVENT_SELECT_WITH_MTTR : OPS_EVENT_SELECT_LEGACY)
+        .eq('fingerprint', fingerprint)
+        .maybeSingle();
+      if (resolutionColumnsAvailable && isMissingOpsResolutionColumnError(first.error)) {
+        resolutionColumnsAvailable = false;
+        return supabaseAdmin!
+          .from('ops_events')
+          .select(OPS_EVENT_SELECT_LEGACY)
+          .eq('fingerprint', fingerprint)
+          .maybeSingle();
+      }
+      return first;
+    };
+
+    type OpsEventLookupRow = {
+      id: string;
+      occurrence_count: number | null;
+      archived_at: string | null;
+      archived_by_user_id: string | null;
+      first_seen_at?: string | null;
+      last_seen_at?: string | null;
+      incident_opened_at?: string | null;
+      resolved_at?: string | null;
+      resolved_by?: string | null;
+      resolution_reason?: string | null;
+      release_sha?: string | null;
+    };
+
+    const { data: existingRaw, error: lookupError } = await lookupOpsEventRow();
+    const existing = existingRaw as OpsEventLookupRow | null;
 
     if (lookupError) {
       return null;
@@ -287,18 +309,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       // closed under it). `row` carries the freshest archived_at the caller
       // saw — the lookup row on the direct path, the post-refresh re-read
       // when the row moved mid-write.
-      const reopenArchivedRow = async (row: {
-        id: string;
-        occurrence_count: number | null;
-        archived_at: string | null;
-        archived_by_user_id: string | null;
-        last_seen_at?: string | null;
-        incident_opened_at?: string | null;
-        resolved_at?: string | null;
-        resolved_by?: string | null;
-        resolution_reason?: string | null;
-        release_sha?: string | null;
-      }): Promise<OpsEventReport | null> => {
+      const reopenArchivedRow = async (row: OpsEventLookupRow): Promise<OpsEventReport | null> => {
         // A row closed AT-or-AFTER the observation was resolved by a newer
         // verdict; reopening it from this stale report would resurrect a
         // state that already ended. Refuse before the write — and predicate
@@ -324,25 +335,44 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
         // close-predates-observation bound: a row still holding this
         // archived_at predates the observation by construction (the
         // superseded pre-check above verified it).
-        const { data: reopened, error: reopenError } = await db
+        const baseReopenPatch = {
+          ...payload,
+          archived_at: null,
+          archived_by_user_id: null,
+          last_seen_at: now,
+          occurrence_count: (row.occurrence_count || 0) + 1,
+          ...(input.resetFirstSeenOnReopen ? { first_seen_at: now } : {}),
+        };
+        const buildReopenPatch = (includeResolutionCols: boolean) =>
+          includeResolutionCols
+            ? {
+                ...baseReopenPatch,
+                resolved_at: null,
+                resolved_by: null,
+                resolution_reason: null,
+                release_sha: null,
+                incident_opened_at: now,
+              }
+            : baseReopenPatch;
+
+        let { data: reopened, error: reopenError } = await db
           .from('ops_events')
-          .update({
-            ...payload,
-            archived_at: null,
-            archived_by_user_id: null,
-            resolved_at: null,
-            resolved_by: null,
-            resolution_reason: null,
-            release_sha: null,
-            incident_opened_at: now,
-            last_seen_at: now,
-            occurrence_count: (row.occurrence_count || 0) + 1,
-            ...(input.resetFirstSeenOnReopen ? { first_seen_at: now } : {}),
-          })
+          .update(buildReopenPatch(resolutionColumnsAvailable))
           .eq('id', row.id)
           .eq('archived_at', row.archived_at)
           .select('id')
           .maybeSingle();
+
+        if (resolutionColumnsAvailable && isMissingOpsResolutionColumnError(reopenError)) {
+          resolutionColumnsAvailable = false;
+          ({ data: reopened, error: reopenError } = await db
+            .from('ops_events')
+            .update(buildReopenPatch(false))
+            .eq('id', row.id)
+            .eq('archived_at', row.archived_at)
+            .select('id')
+            .maybeSingle());
+        }
 
         // A failed update is NOT a lost race: the row is still archived, no
         // writer paged, and the event went unrecorded. Returning the existing
@@ -361,40 +391,23 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
           // and answer superseded: no page for a verdict already gone.
           if (input.verdictGuard && (await checkVerdictGuard()) === "moved") {
             const hasResolutionColumns =
-              row.resolved_at !== undefined || row.incident_opened_at !== undefined;
-            const compensatePatch: Record<string, unknown> = {
-              archived_at: row.archived_at,
-              archived_by_user_id: row.archived_by_user_id ?? null,
-            };
-            if (hasResolutionColumns) {
-              if (row.incident_opened_at !== undefined) {
-                compensatePatch.incident_opened_at = row.incident_opened_at;
-              }
-              if (row.resolved_at !== undefined) {
-                compensatePatch.resolved_at = row.resolved_at;
-              }
-              if (row.resolved_by !== undefined) {
-                compensatePatch.resolved_by = row.resolved_by;
-              }
-              if (row.resolution_reason !== undefined) {
-                compensatePatch.resolution_reason = row.resolution_reason;
-              }
-              if (row.release_sha !== undefined) {
-                compensatePatch.release_sha = row.release_sha;
-              }
-              if (row.last_seen_at !== undefined && row.last_seen_at !== null) {
-                compensatePatch.last_seen_at = row.last_seen_at;
-              }
-              if (row.occurrence_count !== null && row.occurrence_count !== undefined) {
-                compensatePatch.occurrence_count = row.occurrence_count;
-              }
-            }
-            const { error: compensateError } = await db
+              resolutionColumnsAvailable &&
+              (row.resolved_at !== undefined || row.incident_opened_at !== undefined);
+            let { error: compensateError } = await db
               .from('ops_events')
-              .update(compensatePatch)
+              .update(buildOpsReopenCompensatePatch(row, hasResolutionColumns))
               .eq('id', row.id)
               .eq('last_seen_at', now)
               .is('archived_at', null);
+            if (hasResolutionColumns && isMissingOpsResolutionColumnError(compensateError)) {
+              resolutionColumnsAvailable = false;
+              ({ error: compensateError } = await db
+                .from('ops_events')
+                .update(buildOpsReopenCompensatePatch(row, false))
+                .eq('id', row.id)
+                .eq('last_seen_at', now)
+                .is('archived_at', null));
+            }
             // A failed compensation is NOT a clean refusal: the stale row
             // is still open while the caller believes the report stood
             // down. Answer failure — the caller's failed-report path is
@@ -526,11 +539,8 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       // and its first_seen_at reset; a still-open row means the
       // first_seen_at guard refused this stale report (or a deleted row —
       // handled by the same fallback as before).
-      const { data: current, error: rereadError } = await supabaseAdmin
-        .from('ops_events')
-        .select('id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at, incident_opened_at, resolved_at, resolved_by, resolution_reason, release_sha')
-        .eq('fingerprint', fingerprint)
-        .maybeSingle();
+      const { data: currentRaw, error: rereadError } = await lookupOpsEventRow();
+      const current = currentRaw as OpsEventLookupRow | null;
       if (rereadError) {
         return null;
       }
@@ -562,19 +572,34 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
     // the refusal recorded, not deleted, so the ops feed still shows the
     // write — and answer superseded: the report stands down with no page.
     if (data?.id && input.verdictGuard && (await checkVerdictGuard()) === "moved") {
-      const { error: compensateError } = await supabaseAdmin
+      const legacyInsertCompensatePatch = {
+        archived_at: now,
+        archived_by_user_id: null,
+        metadata: { ...payload.metadata, closed_reason: "superseded_verdict" },
+      };
+      const insertCompensatePatch = resolutionColumnsAvailable
+        ? {
+            ...legacyInsertCompensatePatch,
+            resolved_at: now,
+            resolved_by: null,
+            resolution_reason: 'superseded_verdict',
+          }
+        : legacyInsertCompensatePatch;
+      let { error: compensateError } = await supabaseAdmin
         .from('ops_events')
-        .update({
-          archived_at: now,
-          archived_by_user_id: null,
-          resolved_at: now,
-          resolved_by: null,
-          resolution_reason: 'superseded_verdict',
-          metadata: { ...payload.metadata, closed_reason: "superseded_verdict" },
-        })
+        .update(insertCompensatePatch)
         .eq('id', data.id)
         .eq('last_seen_at', now)
         .is('archived_at', null);
+      if (resolutionColumnsAvailable && isMissingOpsResolutionColumnError(compensateError)) {
+        resolutionColumnsAvailable = false;
+        ({ error: compensateError } = await supabaseAdmin
+          .from('ops_events')
+          .update(legacyInsertCompensatePatch)
+          .eq('id', data.id)
+          .eq('last_seen_at', now)
+          .is('archived_at', null));
+      }
       // A failed archive leaves the stale row open while the caller
       // believes the report stood down — answer failure, not a clean
       // superseded. An error-free zero-match means another writer already
@@ -720,75 +745,5 @@ export async function reportOpsEventOnce(input: OpsEventInput): Promise<OpsEvent
     return { id: row.id, fingerprint, inserted: true };
   } catch {
     return null;
-  }
-}
-
-export async function archiveOpsEvents(input: ArchiveOpsEventsInput): Promise<{ archivedCount: number; error?: string }> {
-  try {
-    if (!supabaseAdmin) return { archivedCount: 0, error: 'supabase admin client unavailable' };
-
-    if (!Array.isArray(input.ids)) return { archivedCount: 0, error: 'invalid ids list' };
-    const ids = Array.from(
-      new Set(
-        input.ids
-          .filter((id): id is string => typeof id === 'string')
-          .map((id) => id.trim())
-          .filter((id) => id.length > 0),
-      ),
-    );
-    if (ids.length === 0) return { archivedCount: 0 };
-
-    const archivedAt = new Date().toISOString();
-    const resolutionReason = input.resolutionReason ?? 'manual_archive';
-    if (!OPS_EVENT_RESOLUTION_REASONS.includes(resolutionReason)) {
-      return { archivedCount: 0, error: 'invalid resolution reason' };
-    }
-    const actorId = sanitizeOpsActorId(input.archivedByUserId);
-    const releaseSha = sanitizeReleaseSha(input.releaseSha);
-
-    const { data, error } = await supabaseAdmin
-      .from('ops_events')
-      .update({
-        archived_at: archivedAt,
-        archived_by_user_id: actorId,
-        resolved_at: archivedAt,
-        resolved_by: actorId,
-        resolution_reason: resolutionReason,
-        ...(releaseSha !== null ? { release_sha: releaseSha } : {}),
-      })
-      .in('id', ids)
-      .is('archived_at', null)
-      .select('id');
-
-    if (error) return { archivedCount: 0, error: error.message };
-
-    return {
-      archivedCount: data?.length || 0,
-    };
-  } catch (err) {
-    return { archivedCount: 0, error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-export async function deleteOpsEvents(input: DeleteOpsEventsInput): Promise<{ deletedCount: number; error?: string }> {
-  if (!supabaseAdmin) return { deletedCount: 0, error: 'supabase admin client unavailable' };
-
-  const ids = Array.from(new Set(input.ids.filter((id) => id.trim().length > 0)));
-  if (ids.length === 0) return { deletedCount: 0 };
-
-  try {
-    const { data, error } = await supabaseAdmin
-      .from('ops_events')
-      .delete()
-      .in('id', ids)
-      .select('id');
-
-    if (error) return { deletedCount: 0, error: error.message };
-
-    return {
-      deletedCount: data?.length || 0,
-    };
-  } catch (err) {
-    return { deletedCount: 0, error: err instanceof Error ? err.message : String(err) };
   }
 }

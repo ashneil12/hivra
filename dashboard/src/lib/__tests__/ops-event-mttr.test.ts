@@ -56,6 +56,9 @@ describe('ops-event MTTR helpers', () => {
     expect(sanitizeReleaseSha('abc; DROP TABLE ops_events;')).toBeNull();
     expect(sanitizeReleaseSha('REDACTED')).toBeNull();
     expect(sanitizeReleaseSha(['ghp', '_', 'A'.repeat(24)].join(''))).toBeNull();
+    expect(sanitizeReleaseSha(`v${'1'.repeat(130)}.0.0`)).toBeNull();
+    expect(sanitizeReleaseSha(`v${'1'.repeat(200)}.0.0`)).toBeNull();
+    expect(sanitizeReleaseSha('v1234567890123.0.0')).toBeNull();
   });
 
   it('sanitizes actor IDs and rejects emails, URLs, secrets, whitespace, and oversized strings', () => {
@@ -314,6 +317,140 @@ describe('ops-event MTTR helpers', () => {
         maxMttrMs: 1800000,
         openCount: 2,
       },
+    });
+  });
+
+  it('falls back to legacy ops_events columns on 42703/PGRST204 during deploy-before-migration in reportOpsEvent and archiveOpsEvents', async () => {
+    // 1. reportOpsEvent lookup hits 42703 -> retries legacy projection -> reopens without resolved_* cols.
+    const lookupSelect1 = jest.fn().mockReturnThis();
+    const lookupEq1 = jest.fn().mockReturnThis();
+    const lookupMaybeSingle1 = jest.fn().mockResolvedValue({
+      data: null,
+      error: { code: '42703', message: 'column ops_events.incident_opened_at does not exist' },
+    });
+
+    const lookupSelect2 = jest.fn().mockReturnThis();
+    const lookupEq2 = jest.fn().mockReturnThis();
+    const lookupMaybeSingle2 = jest.fn().mockResolvedValue({
+      data: {
+        id: VALID_UUID_1,
+        occurrence_count: 1,
+        archived_at: '2027-01-02T00:10:00.000Z',
+        archived_by_user_id: 'user_ops',
+        first_seen_at: '2027-01-02T00:00:00.000Z',
+        last_seen_at: '2027-01-02T00:05:00.000Z',
+      },
+      error: null,
+    });
+
+    const reopenUpdate = jest.fn().mockReturnThis();
+    const reopenEq = jest.fn().mockReturnThis();
+    const reopenSelect = jest.fn().mockReturnThis();
+    const reopenMaybeSingle = jest.fn().mockResolvedValue({ data: { id: VALID_UUID_1 }, error: null });
+
+    (supabaseAdmin!.from as jest.Mock)
+      .mockReturnValueOnce({ select: lookupSelect1, eq: lookupEq1, maybeSingle: lookupMaybeSingle1 })
+      .mockReturnValueOnce({ select: lookupSelect2, eq: lookupEq2, maybeSingle: lookupMaybeSingle2 })
+      .mockReturnValueOnce({ update: reopenUpdate, eq: reopenEq, select: reopenSelect, maybeSingle: reopenMaybeSingle });
+
+    const reported = await reportOpsEvent({
+      source: 'test.deploy-skew',
+      severity: 'fatal',
+      title: 'Outage during rollout',
+      message: 'DB migration pending',
+    });
+
+    expect(reported).toEqual({ id: VALID_UUID_1, fingerprint: expect.any(String) });
+    expect(lookupSelect2).toHaveBeenCalledWith(
+      'id, occurrence_count, archived_at, archived_by_user_id, first_seen_at, last_seen_at',
+    );
+    expect(reopenUpdate).toHaveBeenCalledWith(
+      expect.not.objectContaining({
+        resolved_at: null,
+        incident_opened_at: expect.anything(),
+      }),
+    );
+
+    // 2. archiveOpsEvents hits PGRST204 -> retries with legacy archived_at + archived_by_user_id only.
+    const archSelect1 = jest.fn().mockResolvedValue({
+      data: null,
+      error: { code: 'PGRST204', message: "Could not find the 'resolved_at' column of 'ops_events' in the schema cache" },
+    });
+    const archIs1 = jest.fn().mockReturnValue({ select: archSelect1 });
+    const archIn1 = jest.fn().mockReturnValue({ is: archIs1 });
+    const archUpdate1 = jest.fn().mockReturnValue({ in: archIn1 });
+
+    const archSelect2 = jest.fn().mockResolvedValue({ data: [{ id: VALID_UUID_1 }], error: null });
+    const archIs2 = jest.fn().mockReturnValue({ select: archSelect2 });
+    const archIn2 = jest.fn().mockReturnValue({ is: archIs2 });
+    const archUpdate2 = jest.fn().mockReturnValue({ in: archIn2 });
+
+    (supabaseAdmin!.from as jest.Mock)
+      .mockReturnValueOnce({ update: archUpdate1 })
+      .mockReturnValueOnce({ update: archUpdate2 });
+
+    const archived = await archiveOpsEvents({
+      ids: [VALID_UUID_1],
+      archivedByUserId: 'user_ops_1',
+    });
+
+    expect(archived).toEqual({ archivedCount: 1 });
+    expect(archUpdate2).toHaveBeenCalledWith({
+      archived_at: expect.any(String),
+      archived_by_user_id: 'user_ops_1',
+    });
+  });
+
+  it('falls back to legacy insert verdictGuard compensation on PGRST204', async () => {
+    const lookupSelect = jest.fn().mockReturnThis();
+    const lookupEq = jest.fn().mockReturnThis();
+    const lookupMaybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+
+    const insertFn = jest.fn().mockReturnThis();
+    const insertSelect = jest.fn().mockReturnThis();
+    const insertSingle = jest.fn().mockResolvedValue({ data: { id: VALID_UUID_1 }, error: null });
+
+    const guardSelect = jest.fn().mockReturnThis();
+    const guardEq = jest.fn().mockReturnThis();
+    const guardIs = jest.fn().mockReturnThis();
+    const guardLimit = jest.fn().mockResolvedValue({ data: [], error: null });
+
+    const compUpdate1 = jest.fn().mockReturnThis();
+    const compEq1 = jest.fn().mockReturnThis();
+    const compIs1 = jest.fn().mockResolvedValue({
+      data: null,
+      error: { code: 'PGRST204', message: 'missing resolved_at' },
+    });
+
+    const compUpdate2 = jest.fn().mockReturnThis();
+    const compEq2 = jest.fn().mockReturnThis();
+    const compIs2 = jest.fn().mockResolvedValue({ data: null, error: null });
+
+    (supabaseAdmin!.from as jest.Mock)
+      .mockReturnValueOnce({ select: lookupSelect, eq: lookupEq, maybeSingle: lookupMaybeSingle })
+      .mockReturnValueOnce({ insert: insertFn, select: insertSelect, single: insertSingle })
+      .mockReturnValueOnce({ select: guardSelect, eq: guardEq, is: guardIs, limit: guardLimit })
+      .mockReturnValueOnce({ update: compUpdate1, eq: compEq1, is: compIs1 })
+      .mockReturnValueOnce({ update: compUpdate2, eq: compEq2, is: compIs2 });
+
+    const res = await reportOpsEvent({
+      source: 'incident.box_unreachable',
+      severity: 'fatal',
+      title: 'Outage',
+      message: 'Stale insert',
+      instanceId: 'agent_1',
+      verdictGuard: {
+        source: 'box.public_probe.unreachable',
+        instanceId: 'agent_1',
+        firstSeenAt: '2027-01-02T00:00:00.000Z',
+      },
+    });
+
+    expect(res).toEqual({ fingerprint: expect.any(String), superseded: true });
+    expect(compUpdate2).toHaveBeenCalledWith({
+      archived_at: expect.any(String),
+      archived_by_user_id: null,
+      metadata: { closed_reason: 'superseded_verdict' },
     });
   });
 });
