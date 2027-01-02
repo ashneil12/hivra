@@ -1506,7 +1506,7 @@ function HivraManageContent({
                       ? poolFull
                         ? `Your ${plan?.name} pool is fully used by your other agents. Shrink another computer to grow this one.`
                         : `Min ${fmtNum(floor.cpu)} CPU / ${fmtNum(floor.ram)} GB · up to ${fmtNum(capCpu)} CPU / ${fmtNum(capRam)} GB for this computer on ${plan?.name}.`
-                      : `Min for ${def?.name || "this agent"}: ${floor.cpu} CPU / ${floor.ram} GB · max ${MAX_CPU} / ${MAX_RAM} GB.`}
+                      : `Min for ${productName}: ${floor.cpu} CPU / ${floor.ram} GB · max ${MAX_CPU} / ${MAX_RAM} GB.`}
                   </span>
                   {!budget.ready ? <button type="button" style={btnGhost} onClick={onChanged}>Refresh capacity</button> : null}
                 </div>

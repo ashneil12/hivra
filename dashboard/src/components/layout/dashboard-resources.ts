@@ -1,6 +1,7 @@
 import { resourceAttention, type ResourceAttention } from "@/lib/hivra/resource-attention";
 import { getAgent } from "@/lib/hivra/agent-catalog";
 import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
+import { computerHasDesktop } from "@/lib/hivra/resource-landing";
 import { hivraResourceKind } from "@/lib/hivra/unified-agent";
 import { parseAttachedAgentsEnvelope } from "@/lib/hivra/attached-agents-envelope";
 
@@ -57,12 +58,16 @@ export function parseDashboardResources(value: unknown, source: DashboardResourc
       // Web Home's rule, so the sidebar, native shells and Home list a row in the same group.
       const kind = hivraResourceKind({ type, computer_profile: profileId });
       const profile = profileId ? getComputerTemplate(profileId) : undefined;
-      const desktopQuery = kind !== "computer" ? ""
-        : profile?.id === "windows" ? "?tab=desktop&open=fast"
-          : "?tab=desktop";
+      const isSandbox = type === "linux-terminal" || profileId === "linux-terminal";
+      const computerQuery = kind !== "computer" ? ""
+        : isSandbox ? "?tab=manage"
+          : profile?.id === "windows" ? "?tab=desktop&open=fast"
+            : !computerHasDesktop(profileId) ? "?tab=files"
+              : "?tab=desktop";
+      const computerDescription = profile?.name ?? (isSandbox ? definition?.name ?? "Linux Sandbox" : "Desktop computer");
       resources.push({ uid: `x-${id}`, id, source, kind, name, status, attention: resourceAttention(status, row.inbox_prompt),
-        description: kind === "computer" ? profile?.name ?? "Desktop computer" : definition?.name ?? type,
-        href: `/dashboard/agent/${encodeURIComponent(id)}${desktopQuery}` });
+        description: kind === "computer" ? computerDescription : definition?.name ?? type,
+        href: `/dashboard/agent/${encodeURIComponent(id)}${computerQuery}` });
     }
   }
   return resources.sort((a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid));

@@ -254,3 +254,67 @@ export function agentLaunchWatchRow(
   return listPhrase(WATCH_ORDER.filter((id) => surfaces.includes(id) && (id !== "browser" || options.browser))
     .map((id) => id === "browser" ? "Browser (view-only)" : agentSurfaceLabel(id, def)));
 }
+
+/**
+ * The requested `?tab=` query value when the URL names a surface this resource
+ * does not have and should be canonicalized to its landing view, or null when
+ * the URL is valid or waiting on provisioning to settle.
+ *
+ * While a non-gVisor computer is provisioning, its workspace tabs (`files`,
+ * `box`) are not exposed yet; rewriting them to `manage` during setup would
+ * strand the page on Manage once the computer becomes running.
+ */
+export function unavailableRequestedTab(params: {
+  isComputer: boolean;
+  status: string | null | undefined;
+  computerSubstrate: string | null | undefined;
+  requestedTab: string | null | undefined;
+  availableTabs: readonly AgentSurfaceId[];
+  attachedChecking?: boolean;
+}): AgentSurfaceId | null {
+  const { isComputer, status, computerSubstrate, requestedTab, availableTabs, attachedChecking } = params;
+  if (!requestedTab || !(AGENT_SURFACE_IDS as readonly string[]).includes(requestedTab)) return null;
+  const known = requestedTab as AgentSurfaceId;
+  if (isComputer) {
+    // Wait for provisioning to finish on non-gVisor computers so neither valid
+    // workspace deep links (?tab=files, ?tab=box) nor stale links get rewritten
+    // to the transient Manage fallback and stranded there once running.
+    if (status === "provisioning" && computerSubstrate !== "gvisor") return null;
+    // ?tab=chat waits on the computer's attached-agent check rather than being
+    // canonicalized before that read completes.
+    if (known === "chat" && attachedChecking) return null;
+  }
+  // ?tab=git is no tab but still a good link: it opens Files › Changes.
+  const effective = known === "git" ? "files" : known;
+  return availableTabs.includes(effective) ? null : known;
+}
+
+/**
+ * The tab recorded in Recents for a resource view. While a non-gVisor,
+ * non-Windows computer is provisioning, `shownTab` falls back to `"manage"`
+ * transiently; keep an explicit `"files"`/`"box"` choice in Recents instead of
+ * overwriting it with `"manage"`, and skip recording stale/invalid tabs until
+ * setup settles.
+ */
+export function visitTabForResource(params: {
+  isComputer: boolean;
+  status: string | null | undefined;
+  computerProfile: string | null | undefined;
+  computerSubstrate: string | null | undefined;
+  tab: AgentSurfaceId;
+  resolvedTab: AgentSurfaceId;
+}): AgentSurfaceId | null {
+  const { isComputer, status, computerProfile, computerSubstrate, tab, resolvedTab } = params;
+  if (status === "provisioning" && resolvedTab === "manage" && tab !== "manage") {
+    if (
+      isComputer
+      && computerSubstrate !== "gvisor"
+      && computerProfile !== "windows"
+      && COMPUTER_WORKSPACE_SURFACES.includes(tab)
+    ) {
+      return tab;
+    }
+    return null;
+  }
+  return resolvedTab;
+}

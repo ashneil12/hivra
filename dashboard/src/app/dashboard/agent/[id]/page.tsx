@@ -16,6 +16,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { MessageSquareText, TerminalSquare, SquareTerminal, Settings2, ExternalLink, ArrowLeft, FolderTree, Sparkles, Send, Monitor, LayoutDashboard, GitBranch, CalendarClock, Plus, X, Globe, Computer } from "lucide-react";
 
 import { getAgent as catalogAgent } from "@/lib/hivra/agent-catalog";
+import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
 import { CATALOG_APP_GATEWAY_ENTRY } from "@/lib/hivra/catalog-manifests/ids";
 import {
   AGENT_SURFACE_IDS,
@@ -25,6 +26,8 @@ import {
   agentSurfaceGroups,
   agentSurfaceLabel,
   agentSurfacesFor,
+  unavailableRequestedTab,
+  visitTabForResource,
   type AgentSurfaceGroupId,
   type AgentSurfaceId,
 } from "@/lib/agent-computers/agent-surfaces";
@@ -192,7 +195,6 @@ function startDesktopDownload(windows: boolean) {
 // Computer Contract and the launch Review read it too, so what the agent is
 // told and what its owner can open cannot drift apart.
 type Tab = AgentSurfaceId;
-const COMPUTER_WORKSPACE_TABS: Tab[] = ["files", "box"];
 
 const labelStyle: React.CSSProperties = {
   fontFamily: "var(--font-mono)",
@@ -1504,8 +1506,11 @@ function AuthenticatedAgentPage() {
   // While that agent's Chat is on screen, the visit is the agent's own
   // (`a-<attachment id>`), not the computer's Desktop.
   const attachedVisit = Boolean(attachedAgent && agent?.id === id && tab === "chat");
-  const visitTab: Tab | null = agent && agent.id === id && agent.status !== "deleted"
+  const resolvedVisitTab: Tab | null = agent && agent.id === id && agent.status !== "deleted"
     ? attachedVisit || agent.computer_substrate === "do-managed-session" ? "chat" : shownTab(agent, tab)
+    : null;
+  const visitTab: Tab | null = agent && resolvedVisitTab
+    ? visitTabForResource({ isComputer: catalogAgent(agent.type)?.surface === "computer", status: agent.status, computerProfile: agent.computer_profile, computerSubstrate: agent.computer_substrate, tab, resolvedTab: resolvedVisitTab })
     : null;
   useRecordVisit(
     attachedVisit && attachedAgent ? `a-${attachedAgent.attachmentId}` : id ? hivraRuntimeUid(id) : null,
@@ -1661,17 +1666,7 @@ function AuthenticatedAgentPage() {
   const attachedChatShown = isComputer && tab === "chat"
     && (computerTabs.includes("chat") || (requestedTab === "chat" && attachedRead.checking));
   const effectiveTab: Tab = attachedChatShown ? "chat" : shownTab(agent, tab);
-  const requestedKnownTab = requestedTab && TABS.some((t) => t.id === requestedTab) ? requestedTab as Tab : null;
-  const unavailableTab = isComputer
-    // A stale ?tab=desktop on a computer with no desktop is replaced by the tab
-    // it opens on instead of lingering in the address.
-    ? (COMPUTER_WORKSPACE_TABS.includes(requestedTab as Tab)
-        || (requestedTab === "desktop" && !computerHasDesktop(agent.computer_profile)))
-      && !computerTabs.includes(requestedTab as Tab)
-        ? requestedTab as Tab
-        : null
-    // ?tab=git is no tab but still a good link: it opens Files › Changes.
-    : requestedKnownTab && !tabs.some((t) => t.id === (requestedKnownTab === "git" ? "files" : requestedKnownTab)) ? requestedKnownTab : null;
+  const unavailableTab = unavailableRequestedTab({ isComputer, status: agent.status, computerSubstrate: agent.computer_substrate, requestedTab, availableTabs: isComputer ? computerTabs : tabs.map((t) => t.id), attachedChecking: attachedRead.checking });
   const provisioning = agent.status === "provisioning";
   const chatSurfaceReady = !isDashboard && !isComputer && agent.status === "running" && Boolean(agent.chat_url)
     && chatReadiness !== "upgrade_required" && chatReadiness !== "unavailable" && loggedIn === true;
@@ -1694,7 +1689,8 @@ function AuthenticatedAgentPage() {
   const showManage = effectiveTab === "manage" && (!provisioning || manageAsked);
   if (showManage && manageOpenedFor !== agent.id) setManageOpenedFor(agent.id);
   const manageMounted = manageOpenedFor === agent.id;
-  const activity = agentActivityPresentation(agent, def?.name || "the agent");
+  const activityProductName = (agent.computer_profile && getComputerTemplate(agent.computer_profile)?.name) || (agent.type === "linux-desktop" && agent.computer_profile ? "Linux computer" : def?.name) || "the agent";
+  const activity = agentActivityPresentation(agent, activityProductName);
   const setupIssue = provisioning && activity.freshLaunch && Boolean(agent.error?.trim());
   // Every surface verifies the running gateway's auth capability, then POSTs
   // its bearer in the body for an opaque HttpOnly cookie and clean URL.

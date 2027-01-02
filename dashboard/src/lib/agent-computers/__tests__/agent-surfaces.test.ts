@@ -10,6 +10,8 @@ import {
   agentSurfacesFor,
   computerPlacementFor,
   computerSizeLabel,
+  unavailableRequestedTab,
+  visitTabForResource,
 } from "../agent-surfaces";
 import { getAgent } from "@/lib/hivra/agent-catalog";
 
@@ -181,5 +183,171 @@ describe("agentComputerPair (ATT-11)", () => {
     expect(agentComputerPair({ cpu: 2, ram: 4 }).placement).toBeNull();
     expect(agentComputerPairLabel({ cpu: 2, ram: 4 })).toBe("on its own computer (2 CPU / 4 GB)");
     expect(agentComputerPairLabel({})).toBe("on its own computer");
+  });
+});
+
+describe("unavailableRequestedTab", () => {
+  it("defers canonicalization for non-gVisor computers while provisioning so workspace tabs survive setup", () => {
+    for (const requestedTab of ["files", "box", "desktop", "telegram"]) {
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        status: "provisioning",
+        computerSubstrate: "proxmox-kvm",
+        requestedTab,
+        availableTabs: ["manage"],
+      })).toBeNull();
+    }
+  });
+
+  it("canonicalizes genuinely invalid tabs on settled computers while keeping valid workspace and git links", () => {
+    const runningHeadlessTabs = ["box", "files", "manage"] as const;
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "files",
+      availableTabs: runningHeadlessTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "box",
+      availableTabs: runningHeadlessTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "git",
+      availableTabs: runningHeadlessTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: runningHeadlessTabs,
+      attachedChecking: true,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: runningHeadlessTabs,
+      attachedChecking: false,
+    })).toBe("chat");
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "chat",
+      availableTabs: ["chat", ...runningHeadlessTabs],
+      attachedChecking: false,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "desktop",
+      availableTabs: runningHeadlessTabs,
+    })).toBe("desktop");
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "telegram",
+      availableTabs: runningHeadlessTabs,
+    })).toBe("telegram");
+  });
+
+  it("canonicalizes invalid tabs immediately on gVisor sandboxes even while provisioning", () => {
+    for (const requestedTab of ["files", "box", "desktop"]) {
+      expect(unavailableRequestedTab({
+        isComputer: true,
+        status: "provisioning",
+        computerSubstrate: "gvisor",
+        requestedTab,
+        availableTabs: ["manage"],
+      })).toBe(requestedTab);
+    }
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "provisioning",
+      computerSubstrate: "gvisor",
+      requestedTab: "manage",
+      availableTabs: ["manage"],
+    })).toBeNull();
+  });
+
+  it("keeps ?tab=git on agents with Files and flags unknown/unavailable agent surfaces", () => {
+    const cliTabs = ["chat", "terminal", "box", "files", "skills", "telegram", "manage", "desktop"] as const;
+    expect(unavailableRequestedTab({
+      isComputer: false,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "git",
+      availableTabs: cliTabs,
+    })).toBeNull();
+    expect(unavailableRequestedTab({
+      isComputer: false,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "aeon",
+      availableTabs: cliTabs,
+    })).toBe("aeon");
+    expect(unavailableRequestedTab({
+      isComputer: true,
+      status: "running",
+      computerSubstrate: "proxmox-kvm",
+      requestedTab: "not-a-real-tab",
+      availableTabs: ["box", "files", "manage"],
+    })).toBeNull();
+  });
+});
+
+describe("visitTabForResource", () => {
+  it("preserves explicit workspace tabs in Recents while provisioning without poisoning with manage", () => {
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBe("files");
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "box",
+      resolvedTab: "manage",
+    })).toBe("box");
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "ubuntu-server",
+      computerSubstrate: "proxmox-kvm",
+      tab: "desktop",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "windows",
+      computerSubstrate: "proxmox-kvm",
+      tab: "files",
+      resolvedTab: "manage",
+    })).toBeNull();
+    expect(visitTabForResource({
+      isComputer: true,
+      status: "provisioning",
+      computerProfile: "linux-terminal",
+      computerSubstrate: "gvisor",
+      tab: "manage",
+      resolvedTab: "manage",
+    })).toBe("manage");
   });
 });

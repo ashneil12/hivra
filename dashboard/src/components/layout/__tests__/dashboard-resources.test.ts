@@ -66,6 +66,23 @@ describe('dashboard resource projection', () => {
     expect(computer.href).toBe('/dashboard/agent/win?tab=desktop&open=fast');
   });
 
+  it('routes headless Linux computers to ?tab=files and Linux sandboxes to ?tab=manage without Desktop labels', () => {
+    const feed = parseDashboardResources(envelope('hivra', [
+      { id: 'srv', name: 'Linux Box', type: 'linux-desktop', computer_profile: 'ubuntu-server', status: 'provisioning' },
+      { id: 'sbx', name: 'Sandbox', type: 'linux-terminal', computer_profile: 'linux-terminal', status: 'running' },
+    ]), 'hivra');
+    expect(feed.find((resource) => resource.id === 'srv')).toMatchObject({
+      kind: 'computer',
+      description: 'Linux computer',
+      href: '/dashboard/agent/srv?tab=files',
+    });
+    expect(feed.find((resource) => resource.id === 'sbx')).toMatchObject({
+      kind: 'computer',
+      description: 'Linux Sandbox',
+      href: '/dashboard/agent/sbx?tab=manage',
+    });
+  });
+
   it('keeps unknown states truthful and removes deleted resources from either lifecycle field', () => {
     expect(parseDashboardResources(envelope('hermes', [
       { id: 'new', name: 'New state', status: 'awaiting_restore' },
