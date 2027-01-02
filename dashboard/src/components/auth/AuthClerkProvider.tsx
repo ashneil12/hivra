@@ -4,6 +4,7 @@ import {
   analyzeClerkRuntimeEnvironment,
   deriveRuntimeOriginFromHeaders,
 } from '@/lib/clerk-runtime-config';
+import { isDesktopAppUserAgent } from '@/lib/desktop-shell';
 import { AuthLocalSetupPanel } from '@/components/auth/AuthLocalSetupPanel';
 import { AuthClerkProviderClient } from '@/components/auth/AuthClerkProviderClient';
 
@@ -28,5 +29,6 @@ export async function AuthClerkProvider({
     return <AuthLocalSetupPanel runtime={runtime} />;
   }
 
-  return <AuthClerkProviderClient>{children}</AuthClerkProviderClient>;
+  const desktopApp = isDesktopAppUserAgent(requestHeaders.get('user-agent'));
+  return <AuthClerkProviderClient isDesktopApp={desktopApp}>{children}</AuthClerkProviderClient>;
 }

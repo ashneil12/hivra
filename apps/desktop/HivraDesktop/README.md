@@ -26,10 +26,11 @@ The app adds what a browser tab can't:
   paths unquoted and reapplies the MIME default; unusual paths keep the
   specification-compliant form.
 - **1-button Host Mode & Coding-Agent Auto-Connect.** Handles `hivra://host/enable` (lid-closed Host Mode + outbound HTTPS remote terminal and screen capture) and `hivra://agents/connect` (redeems a 1-time code and auto-wires T3 Code, Claude Code, Codex, Cursor, Windsurf, and Antigravity).
-- **External links and pop-ups.** Clicking a `target="_blank"` link on the
-  connection's own origin stays inside the Hivra window. External `http://` and
-  `https://` links open in the system's default browser. `about:blank` pop-ups
-  are allowed for script-driven auth flows; non-HTTP(S) schemes are denied.
+- **External links and pop-ups.** Clicking a `target="_blank"` link on an allowed
+  app route of the connection's own origin stays inside the Hivra window. Same-origin
+  public marketing/docs/legal links and external `http://`/`https://` links open in the
+  system's default browser. `about:blank` pop-ups and non-HTTP(S) schemes are denied so
+  no unmanaged window can bypass the hard route boundary.
 - **Updates** through Tauri's updater, only in builds made with
   `HIVRA_UPDATER_PUBKEY` (the public key update files are signed with). Windows
   and Linux use separate `windows-updates` and `linux-updates` GitHub release

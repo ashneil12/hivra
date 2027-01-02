@@ -137,7 +137,14 @@ function classifyRuntime(metadata: unknown, pathname: string): RuntimeProbe {
   const record = metadata as Record<string, unknown>;
   const agentKind = typeof record.agentKind === "string" ? record.agentKind : null;
   if (record.surfaceAuth === "post-cookie-v1") {
-    const bootId = typeof record.bootId === "string" && BOOT_ID.test(record.bootId) ? record.bootId : null;
+    const rawBootId = typeof record.bootId === "string" && BOOT_ID.test(record.bootId) ? record.bootId : null;
+    const hermesEpoch = (pathname === "/hermes" || pathname === "/hermes/")
+      && typeof record.hermesSurfaceEpoch === "number"
+      && Number.isSafeInteger(record.hermesSurfaceEpoch)
+      && record.hermesSurfaceEpoch >= 0
+      ? record.hermesSurfaceEpoch
+      : null;
+    const bootId = rawBootId && hermesEpoch !== null ? `${rawBootId}:hermes-${hermesEpoch}` : rawBootId;
     const waitingForNative = typeof record.nativeSurface === "string" && record.nativeSurface === pathname
       && record.nativeReady !== true;
     return { status: waitingForNative ? "starting" : "ready", bootId, agentKind, failure: null };

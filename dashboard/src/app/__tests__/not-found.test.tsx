@@ -4,6 +4,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 
 import NotFound from "../not-found";
+import { OfflineHomeLink } from "../offline/OfflineHomeLink";
 
 jest.mock("next/link", () => {
   const MockLink = ({
@@ -48,8 +49,14 @@ jest.mock("@/components/i18n/LocaleProvider", () => ({
 }));
 
 describe("app/not-found", () => {
+  const originalUA = window.navigator.userAgent;
+
   afterEach(() => {
     document.cookie = "__client_uat=; Max-Age=0; path=/";
+    Object.defineProperty(window.navigator, "userAgent", {
+      value: originalUA,
+      configurable: true,
+    });
   });
 
   it("renders a branded 404 inside the Hivra shell with a working back-home link", () => {
@@ -74,5 +81,34 @@ describe("app/not-found", () => {
 
     expect(screen.getByRole("link", { name: /open dashboard/i })).toHaveAttribute("href", "/dashboard");
     expect(screen.queryByRole("link", { name: /back to hivra/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["HivraMac", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 HivraMac/0.3.0"],
+    ["HivraDesktop", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/142 HivraDesktop/0.3.0"],
+  ])("suppresses public marketing chrome and root link in %s desktop shells", (_label, ua) => {
+    Object.defineProperty(window.navigator, "userAgent", {
+      value: ua,
+      configurable: true,
+    });
+    render(<NotFound />);
+
+    expect(screen.queryByTestId("landing-header")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("footer")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /open dashboard/i })).toHaveAttribute("href", "/dashboard");
+    expect(screen.queryByRole("link", { name: /back to hivra/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the /offline home link inside desktop app shells and keeps it in web browsers", () => {
+    const { unmount } = render(<OfflineHomeLink />);
+    expect(screen.getByRole("link", { name: /back to home/i })).toHaveAttribute("href", "/");
+    unmount();
+
+    Object.defineProperty(window.navigator, "userAgent", {
+      value: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 HivraDesktop/0.3.0",
+      configurable: true,
+    });
+    render(<OfflineHomeLink />);
+    expect(screen.queryByRole("link", { name: /back to home/i })).not.toBeInTheDocument();
   });
 });
