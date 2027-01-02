@@ -40,6 +40,11 @@ import { inspectPublicTree } from "./public-tree-hygiene.mjs";
 const REPO_ROOT = realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
 const EXPECTED_APACHE_LICENSE_SHA256 =
   "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30";
+const MAX_DEMO_GIF_BYTES = 3 * 1024 * 1024;
+const MAX_HERO_PNG_BYTES = 2 * 1024 * 1024;
+const MAX_MEDIA_DIMENSION = 16384;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IHDR_TYPE = Buffer.from("IHDR", "ascii");
 
 // Pinned GitHub Action SHAs matching `.github/workflows/public-release-safety.yml`
 const PINNED_CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
@@ -490,10 +495,19 @@ function extractRelativeImports(sourceText) {
   return [...imports];
 }
 
+function matchesPathPrefix(relPath, prefix) {
+  const normalizedRel = String(relPath || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const normalizedPrefix = String(prefix || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  if (!normalizedPrefix) return false;
+  return normalizedRel === normalizedPrefix || normalizedRel.startsWith(`${normalizedPrefix}/`);
+}
+
 export function resolveCliImportClosure(sourceRoot, entryFiles, { excludePrefixes = [] } = {}) {
   const realServicesRoot = realpathSync(path.join(sourceRoot, "services"));
   const cliSrcRoot = path.join(sourceRoot, "services", "hivra-cli", "src");
-  const normalizedExcludes = (excludePrefixes || []).map((p) => String(p || "").replaceAll("\\", "/")).filter(Boolean);
+  const normalizedExcludes = (excludePrefixes || [])
+    .map((p) => String(p || "").replaceAll("\\", "/").replace(/\/+$/, ""))
+    .filter(Boolean);
   const seen = new Set();
   const queue = entryFiles.map((rel) => path.resolve(cliSrcRoot, rel));
 
@@ -512,7 +526,7 @@ export function resolveCliImportClosure(sourceRoot, entryFiles, { excludePrefixe
     if (!relFromRoot.startsWith("services/")) {
       throw new Error(`CLI import closure escaped services/ boundary: ${relFromRoot}`);
     }
-    if (normalizedExcludes.some((prefix) => relFromRoot.startsWith(prefix))) {
+    if (normalizedExcludes.some((prefix) => matchesPathPrefix(relFromRoot, prefix))) {
       continue;
     }
     seen.add(abs);
@@ -521,7 +535,7 @@ export function resolveCliImportClosure(sourceRoot, entryFiles, { excludePrefixe
       const target = path.resolve(path.dirname(abs), specifier);
       if (pathExistsIncludingSymlink(target) && !seen.has(target)) {
         const targetRel = path.relative(sourceRoot, target).replaceAll("\\", "/");
-        if (normalizedExcludes.some((prefix) => targetRel.startsWith(prefix))) {
+        if (normalizedExcludes.some((prefix) => matchesPathPrefix(targetRel, prefix))) {
           continue;
         }
         queue.push(target);
@@ -2674,31 +2688,56 @@ const MEDIA_FORBIDDEN_LITERALS = [
   { label: "private-key-in-media", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i },
 ];
 
-function isVerifiedMediaAsset(rel, bytes) {
+function isDocsAssetMediaPath(rel) {
   const normalized = String(rel || "").replace(/\\/g, "/");
   const parts = normalized.split("/");
-  if (
-    !normalized.startsWith("docs/assets/") ||
-    parts.some((p) => !p || p === "." || p === "..") ||
-    !Buffer.isBuffer(bytes) ||
-    bytes.length < 12
-  ) {
+  if (!normalized.startsWith("docs/assets/") || parts.some((p) => !p || p === "." || p === "..")) {
+    return false;
+  }
+  const lower = normalized.toLowerCase();
+  return (
+    lower.endsWith(".gif") ||
+    lower.endsWith(".png") ||
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".jpeg") ||
+    lower.endsWith(".webp")
+  );
+}
+
+export function isVerifiedMediaAsset(rel, bytes) {
+  const normalized = String(rel || "").replace(/\\/g, "/");
+  if (!isDocsAssetMediaPath(normalized) || !Buffer.isBuffer(bytes) || bytes.length < 12) {
     return false;
   }
   const lower = normalized.toLowerCase();
   if (lower.endsWith(".gif")) {
+    if (bytes.length < 14 || bytes.length > MAX_DEMO_GIF_BYTES || bytes[bytes.length - 1] !== 0x3b) {
+      return false;
+    }
     const hdr = bytes.subarray(0, 6).toString("ascii");
-    return (hdr === "GIF87a" || hdr === "GIF89a") && bytes.length >= 14 && bytes[bytes.length - 1] === 0x3b;
+    if (hdr !== "GIF87a" && hdr !== "GIF89a") return false;
+    const width = bytes.readUInt16LE(6);
+    const height = bytes.readUInt16LE(8);
+    return width > 0 && width <= MAX_MEDIA_DIMENSION && height > 0 && height <= MAX_MEDIA_DIMENSION;
   }
   if (lower.endsWith(".png")) {
-    return (
-      bytes.length >= 33 &&
-      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
-      bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
-    );
+    if (
+      bytes.length < 45 ||
+      bytes.length > MAX_HERO_PNG_BYTES ||
+      !bytes.subarray(0, 8).equals(PNG_SIGNATURE) ||
+      bytes.readUInt32BE(8) !== 13 ||
+      !bytes.subarray(12, 16).equals(PNG_IHDR_TYPE) ||
+      !bytes.subarray(bytes.length - 12).equals(PNG_IEND_CHUNK)
+    ) {
+      return false;
+    }
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    return width > 0 && width <= MAX_MEDIA_DIMENSION && height > 0 && height <= MAX_MEDIA_DIMENSION;
   }
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
     return (
+      bytes.length <= MAX_HERO_PNG_BYTES &&
       bytes[0] === 0xff &&
       bytes[1] === 0xd8 &&
       bytes[2] === 0xff &&
@@ -2708,6 +2747,7 @@ function isVerifiedMediaAsset(rel, bytes) {
   }
   if (lower.endsWith(".webp")) {
     return (
+      bytes.length <= MAX_HERO_PNG_BYTES &&
       bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
       bytes.subarray(8, 12).toString("ascii") === "WEBP" &&
       bytes.readUInt32LE(4) === bytes.length - 8
@@ -2721,7 +2761,22 @@ export function scanForbiddenStandaloneContent(stageDir, relPaths) {
   for (const rel of relPaths) {
     const abs = path.join(stageDir, rel);
     const bytes = readFileSync(abs);
-    if (isVerifiedMediaAsset(rel, bytes)) {
+    if (isDocsAssetMediaPath(rel)) {
+      if (!isVerifiedMediaAsset(rel, bytes)) {
+        violations.push({ path: rel, rule: "invalid-media-asset" });
+        if (!bytes.includes(0)) {
+          const text = bytes.toString("utf8");
+          for (const rule of FORBIDDEN_STANDALONE_STRINGS) {
+            if (rule.matchPath && !rule.matchPath(rel)) continue;
+            if (rule.onlyFiles && !rule.onlyFiles.has(rel)) continue;
+            if (rule.exemptFiles && rule.exemptFiles.has(rel)) continue;
+            if (rule.pattern.test(text)) {
+              violations.push({ path: rel, rule: rule.label });
+            }
+          }
+        }
+        continue;
+      }
       const latin1 = bytes.toString("latin1");
       for (const rule of MEDIA_FORBIDDEN_LITERALS) {
         if (rule.pattern.test(latin1)) {
@@ -2870,6 +2925,32 @@ function finalizeAndVerifyStage({
   stagedEntries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const manifestHash = sha256(Buffer.from(JSON.stringify(stagedEntries), "utf8"));
 
+  if (!spec.isDriveAdapter) {
+    const readmeText = readFileSync(path.join(stageDir, "README.md"), "utf8");
+    const requiredAssets = [
+      { rel: "docs/assets/demo.gif", maxBytes: MAX_DEMO_GIF_BYTES, label: "GIF" },
+      { rel: "docs/assets/hero-dark.png", maxBytes: MAX_HERO_PNG_BYTES, label: "PNG" },
+      { rel: "docs/assets/hero-light.png", maxBytes: MAX_HERO_PNG_BYTES, label: "PNG" },
+    ];
+    for (const asset of requiredAssets) {
+      if (!stagedEntries.some((e) => e.path === asset.rel)) {
+        throw new Error(`[${spec.repoName}] Standalone staging requires ${asset.rel}.`);
+      }
+      const assetBytes = readFileSync(path.join(stageDir, asset.rel));
+      if (assetBytes.length > asset.maxBytes) {
+        throw new Error(
+          `[${spec.repoName}] Staged ${asset.rel} exceeds ${Math.round(asset.maxBytes / (1024 * 1024))} MB limit (${assetBytes.length} bytes).`,
+        );
+      }
+      if (!isVerifiedMediaAsset(asset.rel, assetBytes)) {
+        throw new Error(`[${spec.repoName}] Staged ${asset.rel} failed ${asset.label} asset validation.`);
+      }
+      if (!readmeText.includes(asset.rel)) {
+        throw new Error(`[${spec.repoName}] Standalone README.md must reference ${asset.rel}.`);
+      }
+    }
+  }
+
   // Initialize local-only git index (zero remotes, zero push) so inspectPublicTree verifies exact tracked files
   const gitEnv = {
     ...process.env,
@@ -2948,7 +3029,7 @@ function finalizeAndVerifyStage({
     }
     const leakedMediaPaths = packEntries[0].files
       .map((f) => String(f.path || ""))
-      .filter((p) => p.startsWith("docs/assets/"));
+      .filter((p) => /(?:^|\/)docs\/assets\//.test(p));
     if (leakedMediaPaths.length > 0) {
       throw new Error(
         `[${spec.repoName}] npm pack tarball contains forbidden docs/assets media files: ${JSON.stringify(leakedMediaPaths)}`,

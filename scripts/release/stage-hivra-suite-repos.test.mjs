@@ -8,11 +8,28 @@ import { test } from "node:test";
 import {
   SUITE_REPO_NAMES,
   assertSafeStageDir,
+  isVerifiedMediaAsset,
   parseCliArgs,
+  resolveCliImportClosure,
   scanForbiddenStandaloneContent,
   stageHivraSuiteRepos,
   stageSingleSuiteRepo,
 } from "./stage-hivra-suite-repos.mjs";
+
+function makeValidPng(width = 1, height = 1, extraPayload = Buffer.alloc(0)) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdrLen = Buffer.alloc(4);
+  ihdrLen.writeUInt32BE(13, 0);
+  const ihdrType = Buffer.from("IHDR", "ascii");
+  const ihdrData = Buffer.alloc(13);
+  ihdrData.writeUInt32BE(width, 0);
+  ihdrData.writeUInt32BE(height, 4);
+  ihdrData[8] = 8;
+  ihdrData[9] = 6;
+  const ihdrCrc = Buffer.alloc(4);
+  const iend = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  return Buffer.concat([sig, ihdrLen, ihdrType, ihdrData, ihdrCrc, extraPayload, iend]);
+}
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const HAS_GITLEAKS = spawnSync("gitleaks", ["version"], { stdio: "ignore" }).status === 0;
@@ -436,8 +453,20 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
       Buffer.from([0x3b]),
     ]);
     fs.writeFileSync(path.join(tmp, "docs/assets/demo.gif"), validGif);
+    fs.writeFileSync(path.join(tmp, "docs/assets/hero-dark.png"), makeValidPng(1280, 640));
     fs.writeFileSync(path.join(tmp, "docs/assets/fake.gif"), Buffer.from("NOTGIF\0ashneil12/hivra-cloud"));
     fs.writeFileSync(path.join(tmp, "docs/assets/fake-text.gif"), "ashneil12/hivra-cloud\n");
+    fs.writeFileSync(path.join(tmp, "docs/assets/ascii-stub.gif"), "NOT_A_GIF\n");
+    fs.writeFileSync(
+      path.join(tmp, "docs/assets/lfs-hero.png"),
+      "version https://git-lfs.github.com/spec/v1\noid sha256:0000000000000000000000000000000000000000000000000000000000000000\nsize 12345\n",
+    );
+    const forgedPng = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from("ARBITRARY_NON_IHDR_PAYLOAD_TEXT", "ascii"),
+      Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]),
+    ]);
+    fs.writeFileSync(path.join(tmp, "docs/assets/forged.png"), forgedPng);
     fs.writeFileSync(path.join(tmp, "docs/assets/truncated.gif"), truncatedGif);
     fs.writeFileSync(path.join(tmp, "docs/assets/smuggled.gif"), smuggledGif);
     fs.writeFileSync(path.join(tmp, "docs/assets/key-smuggle.gif"), keyGif);
@@ -445,10 +474,22 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
     fs.writeFileSync(path.join(tmp, "src/smuggle.mjs"), Buffer.from("export const repo = 'ashneil12/hivra-cloud';\0"));
     fs.writeFileSync(path.join(tmp, "src/disguised.gif"), validGif);
 
+    assert.equal(isVerifiedMediaAsset("docs/assets/hero-dark.png", makeValidPng(1280, 640)), true);
+    assert.equal(isVerifiedMediaAsset("docs/assets/forged.png", forgedPng), false);
+    assert.equal(isVerifiedMediaAsset("docs/assets/zero.png", makeValidPng(0, 640)), false);
+    assert.equal(
+      isVerifiedMediaAsset("docs/assets/oversized.png", makeValidPng(1280, 640, Buffer.alloc(2 * 1024 * 1024))),
+      false,
+    );
+
     const mediaViolations = scanForbiddenStandaloneContent(tmp, [
       "docs/assets/demo.gif",
+      "docs/assets/hero-dark.png",
       "docs/assets/fake.gif",
       "docs/assets/fake-text.gif",
+      "docs/assets/ascii-stub.gif",
+      "docs/assets/lfs-hero.png",
+      "docs/assets/forged.png",
       "docs/assets/truncated.gif",
       "docs/assets/smuggled.gif",
       "docs/assets/key-smuggle.gif",
@@ -458,8 +499,13 @@ test("scanForbiddenStandaloneContent blocks leaked private domains, private repo
       "src/disguised.gif",
     ]);
     assert.deepEqual(mediaViolations, [
-      { path: "docs/assets/fake.gif", rule: "unexpected-binary-file" },
+      { path: "docs/assets/fake.gif", rule: "invalid-media-asset" },
+      { path: "docs/assets/fake-text.gif", rule: "invalid-media-asset" },
       { path: "docs/assets/fake-text.gif", rule: "private-managed-repo-ref" },
+      { path: "docs/assets/ascii-stub.gif", rule: "invalid-media-asset" },
+      { path: "docs/assets/lfs-hero.png", rule: "invalid-media-asset" },
+      { path: "docs/assets/forged.png", rule: "invalid-media-asset" },
+      { path: "docs/assets/truncated.gif", rule: "invalid-media-asset" },
       { path: "docs/assets/truncated.gif", rule: "private-managed-repo-ref" },
       { path: "docs/assets/smuggled.gif", rule: "private-repo-in-media" },
       { path: "docs/assets/key-smuggle.gif", rule: "private-key-in-media" },
@@ -602,6 +648,28 @@ test("stageSingleSuiteRepo rejects tarballs leaking CI/test files and cleans up 
       /forbidden docs\/assets media files/,
     );
     assert.equal(fs.existsSync(mediaLeakyOut), false, "Failed docs/assets pack verification must remove --out");
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("resolveCliImportClosure applies excludePrefixes on strict path-segment boundaries", () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-suite-exclude-"));
+  try {
+    const cliSrc = path.join(parent, "services/hivra-cli/src");
+    fs.mkdirSync(path.join(cliSrc, "cua"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cliSrc, "entry.mjs"),
+      'import "./cua/index.mjs";\nimport "./cua-helper.mjs";\n',
+    );
+    fs.writeFileSync(path.join(cliSrc, "cua/index.mjs"), "export const excluded = true;\n");
+    fs.writeFileSync(path.join(cliSrc, "cua-helper.mjs"), "export const kept = true;\n");
+
+    const closure = resolveCliImportClosure(parent, ["entry.mjs"], {
+      excludePrefixes: ["services/hivra-cli/src/cua"],
+    });
+    const rels = closure.map((f) => f.rel);
+    assert.deepEqual(rels, ["services/hivra-cli/src/cua-helper.mjs", "services/hivra-cli/src/entry.mjs"]);
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }

@@ -814,8 +814,10 @@ export async function runQaPlan({
 
     if (!cuaBackend && ranDesktopCua) {
       const cua = await loadCuaModule().catch(() => null);
-      if (cua?.stopAllCuaBackends) {
-        await cua.stopAllCuaBackends().catch(() => {});
+      if (typeof cua?.stopAllCuaBackends === "function") {
+        try {
+          await cua.stopAllCuaBackends();
+        } catch {}
       }
     }
 
@@ -945,8 +947,10 @@ export async function runQaPlan({
   } finally {
     if (!cuaBackend && ranDesktopCua) {
       const cua = await loadCuaModule().catch(() => null);
-      if (cua?.stopAllCuaBackends) {
-        await cua.stopAllCuaBackends().catch(() => {});
+      if (typeof cua?.stopAllCuaBackends === "function") {
+        try {
+          await cua.stopAllCuaBackends();
+        } catch {}
       }
     }
     teardownResult = await target.teardown().catch((err) => ({
