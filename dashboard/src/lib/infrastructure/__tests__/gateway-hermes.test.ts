@@ -734,4 +734,321 @@ describe("gateway Hermes mount", () => {
     expect(locked.headers["x-hivra-hermes-unavailable"]).toBe("update_lock");
     expect(hermesCalls.length).toBe(callsBefore);
   });
+
+  it("holds /hermes-sign-in on an auto-refresh retry page during brief hermes-gateway /restart and recovers automatically", async () => {
+    const now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    const dashboard = await upstream({ type: "text/html; charset=utf-8", body: "<!doctype html><p>Open Hermes from your terminal</p>" });
+    const web = await webapp();
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await settle(port, web);
+    const metaBefore = await request(port, "/api/meta", {}, { auth: false });
+    expect(metaBefore.json.hermesSurfaceEpoch).toBe(1);
+
+    // Simulate Telegram /restart dropping hermes-gateway (port 9120) momentarily.
+    await web.stop();
+    const callsBeforeRestart = hermesCalls.length;
+    const holdSignIn = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(holdSignIn.status).toBe(503);
+    expect(holdSignIn.headers["retry-after"]).toBe("3");
+    expect(holdSignIn.headers["x-hivra-hermes-unavailable"]).toBe("loopback_connection_refused");
+    expect(holdSignIn.text).toContain('meta http-equiv="refresh" content="3;url=/hermes-sign-in"');
+    expect(holdSignIn.text).not.toContain("Open Hermes from your terminal");
+    expect(hermesCalls.length).toBe(callsBeforeRestart);
+    expect(dashboard.http.filter((e) => e.url === "/")).toHaveLength(0);
+
+    // Authenticated browser reload on /hermes/ bounces to /hermes-sign-in instead of landing on unsigned port 9119.
+    const bounced = await request(port, "/hermes/", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(bounced.status).toBe(303);
+    expect(bounced.headers.location).toBe("/hermes-sign-in");
+
+    // Once hermes-gateway finishes restarting, /hermes-sign-in mints a fresh launch link and /api/meta advances hermesSurfaceEpoch.
+    await web.start();
+    const recovered = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(recovered.status).toBe(303);
+    expect(recovered.headers.location).toBe(`/hermes/webapp/launch#ticket=${"T".repeat(43)}`);
+    const metaAfter = await request(port, "/api/meta", {}, { auth: false });
+    expect(metaAfter.json.hermesSurfaceEpoch).toBe(2);
+  });
+
+  it("honors webapp.enabled in config.yaml at boot with a bounded hold window before falling back", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    fs.mkdirSync(path.join(home, ".hermes"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".hermes", "config.yaml"), "model:\n  default: demo\nwebapp:\n  enabled: true\n  host: 127.0.0.1\n");
+    const dashboard = await upstream({ type: "text/html; charset=utf-8", body: "<!doctype html><title>Dashboard</title>" });
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(await closedPort()) }, clock);
+
+    const held = await request(port, "/hermes-sign-in", { Accept: "text/html" });
+    expect(held.status).toBe(503);
+    expect(held.text).toContain('content="3;url=/hermes-sign-in"');
+
+    // Past the 60s bounded hold window, /hermes-sign-in exits hold and falls back cleanly with a one-shot landing cookie.
+    now += 61_000;
+    const fallback = await request(port, "/hermes-sign-in", { Accept: "text/html" });
+    expect(fallback.status).toBe(303);
+    expect(fallback.headers.location).toBe("/hermes/");
+    const landCookie = (fallback.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_land="));
+    expect(landCookie).toBeDefined();
+    const landed = await request(port, "/hermes/", { Accept: "text/html", Cookie: landCookie! });
+    expect(landed.status).toBe(200);
+    expect(landed.text).toContain("<title>Dashboard</title>");
+  });
+
+  it("auto-bounces authenticated /hermes and /hermes/ HTML navigations loop-safely across /hermes/webapp/launch and isolates sessions", async () => {
+    const dashboard = await upstream();
+    const web = await upstream({ type: "text/html; charset=utf-8", body: "<!doctype html><title>Hermes Webapp</title>" });
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(web.port) });
+    await settle(port, web);
+
+    const bootSession = async () => {
+      const res = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+        auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+      });
+      return res.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
+    };
+    const cookieA = await bootSession();
+    const cookieB = await bootSession();
+
+    // Direct /hermes and /hermes/ browser navigations bounce through /hermes-sign-in.
+    for (const entry of ["/hermes", "/hermes/"]) {
+      const bounce = await request(port, entry, { Cookie: cookieA, Accept: "text/html", "Sec-Fetch-Mode": "navigate" }, { auth: false });
+      expect(bounce.status).toBe(303);
+      expect(bounce.headers.location).toBe("/hermes-sign-in");
+    }
+
+    // Non-navigation fetches (e.g. CORS/XHR) are NOT bounced.
+    const corsFetch = await request(port, "/hermes/", { Cookie: cookieA, Accept: "text/html", "Sec-Fetch-Mode": "cors" }, { auth: false });
+    expect(corsFetch.status).toBe(200);
+
+    // /hermes/webapp/launch strips frame-ancestors & X-Frame-Options, then POST /hermes/webapp/window-session sets the one-shot landing cookie.
+    const launch = await request(port, "/hermes/webapp/launch", { Cookie: cookieA, Accept: "text/html" }, { auth: false });
+    expect(launch.status).toBe(200);
+    expect(launch.headers["x-frame-options"]).toBeUndefined();
+    expect(launch.headers["content-security-policy"]).toBe("default-src 'none'; script-src 'self'");
+
+    const exchanged = await request(port, "/hermes/webapp/window-session", {
+      Cookie: cookieA, Origin: "https://box.hivra.test", "X-Hermes-Window-Ticket": "T".repeat(43),
+    }, { auth: false, method: "POST" });
+    expect(exchanged.status).toBe(200);
+    const landCookie = (exchanged.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_land="));
+    expect(landCookie).toBeDefined();
+
+    // Session B cannot redeem Session A's landing cookie.
+    const wrongOwner = await request(port, "/hermes/", {
+      Cookie: `${cookieB}; ${landCookie}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate",
+    }, { auth: false });
+    expect(wrongOwner.status).toBe(303);
+    expect(wrongOwner.headers.location).toBe("/hermes-sign-in");
+
+    // Session A lands on /hermes/ WITHOUT a Referer header (matching Referrer-Policy: no-referrer) with zero loop and scrubs gateway cookies upstream.
+    const beforeLand = web.http.length;
+    const landed = await request(port, "/hermes/?profile=work", {
+      Cookie: `${cookieA}; ${landCookie}; hermes_session=keep`, Accept: "text/html", "Sec-Fetch-Mode": "navigate",
+    }, { auth: false });
+    expect(landed.status).toBe(200);
+    expect(landed.text).toContain("Hermes Webapp");
+    expect((landed.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_land=;") && c.includes("Max-Age=0"))).toBe(true);
+    expect(web.http[beforeLand].headers.cookie).toBe("hermes_session=keep");
+    expect(web.http[beforeLand].url).toBe("/?profile=work");
+
+    // Subsequent reload (even replaying the consumed cookie) bounces back to /hermes-sign-in cleanly.
+    const reload = await request(port, "/hermes/", {
+      Cookie: `${cookieA}; ${landCookie}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate",
+    }, { auth: false });
+    expect(reload.status).toBe(303);
+    expect(reload.headers.location).toBe("/hermes-sign-in");
+  });
+
+  it("handles non-loopback webapp sign-in gates and bounded transient hermes webapp startup failures without logging tickets", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    const web = await webapp();
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(await closedPort()), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await settle(port, web);
+
+    // Non-loopback webapp.host (e.g. Tailscale/LAN) prints a dashboard sign-in URL instead of /webapp/launch#ticket=...
+    webappOutput = "Open the Webapp and sign in with your dashboard account: https://tailnet.example:9120\n";
+    const gated = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(gated.status).toBe(303);
+    expect(gated.headers.location).toBe("/hermes/");
+    const gatedLand = (gated.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_land="));
+    expect(gatedLand).toBeDefined();
+    expect((await request(port, "/hermes/", { Accept: "text/html", "Sec-Fetch-Mode": "navigate", Cookie: gatedLand! })).status).toBe(200);
+
+    // Transient gateway startup message holds with 503 auto-refresh, then recovers cleanly once a ticket is printed.
+    webappOutput = "The gateway is still starting the Webapp. Run hermes webapp --status again in a moment.\n";
+    const starting = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(starting.status).toBe(503);
+    expect(starting.headers["x-hivra-hermes-unavailable"]).toBe("loopback_connection_error");
+    expect(starting.text).toContain('content="3;url=/hermes-sign-in"');
+
+    const freshTicket = "Z".repeat(43);
+    webappOutput = `  http://127.0.0.1:9120/webapp/launch#ticket=${freshTicket}\n`;
+    const ok = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(ok.status).toBe(303);
+    expect(ok.headers.location).toBe(`/hermes/webapp/launch#ticket=${freshTicket}`);
+    const watchdog = await request(port, "/api/surface-watchdog");
+    expect(watchdog.text).not.toContain(freshTicket);
+
+    // Persistent failure exits the bounded 60s hold window instead of looping forever.
+    webappOutput = null;
+    expect((await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" })).status).toBe(503);
+    now += 61_000;
+    const escaped = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(escaped.status).toBe(303);
+    expect(escaped.headers.location).toBe("/hermes/");
+  });
+
+  it("mints a loopback launch ticket for port 9119 dashboard fallback without exposing hermes-desktop-token", async () => {
+    const mintedTicket = "D".repeat(43);
+    const seenDashboard: Seen[] = [];
+    const sockets = new Set<net.Socket>();
+    const dashboardServer = http.createServer((req, res) => {
+      seenDashboard.push({ url: req.url ?? "", headers: req.headers });
+      if (req.method === "POST" && req.url === "/api/webapp/window-ticket") {
+        if (req.headers["x-hermes-session-token"] !== DASHBOARD_TOKEN) { res.writeHead(401).end(); return; }
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ticket: mintedTicket }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/webapp/window-session") {
+        if (req.headers["x-hermes-window-ticket"] !== mintedTicket) { res.writeHead(403).end(); return; }
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ token: "dashboard-session" }));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; frame-ancestors 'none'",
+      }).end("<!doctype html><title>Hermes Dashboard</title>");
+    });
+    dashboardServer.on("connection", (s) => sockets.add(s));
+    dashboardServer.listen(0, "127.0.0.1");
+    await once(dashboardServer, "listening");
+    const dashboardPort = (dashboardServer.address() as AddressInfo).port;
+    closers.push(async () => { for (const s of sockets) s.destroy(); await new Promise<void>((r) => dashboardServer.close(() => r())); });
+
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboardPort), HERMES_WEBAPP_PORT: String(await closedPort()) });
+    fs.writeFileSync(path.join(home, ".hivra", "hermes-desktop-token"), DASHBOARD_TOKEN + "\n", { mode: 0o600 });
+
+    const bootstrap = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const sessionCookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
+
+    // /hermes-sign-in mints a ticket on port 9119 and issues __Host-hivra_hermes_launch without leaking DASHBOARD_TOKEN.
+    const signIn = await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate" }, { auth: false });
+    expect(signIn.status).toBe(303);
+    expect(signIn.headers.location).toBe(`/hermes/webapp/launch#ticket=${mintedTicket}`);
+    expect(JSON.stringify(signIn.headers)).not.toContain(DASHBOARD_TOKEN);
+    const launchCookie = (signIn.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_launch="));
+    expect(launchCookie).toBeDefined();
+
+    // GET /hermes/webapp/launch and POST /hermes/webapp/window-session route to port 9119 (not closed 9120), stripping frame-ancestors & gateway cookies.
+    const launchPage = await request(port, "/hermes/webapp/launch", { Cookie: `${sessionCookie}; ${launchCookie}`, Accept: "text/html" }, { auth: false });
+    expect(launchPage.status).toBe(200);
+    expect(launchPage.headers["x-frame-options"]).toBeUndefined();
+    expect(launchPage.headers["content-security-policy"]).toBe("default-src 'none'; script-src 'self'");
+    expect(seenDashboard.find((e) => e.url === "/webapp/launch")?.headers.cookie).toBeUndefined();
+
+    const exchanged = await request(port, "/hermes/webapp/window-session", {
+      Cookie: `${sessionCookie}; ${launchCookie}`, Origin: "https://box.hivra.test", "X-Hermes-Window-Ticket": mintedTicket,
+    }, { auth: false, method: "POST" });
+    expect(exchanged.status).toBe(200);
+    expect(exchanged.json).toEqual({ token: "dashboard-session" });
+    const setCookies = exchanged.headers["set-cookie"] ?? [];
+    expect(setCookies.some((c) => c.startsWith("__Host-hivra_hermes_launch=;") && c.includes("Max-Age=0"))).toBe(true);
+    const landCookie = setCookies.map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_land="));
+    expect(landCookie).toBeDefined();
+
+    // Landing on /hermes/ with the one-shot land cookie loads the signed-in dashboard directly.
+    const landed = await request(port, "/hermes/", {
+      Cookie: `${sessionCookie}; ${landCookie}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate",
+    }, { auth: false });
+    expect(landed.status).toBe(200);
+    expect(landed.text).toContain("Hermes Dashboard");
+    expect(landed.text).not.toContain(DASHBOARD_TOKEN);
+  });
+
+  it("hardens client-aborted /hermes/* requests, mid-body port 9119 ticket resets, background /api/meta reads, and non-navigate /hermes-sign-in CSRF", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    const dashboardSockets = new Set<net.Socket>();
+    const brokenTicketDashboard = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/api/webapp/window-ticket") {
+        // Send 200 headers then immediately destroy socket mid-body to verify no hang.
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "100" });
+        res.write('{"ticket":');
+        res.socket?.destroy();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Fallback Dashboard</title>");
+    });
+    brokenTicketDashboard.on("connection", (s) => dashboardSockets.add(s));
+    brokenTicketDashboard.listen(0, "127.0.0.1");
+    await once(brokenTicketDashboard, "listening");
+    const brokenDashPort = (brokenTicketDashboard.address() as AddressInfo).port;
+    closers.push(async () => { for (const s of dashboardSockets) s.destroy(); await new Promise<void>((r) => brokenTicketDashboard.close(() => r())); });
+
+    // Stalling upstream endpoint on Webapp for testing client-aborted request isolation.
+    const webSockets = new Set<net.Socket>();
+    const webSeen: string[] = [];
+    const webServer = http.createServer((req, res) => {
+      webSeen.push(req.url ?? "");
+      if (req.url === "/slow") {
+        // Never reply; client aborts before headers arrive.
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Webapp OK</title>");
+    });
+    webServer.on("connection", (s) => webSockets.add(s));
+    webServer.listen(0, "127.0.0.1");
+    await once(webServer, "listening");
+    const webPort = (webServer.address() as AddressInfo).port;
+    closers.push(async () => { for (const s of webSockets) s.destroy(); await new Promise<void>((r) => webServer.close(() => r())); });
+
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(brokenDashPort), HERMES_WEBAPP_PORT: String(webPort) }, clock);
+    // Wait for initial probe to mark webapp serving.
+    for (let i = 0; i < 40 && webSeen.length === 0; i += 1) await new Promise((r) => setTimeout(r, 15));
+    const epochBeforeAbort = (await request(port, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch;
+    expect(epochBeforeAbort).toBe(1);
+
+    // Client-aborted request to /hermes/slow must NOT flip hermesWebappServing=false or misroute subsequent requests to 9119.
+    await new Promise<void>((resolve) => {
+      const req = http.request({
+        hostname: "127.0.0.1", port, path: "/hermes/slow", method: "GET", agent: false,
+        headers: { Host: "box.hivra.test", Authorization: `Bearer ${TOKEN}` },
+      });
+      req.on("error", () => resolve());
+      req.end();
+      setTimeout(() => { req.destroy(); resolve(); }, 30);
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const afterAbort = await request(port, "/hermes/api/ping");
+    expect(afterAbort.status).toBe(200);
+    expect(afterAbort.text).toContain("Webapp OK");
+    expect((await request(port, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch).toBe(epochBeforeAbort);
+
+    // Background /api/meta reads (X-Hivra-Background: 1) must NOT trigger checkHermesWebapp probes.
+    const probesBeforeBg = webSeen.filter((u) => u === "/").length;
+    now += 10_000;
+    expect((await request(port, "/api/meta", { "X-Hivra-Background": "1" }, { auth: false })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(webSeen.filter((u) => u === "/").length).toBe(probesBeforeBg);
+
+    // Cookie-authenticated non-navigate subresource fetch to /hermes-sign-in is rejected with 403 (Fetch Metadata CSRF defense).
+    const bootstrap = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const sessionCookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, "Sec-Fetch-Mode": "cors" }, { auth: false })).status).toBe(403);
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, "Sec-Fetch-Mode": "no-cors" }, { auth: false })).status).toBe(403);
+
+    // Mid-body socket reset on port 9119 /api/webapp/window-ticket resolves cleanly to /hermes/ fallback instead of hanging.
+    const fallbackPort = await boot("hermes", { HERMES_DASHBOARD_PORT: String(brokenDashPort), HERMES_WEBAPP_PORT: String(await closedPort()) });
+    fs.writeFileSync(path.join(home, ".hivra", "hermes-desktop-token"), DASHBOARD_TOKEN + "\n", { mode: 0o600 });
+    const fallbackSignIn = await request(fallbackPort, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(fallbackSignIn.status).toBe(303);
+    expect(fallbackSignIn.headers.location).toBe("/hermes/");
+  });
 });

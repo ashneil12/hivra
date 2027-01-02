@@ -4,6 +4,7 @@ import {
 } from "@/lib/infrastructure/host-capacity-policy";
 import canaryMemoryOvercommitRelease from "../../../provisioner-releases/2026.11.28.2.json";
 import zswapAdmissionRelease from "../../../provisioner-releases/2026.12.29.2.json";
+import hermesRestartRecoveryRelease from "../../../provisioner-releases/2027.01.02.1.json";
 
 export interface WakeOvercommitAdmission {
   grant: CanaryMemoryOvercommit;
@@ -20,7 +21,10 @@ export function resolveCanaryOvercommitAdmission(grant: CanaryMemoryOvercommit):
   return {
     grant,
     helperSha256: helper.sha256,
-    helperSha256ByVersion: { [zswapAdmissionRelease.version]: zswapHelper.sha256 },
+    helperSha256ByVersion: {
+      [zswapAdmissionRelease.version]: zswapHelper.sha256,
+      [hermesRestartRecoveryRelease.version]: zswapHelper.sha256,
+    },
   };
 }
 
