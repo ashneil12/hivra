@@ -507,7 +507,7 @@
     "dashboard/provisioner/remote-desktop/broker.cjs": 903,
     "dashboard/provisioner/remote-desktop/install-guest.py": 1287,
     "dashboard/provisioner/remote-desktop/omarchy-native-supervisor.py": 1410,
-    "services/hivra-agent-link/src/cli.mjs": 1882,
+    "services/hivra-agent-link/src/cli.mjs": 2042,
     "services/hivra-cli/src/access.mjs": 863,
     "services/hivra-cli/src/accountability/diff-audit.mjs": 826,
     "services/hivra-cli/src/agent-installer.mjs": 1394,

@@ -265,4 +265,159 @@ describe("pr-bloat-ratchet Stage 2 regression guards (#1870)", () => {
     expect(nonGod).toHaveLength(1);
     expect(nonGod[0].category).toBe("explicitAny");
   });
+
+  test("Pass 3: lexer handles JSX backtick, JSX quote wrapping expr, regex with quotes/backticks, JSX slash exprs, and linear unclosed /[", () => {
+    expect(
+      prBloat.countMockSpyCalls(
+        'export const el = <span>a`</span>;\njest.mock("x"); jest.fn(); jest.spyOn(console, "log");\n',
+        "dashboard/src/components/__tests__/A.test.tsx"
+      )
+    ).toBe(3);
+    expect(
+      prBloat.countMockSpyCalls(
+        'export const el = <div>" {jest.fn()} {jest.spyOn(console, "log")} "</div>;\n',
+        "dashboard/src/components/__tests__/A.test.tsx"
+      )
+    ).toBe(2);
+    expect(
+      prBloat.countMockSpyCalls(
+        "if (ok) { run(); }\n/can't/.test(x) && jest.fn();\n",
+        "dashboard/src/lib/__tests__/x.test.ts"
+      )
+    ).toBe(1);
+    expect(
+      prBloat.countMockSpyCalls(
+        "const ok = len > /'/.exec(s)!.length && jest.fn();\n",
+        "dashboard/src/lib/__tests__/x.test.ts"
+      )
+    ).toBe(1);
+    expect(
+      prBloat.countMockSpyCalls(
+        "function setup() {}\n/`/.test(input);\nconst a = jest.fn();\nconst b = jest.fn();\nconst c = jest.fn();\n",
+        "dashboard/src/lib/__tests__/x.test.ts"
+      )
+    ).toBe(3);
+    expect(
+      prBloat.countMockSpyCalls(
+        "render(<>/a {jest.fn()} </>);\n",
+        "dashboard/src/components/__tests__/A.test.tsx"
+      )
+    ).toBe(1);
+    expect(
+      prBloat.countMockSpyCalls(
+        '<div data-x="1">/{jest.fn()} {jest.spyOn(console, "log")}/</div>\n',
+        "dashboard/src/components/__tests__/A.test.tsx"
+      )
+    ).toBe(2);
+
+    const t0 = Date.now();
+    prBloat.stripJsCommentsAndStrings("+/[" .repeat(10000), "a.ts");
+    prBloat.stripJsCommentsAndStrings("const x = " + "/[".repeat(8000) + ";", "a.ts");
+    expect(Date.now() - t0).toBeLessThan(250);
+  });
+
+  test("Pass 3: counts multi-line jest.fn, TS inline-object & >240-char generics, bracket/destructured mocks, and hex/octal/binary numRuns", () => {
+    const mocks = [
+      "const a = jest\n  .fn()\n  .mockResolvedValue(1);",
+      "const b = jest.fn<() => { a: number; b: string }>();",
+      "const c = jest.fn<{ id: string; ok: boolean }, [string]>();",
+      "const d = jest.fn<() => Promise<{ ok: boolean; err?: string }>>();",
+      `const e = jest.fn<{\n${"  field: string;\n".repeat(25)}}>();`,
+      'const f = jest["fn"]();',
+      'const { spyOn } = jest; spyOn(console, "log");',
+      "",
+    ].join("\n");
+    expect(prBloat.countMockSpyCalls(mocks, "dashboard/src/lib/__tests__/m.test.ts")).toBe(7);
+
+    expect(
+      prBloat.findMaxPbtNumRuns("fc.assert(p, { numRuns: 0x3e8 });", "dashboard/src/lib/__tests__/p.pbt.test.ts")
+    ).toBe(1000);
+    expect(
+      prBloat.findMaxPbtNumRuns("fc.assert(p, { numRuns: 0o1750 });", "dashboard/src/lib/__tests__/p.pbt.test.ts")
+    ).toBe(1000);
+  });
+
+  test("Pass 3: tmpdir .css reads pass cleanly while multi-line/typed path.join and namespace fs reads are caught, plus git mv from fixtures/ capped", () => {
+    const pureTmpCss = [
+      'import fs from "node:fs";',
+      'import os from "node:os";',
+      'import path from "node:path";',
+      'const dirPath = fs.mkdtempSync(os.tmpdir());',
+      'const css = fs.readFileSync(path.join(dirPath, "assets/site.css"), "utf8");',
+      "expect(css).toBeTruthy();",
+      "",
+    ].join("\n");
+    expect(
+      prBloat.countSourceGrepCalls(pureTmpCss, "dashboard/src/lib/design/__tests__/release-export-boundary.test.ts")
+    ).toBe(0);
+
+    const multilineTarget = [
+      'import fs from "node:fs";',
+      'import os from "node:os";',
+      'import path from "node:path";',
+      "const dir = fs.mkdtempSync(os.tmpdir());",
+      "const target: string = path.join(",
+      "  __dirname,",
+      '  "../../src/app/api/foo/route.ts"',
+      ");",
+      'const s = fs.readFileSync(target, "utf8");',
+      "expect(dir + s).toBeTruthy();",
+      "",
+    ].join("\n");
+    expect(prBloat.countSourceGrepCalls(multilineTarget, "dashboard/src/lib/__tests__/ml.test.ts")).toBe(1);
+
+    const nsFs = [
+      'import * as nodeFs from "node:fs";',
+      'const s = nodeFs.readFileSync("dashboard/src/app/page.tsx", "utf8");',
+      "expect(s).toBeTruthy();",
+      "",
+    ].join("\n");
+    expect(prBloat.countSourceGrepCalls(nsFs, "dashboard/src/lib/__tests__/ns.test.ts")).toBe(1);
+
+    // git mv from non-line-capped fixtures/ into live src/components/ MUST enforce 500L new-file cap
+    const repo = makeTempRepo();
+    try {
+      writeFile(path.join(repo.repoRoot, "dashboard/src/fixtures/big.ts"), makeLines(650));
+      const withFixture = repo.commit("add fixture");
+      repo.git(["mv", "dashboard/src/fixtures/big.ts", "dashboard/src/components/NewHuge.tsx"]);
+      const movedHead = repo.commit("move fixture into live UI");
+      const res = prBloat.analyzePrBloatDiff({
+        repoRoot: repo.repoRoot,
+        baseRef: withFixture,
+        headRef: movedHead,
+      });
+      expect(res.ok).toBe(false);
+      expect(res.violations).toEqual([
+        expect.objectContaining({
+          code: "new_file_line_cap",
+          file: "dashboard/src/components/NewHuge.tsx",
+          actual: 650,
+          allowed: 500,
+        }),
+      ]);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  test("Pass 3 Stage 1 hardening: zero ReDoS on typed var, $-idents, TSX edge cases, fs promises aliases, and quoted numRuns", () => {
+    const t0 = Date.now();
+    const redosSrc = `import { readFileSync } from "node:fs";\nimport { tmpdir } from "node:os";\nconst d = tmpdir();\nconst p:${" ".repeat(6000)}\n;\nreadFileSync(p, "utf8");\n`;
+    expect(prBloat.countSourceGrepCalls(redosSrc, "a.test.ts")).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(200);
+
+    const t1 = Date.now();
+    prBloat.stripJsCommentsAndStrings("}/[".repeat(6000) + "\\\n", "a.ts");
+    expect(Date.now() - t1).toBeLessThan(200);
+
+    expect(prBloat.countMockSpyCalls('const { fn: $fn } = jest; $fn(); const f = jest[`fn`](); const g = jest.fn?.();', "a.test.ts")).toBe(3);
+    expect(prBloat.countMockSpyCalls("const { fn } = jest; jest.\n  fn(); class C { fn() {} }", "a.test.ts")).toBe(1);
+    expect(prBloat.countMockSpyCalls('const el = (\n  <p>\n    Say "hello {jest.fn()} world"\n  </p>\n);', "a.test.tsx")).toBe(1);
+    expect(prBloat.countMockSpyCalls("const html = tag<Props>`<div>hi</div>\n<p>bye</p>`;\nconst fn = jest.fn();", "a.test.tsx")).toBe(1);
+    expect(prBloat.countMockSpyCalls("const chars = [.../`/.source];\nconst fn = jest.fn();", "a.test.ts")).toBe(1);
+    expect(prBloat.countMockSpyCalls('const x = { a: 1 } / f("["); const re = /`/; const fn = jest.fn();', "a.test.ts")).toBe(1);
+    expect(prBloat.countSourceGrepCalls('import { promises as fsAsync } from "node:fs"; await fsAsync.readFile("src/a.ts", "utf8");', "a.test.ts")).toBe(1);
+    expect(prBloat.countSourceGrepCalls('import fs from "node:fs"; import { tmpdir } from "node:os"; const d = tmpdir(); fs.readFileSync(path.join(d, "..", "src", "a.ts"), "utf8");', "a.test.ts")).toBe(1);
+    expect(prBloat.findMaxPbtNumRuns('fc.assert(prop, { "numRuns": 1000 });', "a.test.ts")).toBe(1000);
+  });
 });

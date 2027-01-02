@@ -8,6 +8,8 @@ const {
   countLines,
   formatPrBloatFailure,
   isTestFilePath,
+  scanJsTsSource,
+  stripJsCommentsAndStrings,
 } = require("./pr-bloat-ratchet.cjs");
 let ts = null;
 try {
@@ -47,68 +49,28 @@ const PRIMITIVES_PATH_RE = /(?:^|\/)hooks\/primitives(?:\/|$)/;
 const UI_PATH_RE = /^src\/(?:components|app|hooks|lib\/client)\//;
 const API_PATH_RE = /^src\/app\/api\//;
 
-function stripCommentsAndStringsFallback(source) {
-  let out = "";
-  let i = 0;
-  const len = source.length;
-  while (i < len) {
-    const ch = source[i];
-    const next = source[i + 1];
-    if (ch === "/" && next === "/") {
-      while (i < len && source[i] !== "\n") i += 1;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
-        if (source[i] === "\n") out += "\n";
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      out += quote;
-      i += 1;
-      while (i < len && source[i] !== quote) {
-        if (source[i] === "\\") {
-          if (source[i + 1] === "\n") out += "\n";
-          i += 2;
-          continue;
-        }
-        if (source[i] === "\n") out += "\n";
-        i += 1;
-      }
-      out += quote;
-      i += 1;
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
 function stripCommentsAndStrings(source, relPath = "file.tsx") {
-  if (!ts) return stripCommentsAndStringsFallback(source);
+  if (!ts) return stripJsCommentsAndStrings(source, relPath);
+  const srcNoComments = scanJsTsSource(source, relPath).codeWithoutComments;
   const isTsx = relPath.endsWith(".tsx") || relPath.endsWith(".jsx");
   const sf = ts.createSourceFile(
     relPath,
-    source,
+    srcNoComments,
     ts.ScriptTarget.Latest,
     false,
     isTsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   );
   const ranges = [];
   const collectComments = (pos) => {
-    const leading = ts.getLeadingCommentRanges(source, pos) || [];
+    if (pos < 0 || pos > srcNoComments.length) return;
+    const leading = ts.getLeadingCommentRanges(srcNoComments, pos) || [];
     for (const c of leading) ranges.push([c.pos, c.end]);
-    const trailing = ts.getTrailingCommentRanges(source, pos) || [];
+    const trailing = ts.getTrailingCommentRanges(srcNoComments, pos) || [];
     for (const c of trailing) ranges.push([c.pos, c.end]);
   };
   const visit = (node) => {
     collectComments(node.pos);
+    collectComments(node.end);
     if (
       ts.isStringLiteral(node) ||
       ts.isNoSubstitutionTemplateLiteral(node) ||
@@ -125,7 +87,7 @@ function stripCommentsAndStrings(source, relPath = "file.tsx") {
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  if (ranges.length === 0) return source;
+  if (ranges.length === 0) return srcNoComments;
   ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   const merged = [];
   for (const r of ranges) {
@@ -138,13 +100,13 @@ function stripCommentsAndStrings(source, relPath = "file.tsx") {
   let out = "";
   let cursor = 0;
   for (const [start, end] of merged) {
-    if (start > cursor) out += source.slice(cursor, start);
-    const chunk = source.slice(start, end);
+    if (start > cursor) out += srcNoComments.slice(cursor, start);
+    const chunk = srcNoComments.slice(start, end);
     const newlines = chunk.match(/\n/g);
     out += newlines ? " " + "\n".repeat(newlines.length) + " " : " ";
     cursor = end;
   }
-  if (cursor < source.length) out += source.slice(cursor);
+  if (cursor < srcNoComments.length) out += srcNoComments.slice(cursor);
   return out;
 }
 
@@ -380,17 +342,19 @@ function main(argv = process.argv.slice(2)) {
   const result = evaluateRatchet(baseline, current);
 
   const exemptedGodFiles = hotfixExempt
-    ? result.violations.filter((v) => v.category === "godFileLines")
+    ? result.violations.filter((v) => v.category === "godFileLines" && v.allowed > 0)
     : [];
   const blockingViolations = hotfixExempt
-    ? result.violations.filter((v) => v.category !== "godFileLines")
+    ? result.violations.filter((v) => !(v.category === "godFileLines" && v.allowed > 0))
     : result.violations;
 
   if (exemptedGodFiles.length > 0) {
     const summary = exemptedGodFiles
       .map((v) => `${v.file} (${v.allowed}->${v.actual})`)
       .join(", ");
-    console.log(`AUDIT [slop-ratchet hotfix-exempt] waived godFileLines ceiling for: ${summary}`);
+    console.log(
+      `AUDIT [slop-ratchet hotfix-exempt] waived godFileLines ceiling for: ${summary} (bump slop-ratchet-baseline.json or split before/immediately after merge so post-merge push to canary stays green)`
+    );
   }
 
   if (blockingViolations.length > 0 && !(isWrite && allowIncrease)) {
@@ -400,6 +364,13 @@ function main(argv = process.argv.slice(2)) {
         `  [${v.category}] ${v.file}: ${v.actual} > ceiling ${v.allowed}\n    -> ${v.remediation}`
       );
     }
+    return 1;
+  }
+
+  if (isWrite && exemptedGodFiles.length > 0 && !allowIncrease) {
+    console.error(
+      "FAIL slop-ratchet: refusing --write while --hotfix-exempt waived godFileLines ceilings without explicit --allow-increase."
+    );
     return 1;
   }
 

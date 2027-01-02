@@ -28,6 +28,11 @@
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 const { scanJsTsSource, stripJsCommentsAndStrings } = require("./pr-bloat-lexer.cjs");
+const {
+  countMockSpyCalls: countMockSpyCallsImpl,
+  countSourceGrepCalls: countSourceGrepCallsImpl,
+  findMaxPbtNumRuns: findMaxPbtNumRunsImpl,
+} = require("./pr-bloat-analyzers.cjs");
 
 const ZERO_SHA = /^0+$/;
 const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -41,7 +46,7 @@ const MAX_PR_PBT_NUM_RUNS = 300;
 const LOW_SIGNAL_MOCK_THRESHOLD = 5;
 
 const SKIP_DIR_RE =
-  /(?:^|\/)(?:node_modules|\.next|dist|build|vendor|bin|obj|target|\.git|\.github\/pdd-kit)\//i;
+  /(?:^|\/)(?:node_modules|\.next|dist|build|vendor|bin|obj|target|\.git)\//i;
 const GENERATED_PATH_RE =
   /(?:^|\/)(?:lib\/generated|supabase\/migrations)(?:\/|$)|\.generated\.[cm]?[jt]sx?$/i;
 const FIXTURE_DIR_RE = /(?:^|\/)(?:fixtures?|testdata|__mocks__)(?:\/|$)/i;
@@ -66,30 +71,13 @@ const COMPLIANCE_OR_GUARD_SCANNER_PATTERNS = Object.freeze([
   /^dashboard\/src\/lib\/docs\/__tests__\/docs-registry\.test\.ts$/,
   /^dashboard\/scripts\//,
   /^dashboard\/__tests__\/check-[^/]+\.test\.ts$/,
-  /^dashboard\/__tests__\/(?:slop-ratchet-guards|pr-bloat-ratchet|preflight|hivra-eslint-guards|feature-map-and-verify-cli|pglite-timeout-floor|api-structured-logging-coverage|dependency-security|ast-mutator)\.test\.ts$/,
+  /^dashboard\/__tests__\/(?:slop-ratchet-guards|pr-bloat-ratchet(?:-regressions)?|preflight|hivra-eslint-guards|feature-map-and-verify-cli|pglite-timeout-floor|api-structured-logging-coverage|dependency-security|ast-mutator)\.test\.ts$/,
   /^dashboard\/__tests__\/[^/]+-(?:migration|schema)\.test\.ts$/,
   /^dashboard\/__tests__\/scripts\//,
   /^services\/browser-sidecar\/tests\/dependency-security\.test\.ts$/,
   /^scripts\//,
   /^formal\//,
 ]);
-
-const MOCK_SPY_HEAD_RE =
-  /\b(?:jest\.(?:mock|doMock|unstable_mockModule|spyOn|fn)|vi\.(?:mock|doMock|spyOn|fn)|mock\.(?:module|method|fn)|sinon\.(?:stub|spy|mock))\b/g;
-
-const READ_FILE_EXPLICIT_RE =
-  /(?:^|[^.\w$])(?:(?:fs\.(?:promises\.)?)?readFileSync|(?:fs\.)?promises\.readFile|fs\.readFile)\s*\(/g;
-const READ_FILE_WITH_BARE_RE =
-  /(?:^|[^.\w$])(?:(?:fs\.(?:promises\.)?)?readFileSync|(?:fs\.)?promises\.readFile|(?:fs\.)?readFile)\s*\(/g;
-const FS_IMPORT_HINT_RE = /\b(?:node:)?fs(?:\/promises)?\b/;
-const TMPDIR_USAGE_RE = /\b(?:mkdtempSync|mkdtemp|tmpdir)\s*\(/;
-// Linear, zero-backtracking repo-source path hint checked ONLY on actual
-// readFile/readFileSync argument expressions (never on import/require statements).
-const REPO_ARG_HINT_RE =
-  /(?:\b__dirname\b|\bprocess\.cwd\s*\(|\bimport\.meta\.(?:url|dirname)\b|\.\.[/\\]|(?:^|[/"'`])(?:dashboard\/)?(?:src|components|app|provisioner)\/|\.(?:tsx|jsx|css|scss)(?:["'`]|$)|(?:^|[/"'`])(?:route\.ts|page\.tsx|layout\.tsx)(?:["'`]|$))/;
-
-const PBT_NUM_RUNS_RE =
-  /\bnumRuns\s*:\s*([0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)\b/g;
 
 function trimLeadingSlashes(s) {
   let i = 0;
@@ -292,169 +280,20 @@ function countLines(text) {
   return s.endsWith("\n") ? parts.length - 1 : parts.length;
 }
 
-/**
- * Counts mock/spy call expressions in JS/TS test files, including TypeScript
- * generic invocations like `jest.fn<void, []>()` and `jest.fn<() => Promise<void>>()`.
- */
 function countMockSpyCalls(source, filePath = "test.ts") {
-  if (!isJsTsTestFilePath(filePath)) return 0;
-  const code = scanJsTsSource(source, filePath).codeWithoutStrings;
-  const len = code.length;
-  let count = 0;
-  MOCK_SPY_HEAD_RE.lastIndex = 0;
-  let m;
-  while ((m = MOCK_SPY_HEAD_RE.exec(code)) !== null) {
-    let idx = m.index + m[0].length;
-    while (idx < len && /\s/.test(code[idx])) idx += 1;
-    if (idx < len && code[idx] === "<") {
-      let depth = 0;
-      let scanned = 0;
-      const MAX_GENERIC_SCAN = 240;
-      while (idx < len && scanned < MAX_GENERIC_SCAN) {
-        const ch = code[idx];
-        if (ch === ";") break;
-        if (ch === "=" && code[idx + 1] === ">") {
-          idx += 2;
-          scanned += 2;
-          continue;
-        }
-        if (ch === "<") depth += 1;
-        else if (ch === ">") {
-          depth -= 1;
-          if (depth === 0) {
-            idx += 1;
-            break;
-          }
-        }
-        idx += 1;
-        scanned += 1;
-      }
-      if (depth !== 0) continue;
-      while (idx < len && /\s/.test(code[idx])) idx += 1;
-    }
-    if (idx < len && code[idx] === "(") {
-      count += 1;
-    }
-  }
-  return count;
-}
-
-function extractBalancedParenContent(text, openParenIdx) {
-  const len = text.length;
-  let depth = 0;
-  let inQuote = "";
-  let i = openParenIdx;
-  while (i < len) {
-    const ch = text[i];
-    if (inQuote) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
-      if (ch === inQuote) inQuote = "";
-      else if (inQuote !== "`" && ch === "\n") inQuote = "";
-      i += 1;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      inQuote = ch;
-      i += 1;
-      continue;
-    }
-    if (ch === "(") depth += 1;
-    else if (ch === ")") {
-      depth -= 1;
-      if (depth === 0) {
-        return text.slice(openParenIdx + 1, i);
-      }
-    }
-    i += 1;
-  }
-  return "";
-}
-
-function splitFirstCallArg(argListText) {
-  let depth = 0;
-  let inQuote = "";
-  for (let i = 0; i < argListText.length; i += 1) {
-    const ch = argListText[i];
-    if (inQuote) {
-      if (ch === "\\") {
-        i += 1;
-        continue;
-      }
-      if (ch === inQuote) inQuote = "";
-      else if (inQuote !== "`" && ch === "\n") inQuote = "";
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      inQuote = ch;
-      continue;
-    }
-    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
-    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
-    else if (ch === "," && depth === 0) {
-      return argListText.slice(0, i).trim();
-    }
-  }
-  return argListText.trim();
-}
-
-function identifierAssignedRepoPath(codeWithoutComments, identName) {
-  const escaped = identName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const assignRe = new RegExp(`\\b${escaped}\\s*=\\s*([^;\\n]+)`, "g");
-  let am;
-  while ((am = assignRe.exec(codeWithoutComments)) !== null) {
-    if (REPO_ARG_HINT_RE.test(am[1])) return true;
-  }
-  return false;
+  return countMockSpyCallsImpl(source, filePath, isJsTsTestFilePath);
 }
 
 function countSourceGrepCalls(source, filePath = "test.ts") {
-  const p = normalizePath(filePath);
-  if (!isJsTsTestFilePath(p)) return 0;
-  if (isComplianceOrGuardScannerTest(p) || /\.pglite\.ts$/i.test(p)) return 0;
-  const { codeWithoutComments, codeWithoutStrings } = scanJsTsSource(source, p);
-  const useBareReadFile = FS_IMPORT_HINT_RE.test(codeWithoutComments);
-  const callRe = useBareReadFile ? READ_FILE_WITH_BARE_RE : READ_FILE_EXPLICIT_RE;
-  const hasTmpdir = TMPDIR_USAGE_RE.test(codeWithoutStrings);
-
-  let totalNonStdinReads = 0;
-  let repoTargetingReads = 0;
-  callRe.lastIndex = 0;
-  let m;
-  while ((m = callRe.exec(codeWithoutStrings)) !== null) {
-    const openParenIdx = m.index + m[0].length - 1;
-    const argsText = extractBalancedParenContent(codeWithoutComments, openParenIdx);
-    const firstArg = splitFirstCallArg(argsText);
-    if (firstArg === "0") continue;
-    totalNonStdinReads += 1;
-    if (hasTmpdir) {
-      if (REPO_ARG_HINT_RE.test(firstArg)) {
-        repoTargetingReads += 1;
-      } else {
-        const identMatch = firstArg.match(/^([A-Za-z_$][\w$]*)$/);
-        if (identMatch && identifierAssignedRepoPath(codeWithoutComments, identMatch[1])) {
-          repoTargetingReads += 1;
-        }
-      }
-    }
-  }
-  if (totalNonStdinReads === 0) return 0;
-  return hasTmpdir ? repoTargetingReads : totalNonStdinReads;
+  return countSourceGrepCallsImpl(source, filePath, {
+    normalizePath,
+    isJsTsTestFilePath,
+    isComplianceOrGuardScannerTest,
+  });
 }
 
 function findMaxPbtNumRuns(source, filePath = "test.ts") {
-  if (!isJsTsTestFilePath(filePath)) return 0;
-  const code = scanJsTsSource(source, filePath).codeWithoutStrings;
-  let maxVal = 0;
-  PBT_NUM_RUNS_RE.lastIndex = 0;
-  let m;
-  while ((m = PBT_NUM_RUNS_RE.exec(code)) !== null) {
-    const val = Number(m[1].replace(/_/g, ""));
-    if (Number.isFinite(val) && val > maxVal) maxVal = val;
-  }
-  return maxVal;
+  return findMaxPbtNumRunsImpl(source, filePath, isJsTsTestFilePath);
 }
 
 function maxNewFileCapFor(filePath) {
@@ -517,7 +356,12 @@ function analyzePrBloatDiff({
         `Fail-closed: unable to read git blob for non-deleted regular file "${rawNewPath}" at ${headSha.slice(0, 12)}.`
       );
     }
-    const isNewFile = rec.status === "A" || rec.status === "C";
+    const isNewFile =
+      rec.status === "A" ||
+      rec.status === "C" ||
+      rec.status === "T" ||
+      (rec.status === "R" && !isLineCappedCodeFile(rec.oldPath)) ||
+      (rec.status === "R" && maxNewFileCapFor(file).cap < maxNewFileCapFor(rec.oldPath).cap);
     const baseBlob = isNewFile ? null : readGitBlob(repoRoot, effectiveBase, rawOldPath);
     const headLines = countLines(headBlob);
     const baseLines = baseBlob === null ? 0 : countLines(baseBlob);
@@ -575,7 +419,8 @@ function analyzePrBloatDiff({
     const baseMocks = baseBlob === null ? 0 : countMockSpyCalls(baseBlob, rec.oldPath);
     const movedIntoUiOrApi =
       rec.status === "R" && !isUiOrApiTestPath(rec.oldPath) && isUiOrApiTestPath(file);
-    if (isNewFile || movedIntoUiOrApi) {
+    const movedFromNonTest = rec.status === "R" && !isJsTsTestFilePath(rec.oldPath);
+    if (isNewFile || movedIntoUiOrApi || movedFromNonTest) {
       const isUiOrApi = isUiOrApiTestPath(file);
       const allowedMocks = isUiOrApi ? 0 : MAX_NEW_OTHER_TEST_MOCKS;
       if (headMocks > allowedMocks) {
