@@ -1,7 +1,15 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />
+    <img src="docs/assets/hero-dark.png" alt="Hivra: open-source control plane and local-first CLI for AI agents" width="860" />
+  </picture>
+</p>
+
 # Hivra
 
 <p align="center">
-  <strong>Open-source, self-hostable control plane and local-first CLI for AI agents - with persistent terminals, shared memory, fleet orchestration, and isolated sandboxes.</strong>
+  <strong>Open-source, self-hostable control plane and local-first CLI for AI agents - with persistent terminals, shared memory, fleet orchestration, and encrypted sandboxes.</strong>
 </p>
 
 <p align="center">
@@ -44,7 +52,7 @@ The Windows and Linux desktop app is open source, built with Rust and Tauri in [
 curl -fsSL https://raw.githubusercontent.com/hivra-cloud/hivra/main/self-host/install.sh | bash
 ```
 
-Open `http://127.0.0.1:3000` in your browser to create your local operator account (no Hivra Cloud account required). Prebuilt `ghcr.io/ashneil12/hivra:latest` images target `linux/amd64`; on ARM64 / Apple Silicon hosts, pass `--from-source` from a local checkout below.
+Open `http://127.0.0.1:3000` in your browser to create your local operator account (no Hivra Cloud account required). Prebuilt `ghcr.io/hivra-cloud/hivra:latest` images target `linux/amd64`; on ARM64 / Apple Silicon hosts, pass `--from-source` from a local checkout below.
 
 ### Option 2: Run the CLI or self-host stack directly from a fresh git clone
 
@@ -82,8 +90,8 @@ Read [docs/self-host/QUICKSTART.md](docs/self-host/QUICKSTART.md) for prerequisi
 | Mode | Best for | Entry point |
 | --- | --- | --- |
 | **Self-hosted control plane** | Full local ownership on a laptop, home server, or VPS with local operator auth | [Self-host quickstart](docs/self-host/QUICKSTART.md) |
-| **Bring your own compute** | Running agents on your own Proxmox VE server or pooled home/office hosts | [What ships today](docs/STATUS.md#agents) |
-| **Managed compute** | Zero-infra hosted agents and isolated cloud sandboxes | [Hivra Cloud](https://hivra.cloud) ([status](docs/STATUS.md)) |
+| **Bring your own compute** | Running agents on your own Linux server or pooled home/office hosts | [What ships today](docs/STATUS.md#agents) |
+| **Managed compute** | Zero-infra hosted agents and cloud sandboxes | [Hivra Cloud](https://hivra.cloud) ([status](docs/STATUS.md)) |
 
 ## Architecture & Modular Suite
 
@@ -93,9 +101,9 @@ This monorepo is the single source of truth for the Hivra control plane, CLI, de
 | --- | --- | --- |
 | **Control Plane** | Next.js dashboard, API routes, Supabase migrations, local operator auth, and provisioning | [`dashboard/`](dashboard/README.md) |
 | **Self-Host Stack** | One-command Docker Compose bootstrap (Caddy, PostgreSQL 17, PostgREST, migrations) | [`self-host/`](self-host/README.md) |
-| **Hivra CLI & MCP** | Persistent terminals, agent setup, Host Mode daemon, local memory, mesh, QA, and stdio MCP | [`services/hivra-cli/`](services/hivra-cli/README.md) |
+| **Hivra CLI & MCP** | Persistent terminals, agent setup, Host Mode service, local memory, mesh, QA, and stdio MCP | [`services/hivra-cli/`](services/hivra-cli/README.md) |
 | **Memory & Agent Link** | Cross-agent persistent memory (`hivra-mem`), capture hooks, stdio MCP, and self-hostable graph/worker backends | [`services/hivra-agent-link/`](services/hivra-agent-link/README.md) |
-| **Fleet & Host Connector** | Spare-laptop Host Mode daemon, LAN discovery, tailnet detection, and outbound NAT-friendly Python connector | [`services/host-connector/`](services/host-connector/README.md) |
+| **Fleet & Host Connector** | Spare-laptop Host Mode service, LAN discovery, tailnet detection, and outbound NAT-friendly Python connector | [`services/host-connector/`](services/host-connector/README.md) |
 | **Isolated Sandboxes** | Multi-provider isolated agent sandbox runtime, attestation verification, and tamper-evident audit chains | [`services/hivra-sandbox/`](services/hivra-sandbox/README.md) |
 | **Desktop App** | Open-source native Windows & Linux desktop client | [`apps/desktop/HivraDesktop`](apps/desktop/HivraDesktop) |
 | **Agent Skills** | Public user and coding-agent skills (`hivra-hub`, `hivra-self-host`, `local-model-fine-tuning`) | [`skills/`](skills/) |
@@ -106,7 +114,7 @@ Supported agent runtimes include Hermes, Claude Code, Codex, Aeon, OpenClaw, Age
 
 - `dashboard/` - Next.js control plane, API routes, Supabase migrations, provisioner scripts, and tests.
 - `self-host/` - One-command Docker Compose self-host stack (`install.sh`, Caddy, PostgreSQL 17, PostgREST).
-- `services/` - Hivra CLI, agent-link memory bridge, host connector, isolated sandbox runtime, session daemon, and Cloudflare Workers.
+- `services/` - Hivra CLI, agent-link memory bridge, host connector, encrypted sandbox runtime, persistent session runner, and Cloudflare Workers.
 - `apps/` - Native Windows and Linux desktop client (`apps/desktop/HivraDesktop`).
 - `skills/` - Public coding-agent skills (`hivra-hub`, `hivra-self-host`, [`local-model-fine-tuning`](skills/local-model-fine-tuning/README.md)).
 - `docs/` - Architecture, security model, self-host quickstart, status ledger, and release specifications.
@@ -140,7 +148,7 @@ node scripts/release/public-tree-hygiene.mjs
 node dashboard/scripts/check-test-wiring.cjs
 ```
 
-Open-source feature and fix pull requests target `canary`; `main` receives accepted open-source releases (which build `ghcr.io/ashneil12/hivra`). Merging here never auto-deploys managed hosting. See [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a PR.
+Open-source feature and fix pull requests target `canary`; `main` receives accepted open-source releases (which build `ghcr.io/hivra-cloud/hivra`). Merging here never auto-deploys managed hosting. See [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a PR.
 
 ## Documentation
 
