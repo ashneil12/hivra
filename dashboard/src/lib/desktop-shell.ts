@@ -22,11 +22,18 @@
  * native-workspace.ts stays the only gate for data sent to the app.
  */
 
+import { safeInternalPath } from "./safe-internal-path";
+
 export const DESKTOP_SHELL_ATTRIBUTE = "data-shell" as const;
 export const DESKTOP_SHELL_VALUE = "desktop" as const;
 
 /** A whole product token, so "NotHivraMac/1.0" is not a desktop app. */
 const DESKTOP_USER_AGENT = /(?:^|\s)Hivra(?:Mac|Desktop)\//;
+
+/** Whether a User-Agent string carries a Hivra desktop app product token. Presentation only. */
+export function isDesktopAppUserAgent(userAgent: unknown): boolean {
+  return typeof userAgent === "string" && DESKTOP_USER_AGENT.test(userAgent);
+}
 
 type DesktopHost = {
   __HIVRA_NATIVE_WORKSPACE__?: unknown;
@@ -43,8 +50,7 @@ export function detectDesktopShell(host: DesktopHost): boolean {
 /** Whether this page is in any of a desktop app's web views. Presentation only. */
 export function detectDesktopApp(host: DesktopHost): boolean {
   if (detectDesktopShell(host)) return true;
-  const userAgent = host.navigator?.userAgent;
-  return typeof userAgent === "string" && DESKTOP_USER_AGENT.test(userAgent);
+  return isDesktopAppUserAgent(host.navigator?.userAgent);
 }
 
 function detectInWindow(detect: (host: DesktopHost) => boolean): boolean {
@@ -64,6 +70,70 @@ export function isDesktopShell(): boolean {
 /** Client helper: any window of a desktop app, with or without native navigation. */
 export function isDesktopApp(): boolean {
   return detectInWindow(detectDesktopApp);
+}
+
+/**
+ * Same-origin route prefixes that belong inside the desktop app shell.
+ * Kept aligned with `HivraWebContentPolicy.desktopAppRoutePrefixes` (HivraMac)
+ * and `DESKTOP_APP_ROUTE_PREFIXES` (HivraDesktop).
+ */
+export const DESKTOP_APP_ROUTE_PREFIXES = [
+  "/dashboard",
+  "/desktop",
+  "/sign-in",
+  "/sign-up",
+  "/login",
+  "/auth",
+  "/api",
+  "/clerk-assets",
+  "/get-started",
+  "/checkout",
+  "/wake",
+  "/enroll",
+  "/offline",
+] as const;
+
+/** Whether a safe internal path falls within the desktop app/auth/callback route allowlist. */
+export function isDesktopAppRoutePath(path: string): boolean {
+  if (typeof path !== "string") return false;
+  const rawInputPathname = path.trim().split(/[?#]/, 1)[0];
+  if (/%(?:2f|2e|5c|25)/i.test(rawInputPathname)) return false;
+  const safe = safeInternalPath(path);
+  if (!safe) return false;
+  const rawPathname = safe.split(/[?#]/, 1)[0];
+  if (/%(?:2f|2e|5c|25)/i.test(rawPathname)) return false;
+  const pathname = rawPathname.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return DESKTOP_APP_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+/**
+ * Resolves the post-sign-out redirect target. Normal web browsers land on the
+ * public homepage (`/`), while desktop app WebViews (`HivraMac` / `HivraDesktop`)
+ * stay inside the auth/app route boundary (`/sign-in`, which triggers the native
+ * Welcome screen) instead of falling through to the marketing site.
+ */
+export function resolveSignOutRedirectUrl(
+  requestedUrl?: string | null,
+  desktopApp: boolean = isDesktopApp(),
+): string {
+  const safe = safeInternalPath(requestedUrl);
+  if (!desktopApp) {
+    return safe ?? "/";
+  }
+  if (!safe || !isDesktopAppRoutePath(safe)) {
+    return "/sign-in";
+  }
+  return safe;
+}
+
+/**
+ * Resolves the brand logo home link on `/sign-in` and `/sign-up`.
+ * Self-host local auth and desktop app WebViews suppress the `/` marketing link.
+ */
+export function resolveAuthHomeHref(isLocalAuth: boolean, userAgent: unknown): string | undefined {
+  return isLocalAuth || isDesktopAppUserAgent(userAgent) ? undefined : "/";
 }
 
 /**

@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 
-import InteractiveBackground from "@/components/InteractiveBackground";
 import { LocaleProvider } from "@/components/i18n/LocaleProvider";
-import LandingHeader, { HomeOrDashboardLink } from "@/components/layout/LandingHeader";
-import Footer from "@/components/landing/Footer";
+import { HomeOrDashboardLink } from "@/components/layout/LandingHeader";
+import { DesktopAwareNotFoundShell } from "./DesktopAwareNotFoundShell";
 
 export const metadata: Metadata = {
   title: "Page not found",
@@ -21,13 +20,7 @@ export const metadata: Metadata = {
 export default function NotFound() {
   return (
     <LocaleProvider>
-      <div
-        className="relative min-h-screen font-sans"
-        style={{ background: "var(--vellum-bg)", overflowX: "clip" }}
-      >
-        <InteractiveBackground />
-        <LandingHeader />
-
+      <DesktopAwareNotFoundShell>
         <main
           className="relative z-10"
           style={{
@@ -92,9 +85,7 @@ export default function NotFound() {
             }}
           />
         </main>
-
-        <Footer />
-      </div>
+      </DesktopAwareNotFoundShell>
     </LocaleProvider>
   );
 }

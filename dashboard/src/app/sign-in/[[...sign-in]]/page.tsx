@@ -1,11 +1,11 @@
 import { SignIn } from "@clerk/nextjs";
 import { headers } from "next/headers";
-import Link from "next/link";
 import { FunnelHeader } from "@/components/layout/LandingHeader";
 import { AUTH_CARD_ELEMENTS, authCardAppearance } from "@/components/auth/auth-card-appearance";
 import funnelStyles from "@/components/public-site/public-site.module.css";
 import { PLANS, type PlanKey } from "@/lib/subscription";
 import { safeInternalPath } from "@/lib/safe-internal-path";
+import { resolveAuthHomeHref } from "@/lib/desktop-shell";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import { buildAgentLaunchHref, launchProfileForAgentType } from "@/lib/hivra/launch-navigation";
 import { buildAgentTypeQuery, resolveWelcomeAgentTypeKey } from "@/lib/welcome-agent-catalog";
@@ -51,9 +51,11 @@ export default async function SignInPage({
     signUpUrl = `/sign-up?agentType=${encodeURIComponent(agentTypeParam ?? "")}`;
   }
 
+  const homeHref = resolveAuthHomeHref(isLocalAuthMode(), headerStore.get("user-agent"));
+
   return (
     <>
-      <FunnelHeader homeHref={isLocalAuthMode() ? undefined : "/"} />
+      <FunnelHeader homeHref={homeHref} />
       <div className={`flex flex-col items-center justify-center w-full relative p-4 md:p-8 ${funnelStyles.funnelPage}`}>
         <div className="relative z-10 flex flex-col items-center w-full max-w-md">
           <SignIn
@@ -69,9 +71,9 @@ export default async function SignInPage({
             })}
           />
           <div style={{ marginTop: "3rem", paddingBottom: "3rem" }} className="px-6 flex items-center justify-center w-full gap-6 text-center text-[var(--text-muted)] font-mono text-[10px] uppercase tracking-wider">
-            <Link href="/terms" className="underline hover:text-[var(--ink-black)] transition-colors py-2">Terms</Link>
+            <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink-black)] transition-colors py-2">Terms</a>
             <span className="opacity-50">•</span>
-            <Link href="/privacy" className="underline hover:text-[var(--ink-black)] transition-colors py-2">Privacy</Link>
+            <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ink-black)] transition-colors py-2">Privacy</a>
           </div>
         </div>
       </div>

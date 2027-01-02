@@ -623,7 +623,7 @@ test("catalog dump --all emits complete parseable JSON for the whole registry", 
 
 test("provisioner version parser reads the exact checkout contract", () => {
   const dashboardDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
-  assert.match(readProvisionerVersion(dashboardDir), /^2026\./);
+  assert.match(readProvisionerVersion(dashboardDir), /^\d{4}\.\d{2}\.\d{2}\.\d+$/);
 });
 
 test("loadCatalog accepts a relative dashboard directory path", () => {

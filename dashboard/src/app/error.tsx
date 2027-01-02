@@ -5,6 +5,7 @@ import { RotateCw } from "lucide-react";
 import InteractiveBackground from "@/components/InteractiveBackground";
 import { LocaleProvider } from "@/components/i18n/LocaleProvider";
 import LandingHeader, { HomeOrDashboardLink } from "@/components/layout/LandingHeader";
+import { useDesktopApp } from "@/components/layout/useDesktopShell";
 import Footer from "@/components/landing/Footer";
 
 // Branded runtime-error boundary for the dashboard app root. Next.js requires the
@@ -21,14 +22,15 @@ export default function RootError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const desktopApp = useDesktopApp();
   return (
     <LocaleProvider>
       <div
         className="relative min-h-screen font-sans"
         style={{ background: "var(--vellum-bg)", overflowX: "clip" }}
       >
-        <InteractiveBackground />
-        <LandingHeader />
+        {!desktopApp ? <InteractiveBackground /> : null}
+        {!desktopApp ? <LandingHeader /> : null}
 
         <main
           className="relative z-10"
@@ -124,7 +126,7 @@ export default function RootError({
           </div>
         </main>
 
-        <Footer />
+        {!desktopApp ? <Footer /> : null}
       </div>
     </LocaleProvider>
   );
