@@ -1,13 +1,28 @@
 /**
  * One result file per launched target, and a Markdown table across them.
  */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { IdleUsage } from './idle';
 import type { SweepCatalogEvidence } from './targets';
 import type { SweepSoftwareEvidence } from './software';
 import type { PrivateOnlyCheck } from './private-only';
+import { normalizeTargetOrigin, sanitizeSweepLedgerText } from './ledger';
+
+export {
+  SWEEP_LEDGER_SCHEMA,
+  appendMissingSweepLedgerEntries,
+  appendSweepLedgerEntry,
+  buildSweepLedgerEntry,
+  normalizeTargetOrigin,
+  readSweepLedgerEntries,
+  sanitizeSweepLedgerText,
+  sweepLedgerDedupeKey,
+  type SweepLedgerEntry,
+  type SweepLedgerStatus,
+  type SweepLedgerWriteOptions,
+} from './ledger';
 
 export const SWEEP_SCHEMA = 'hivra.launch-sweep.v1';
 
@@ -58,6 +73,8 @@ export interface SweepResult {
   /** The last stage that completed. */
   reached: SweepStage | null;
   stageSeconds: Partial<Record<SweepStage, number>>;
+  /** Sub-second stage durations in milliseconds (additive telemetry for ledger accuracy). */
+  stageMs?: Partial<Record<SweepStage, number>>;
   failure?: { stage: SweepStage; category: SweepFailureCategory; reason: string };
   agentId?: string | null;
   chat?: { surface: string; replySeconds?: number };
@@ -73,7 +90,7 @@ export interface SweepResult {
 
 export class SweepRecorder {
   readonly result: SweepResult;
-  private stageStart = Date.now();
+  private stageStart = performance.now();
 
   constructor(init: Pick<SweepResult, 'runId' | 'resourceRunId' | 'baseUrl' | 'profileId' | 'tile' | 'kind' | 'knownBroken' | 'catalog' | 'checkoutSha' | 'expectedCanarySha' | 'expectedProvisionerVersion'>) {
     this.result = {
@@ -87,14 +104,26 @@ export class SweepRecorder {
     };
   }
 
-  /** Mark a stage done and time it from the previous one. */
+  /** Reset the monotonic stage timer before an independent phase such as post-failure teardown. */
+  resetStageTimer(): void {
+    this.stageStart = performance.now();
+  }
+
+  /** Mark a stage done and time it monotonically from the previous stage or timer reset. */
   done(stage: SweepStage): void {
-    this.result.stageSeconds[stage] = Math.round((Date.now() - this.stageStart) / 1000);
-    this.result.reached = stage;
-    this.stageStart = Date.now();
+    const now = performance.now();
+    const elapsedMs = Math.max(0, Math.round(now - this.stageStart));
+    this.result.stageSeconds[stage] = Math.round(elapsedMs / 1000);
+    this.result.stageMs ??= {};
+    this.result.stageMs[stage] = elapsedMs;
+    if (!(stage === 'teardown' && (Boolean(this.result.failure) || !this.result.passed))) {
+      this.result.reached = stage;
+    }
+    this.stageStart = now;
   }
 
   fail(err: unknown, fallbackStage: SweepStage): void {
+    this.result.passed = false;
     if (this.result.failure) return;
     if (err instanceof SweepFailure) {
       this.result.failure = { stage: err.stage, category: err.category, reason: err.message };
@@ -111,10 +140,11 @@ export class SweepRecorder {
   }
 
   write(outDir: string): string {
-    this.result.finishedAt = new Date().toISOString();
-    mkdirSync(outDir, { recursive: true });
+    this.result.finishedAt ??= new Date().toISOString();
+    mkdirSync(outDir, { recursive: true, mode: 0o700 });
     const file = path.join(outDir, `${this.result.runId}-${this.result.profileId}.json`);
-    writeFileSync(file, `${JSON.stringify(this.result, null, 2)}\n`);
+    writeFileSync(file, `${JSON.stringify(this.result, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(file, 0o600);
     return file;
   }
 }
@@ -159,13 +189,16 @@ export function sweepVerdict(results: SweepResult[]): {
   return { ok: broken.length === 0 && leaked.length === 0 && privateOnlyFailed.length === 0, broken, leaked, privateOnlyFailed };
 }
 
-export function sweepMarkdown(results: SweepResult[]): string {
+export function sweepMarkdown(
+  results: SweepResult[],
+  sensitiveValues: readonly (string | null | undefined)[] = [],
+): string {
   const rows = [...results].sort((a, b) => a.tile.localeCompare(b.tile));
   const verdict = sweepVerdict(rows);
   const lines = [
     `## Launch sweep: ${verdict.broken.length === 0 ? 'every launch works' : `${verdict.broken.length} broken`}${verdict.leaked.length ? `, ${verdict.leaked.length} left running` : ''}${verdict.privateOnlyFailed.length ? `, private models only failed on ${verdict.privateOnlyFailed.length}` : ''}`,
     '',
-    rows[0] ? `Target ${rows[0].baseUrl}, run ${rows[0].runId}.` : 'No results.',
+    rows[0] ? `Target ${normalizeTargetOrigin(rows[0].baseUrl)}, run ${sanitizeSweepLedgerText(rows[0].runId, sensitiveValues, 128)}.` : 'No results.',
     '',
     '| Launch | Result | Got to | Time | Why |',
     '| --- | --- | --- | --- | --- |',
@@ -178,10 +211,8 @@ export function sweepMarkdown(results: SweepResult[]): string {
         : row.failure?.category === 'product'
           ? row.knownBroken ? 'Fail (known)' : '**Fail**'
           : 'Test problem';
-    const why = (row.failure?.reason ?? (row.chat ? `Replied in ${row.chat.replySeconds ?? '?'}s via ${row.chat.surface}` : ''))
-      .replace(/\|/g, '/')
-      .replace(/\s+/g, ' ')
-      .slice(0, 220);
+    const rawWhy = row.failure?.reason ?? (row.chat ? `Replied in ${row.chat.replySeconds ?? '?'}s via ${row.chat.surface}` : '');
+    const why = sanitizeSweepLedgerText(rawWhy, sensitiveValues, 220).replace(/\|/g, '/');
     lines.push(`| ${row.tile} | ${result} | ${row.reached ?? 'nothing'} | ${minutes(row)} | ${why} |`);
   }
   const privateRows = rows.filter((row) => row.privateOnly);
@@ -198,12 +229,10 @@ export function sweepMarkdown(results: SweepResult[]): string {
     for (const row of privateRows) {
       const check = row.privateOnly!;
       const result = check.state === 'passed' ? 'Pass' : check.state === 'not_offered' ? 'Not offered' : row.knownBroken ? 'Fail (known)' : '**Fail**';
-      const detail = (check.state === 'passed'
+      const rawDetail = check.state === 'passed'
         ? `Still answered in ${check.replySeconds}s on ${check.savedModel}`
-        : check.reason)
-        .replace(/\|/g, '/')
-        .replace(/\s+/g, ' ')
-        .slice(0, 220);
+        : check.reason;
+      const detail = sanitizeSweepLedgerText(rawDetail, sensitiveValues, 220).replace(/\|/g, '/');
       lines.push(`| ${row.tile} | ${result} | ${detail} |`);
     }
   }
@@ -226,7 +255,12 @@ export function sweepMarkdown(results: SweepResult[]): string {
       );
     }
     const unread = rows.filter((row) => row.idle && row.idle.samples === 0);
-    if (unread.length) lines.push('', `No idle reading: ${unread.map((row) => `${row.tile} (${row.idle!.note ?? 'no samples'})`).join(', ')}.`);
+    if (unread.length) {
+      lines.push(
+        '',
+        `No idle reading: ${unread.map((row) => `${row.tile} (${sanitizeSweepLedgerText(row.idle!.note ?? 'no samples', sensitiveValues, 120)})`).join(', ')}.`,
+      );
+    }
   }
   if (verdict.leaked.length) {
     lines.push('', `Cleanup failed or could not be verified: ${verdict.leaked.map((row) =>
