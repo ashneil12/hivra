@@ -7,6 +7,20 @@ import path from "node:path";
 
 export const PERMISSION_TIERS = ["observe", "workspace-coop", "fleet-operator"];
 
+const PERMISSION_TIER_RANK = {
+  observe: 0,
+  "workspace-coop": 1,
+  "fleet-operator": 2,
+};
+
+export function parseWakeTierCap(env = process.env) {
+  if (typeof env?.HIVRA_WAKE_TIER_CAP !== "string") return null;
+  const raw = env.HIVRA_WAKE_TIER_CAP.trim().toLowerCase();
+  if (!raw) return null;
+  // Fail closed to "observe" on malformed/unknown non-empty cap values.
+  return Object.prototype.hasOwnProperty.call(PERMISSION_TIER_RANK, raw) ? raw : "observe";
+}
+
 const READ_ONLY_METHODS = new Set([
   "health",
   "server.version",
@@ -47,21 +61,44 @@ export function resolveAgentPolicyPath({ homeDir, env = process.env } = {}) {
   return path.join(xdgConfig, "hivra", "agent-policy.json");
 }
 
-export function readAgentPolicy({ homeDir = os.homedir(), env = process.env } = {}) {
+export function readAgentPolicy({ homeDir = os.homedir(), env = process.env, ignoreWakeTierCap = false } = {}) {
   const policyPath = resolveAgentPolicyPath({ homeDir, env });
-  if (!fs.existsSync(policyPath)) {
-    return { tier: "observe", exists: false, path: policyPath };
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(policyPath, "utf8"));
-    const tier = typeof parsed?.tier === "string" ? parsed.tier.trim().toLowerCase() : "";
-    if (PERMISSION_TIERS.includes(tier)) {
-      return { tier, exists: true, path: policyPath, updatedAt: parsed.updated_at || null };
+  let disk = { tier: "observe", exists: false, path: policyPath };
+  if (fs.existsSync(policyPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(policyPath, "utf8"));
+      const tier = typeof parsed?.tier === "string" ? parsed.tier.trim().toLowerCase() : "";
+      if (PERMISSION_TIERS.includes(tier)) {
+        disk = { tier, exists: true, path: policyPath, updatedAt: parsed.updated_at || null };
+      } else {
+        disk = { tier: "observe", exists: true, path: policyPath, invalid: true };
+      }
+    } catch {
+      // Fall back to safe read-only default on corrupt policy file.
+      disk = { tier: "observe", exists: true, path: policyPath, invalid: true };
     }
-  } catch {
-    // Fall back to safe read-only default on corrupt policy file.
   }
-  return { tier: "observe", exists: true, path: policyPath, invalid: true };
+  const base = { ...disk, diskTier: disk.tier, diskExists: disk.exists };
+  if (ignoreWakeTierCap) return base;
+  const cap = parseWakeTierCap(env);
+  if (!cap) return base;
+  if (!disk.exists) {
+    // Only enforce observe lockout on missing-policy machines when cap itself is "observe".
+    return {
+      ...base,
+      tier: "observe",
+      wakeTierCap: cap,
+      exists: cap === "observe",
+    };
+  }
+  const clampedRank = Math.min(PERMISSION_TIER_RANK[disk.tier] ?? 0, PERMISSION_TIER_RANK[cap] ?? 0);
+  const clampedTier = PERMISSION_TIERS[clampedRank] || "observe";
+  return {
+    ...base,
+    tier: clampedTier,
+    wakeTierCap: cap,
+    exists: true,
+  };
 }
 
 export function writeAgentPolicy(tier, { homeDir = os.homedir(), env = process.env } = {}) {

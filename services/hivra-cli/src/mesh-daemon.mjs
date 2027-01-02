@@ -12,6 +12,7 @@ import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir 
 import {
   classifyEphemeralEntry,
   filterSignalEntries,
+  isVirtualTargetNeedle,
   normalizeLocation,
   resolvePeerMatch,
 } from "../../hivra-agent-link/src/peer-roster.mjs";
@@ -208,8 +209,6 @@ const AGY_READONLY_HIVRA_MCP_SETTINGS = JSON.stringify({
       "mcp(hivra/hivra_status)",
       "mcp(hivra/hivra_tool_search)",
       "mcp(hivra/hivra_move_status)",
-      "mcp(hivra/hivra_peer_fetch_artifact)",
-      "mcp(hivra/hivra_peer_inbox)",
       "mcp(hivra/hivra_peer_thread)",
       "mcp(hivra/hivra_peer_history)",
       "mcp(hivra/hivra_peer_sessions)",
@@ -247,8 +246,14 @@ function trimTrailingMentionPunct(str) {
 
 function safeWakeRepoRoot(rawCwd) {
   if (!rawCwd || typeof rawCwd !== "string") return undefined;
-  const resolved = path.resolve(rawCwd);
+  const trimmed = rawCwd.trim();
+  if (!trimmed) return undefined;
+  const resolved = path.resolve(trimmed);
   if (resolved === path.parse(resolved).root) return undefined;
+  // Preserve uncollapsed `..` segments on darwin so resolveSafeWakeCwd/resolvesToMacOsTccPath can inspect them.
+  if (process.platform === "darwin" && /(^|[\\/])\.\.([\\/]|$)/.test(trimmed)) {
+    return trimmed;
+  }
   return resolved;
 }
 
@@ -585,6 +590,14 @@ export class LocalMeshStore {
     const rawPeerId = input?.peer_id ?? input?.peerId ?? "";
     const peerId = stripControlChars(rawPeerId, 160);
     if (!peerId) throw Object.assign(new Error("peer_id is required"), { status: 400 });
+    if (
+      location === "cloud" &&
+      (!peerId.toLowerCase().startsWith("cloud:") || isVirtualTargetNeedle(peerId))
+    ) {
+      throw Object.assign(new Error("Cloud peer_id must start with 'cloud:' and cannot be a virtual target"), {
+        status: 400,
+      });
+    }
     const state = VALID_STATES.has(input?.state) ? input.state : "idle";
     const ttlMs = Math.max(
       15_000,
@@ -663,9 +676,20 @@ export class LocalMeshStore {
   replaceCloudPeers(records = []) {
     this.cloudPeers.clear();
     for (const r of records) {
-      const peerId = r?.peer_id ?? r?.peerId;
-      if (r && peerId && r.location === "cloud") {
-        this.upsertPresence(r, { location: "cloud" });
+      const peerId = stripControlChars(r?.peer_id ?? r?.peerId ?? "", 160);
+      if (
+        !r ||
+        !peerId ||
+        r.location !== "cloud" ||
+        !peerId.toLowerCase().startsWith("cloud:") ||
+        isVirtualTargetNeedle(peerId)
+      ) {
+        continue;
+      }
+      try {
+        this.upsertPresence({ ...r, peer_id: peerId }, { location: "cloud" });
+      } catch {
+        // Ignore malformed cloud peer records.
       }
     }
   }
@@ -901,7 +925,17 @@ export class LocalMeshStore {
     const pool = includeEphemeral
       ? all
       : filterSignalEntries(all, { includeEphemeral: false, homeDir, allowBaseDir }).visible;
-    return resolvePeerMatch(pool, cleanNeedle, { location, command });
+    const matched = resolvePeerMatch(pool, cleanNeedle, { location, command });
+    if (!location && matched.status === "matched" && matched.peer?.location === "cloud") {
+      return {
+        status: "none",
+        peer: null,
+        candidates: [matched.peer],
+        code: "cloud_location_required",
+        error: `Only cloud agent "${matched.peer.peer_id}" matched "${cleanNeedle}". Pass --cloud (or an exact cloud: peer_id) to send off-machine.`,
+      };
+    }
+    return matched;
   }
 
   findPeer(needle, { location } = {}) {
@@ -1573,9 +1607,10 @@ export class LocalMeshStore {
     const valid = [...deduped.values()].sort((a, b) => a.updatedMs - b.updatedMs);
     for (const item of valid.slice(-MAX_KNOWN_LOCAL_PEERS)) {
       if (this.knownLocalPeers.has(item.rec.peer_id)) continue;
+      const persistedState = String(item.rec.state || "").trim().toLowerCase() === "offline" ? "offline" : "idle";
       this.knownLocalPeers.set(item.rec.peer_id, {
         ...item.rec,
-        state: "idle",
+        state: persistedState,
         _expiresAtMs: nowMs - 1,
         _knownExpiresAtMs: item.exp,
       });
@@ -2090,6 +2125,9 @@ export async function startMeshDaemon({
           const wakeableIdle = [];
           for (const known of store.knownLocalPeers.values()) {
             if (activeLocalIds.has(known.peer_id)) continue;
+            if (String(known.state || "").trim().toLowerCase() === "offline") continue;
+            const knownPublic = store.publicPeer(known);
+            if (!knownPublic || classifyEphemeralEntry(knownPublic, peerFilterOpts).ephemeral) continue;
             if (!buildPeerWakeCommand(known, "ping", { tier: readAgentPolicy({ homeDir, env }).tier })) continue;
             wakeableIdle.push(known);
           }
@@ -2333,14 +2371,21 @@ export async function startMeshDaemon({
       const policy = readAgentPolicy({ homeDir, env });
       const tierRank = { observe: 0, "workspace-coop": 1, "fleet-operator": 2 };
       const rawOverride = typeof opts?.tierOverride === "string" ? opts.tierOverride.trim().toLowerCase() : "";
+      const normalizedOverride = rawOverride
+        ? Object.prototype.hasOwnProperty.call(tierRank, rawOverride)
+          ? rawOverride
+          : "observe"
+        : "";
       const policyRank = tierRank[policy.tier] ?? 0;
-      const effectiveTier = Object.prototype.hasOwnProperty.call(tierRank, rawOverride) && tierRank[rawOverride] <= policyRank
-        ? rawOverride
-        : policy.tier;
-      return buildPeerWakeCommand(peer, prompt, {
+      const effectiveTier =
+        normalizedOverride && tierRank[normalizedOverride] <= policyRank
+          ? normalizedOverride
+          : policy.tier;
+      const cmd = buildPeerWakeCommand(peer, prompt, {
         ...opts,
         tier: effectiveTier,
       });
+      return cmd ? { ...cmd, tier: effectiveTier } : null;
     },
     resolvePeer: (peerId) =>
       store.localPeers.get(peerId) || store.findPeer(peerId) || store.knownLocalPeers.get(peerId) || null,
@@ -2433,6 +2478,7 @@ export async function startMeshDaemon({
       scheduleInboxPersist();
     },
     homeDir,
+    socketPath,
     env,
     ...(typeof spawnImpl === "function" ? { spawnImpl } : {}),
     execImpl,
@@ -2637,6 +2683,22 @@ export async function startMeshDaemon({
         if (resolved.status === "ambiguous") {
           return sendJson(res, 409, { error: resolved.error, code: "ambiguous_peer", candidates: resolved.candidates });
         }
+        if (resolved.status === "none" && resolved.code === "cloud_location_required") {
+          return sendJson(res, 409, {
+            error: resolved.error,
+            code: "cloud_location_required",
+            candidates: resolved.candidates || [],
+          });
+        }
+        if (
+          (location === "local" && rawTarget.toLowerCase().startsWith("cloud:")) ||
+          (location === "cloud" && rawTarget.toLowerCase().startsWith("local:"))
+        ) {
+          return sendJson(res, 409, {
+            error: `Target "${rawTarget}" does not match requested location "${location}".`,
+            code: "location_mismatch",
+          });
+        }
         const targetPeerId = resolved.peer?.peer_id || rawTarget;
         store.aliases.set(alias, targetPeerId);
         savePeerAliases(store.getAliasesObject(), effectiveCliDir);
@@ -2666,11 +2728,18 @@ export async function startMeshDaemon({
           parsedUrl.searchParams.get("all") === "1";
         const allDecorated = store.listPeers({ location: loc }).map(decoratePeerWithWake);
         const filtered = filterSignalEntries(allDecorated, { includeEphemeral, ...peerFilterOpts });
+        const allOfflineAliases = store.listOfflineAliases();
+        const filteredOfflineAliases =
+          loc === "cloud"
+            ? allOfflineAliases.filter((a) => String(a.peer_id || "").toLowerCase().startsWith("cloud:"))
+            : loc === "local"
+              ? allOfflineAliases.filter((a) => !String(a.peer_id || "").toLowerCase().startsWith("cloud:"))
+              : allOfflineAliases;
         return sendJson(res, 200, {
           ok: true,
           peers: filtered.visible,
           hidden_count: filtered.hiddenCount,
-          offline_aliases: loc === "cloud" ? [] : store.listOfflineAliases(),
+          offline_aliases: filteredOfflineAliases,
         });
       }
 
@@ -2939,12 +3008,19 @@ export async function startMeshDaemon({
       if (req.method === "POST" && pathname === "/v1/hook-tick") {
         const body = await readJsonBody(req);
         const incoming = body.presence || body;
-        const existingAlias = incoming?.peer_id ? store.aliasForPeer(incoming.peer_id) : undefined;
+        const incomingPeerId = incoming?.peer_id || "";
+        const existingAlias = incomingPeerId ? store.aliasForPeer(incomingPeerId) : undefined;
+        const prevPeer = incomingPeerId ? store.localPeers.get(incomingPeerId) : undefined;
         const incomingCls = classifyEphemeralEntry(
           existingAlias ? { ...incoming, alias: existingAlias } : incoming,
           peerFilterOpts,
         );
-        if (body.skip_presence || incomingCls.ephemeral) {
+        const keepForExistingPeerPrompt =
+          !body.skip_presence &&
+          incomingCls.ephemeral &&
+          incomingCls.reason === "ephemeral_prompt" &&
+          Boolean(prevPeer && !classifyEphemeralEntry(store.publicPeer(prevPeer), peerFilterOpts).ephemeral);
+        if (body.skip_presence || (incomingCls.ephemeral && !keepForExistingPeerPrompt)) {
           return sendJson(res, 200, {
             ok: true,
             skipped_ephemeral: true,
@@ -2957,8 +3033,10 @@ export async function startMeshDaemon({
             formatted: [],
           });
         }
-        const prevPeer = store.localPeers.get(incoming?.peer_id || "");
-        const peer = store.upsertPresence(incoming, { location: "local" });
+        const peer = store.upsertPresence(
+          keepForExistingPeerPrompt ? { ...incoming, summary: prevPeer?.summary || "" } : incoming,
+          { location: "local" },
+        );
         wakeManager.touchPeerActivity(peer.peer_id);
         if (!prevPeer || prevPeer.state !== peer.state || prevPeer.summary !== peer.summary) {
           emitMeshEvent("peer_upsert", { peer });
@@ -3054,6 +3132,13 @@ export async function startMeshDaemon({
             error: resolution.error,
             code: "ambiguous_peer",
             candidates: resolution.candidates,
+          });
+        }
+        if (resolution.status === "none" && resolution.code === "cloud_location_required") {
+          return sendJson(res, 409, {
+            error: resolution.error,
+            code: "cloud_location_required",
+            candidates: resolution.candidates || [],
           });
         }
         if (resolution.status === "none" && location) {
@@ -3533,6 +3618,13 @@ export async function startMeshDaemon({
             candidates: resolution.candidates,
           });
         }
+        if (resolution.status === "none" && resolution.code === "cloud_location_required") {
+          return sendJson(res, 409, {
+            error: resolution.error,
+            code: "cloud_location_required",
+            candidates: resolution.candidates || [],
+          });
+        }
         const target = resolution.peer;
         if (!target) {
           return sendJson(res, 404, {
@@ -3593,15 +3685,35 @@ export async function startMeshDaemon({
             legacyTimeoutMs: body.timeout_ms,
             env,
           });
+          if (res.destroyed || res.closed || req.socket?.destroyed) {
+            return;
+          }
           const queued = wakeManager.enqueueWake({
             peer: target,
             envelope,
             silenceTimeoutMs: silenceMs,
             maxDurationMs: maxMs,
-            explicitSilence: body.silence_timeout_ms !== undefined,
+            explicitSilence: body.silence_timeout_ms !== undefined || body.timeout_ms !== undefined,
             sync: true,
           });
-          const wakeRes = await queued.promise;
+          const onClientDisconnect = () => {
+            if (!res.writableEnded && queued?.wake?.wake_id) {
+              wakeManager.cancelWake(queued.wake.wake_id, "Client disconnected");
+            }
+          };
+          res.once("close", onClientDisconnect);
+          if (res.destroyed || res.closed || req.socket?.destroyed) {
+            onClientDisconnect();
+          }
+          let wakeRes;
+          try {
+            wakeRes = await queued.promise;
+          } finally {
+            res.off("close", onClientDisconnect);
+          }
+          if (res.destroyed || res.closed || res.writableEnded) {
+            return;
+          }
           if (wakeRes?.woken) {
             const detail = store.getMessageWithReceipt(envelope.message_id);
             const answerEnvelope = detail?.replies?.[detail.replies.length - 1] || null;

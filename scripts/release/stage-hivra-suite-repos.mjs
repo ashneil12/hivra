@@ -1697,6 +1697,8 @@ import {
 } from "../services/hivra-cli/src/mesh-client.mjs";
 import { parseAgyConversationsOutput } from "../services/hivra-cli/src/mesh-sessions.mjs";
 import { resolveMeshAutostartConfig } from "../services/hivra-cli/src/mesh-autostart.mjs";
+import { saveFeatures } from "../services/hivra-cli/src/config.mjs";
+import { writeAgentPolicy } from "../services/hivra-cli/src/session-bridge.mjs";
 import { DEFAULT_WAKE_SILENCE_MS, MAX_WAKE_QUEUE_PER_PEER } from "../services/hivra-cli/src/mesh-wake.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -1793,6 +1795,28 @@ test("hivra-mesh standalone CLI runs --help, --version, status, peer-id, session
     const badServe = spawnSync(process.execPath, [MESH_BIN, "serve", "--socket", longSock, "--no-cloud", "--no-persist", "--json"], { encoding: "utf8" });
     assert.equal(badServe.status, 2);
     assert.equal(JSON.parse(badServe.stdout).ok, false);
+
+    // Enforces agent-mesh feature gate and preserves existing observe tier on link
+    const saCliDir = path.join(tmpHome, ".hivra");
+    fs.mkdirSync(saCliDir, { recursive: true });
+    saveFeatures({ "agent-mesh": false }, saCliDir);
+    writeAgentPolicy("observe", { homeDir: tmpHome });
+    const disabledLink = spawnSync(
+      process.execPath,
+      [MESH_BIN, "link", "--no-hooks", "--no-mcp", "--dry-run", "--home", tmpHome, "--cli-dir", saCliDir, "--socket", path.join(tmpHome, "m.sock"), "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(disabledLink.status, 1);
+    assert.equal(JSON.parse(disabledLink.stdout).code, "feature_disabled");
+
+    saveFeatures({ "agent-mesh": true }, saCliDir);
+    const preserveLink = spawnSync(
+      process.execPath,
+      [MESH_BIN, "link", "--no-hooks", "--no-mcp", "--dry-run", "--home", tmpHome, "--cli-dir", saCliDir, "--socket", path.join(tmpHome, "m.sock"), "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(preserveLink.status, 0);
+    assert.equal(JSON.parse(preserveLink.stdout).data.agents.tier, "observe");
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }

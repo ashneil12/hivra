@@ -329,13 +329,21 @@ function isFilesystemRootPath(candidate) {
 
 export function resolveSafeWakeCwd(
   builtCwd,
-  { homeDir = os.homedir(), fallbackCwd = process.cwd(), existsSync = fs.existsSync } = {},
+  {
+    homeDir = os.homedir(),
+    fallbackCwd = process.cwd(),
+    platform = process.platform,
+    existsSync = fs.existsSync,
+  } = {},
 ) {
   const candidates = [builtCwd, homeDir, fallbackCwd, os.tmpdir()];
   for (const cand of candidates) {
     if (!cand || typeof cand !== "string") continue;
+    // Check raw uncollapsed path BEFORE path.resolve so `Documents/../safe` cannot bypass TCC checks.
+    if (platform === "darwin" && homeDir && resolvesToMacOsTccPath(cand, homeDir)) continue;
     const resolved = path.resolve(cand);
     if (isFilesystemRootPath(resolved)) continue;
+    if (platform === "darwin" && homeDir && resolvesToMacOsTccPath(resolved, homeDir)) continue;
     try {
       if (existsSync(resolved)) return resolved;
     } catch {
@@ -347,6 +355,7 @@ export function resolveSafeWakeCwd(
 
 const MACOS_TCC_HOME_SUBDIRS = [
   ["Library", "Mobile Documents"],
+  ["Library", "CloudStorage"],
   ["Desktop"],
   ["Documents"],
   ["Downloads"],
@@ -364,15 +373,111 @@ const TCC_FILTERED_SKILL_TREES = {
   ".cursor": { skills: "FILTER_SKILLS" },
 };
 
+function normalizePathForCompare(p) {
+  return path.resolve(p).normalize("NFC").toLowerCase();
+}
+
+function stripMacPrivate(p) {
+  return p.startsWith("/private/") ? p.slice("/private".length) : p;
+}
+
+function canonicalizePath(p) {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function isSameCanonicalPath(a, b) {
+  if (!a || !b) return false;
+  const ca = stripMacPrivate(canonicalizePath(a)).normalize("NFC").toLowerCase();
+  const cb = stripMacPrivate(canonicalizePath(b)).normalize("NFC").toLowerCase();
+  return ca === cb;
+}
+
+function canonicalizeWithMissingTail(p) {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    const missing = [];
+    let cur = resolved;
+    while (true) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return resolved;
+      missing.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(fs.realpathSync(cur), ...missing);
+      } catch {
+        // Keep walking up until we find an existing ancestor.
+      }
+    }
+  }
+}
+
+function relativeSubpathForPair(rawTarget, rawBase) {
+  const normTarget = stripMacPrivate(rawTarget).normalize("NFC");
+  const normBase = stripMacPrivate(rawBase).normalize("NFC");
+  const lowerTarget = normTarget.toLowerCase();
+  const lowerBase = normBase.toLowerCase();
+  if (lowerTarget === lowerBase) return "";
+  const sep = lowerBase.endsWith(path.sep) ? "" : path.sep;
+  if (lowerTarget.startsWith(lowerBase + sep)) {
+    return normTarget.slice(normBase.length + sep.length);
+  }
+  return null;
+}
+
+function relativeSubpathIfInside(targetPath, baseDir) {
+  if (!targetPath || !baseDir) return null;
+  // Resolve existing ancestors via realpathSync so symlink escapes out of baseDir are rejected
+  // while still matching non-existent tails beneath a symlinked baseDir.
+  return relativeSubpathForPair(canonicalizeWithMissingTail(targetPath), canonicalizeWithMissingTail(baseDir));
+}
+
+function isStrictlyInsideCanonical(targetPath, baseDir) {
+  if (!targetPath || !baseDir) return false;
+  try {
+    const realTarget = fs.realpathSync(path.resolve(targetPath));
+    const realBase = fs.realpathSync(path.resolve(baseDir));
+    return relativeSubpathForPair(realTarget, realBase) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function addMacHomeVariants(homeBases, candidate) {
+  if (!candidate) return;
+  homeBases.add(candidate);
+  const lower = candidate.toLowerCase();
+  if (lower.startsWith("/users/")) {
+    homeBases.add(`/private${candidate}`);
+    homeBases.add(`/System/Volumes/Data${candidate}`);
+  } else if (lower.startsWith("/private/users/")) {
+    const stripped = candidate.slice("/private".length);
+    homeBases.add(stripped);
+    homeBases.add(`/System/Volumes/Data${stripped}`);
+  } else if (lower.startsWith("/system/volumes/data/users/")) {
+    const stripped = candidate.slice("/System/Volumes/Data".length);
+    homeBases.add(stripped);
+    homeBases.add(`/private${stripped}`);
+  } else if (lower.startsWith("/private/")) {
+    homeBases.add(candidate.slice("/private".length));
+  }
+}
+
 function getMacOsTccRoots(homeDir) {
   const resolvedHome = path.resolve(homeDir);
-  const homeBases = new Set([resolvedHome]);
-  if (resolvedHome.startsWith("/Users/")) {
-    homeBases.add(`/private${resolvedHome}`);
-  }
+  const homeBases = new Set();
+  addMacHomeVariants(homeBases, resolvedHome);
   try {
     const realHome = fs.realpathSync(resolvedHome);
-    if (realHome) homeBases.add(realHome);
+    if (realHome) {
+      addMacHomeVariants(homeBases, realHome);
+    }
   } catch {
     // Best-effort realpath expansion for symlinked home roots (e.g. /var -> /private/var).
   }
@@ -386,62 +491,101 @@ function getMacOsTccRoots(homeDir) {
 }
 
 function isPathInsideAnyRoot(targetPath, roots) {
-  const abs = path.resolve(targetPath).toLowerCase();
+  const abs = normalizePathForCompare(targetPath);
   return roots.some((root) => {
-    const r = root.toLowerCase();
+    const r = normalizePathForCompare(root);
     return abs === r || abs.startsWith(r + path.sep);
   });
+}
+
+function splitRawPathSegments(rawPath, platform = process.platform) {
+  const str = String(rawPath || "");
+  const isAbs = path.isAbsolute(str);
+  const root = isAbs ? path.parse(str).root : "";
+  const body = isAbs ? str.slice(root.length) : str;
+  const segments = (platform === "win32" ? body.split(/[\\/]+/) : body.split(/\/+/)).filter(Boolean);
+  return { isAbs, root, segments };
 }
 
 /**
  * Pure lstat + readlink component-by-component symlink chain resolver.
  * Never opens target directories, so it NEVER blocks on macOS TCC kernel open() prompts.
- * Fails closed (returns true) if symlink hop depth exceeds maxHops.
+ * Walks uncollapsed raw segments (catching `../../Documents/../safe` before `..` collapse),
+ * normalizes Unicode NFC/NFD, and fails closed (returns true) on EPERM/EACCES or >maxHops.
  */
 export function resolvesToMacOsTccPath(entryPath, homeDir = os.homedir(), { maxHops = 32 } = {}) {
   if (!entryPath || !homeDir) return false;
   const tccRoots = getMacOsTccRoots(homeDir);
   const visited = new Set();
 
-  function walk(candidate, depth) {
+  function walkSegments(startBase, rawSegments, depth) {
     if (depth > maxHops) return true;
-    const abs = path.resolve(candidate);
-    const visitKey = abs.toLowerCase();
+    const baseResolved = path.resolve(startBase);
+    const visitKey = `${baseResolved}\0${rawSegments.join("/")}`.normalize("NFC").toLowerCase();
     if (visited.has(visitKey)) return false;
     visited.add(visitKey);
-    if (isPathInsideAnyRoot(abs, tccRoots)) return true;
 
-    const parsed = path.parse(abs);
-    const parts = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
-    let cur = parsed.root;
-    for (let i = 0; i < parts.length; i += 1) {
-      cur = path.join(cur, parts[i]);
+    let cur = baseResolved;
+    if (isPathInsideAnyRoot(cur, tccRoots)) return true;
+
+    let missingDepth = 0;
+    for (let i = 0; i < rawSegments.length; i += 1) {
+      const seg = rawSegments[i];
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (missingDepth > 0) missingDepth -= 1;
+        cur = path.dirname(cur);
+        if (isPathInsideAnyRoot(cur, tccRoots)) return true;
+        continue;
+      }
+      cur = path.join(cur, seg);
       if (isPathInsideAnyRoot(cur, tccRoots)) return true;
+      if (missingDepth > 0) {
+        missingDepth += 1;
+        continue;
+      }
+
       let lst;
       try {
         lst = fs.lstatSync(cur);
-      } catch {
-        return false;
+      } catch (err) {
+        if (err?.code === "EPERM" || err?.code === "EACCES") return true;
+        missingDepth = 1;
+        continue;
       }
       if (lst.isSymbolicLink()) {
         let linkTarget;
         try {
           linkTarget = fs.readlinkSync(cur);
-        } catch {
+        } catch (err) {
+          if (err?.code === "EPERM" || err?.code === "EACCES") return true;
           return false;
         }
-        const nextBase = path.resolve(path.dirname(cur), linkTarget);
-        // Check intermediate symlink target BEFORE joining rest (prevents `~/tcc-link/../../safe` bypass).
-        if (isPathInsideAnyRoot(nextBase, tccRoots)) return true;
-        const rest = parts.slice(i + 1);
-        const nextFull = rest.length > 0 ? path.join(nextBase, ...rest) : nextBase;
-        return walk(nextFull, depth + 1);
+        const parsedLink = splitRawPathSegments(linkTarget);
+        const linkBase = parsedLink.isAbs ? parsedLink.root : path.dirname(cur);
+        // Check intermediate symlink target BEFORE joining trailing segments (prevents `~/tcc-link/../../safe` bypass).
+        if (walkSegments(linkBase, parsedLink.segments, depth + 1)) return true;
+        const rest = rawSegments.slice(i + 1);
+        if (rest.length > 0) {
+          return walkSegments(linkBase, [...parsedLink.segments, ...rest], depth + 1);
+        }
+        return false;
       }
     }
     return isPathInsideAnyRoot(cur, tccRoots);
   }
 
-  return walk(entryPath, 0);
+  const parsedEntry = splitRawPathSegments(entryPath);
+  if (parsedEntry.isAbs) {
+    return walkSegments(parsedEntry.root, parsedEntry.segments, 0);
+  }
+  const cwdPath = process.cwd();
+  const parsedCwd = splitRawPathSegments(cwdPath);
+  return walkSegments(
+    parsedCwd.root || path.parse(cwdPath).root,
+    [...parsedCwd.segments, ...parsedEntry.segments],
+    0,
+  );
 }
 
 function scanDirForTccHits(dir, homeDir, hits, depth = 0, maxDepth = 4) {
@@ -453,7 +597,10 @@ function scanDirForTccHits(dir, homeDir, hits, depth = 0, maxDepth = 4) {
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (err) {
+    if (err?.code === "EPERM" || err?.code === "EACCES") {
+      hits.push(dir);
+    }
     return;
   }
   for (const ent of entries) {
@@ -466,7 +613,11 @@ function scanDirForTccHits(dir, homeDir, hits, depth = 0, maxDepth = 4) {
     if (!isDir && ent.isSymbolicLink()) {
       try {
         isDir = fs.statSync(full).isDirectory();
-      } catch {
+      } catch (err) {
+        if (err?.code === "EPERM" || err?.code === "EACCES") {
+          hits.push(full);
+          continue;
+        }
         isDir = false;
       }
     }
@@ -520,18 +671,19 @@ export function prepareTccSafeWakeHome({
   homeDir = os.homedir(),
   platform = process.platform,
   env = process.env,
+  forceShadow = false,
 } = {}) {
   if (platform !== "darwin" || !homeDir || env?.HIVRA_DISABLE_TCC_SHADOW_HOME === "1") {
     return { effectiveHome: homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} };
   }
   const tccHits = findTccLinkedSkillEntries(homeDir);
-  if (tccHits.length === 0) {
+  if (tccHits.length === 0 && !forceShadow) {
     return { effectiveHome: homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} };
   }
 
-  const normalizedHits = tccHits.map((h) => path.resolve(h).toLowerCase());
+  const normalizedHits = tccHits.map((h) => normalizePathForCompare(h));
   const subtreeHasHit = (dirPath) => {
-    const abs = path.resolve(dirPath).toLowerCase();
+    const abs = normalizePathForCompare(dirPath);
     return normalizedHits.some((h) => h === abs || h.startsWith(abs + path.sep));
   };
 
@@ -591,7 +743,11 @@ export function prepareTccSafeWakeHome({
           skippedPaths.push(src);
           continue;
         }
-        const rule = spec[ent.name] || spec[ent.name.toLowerCase()];
+        const rule = Object.hasOwn(spec, ent.name)
+          ? spec[ent.name]
+          : Object.hasOwn(spec, ent.name.toLowerCase())
+            ? spec[ent.name.toLowerCase()]
+            : undefined;
         if (rule === "FILTER_SKILLS" && subtreeHasHit(src) && isAccessibleDirectory(src)) {
           mirrorSkillsDir(src, dst, 0);
         } else if (rule && typeof rule === "object" && subtreeHasHit(src) && isAccessibleDirectory(src)) {
@@ -650,15 +806,251 @@ export function buildWakeRecoveryHint({ runtime, reason = "", stderr = "", bytes
   return "Run: hivra mesh doctor to inspect daemon health and runtime status.";
 }
 
-function buildChildEnv({ env = process.env, homeDir, realHomeDir = null, hopDepth = 0, traceId = null }) {
-  const pathSep = process.platform === "win32" ? ";" : ":";
+function encodeClaudeProjectDirForShadow(cwd) {
+  return String(cwd || "").replace(/[^A-Za-z0-9]/g, "-");
+}
+
+/**
+ * When TCC shadow-HOME remaps `cwd` from real `homeDir` to ephemeral `shadowHome` for a Claude Code wake,
+ * Claude scopes `--resume <id>` to `$HOME/.claude/projects/<encodeClaudeProjectDir(cwd)>/`.
+ * Materializing `$shadowHome/.claude/projects` locally and aliasing the shadow-HOME encoded key(s) to the
+ * real home project dir preserves `--resume` while preventing ephemeral temp dirs from polluting real `~/.claude/projects/`.
+ */
+function aliasClaudeShadowProjectDir({
+  realHome,
+  shadowHome,
+  rawCwd,
+  originalCwd = null,
+  sessionRef = null,
+  env = process.env,
+}) {
+  if (!realHome || !shadowHome) return;
+  let configRel = ".claude";
+  if (typeof env?.CLAUDE_CONFIG_DIR === "string" && env.CLAUDE_CONFIG_DIR.trim()) {
+    const rawCfg = env.CLAUDE_CONFIG_DIR.trim();
+    if (resolvesToMacOsTccPath(rawCfg, realHome)) {
+      // buildChildEnv will delete a TCC-pointing CLAUDE_CONFIG_DIR on darwin, so Claude will fall back to `.claude`.
+      configRel = ".claude";
+    } else {
+      const rel = relativeSubpathIfInside(rawCfg, realHome);
+      if (rel === null) return; // Custom CLAUDE_CONFIG_DIR outside realHome is left untouched by shadow HOME.
+      configRel = rel;
+    }
+  }
+  const realClaudeDir = configRel ? path.join(realHome, configRel) : realHome;
+  const realProjectsDir = path.join(realClaudeDir, "projects");
+  if (
+    resolvesToMacOsTccPath(realClaudeDir, realHome) ||
+    resolvesToMacOsTccPath(realProjectsDir, realHome)
+  ) {
+    return;
+  }
+
+  const shadowClaudeDir = configRel ? path.join(shadowHome, configRel) : shadowHome;
+  try {
+    // Materialize every intermediate component of `configRel` inside `shadowHome` so we NEVER traverse
+    // a symlink (e.g. `$shadowHome/.config -> $realHome/.config`) and mutate the user's real home directory,
+    // even on fresh installs where real `~/.claude/projects` does not exist yet or multi-segment CLAUDE_CONFIG_DIR.
+    const relParts = configRel ? configRel.split(/[\\/]+/).filter(Boolean) : [];
+    let shadowCur = shadowHome;
+    let realCur = realHome;
+    for (let idx = 0; idx < relParts.length; idx += 1) {
+      const part = relParts[idx];
+      const nextShadow = path.join(shadowCur, part);
+      const nextReal = path.join(realCur, part);
+      const excludeChild = idx + 1 < relParts.length ? relParts[idx + 1] : "projects";
+      const excludeLower = excludeChild.toLowerCase();
+      let st = null;
+      try {
+        st = fs.lstatSync(nextShadow);
+      } catch {
+        st = null;
+      }
+      if (st && !st.isSymbolicLink() && !st.isDirectory()) {
+        return;
+      }
+      const needsPopulate = Boolean(st?.isSymbolicLink()) || !st;
+      if (st?.isSymbolicLink()) {
+        fs.unlinkSync(nextShadow);
+      }
+      if (needsPopulate) {
+        fs.mkdirSync(nextShadow, { recursive: true, mode: 0o700 });
+        if (isAccessibleDirectory(nextReal) && !resolvesToMacOsTccPath(nextReal, realHome)) {
+          for (const ent of fs.readdirSync(nextReal, { withFileTypes: true })) {
+            if (ent.name === excludeChild || ent.name.toLowerCase() === excludeLower) continue;
+            const src = path.join(nextReal, ent.name);
+            if (resolvesToMacOsTccPath(src, realHome)) continue;
+            try {
+              fs.symlinkSync(src, path.join(nextShadow, ent.name));
+            } catch {
+              // Ignore symlink conflicts.
+            }
+          }
+        }
+      }
+      shadowCur = nextShadow;
+      realCur = nextReal;
+    }
+
+    // Defense-in-depth: confirm materialized shadowClaudeDir resolves strictly inside shadowHome via realpathSync.
+    if (!isStrictlyInsideCanonical(shadowClaudeDir, shadowHome)) return;
+
+    const shadowProjectsDir = path.join(shadowClaudeDir, "projects");
+    let projStat = null;
+    try {
+      projStat = fs.lstatSync(shadowProjectsDir);
+    } catch {
+      projStat = null;
+    }
+    if (projStat?.isSymbolicLink()) {
+      fs.unlinkSync(shadowProjectsDir);
+    } else if (projStat && !projStat.isDirectory()) {
+      return;
+    }
+    fs.mkdirSync(shadowProjectsDir, { recursive: true, mode: 0o700 });
+    if (!isStrictlyInsideCanonical(shadowProjectsDir, shadowHome)) return;
+
+    if (!isAccessibleDirectory(realProjectsDir)) return;
+
+    const existingRealEntries = fs.readdirSync(realProjectsDir, { withFileTypes: true });
+    for (const ent of existingRealEntries) {
+      const src = path.join(realProjectsDir, ent.name);
+      if (resolvesToMacOsTccPath(src, realHome)) continue;
+      const dst = path.join(shadowProjectsDir, ent.name);
+      if (fs.existsSync(dst)) continue;
+      try {
+        fs.symlinkSync(src, dst);
+      } catch {
+        // Ignore symlink conflicts.
+      }
+    }
+
+    const candidateRealDirs = [];
+    const addCandidate = (p) => {
+      if (!p) return;
+      const enc = encodeClaudeProjectDirForShadow(p);
+      if (enc) candidateRealDirs.push(path.join(realProjectsDir, enc));
+    };
+    if (originalCwd) {
+      addCandidate(originalCwd);
+      addCandidate(stripMacPrivate(path.resolve(originalCwd)));
+    }
+    addCandidate(rawCwd);
+    addCandidate(realHome);
+    addCandidate(canonicalizePath(realHome));
+    if (rawCwd) addCandidate(stripMacPrivate(canonicalizePath(rawCwd)));
+    addCandidate(stripMacPrivate(canonicalizePath(realHome)));
+
+    let targetRealProjectDir = null;
+    const isSafeSessionRef =
+      typeof sessionRef === "string" &&
+      sessionRef.trim() &&
+      !sessionRef.includes("/") &&
+      !sessionRef.includes("\\") &&
+      !sessionRef.includes("..");
+    if (isSafeSessionRef) {
+      for (const dir of candidateRealDirs) {
+        if (resolvesToMacOsTccPath(dir, realHome)) continue;
+        const sessionFile = path.join(dir, `${sessionRef}.jsonl`);
+        if (resolvesToMacOsTccPath(sessionFile, realHome)) continue;
+        if (fs.existsSync(sessionFile)) {
+          targetRealProjectDir = dir;
+          break;
+        }
+      }
+      if (!targetRealProjectDir) {
+        for (const ent of existingRealEntries) {
+          const dir = path.join(realProjectsDir, ent.name);
+          if (resolvesToMacOsTccPath(dir, realHome)) continue;
+          const sessionFile = path.join(dir, `${sessionRef}.jsonl`);
+          if (resolvesToMacOsTccPath(sessionFile, realHome)) continue;
+          if (fs.existsSync(sessionFile)) {
+            targetRealProjectDir = dir;
+            break;
+          }
+        }
+      }
+    }
+    if (!targetRealProjectDir) {
+      for (const dir of candidateRealDirs) {
+        if (resolvesToMacOsTccPath(dir, realHome)) continue;
+        if (isAccessibleDirectory(dir)) {
+          targetRealProjectDir = dir;
+          break;
+        }
+      }
+    }
+    if (targetRealProjectDir && !resolvesToMacOsTccPath(targetRealProjectDir, realHome)) {
+      const shadowKeys = new Set([
+        encodeClaudeProjectDirForShadow(shadowHome),
+        encodeClaudeProjectDirForShadow(canonicalizePath(shadowHome)),
+      ]);
+      for (const key of shadowKeys) {
+        if (!key) continue;
+        const aliasPath = path.join(shadowProjectsDir, key);
+        try {
+          fs.lstatSync(aliasPath);
+        } catch {
+          try {
+            fs.symlinkSync(targetRealProjectDir, aliasPath);
+          } catch {
+            // Ignore symlink conflict.
+          }
+        }
+      }
+    }
+  } catch {
+    // Best-effort Claude shadow project aliasing; never break wake launch.
+  }
+}
+
+const SHADOW_REMAPPED_RUNTIME_ENV_KEYS = [
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "GEMINI_CLI_HOME",
+  "XDG_CONFIG_HOME",
+];
+
+const WAKE_TIER_RANK = {
+  observe: 0,
+  "workspace-coop": 1,
+  "fleet-operator": 2,
+};
+
+function mergeMonotonicTierCap(a, b) {
+  const parse = (val) => {
+    if (typeof val !== "string") return null;
+    const trimmed = val.trim().toLowerCase();
+    if (!trimmed) return null;
+    return Object.prototype.hasOwnProperty.call(WAKE_TIER_RANK, trimmed) ? trimmed : "observe";
+  };
+  const capA = parse(a);
+  const capB = parse(b);
+  if (!capA) return capB;
+  if (!capB) return capA;
+  return WAKE_TIER_RANK[capA] <= WAKE_TIER_RANK[capB] ? capA : capB;
+}
+
+function buildChildEnv({
+  env = process.env,
+  homeDir,
+  realHomeDir = null,
+  socketPath = null,
+  cwd = null,
+  shadowed = false,
+  tierOverride = null,
+  platform = process.platform,
+  hopDepth = 0,
+  traceId = null,
+}) {
+  const pathSep = platform === "win32" ? ";" : ":";
   const effectiveHome = homeDir || env?.HOME || os.homedir();
   const binHome = realHomeDir || effectiveHome;
   const existingParts = String(env?.PATH || "")
     .split(pathSep)
     .filter(Boolean);
   const extraBins =
-    process.platform === "win32"
+    platform === "win32"
       ? [path.dirname(process.execPath)]
       : [
           path.join(binHome, ".local", "bin"),
@@ -669,14 +1061,75 @@ function buildChildEnv({ env = process.env, homeDir, realHomeDir = null, hopDept
   for (const dir of extraBins) {
     if (dir && !existingParts.includes(dir)) existingParts.push(dir);
   }
-  return {
+
+  const effectiveTierCap = mergeMonotonicTierCap(env?.HIVRA_WAKE_TIER_CAP, tierOverride);
+  const nextEnv = {
     ...env,
-    ...(process.platform !== "win32" && effectiveHome ? { HOME: effectiveHome } : {}),
+    ...(platform !== "win32" && effectiveHome ? { HOME: effectiveHome } : {}),
     PATH: existingParts.join(pathSep),
     HIVRA_MESH_DEPTH: String(Number(hopDepth || 0) + 1),
     ...(traceId ? { HIVRA_MESH_TRACE_ID: String(traceId) } : {}),
+    ...(effectiveTierCap ? { HIVRA_WAKE_TIER_CAP: effectiveTierCap } : {}),
     HIVRA_CAPTURE_HOOK_SKIP: "1",
   };
+
+  function normalizeSocketPathForEnv(rawSock) {
+    if (typeof rawSock !== "string") return "";
+    const trimmed = rawSock.trim();
+    if (!trimmed) return "";
+    if (/^\\\\\.\\pipe\\/i.test(trimmed)) return trimmed;
+    return path.resolve(trimmed);
+  }
+
+  // Propagate the owning daemon's socket path so shadow-HOME wakes never overflow macOS 104B sun_path
+  // and custom --socket daemons stay reachable from woken runtimes/MCP tools.
+  const explicitSock = normalizeSocketPathForEnv(socketPath);
+  if (explicitSock) {
+    nextEnv.HIVRA_MESH_SOCKET = explicitSock;
+  } else if (
+    shadowed &&
+    realHomeDir &&
+    !nextEnv.HIVRA_MESH_SOCKET &&
+    !nextEnv.HIVRA_RUNTIME_DIR &&
+    !nextEnv.XDG_RUNTIME_DIR
+  ) {
+    nextEnv.HIVRA_MESH_SOCKET = path.join(realHomeDir, ".local", "state", "hivra", "run", "mesh.sock");
+  }
+
+  // Always scrub macOS TCC-pointing runtime env overrides even when shadow HOME is inactive.
+  if (platform === "darwin" && realHomeDir) {
+    if (typeof nextEnv.PWD === "string" && nextEnv.PWD.trim() && resolvesToMacOsTccPath(nextEnv.PWD, realHomeDir)) {
+      delete nextEnv.PWD;
+    }
+    for (const key of SHADOW_REMAPPED_RUNTIME_ENV_KEYS) {
+      const val = nextEnv[key];
+      if (typeof val === "string" && val.trim() && resolvesToMacOsTccPath(val, realHomeDir)) {
+        delete nextEnv[key];
+      }
+    }
+  }
+
+  if (shadowed && realHomeDir && effectiveHome && platform !== "win32") {
+    if (cwd) {
+      nextEnv.PWD = cwd;
+    } else if (typeof nextEnv.PWD === "string" && nextEnv.PWD.trim()) {
+      if (relativeSubpathIfInside(nextEnv.PWD, realHomeDir) !== null) {
+        delete nextEnv.PWD;
+      }
+    }
+    for (const key of SHADOW_REMAPPED_RUNTIME_ENV_KEYS) {
+      const val = nextEnv[key];
+      if (typeof val !== "string" || !val.trim()) continue;
+      const rel = relativeSubpathIfInside(val, realHomeDir);
+      if (rel !== null) {
+        nextEnv[key] = rel ? path.join(effectiveHome, rel) : effectiveHome;
+      }
+    }
+  } else if (platform === "darwin" && cwd && !nextEnv.PWD) {
+    nextEnv.PWD = cwd;
+  }
+
+  return nextEnv;
 }
 
 export class WakeManager {
@@ -689,7 +1142,8 @@ export class WakeManager {
     onSessionCaptured,
     onStateChange,
     onQueueDirty,
-    homeDir,
+    homeDir = os.homedir(),
+    socketPath = null,
     platform = process.platform,
     env = process.env,
     spawnImpl = spawn,
@@ -708,7 +1162,13 @@ export class WakeManager {
     this.onSessionCaptured = onSessionCaptured;
     this.onStateChange = onStateChange;
     this.onQueueDirty = onQueueDirty;
-    this.homeDir = homeDir;
+    this.homeDir = homeDir || os.homedir();
+    this.socketPath =
+      typeof socketPath === "string" && socketPath.trim()
+        ? /^\\\\\.\\pipe\\/i.test(socketPath.trim())
+          ? socketPath.trim()
+          : path.resolve(socketPath.trim())
+        : null;
     this.platform = platform;
     this.env = env;
     this.spawnImpl = spawnImpl;
@@ -890,6 +1350,7 @@ export class WakeManager {
   }
 
   cancelWake(wakeId, reason = "Cancelled by caller") {
+    const safeReason = scrubSecretsFromText(String(reason || "Cancelled by caller")).slice(0, 600);
     const job = this.jobsById.get(String(wakeId || "").trim());
     if (!job) return { found: false };
     if (job.state === "queued") {
@@ -899,18 +1360,18 @@ export class WakeManager {
       else this.queuesByPeer.delete(job.peer_id);
       job.state = "cancelled";
       job.phase = "cancelled";
-      job.error = reason;
+      job.error = safeReason;
       job.finished_at_ms = this.now();
       this.onQueueDirty?.();
       this.onStateChange?.("peer_wake_cancelled", this.publicJob(job));
-      this._settleCancelledWaiters(job, reason);
+      this._settleCancelledWaiters(job, safeReason);
       return { found: true, cancelled: true, wake: this.publicJob(job) };
     }
     if (job.state === "running") {
-      job._cancelReason = reason;
+      job._cancelReason = safeReason;
       job._cancelled = true;
       if (typeof job._abort === "function") {
-        job._abort(reason);
+        job._abort(safeReason);
       }
       return { found: true, cancelled: true, wake: this.publicJob(job) };
     }
@@ -954,10 +1415,7 @@ export class WakeManager {
       channel_name: channelName || null,
       channel_history: Array.isArray(channelHistory) ? channelHistory : null,
       channel_instructions: typeof channelInstructions === "string" && channelInstructions.trim() ? channelInstructions.trim() : null,
-      tier_override: (() => {
-        const t = typeof tierOverride === "string" ? tierOverride.trim().toLowerCase() : "";
-        return ["observe", "workspace-coop", "fleet-operator"].includes(t) ? t : null;
-      })(),
+      tier_override: mergeMonotonicTierCap(tierOverride, null),
       silence_ms: silenceMs,
       _explicitSilence:
         explicitSilence !== undefined
@@ -1048,7 +1506,12 @@ export class WakeManager {
     }
     primary.envelope = mergedEnvelope;
     primary.coalesced_message_ids = allMsgIds;
+    primary.tier_override = batch.reduce(
+      (acc, b) => mergeMonotonicTierCap(acc, b.tier_override),
+      null,
+    );
     primary.silence_ms = batch.some((b) => b.silence_ms === 0) ? 0 : Math.max(...batch.map((b) => b.silence_ms));
+    primary._explicitSilence = batch.some((b) => Boolean(b._explicitSilence));
     primary.max_ms = batch.some((b) => b.max_ms === 0) ? 0 : Math.max(...batch.map((b) => b.max_ms));
     primary.state = "running";
     primary.phase = "starting";
@@ -1069,7 +1532,7 @@ export class WakeManager {
     } catch (err) {
       result = {
         woken: false,
-        reason: err instanceof Error ? err.message : String(err),
+        reason: scrubSecretsFromText(err instanceof Error ? err.message : String(err)).slice(0, 600),
       };
     }
 
@@ -1117,7 +1580,7 @@ export class WakeManager {
             primary.answer_message_id = answerInfo.message_id;
           }
         } catch (cbErr) {
-          primary.error = cbErr instanceof Error ? cbErr.message : String(cbErr);
+          primary.error = scrubSecretsFromText(cbErr instanceof Error ? cbErr.message : String(cbErr)).slice(0, 600);
         }
         safeCall(() => this.onStateChange?.("peer_wake_completed", this.publicJob(primary)));
       } else {
@@ -1167,22 +1630,46 @@ export class WakeManager {
       });
     }
 
-    const rawCwd = resolveSafeWakeCwd(built.cwd, { homeDir: this.homeDir });
+    const builtCwdRejectedAsTcc =
+      this.platform === "darwin" &&
+      Boolean(built.cwd) &&
+      Boolean(this.homeDir) &&
+      resolvesToMacOsTccPath(built.cwd, this.homeDir);
     const wakeHome = this.useCustomExec
       ? { effectiveHome: this.homeDir, shadowed: false, skippedPaths: [], cleanup: () => {} }
-      : prepareTccSafeWakeHome({ homeDir: this.homeDir, platform: this.platform, env: this.env });
-    // If wake cwd resolved to real homeDir while TCC shadow HOME is active, run inside shadow HOME
-    // so runtimes scanning `${cwd}/.claude/skills` or `${cwd}/.agents/skills` cannot hit TCC symlinks.
-    const cwd =
-      wakeHome.shadowed && path.resolve(rawCwd).toLowerCase() === path.resolve(this.homeDir).toLowerCase()
-        ? wakeHome.effectiveHome
-        : rawCwd;
+      : prepareTccSafeWakeHome({
+          homeDir: this.homeDir,
+          platform: this.platform,
+          env: this.env,
+          forceShadow: builtCwdRejectedAsTcc && built.bin === "claude",
+        });
+    let cwd;
     let childEnv;
     try {
+      const rawCwd = resolveSafeWakeCwd(built.cwd, { homeDir: this.homeDir, platform: this.platform });
+      // If wake cwd canonicalizes to real homeDir while TCC shadow HOME is active, run inside shadow HOME
+      // so runtimes scanning `${cwd}/.claude/skills` or `${cwd}/.agents/skills` cannot hit TCC symlinks.
+      const remappedToShadow = wakeHome.shadowed && isSameCanonicalPath(rawCwd, this.homeDir);
+      cwd = remappedToShadow ? wakeHome.effectiveHome : rawCwd;
+      if (remappedToShadow && built.bin === "claude") {
+        aliasClaudeShadowProjectDir({
+          realHome: this.homeDir,
+          shadowHome: wakeHome.effectiveHome,
+          rawCwd,
+          originalCwd: built.cwd || null,
+          sessionRef: job.session_ref || peer?.session_ref || null,
+          env: this.env,
+        });
+      }
       childEnv = buildChildEnv({
         env: this.env,
         homeDir: wakeHome.effectiveHome,
         realHomeDir: this.homeDir,
+        socketPath: this.socketPath,
+        cwd,
+        shadowed: wakeHome.shadowed,
+        tierOverride: mergeMonotonicTierCap(job.tier_override, built.tier === "observe" ? "observe" : null),
+        platform: this.platform,
         hopDepth: job.envelope?.hop_depth || 0,
         traceId: job.envelope?.trace_id || null,
       });
@@ -1210,7 +1697,7 @@ export class WakeManager {
           } catch {
             // Ignore kill error.
           }
-          finish({ woken: false, cancelled: true, reason });
+          finish({ woken: false, cancelled: true, reason: scrubSecretsFromText(String(reason || "Cancelled")).slice(0, 600) });
         };
         child = this.execImpl(
           built.bin,
@@ -1221,8 +1708,8 @@ export class WakeManager {
               finish({
                 woken: false,
                 timedOut: Boolean(err.killed && err.signal),
-                reason: err.message || "Peer wake failed",
-                stderr: scrubSecretsFromText(String(stderr || "").slice(0, 600)),
+                reason: scrubSecretsFromText(String(err.message || "Peer wake failed")).slice(0, 600),
+                stderr: scrubSecretsFromText(String(stderr || "")).slice(0, 600),
               });
               return;
             }
@@ -1280,11 +1767,11 @@ export class WakeManager {
         if (watchdog) clearInterval(watchdog);
         delete job._cleanup;
         wakeHome.cleanup();
-        if (outcome && !outcome.woken && !outcome.cancelled) {
+        if (outcome && !outcome.woken) {
           if (typeof outcome.reason === "string" && outcome.reason) {
             outcome.reason = scrubSecretsFromText(outcome.reason).slice(0, 600);
           }
-          if (!outcome.recovery_hint) {
+          if (!outcome.cancelled && !outcome.recovery_hint) {
             outcome.recovery_hint = buildWakeRecoveryHint({
               runtime: peer?.runtime || job.runtime,
               reason: outcome.reason || "",
@@ -1618,6 +2105,7 @@ export class WakeManager {
       channel_instructions: item.channel_instructions || null,
       tier_override: item.tier_override || null,
       silence_ms: item.silence_ms,
+      explicit_silence: Boolean(item._explicitSilence),
       max_ms: item.max_ms,
       queued_at_ms: item.queued_at_ms,
     });
@@ -1670,11 +2158,9 @@ export class WakeManager {
           channel_name: item.channel_name || null,
           channel_history: Array.isArray(item.channel_history) ? item.channel_history : null,
           channel_instructions: typeof item.channel_instructions === "string" ? item.channel_instructions : null,
-          tier_override: (() => {
-            const t = typeof item.tier_override === "string" ? item.tier_override.trim().toLowerCase() : "";
-            return ["observe", "workspace-coop", "fleet-operator"].includes(t) ? t : null;
-          })(),
+          tier_override: mergeMonotonicTierCap(item.tier_override, null),
           silence_ms: clampOrZero(item.silence_ms, DEFAULT_WAKE_SILENCE_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_SILENCE_MS),
+          _explicitSilence: Boolean(item.explicit_silence),
           max_ms: clampOrZero(item.max_ms, DEFAULT_WAKE_MAX_DURATION_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_MAX_DURATION_MS),
           sync: false,
           state: "queued",

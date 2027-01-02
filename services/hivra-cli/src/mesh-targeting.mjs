@@ -6,6 +6,8 @@ import path from "node:path";
 import {
   formatAmbiguousPeerError,
   formatRuntimeDisplayName,
+  isVirtualTargetNeedle,
+  KNOWN_RUNTIME_SHORTHANDS,
   normalizeRuntimeKey,
   partitionPeersByLocation,
 } from "../../hivra-agent-link/src/peer-roster.mjs";
@@ -23,31 +25,23 @@ import { SAFE_SESSION_REF_RE } from "./mesh-daemon.mjs";
 import { discoverLocalSessionsWithMeta, findLocalSessionById } from "./mesh-sessions.mjs";
 import { findTccLinkedSkillEntries, resolvesToMacOsTccPath } from "./mesh-wake.mjs";
 
+export { isVirtualTargetNeedle };
 export const MESH_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 const MAX_SNAPSHOT_BYTES = 256 * 1024;
 const MAX_FUTURE_CLOCK_SKEW_MS = 60_000;
 
-const KNOWN_RUNTIME_SHORTHANDS = new Set([
-  "antigravity",
-  "agy",
-  "claude",
-  "claude-code",
-  "codex",
-  "dot",
-  "opencode",
-  "cursor",
-  "gemini",
-  "gemini-cli",
-  "hermes",
-]);
-
-export function isVirtualTargetNeedle(raw) {
-  const lower = String(raw || "").trim().toLowerCase();
-  if (!lower) return true;
-  if (lower === "latest" || lower.startsWith("latest:")) return true;
-  if (/^\d+$/.test(lower)) return true;
-  if (KNOWN_RUNTIME_SHORTHANDS.has(lower)) return true;
-  return false;
+function readBoundedFdUtf8(fd, maxBytes) {
+  const chunks = [];
+  let total = 0;
+  const buf = Buffer.alloc(Math.min(16 * 1024, maxBytes + 1));
+  while (total <= maxBytes) {
+    const n = fs.readSync(fd, buf, 0, Math.min(buf.length, maxBytes + 1 - total), null);
+    if (n <= 0) break;
+    chunks.push(Buffer.from(buf.subarray(0, n)));
+    total += n;
+  }
+  if (total > maxBytes) return null;
+  return Buffer.concat(chunks, total).toString("utf8");
 }
 
 function resolveSnapshotPath({ cliDir, homeDir = os.homedir(), env = process.env } = {}) {
@@ -132,12 +126,13 @@ export function loadMeshLsSnapshot({
   try {
     const targetPath = resolveSnapshotPath({ cliDir, homeDir, env });
     if (isSymlinkSafe(path.dirname(targetPath))) return [];
-    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
     fd = fs.openSync(targetPath, openFlags);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size <= 0 || st.size > MAX_SNAPSHOT_BYTES) return [];
     if (process.platform !== "win32" && (st.mode & 0o022) !== 0) return [];
-    const raw = fs.readFileSync(fd, "utf8");
+    const raw = readBoundedFdUtf8(fd, MAX_SNAPSHOT_BYTES);
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
     const savedAt = Number(parsed?.saved_at_ms || 0);
     const nowMs = now();
@@ -197,25 +192,38 @@ function sessionToCandidatePeer(session, { homeDir = os.homedir(), env = process
   };
 }
 
+function stripInternalPeerFields(peer) {
+  if (!peer || typeof peer !== "object") return peer;
+  if (!Object.hasOwn(peer, "_fromSession")) return peer;
+  const { _fromSession, ...clean } = peer;
+  return clean;
+}
+
 async function autoRegisterSessionCandidate(candidate, { socketPath, homeDir = os.homedir(), existingPeers = [] } = {}) {
-  if (!candidate || !candidate._fromSession) return candidate;
+  if (!candidate || !candidate._fromSession) return stripInternalPeerFields(candidate);
   if (!candidate.session_ref || !SAFE_SESSION_REF_RE.test(String(candidate.session_ref))) {
-    return candidate;
+    return stripInternalPeerFields(candidate);
   }
   // Never overwrite an already-online live peer with the same peer_id.
   const existingOnline = existingPeers.find((p) => p.peer_id === candidate.peer_id);
-  if (existingOnline) return existingOnline;
+  if (existingOnline) return stripInternalPeerFields(existingOnline);
 
   let repoRoot = homeDir;
   if (candidate.repo_root && typeof candidate.repo_root === "string") {
+    const rawIsTcc = process.platform === "darwin" && resolvesToMacOsTccPath(candidate.repo_root, homeDir);
     const resolved = path.resolve(candidate.repo_root);
     const isRoot = resolved === path.parse(resolved).root;
-    const isTcc = process.platform === "darwin" && resolvesToMacOsTccPath(resolved, homeDir);
+    const isTcc = rawIsTcc || (process.platform === "darwin" && resolvesToMacOsTccPath(resolved, homeDir));
     if (!isRoot && !isTcc) {
       try {
-        const st = fs.lstatSync(resolved);
-        if (!st.isSymbolicLink() && st.isDirectory()) {
-          repoRoot = resolved;
+        const st = fs.statSync(resolved);
+        if (st.isDirectory()) {
+          const real = fs.realpathSync(resolved);
+          const realIsRoot = real === path.parse(real).root;
+          const realIsTcc = process.platform === "darwin" && resolvesToMacOsTccPath(real, homeDir);
+          if (!realIsRoot && !realIsTcc) {
+            repoRoot = resolved;
+          }
         }
       } catch {
         // Fall back to homeDir if session cwd no longer exists.
@@ -239,12 +247,12 @@ async function autoRegisterSessionCandidate(candidate, { socketPath, homeDir = o
     ttl_ms: 300_000,
   };
   const res = await reportPresence(presence, { socketPath, timeoutMs: 1500 });
-  return res?.peer || { ...candidate, repo_root: repoRoot };
+  return stripInternalPeerFields(res?.peer || { ...candidate, repo_root: repoRoot });
 }
 
 function buildAmbiguousResult(needle, candidates, { location, command, cliDir, homeDir, env }) {
   // Sort identically to formatAmbiguousPeerError so displayed 1..N matches snapshot 1..N exactly.
-  const ordered = partitionPeersByLocation(candidates).all;
+  const ordered = partitionPeersByLocation(candidates.map(stripInternalPeerFields)).all;
   saveMeshLsSnapshot(ordered, { cliDir, homeDir, env });
   return {
     status: "ambiguous",
@@ -296,9 +304,71 @@ export async function resolveMeshTarget(
   ]);
 
   const allPeers = allMeta.peers || [];
-  const signalPeers = (signalMeta.peers || []).filter((p) => !fromPeerId || p.peer_id !== fromPeerId);
   const selfPeerRecord = fromPeerId ? allPeers.find((p) => p.peer_id === fromPeerId) : null;
-  const selfSessionRef = selfPeerRecord?.session_ref ? String(selfPeerRecord.session_ref).toLowerCase() : null;
+  const fromPeerParts = typeof fromPeerId === "string" ? fromPeerId.trim().toLowerCase().split(":") : [];
+  const fromPeerRuntime =
+    fromPeerParts.length >= 3 && fromPeerParts[0] === "local" ? normalizeRuntimeKey(fromPeerParts[1]) : null;
+  const fromPeerSessionSuffix =
+    fromPeerParts.length >= 4 && fromPeerParts[0] === "local"
+      ? fromPeerParts[fromPeerParts.length - 1].replace(/[^a-z0-9]+/g, "")
+      : null;
+
+  const selfSessionIds = new Set();
+  const addSelfSessionId = (raw) => {
+    if (typeof raw === "string" && raw.trim()) selfSessionIds.add(raw.trim().toLowerCase());
+  };
+  if (fromPeerId) {
+    addSelfSessionId(selfPeerRecord?.session_ref);
+    // Scope ambient env session IDs to the caller's runtime so a Claude/Codex terminal inside Antigravity
+    // does not falsely exclude its parent Antigravity thread, while still catching local-cli callers.
+    if (fromPeerRuntime === "antigravity") {
+      addSelfSessionId(env?.ANTIGRAVITY_CONVERSATION_ID);
+    } else if (fromPeerRuntime === "claude-code") {
+      addSelfSessionId(env?.CLAUDE_SESSION_ID);
+    } else if (fromPeerRuntime === "codex") {
+      addSelfSessionId(env?.CODEX_THREAD_ID);
+    } else if (!fromPeerRuntime || fromPeerRuntime === "local-cli") {
+      addSelfSessionId(env?.CLAUDE_SESSION_ID);
+      addSelfSessionId(env?.CODEX_THREAD_ID);
+      if (!env?.CLAUDE_SESSION_ID && !env?.CODEX_THREAD_ID) {
+        addSelfSessionId(env?.ANTIGRAVITY_CONVERSATION_ID);
+      }
+    }
+  }
+
+  const isSelfSession = (s) => {
+    if (!s) return true;
+    if (!fromPeerId) return false;
+    if (s.peer_id && s.peer_id === fromPeerId) return true;
+    const sid = String(s.session_id || s.session_ref || "").trim().toLowerCase();
+    if (sid && selfSessionIds.has(sid)) return true;
+    if (fromPeerRuntime && fromPeerSessionSuffix) {
+      const candRuntime = normalizeRuntimeKey(s.runtime);
+      if (sid) {
+        const candSuffix = sid.replace(/[^a-z0-9]+/g, "").slice(-8);
+        if (candRuntime === fromPeerRuntime && candSuffix && candSuffix === fromPeerSessionSuffix) {
+          return true;
+        }
+      }
+      if (typeof s.peer_id === "string" && s.peer_id.toLowerCase().startsWith("local:")) {
+        const parts = s.peer_id.trim().toLowerCase().split(":");
+        if (parts.length >= 4 && normalizeRuntimeKey(parts[1]) === fromPeerRuntime) {
+          const peerSuffix = parts[parts.length - 1].replace(/[^a-z0-9]+/g, "");
+          if (peerSuffix && peerSuffix === fromPeerSessionSuffix) return true;
+        }
+      }
+    }
+    const derived = deriveLocalPeerId({
+      runtime: s.runtime,
+      cwd: s.cwd || s.repo_root || homeDir,
+      sessionRef: s.session_id || s.session_ref,
+      env,
+    });
+    if (derived === fromPeerId) return true;
+    return false;
+  };
+
+  const signalPeers = (signalMeta.peers || []).filter((p) => !fromPeerId || (p.peer_id !== fromPeerId && !isSelfSession(p)));
 
   const getSessions = (rt = "all") => {
     if (location === "cloud") return [];
@@ -309,29 +379,64 @@ export async function resolveMeshTarget(
       homeDir,
       env,
     });
-    return (sessions || []).filter((s) => {
-      if (selfSessionRef && String(s.session_id || "").toLowerCase() === selfSessionRef) return false;
-      if (fromPeerId) {
-        const derived = deriveLocalPeerId({
-          runtime: s.runtime,
-          cwd: s.cwd || homeDir,
-          sessionRef: s.session_id,
-          env,
-        });
-        if (derived === fromPeerId) return false;
-      }
-      return true;
-    });
+    return (sessions || []).filter((s) => !isSelfSession(s));
   };
 
-  // 1. Exact peer_id or exact alias across all online peers (never match untrusted session_ref before virtual targets)
+  const finalizeCandidate = async (candidate) => {
+    const registered = autoRegister
+      ? await autoRegisterSessionCandidate(candidate, { socketPath, homeDir, existingPeers: allPeers })
+      : stripInternalPeerFields(candidate);
+    return {
+      status: "matched",
+      peer: stripInternalPeerFields(registered),
+      candidates: [stripInternalPeerFields(registered)],
+      autoRegistered: autoRegister,
+    };
+  };
+
+  const failClosedUnflaggedCloud = (cloudMatches, extraLocalSessionCandidates = []) => {
+    if (extraLocalSessionCandidates.length > 0) {
+      return buildAmbiguousResult(needle, [...cloudMatches, ...extraLocalSessionCandidates], {
+        location,
+        command,
+        cliDir,
+        homeDir,
+        env,
+      });
+    }
+    return {
+      status: "none",
+      code: "cloud_location_required",
+      peer: null,
+      candidates: cloudMatches,
+      error: `Only cloud agent(s) matched "${needle}". Pass --cloud (or an exact cloud: peer_id) to send off-machine.`,
+      recovery_hint: `Run: ${command} ${needle} --cloud "<message>"`,
+    };
+  };
+
+  // 1. Exact peer_id or exact alias across all online peers (skip non-local peer_id for virtual targets;
+  //    check offlineAliases so an unrelated peer's summary cannot hijack an offline alias)
   const exactPeer = allPeers.find(
     (p) =>
-      p.peer_id.toLowerCase() === lower ||
+      (p.peer_id.toLowerCase() === lower && (p.location === "local" || !isVirtualTargetNeedle(lower))) ||
       (p.alias && p.alias.toLowerCase() === lower),
   );
   if (exactPeer) {
     return { status: "matched", peer: exactPeer, candidates: [exactPeer], autoRegistered: false };
+  }
+
+  const offlineAliases = Array.isArray(allMeta.offlineAliases) ? allMeta.offlineAliases : [];
+  const offlineAliasMatch = offlineAliases.find(
+    (a) => a && typeof a.alias === "string" && a.alias.toLowerCase() === lower,
+  );
+  if (offlineAliasMatch) {
+    return {
+      status: "none",
+      peer: null,
+      candidates: [],
+      error: `Alias "${needle}" target "${offlineAliasMatch.peer_id}" is not online.`,
+      recovery_hint: "Run: hivra mesh ls",
+    };
   }
 
   // Canonical peer_id (local:... / cloud:...) must never fuzzy-hijack another peer
@@ -353,19 +458,21 @@ export async function resolveMeshTarget(
     if (matchingOnline.length > 0) {
       const hasLocal = matchingOnline.some((p) => p.location === "local");
       const hasCloud = matchingOnline.some((p) => p.location === "cloud");
-      // Never silently route local questions/git metadata to a cloud peer when both exist without --local / --cloud.
+      // Never silently route local questions/git metadata to a cloud peer without --cloud.
       if (hasLocal && hasCloud && !location) {
         return buildAmbiguousResult(needle, matchingOnline, { location, command, cliDir, homeDir, env });
+      }
+      if (!hasLocal && hasCloud && !location) {
+        const localSessions = getSessions(rtNorm || "all");
+        const localCands = localSessions.length > 0 ? [sessionToCandidatePeer(localSessions[0], { homeDir, env })] : [];
+        return failClosedUnflaggedCloud(matchingOnline, localCands);
       }
       return { status: "matched", peer: matchingOnline[0], candidates: [matchingOnline[0]], autoRegistered: false };
     }
     const sessions = getSessions(rtNorm || "all");
     if (sessions.length > 0) {
       const candidate = sessionToCandidatePeer(sessions[0], { homeDir, env });
-      const registered = autoRegister
-        ? await autoRegisterSessionCandidate(candidate, { socketPath, homeDir, existingPeers: allPeers })
-        : candidate;
-      return { status: "matched", peer: registered, candidates: [registered], autoRegistered: autoRegister };
+      return finalizeCandidate(candidate);
     }
     const rtLabel = rtNorm ? formatRuntimeDisplayName(rtNorm) : "coding";
     return {
@@ -388,6 +495,15 @@ export async function resolveMeshTarget(
         peer: null,
         candidates: [],
         error: `No thread #${idx} in recent \`hivra mesh ls\` snapshot (or snapshot expired after 5 minutes).`,
+        recovery_hint: "Run: hivra mesh ls",
+      };
+    }
+    if (fromPeerId && (entry.peer_id === fromPeerId || isSelfSession(entry))) {
+      return {
+        status: "none",
+        peer: null,
+        candidates: [],
+        error: `Thread #${idx} is your own current session and cannot be targeted as a peer.`,
         recovery_hint: "Run: hivra mesh ls",
       };
     }
@@ -425,10 +541,7 @@ export async function resolveMeshTarget(
         title: entry.title || "",
         _fromSession: true,
       };
-      const registered = autoRegister
-        ? await autoRegisterSessionCandidate(candidate, { socketPath, homeDir, existingPeers: allPeers })
-        : candidate;
-      return { status: "matched", peer: registered, candidates: [registered], autoRegistered: autoRegister };
+      return finalizeCandidate(candidate);
     }
     return {
       status: "none",
@@ -443,15 +556,20 @@ export async function resolveMeshTarget(
   if (KNOWN_RUNTIME_SHORTHANDS.has(lower)) {
     const rtNorm = normalizeRuntimeKey(lower);
     const matchingOnline = signalPeers.filter((p) => normalizeRuntimeKey(p.runtime) === rtNorm);
-    if (matchingOnline.length === 1) {
-      return { status: "matched", peer: matchingOnline[0], candidates: matchingOnline, autoRegistered: false };
-    }
-    if (matchingOnline.length > 1) {
+    if (matchingOnline.length > 0) {
       const hasLocal = matchingOnline.some((p) => p.location === "local");
       const hasCloud = matchingOnline.some((p) => p.location === "cloud");
-      // Never silently pick between local and cloud peers without --local / --cloud.
+      // Never silently pick between local and cloud peers or route off-machine without --cloud.
       if (hasLocal && hasCloud && !location) {
         return buildAmbiguousResult(needle, matchingOnline, { location, command, cliDir, homeDir, env });
+      }
+      if (!hasLocal && hasCloud && !location) {
+        const localSessions = getSessions(rtNorm);
+        const localCands = localSessions.length > 0 ? [sessionToCandidatePeer(localSessions[0], { homeDir, env })] : [];
+        return failClosedUnflaggedCloud(matchingOnline, localCands);
+      }
+      if (matchingOnline.length === 1) {
+        return { status: "matched", peer: matchingOnline[0], candidates: matchingOnline, autoRegistered: false };
       }
       const inCwd = matchingOnline.filter((p) => peerMatchesCwd(p, cwd));
       if (inCwd.length === 1) {
@@ -466,10 +584,7 @@ export async function resolveMeshTarget(
       const inCwd = sessions.filter((s) => peerMatchesCwd(s, cwd));
       const chosen = inCwd.length > 0 ? inCwd[0] : sessions[0];
       const candidate = sessionToCandidatePeer(chosen, { homeDir, env });
-      const registered = autoRegister
-        ? await autoRegisterSessionCandidate(candidate, { socketPath, homeDir, existingPeers: allPeers })
-        : candidate;
-      return { status: "matched", peer: registered, candidates: [registered], autoRegistered: autoRegister };
+      return finalizeCandidate(candidate);
     }
 
     return {
@@ -494,6 +609,22 @@ export async function resolveMeshTarget(
     }
   }
 
+  // Helper to check resumable local sessions matching a repo/title query before routing unflagged targets to cloud
+  let cachedAllSessions = null;
+  const getCachedAllSessions = () => {
+    if (cachedAllSessions === null) cachedAllSessions = getSessions("all");
+    return cachedAllSessions;
+  };
+  const findMatchingLocalSessionCandidates = () =>
+    getCachedAllSessions()
+      .filter(
+        (s) =>
+          (s.repo_label && s.repo_label.toLowerCase().includes(lower)) ||
+          (s.title && s.title.toLowerCase().includes(lower)),
+      )
+      .slice(0, 6)
+      .map((s) => sessionToCandidatePeer(s, { homeDir, env }));
+
   // 6. Exact repo_label / computer_id / host_label on online peers (checked before disk/CLI session scan)
   const exactFieldOnline = signalPeers.filter(
     (p) =>
@@ -501,14 +632,19 @@ export async function resolveMeshTarget(
       (p.computer_id && p.computer_id.toLowerCase() === lower) ||
       (p.host_label && p.host_label.toLowerCase() === lower),
   );
-  if (exactFieldOnline.length === 1) {
-    return { status: "matched", peer: exactFieldOnline[0], candidates: exactFieldOnline, autoRegistered: false };
-  }
-  if (exactFieldOnline.length > 1) {
+  if (exactFieldOnline.length > 0) {
+    const hasLocal = exactFieldOnline.some((p) => p.location === "local");
+    const hasCloud = exactFieldOnline.some((p) => p.location === "cloud");
+    if (!location && hasCloud && !hasLocal) {
+      return failClosedUnflaggedCloud(exactFieldOnline, findMatchingLocalSessionCandidates());
+    }
+    if (exactFieldOnline.length === 1) {
+      return { status: "matched", peer: exactFieldOnline[0], candidates: exactFieldOnline, autoRegistered: false };
+    }
     return buildAmbiguousResult(needle, exactFieldOnline, { location, command, cliDir, homeDir, env });
   }
 
-  // 7. Fuzzy substring across online peers (never let cloud untrusted summary hijack local intent unless --cloud)
+  // 7. Fuzzy substring across online peers (never let cloud untrusted metadata hijack local intent unless --cloud)
   const fuzzyOnline = signalPeers.filter((p) => {
     const allowSummaryMatch = p.location === "local" || location === "cloud";
     return (
@@ -520,25 +656,43 @@ export async function resolveMeshTarget(
       (p.computer_id && p.computer_id.toLowerCase().includes(lower))
     );
   });
-  if (fuzzyOnline.length === 1) {
-    return { status: "matched", peer: fuzzyOnline[0], candidates: fuzzyOnline, autoRegistered: false };
-  }
-  if (fuzzyOnline.length > 1) {
+  if (fuzzyOnline.length > 0) {
+    const hasLocal = fuzzyOnline.some((p) => p.location === "local");
+    const hasCloud = fuzzyOnline.some((p) => p.location === "cloud");
+    if (!location && hasCloud && !hasLocal) {
+      return failClosedUnflaggedCloud(fuzzyOnline, findMatchingLocalSessionCandidates());
+    }
+    if (fuzzyOnline.length === 1) {
+      return { status: "matched", peer: fuzzyOnline[0], candidates: fuzzyOnline, autoRegistered: false };
+    }
     return buildAmbiguousResult(needle, fuzzyOnline, { location, command, cliDir, homeDir, env });
   }
 
-  // 8. Exact session_id or repo/title match in discovered local sessions (only when online peers did not match)
-  const allSessions = getSessions("all");
-  let exactSession = allSessions.find((s) => String(s.session_id || "").toLowerCase() === lower);
-  if (!exactSession && SAFE_SESSION_REF_RE.test(needle) && location !== "cloud") {
-    exactSession = findLocalSessionById(needle, { homeDir, env });
+  // 8. Exact session_id or repo/title match in discovered local sessions.
+  //    UUID/explicit session-ID needles check direct uncapped lookup BEFORE fuzzy title substrings
+  //    so a recent thread mentioning an older UUID in its title cannot hijack exact ID resolution,
+  //    while plain repo/title words check matchingSessions first without triggering a second disk/agy scan.
+  const allSessions = getCachedAllSessions();
+  const exactDiscoveredSession = allSessions.find((s) => String(s.session_id || "").toLowerCase() === lower);
+  if (exactDiscoveredSession) {
+    return finalizeCandidate(sessionToCandidatePeer(exactDiscoveredSession, { homeDir, env }));
   }
-  if (exactSession) {
-    const candidate = sessionToCandidatePeer(exactSession, { homeDir, env });
-    const registered = autoRegister
-      ? await autoRegisterSessionCandidate(candidate, { socketPath, homeDir, existingPeers: allPeers })
-      : candidate;
-    return { status: "matched", peer: registered, candidates: [registered], autoRegistered: autoRegister };
+
+  const canDeepLookup =
+    discoverSessionsImpl === discoverLocalSessionsWithMeta &&
+    SAFE_SESSION_REF_RE.test(needle) &&
+    location !== "cloud";
+  const looksLikeSessionId =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(needle) ||
+    (/^(?:sess|conv|thread|chat)[-_.:]/i.test(needle) && /\d/.test(needle));
+
+  let deepLookupRan = false;
+  if (canDeepLookup && looksLikeSessionId) {
+    deepLookupRan = true;
+    const deepSession = findLocalSessionById(needle, { homeDir, env });
+    if (deepSession && !isSelfSession(deepSession)) {
+      return finalizeCandidate(sessionToCandidatePeer(deepSession, { homeDir, env }));
+    }
   }
 
   const matchingSessions = allSessions.filter(
@@ -547,15 +701,19 @@ export async function resolveMeshTarget(
       (s.title && s.title.toLowerCase().includes(lower)),
   );
   if (matchingSessions.length === 1) {
-    const candidate = sessionToCandidatePeer(matchingSessions[0], { homeDir, env });
-    const registered = autoRegister
-      ? await autoRegisterSessionCandidate(candidate, { socketPath, homeDir, existingPeers: allPeers })
-      : candidate;
-    return { status: "matched", peer: registered, candidates: [registered], autoRegistered: autoRegister };
+    return finalizeCandidate(sessionToCandidatePeer(matchingSessions[0], { homeDir, env }));
   }
   if (matchingSessions.length > 1) {
     const cands = matchingSessions.slice(0, 6).map((s) => sessionToCandidatePeer(s, { homeDir, env }));
     return buildAmbiguousResult(needle, cands, { location, command, cliDir, homeDir, env });
+  }
+
+  // Uncapped exact session_id fallback when discovered sessions had zero hits and discoverSessionsImpl was not overridden
+  if (canDeepLookup && !deepLookupRan) {
+    const deepSession = findLocalSessionById(needle, { homeDir, env });
+    if (deepSession && !isSelfSession(deepSession)) {
+      return finalizeCandidate(sessionToCandidatePeer(deepSession, { homeDir, env }));
+    }
   }
 
   return {
@@ -653,11 +811,11 @@ export async function runMeshDoctor({
     let unitContent = "";
     let unitFd = null;
     try {
-      const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+      const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
       unitFd = fs.openSync(autostart.filePath, openFlags);
       const st = fs.fstatSync(unitFd);
       if (st.isFile() && st.size <= 64 * 1024) {
-        unitContent = fs.readFileSync(unitFd, "utf8");
+        unitContent = readBoundedFdUtf8(unitFd, 64 * 1024) || "";
       }
     } catch {
       unitContent = "";
@@ -680,7 +838,7 @@ export async function runMeshDoctor({
       detail: missingWorkdir
         ? `Enabled (${autostart.kind}), but missing WorkingDirectory/HOME — wakes may inherit cwd="/".`
         : `Enabled (${autostart.kind}) with safe WorkingDirectory and HOME.`,
-      fix: missingWorkdir ? "Run: hivra mesh autostart enable && hivra mesh restart" : null,
+      fix: missingWorkdir ? "Run: hivra mesh autostart enable" : null,
     });
   }
 

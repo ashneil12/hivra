@@ -108,7 +108,7 @@ export async function applyFeatureToggle(
     env = process.env,
     socketPath = resolveMeshSocketPath({ homeDir, env }),
     brainStateDir,
-    tier = "workspace-coop",
+    tier,
     acceptMemoryConsent = false,
     dryRun = false,
     fetchImpl = globalThis.fetch,
@@ -120,6 +120,7 @@ export async function applyFeatureToggle(
   const previous = isFeatureEnabled(featureId, effectiveCliDir);
 
   let effect = null;
+  let saved = null;
   if (featureId === "agent-hooks") {
     effect = nextEnabled
       ? installAgentHooks({ homeDir, dryRun, env })
@@ -140,10 +141,23 @@ export async function applyFeatureToggle(
   } else if (featureId === "agent-mesh") {
     if (dryRun) {
       effect = { dryRun: true, action: nextEnabled ? "start" : "stop", socketPath };
+    } else if (nextEnabled) {
+      // Persist agent-mesh=true before spawning `hivra mesh serve`, which enforces isFeatureEnabled("agent-mesh").
+      saved = saveFeatures({ [featureId]: true }, effectiveCliDir);
+      try {
+        effect = await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env });
+      } catch (err) {
+        try {
+          saveFeatures({ [featureId]: previous }, effectiveCliDir);
+        } catch {
+          // Best-effort rollback on startup throw.
+        }
+        throw err;
+      }
     } else {
-      effect = nextEnabled
-        ? await ensureMeshDaemon({ socketPath, env })
-        : await stopMeshDaemon({ socketPath });
+      // Persist agent-mesh=false BEFORE stopping so launchd KeepAlive respawns immediately see disabled and exit.
+      saved = saveFeatures({ [featureId]: false }, effectiveCliDir);
+      effect = await stopMeshDaemon({ socketPath });
     }
   } else if (featureId === "shared-memory") {
     if (!nextEnabled) {
@@ -183,8 +197,7 @@ export async function applyFeatureToggle(
     effect = { applied: true, feature: featureId, enabled: nextEnabled };
   }
 
-  let saved = null;
-  if (!dryRun) {
+  if (!dryRun && !saved) {
     saved = saveFeatures({ [featureId]: nextEnabled }, effectiveCliDir);
   }
 
