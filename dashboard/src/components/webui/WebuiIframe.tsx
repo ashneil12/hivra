@@ -618,7 +618,7 @@ export function WebuiIframe({
   const loadAttemptRef = useRef<number>(0);
   const pollTimerRef = useRef<number | null>(null);
   const refreshGenerationRef = useRef<number>(0);
-  const refreshRef = useRef<(options?: { force?: boolean; silent?: boolean }) => Promise<void>>(async () => {});
+  const refreshRef = useRef<(options?: { force?: boolean; silent?: boolean; resetAttempt?: boolean }) => Promise<void>>(async () => {});
   const iframeRef = useRef<HTMLIFrameElement>(null);
   // Timestamp of the FIRST gateway-unreachable pending poll in the current
   // unreachable streak. Reset whenever we leave that condition (ready, stopped,
@@ -751,7 +751,7 @@ export function WebuiIframe({
     schedulePendingRefresh(pending.retryAfterMs);
   }, [clearPendingPoll, instanceId, reportRepairing, schedulePendingRefresh]);
 
-  const refresh = useCallback(async (options?: { force?: boolean; silent?: boolean }) => {
+  const refresh = useCallback(async (options?: { force?: boolean; silent?: boolean; resetAttempt?: boolean }) => {
     const now = Date.now();
     if (!options?.force && now - lastRefreshRef.current < REFRESH_BACKOFF_MS) return;
     lastRefreshRef.current = now;
@@ -775,7 +775,7 @@ export function WebuiIframe({
     // ceiling instead — users stared at "Preparing your workspace" for twice as
     // long as intended before being told anything was wrong.
     if (options?.force && !options.silent) {
-      resetWorkspaceOpenAttempt(instanceId, now);
+      if (options.resetAttempt !== false) resetWorkspaceOpenAttempt(instanceId, now);
       gatewayUnreachableSinceRef.current = null;
       repairReportedRef.current = false;
       pendingSinceRef.current = null;
@@ -882,7 +882,7 @@ export function WebuiIframe({
     const prev = prevStatusRef.current;
     prevStatusRef.current = instanceStatus;
     if (instanceStatus === 'running' && prev !== 'running' && prev !== undefined) {
-      void refreshRef.current({ force: true });
+      void refreshRef.current({ force: true, resetAttempt: false });
     }
   }, [instanceStatus]);
 

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLatestRef } from "@/hooks/primitives";
 import { wakeAgent, type WakeAgentResult } from "@/lib/hivra/agent-api";
-import { consumePrewake } from "@/lib/hivra/prewake-cache";
+import { consumePrewake, hasPendingPrewake } from "@/lib/hivra/prewake-cache";
+import { parseOpenId, resetWorkspaceOpenAttempt } from "@/lib/telemetry/open-id";
 import { agentSleepUiEnabled, earlyWakeUiEnabled, type AgentSleepView } from "@/lib/hivra/agent-sleep-ui";
 
 /** How long "Woke up in 1.4 s" stays on screen. */
@@ -106,6 +107,9 @@ export function useAgentWake(
   // A page opened afresh (or left) starts without a hold from an earlier visit.
   useEffect(() => {
     aliveRef.current = true;
+    if (parseOpenId(agentId) && !hasPendingPrewake(agentId)) {
+      resetWorkspaceOpenAttempt(agentId);
+    }
     releaseAutoWake(agentId);
     return () => { aliveRef.current = false; requestedRef.current = null; releaseAutoWake(agentId); };
   }, [agentId]);
@@ -225,6 +229,9 @@ export function useAgentWake(
   }
 
   const retry = useCallback(() => {
+    if (parseOpenId(agentId)) {
+      resetWorkspaceOpenAttempt(agentId);
+    }
     releaseAutoWake(agentId);
     setRest(null);
     setFailure(null);

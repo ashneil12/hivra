@@ -24,15 +24,18 @@ export {
 const LOG_SOURCE = "telemetry.workspace-open-latency";
 const MAX_DURATION_MS = 86_400_000;
 const MAX_DETAIL_KEYS = 16;
+const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
-const SAFE_SHORT_STRING_RE = /^[a-z0-9_-]{1,48}$/i;
+// Closed lowercase enum grammar: rejects uppercase hex digests, AWS key prefixes,
+// and mixed-case secret strings while accepting snake_case / kebab-case enums.
+const SAFE_SHORT_STRING_RE = /^[a-z][a-z0-9_-]{0,47}$/;
 const SAFE_SOURCE_RE = /^[a-z0-9_./:-]{1,64}$/i;
-const FORBIDDEN_KEY_RE = /(?:token|secret|password|passwd|cookie|email|auth|api_?key|bearer|url|host|ip|prompt|message|body|header|private|jwt|credential)/i;
-const SECRET_VALUE_PREFIX_RE = /^(?:sk-|hws1_|hwe1_|hrs1_|hbg_|hven_|hvra_|sb_|phc_|ghp_|gho_|bearer|eyj)/i;
-// Rejects 32+ char hex digests, unbroken alphanumeric/dash tokens, and mixed-case+digit
-// secret blobs while permitting legitimate lowercase snake_case enum identifiers (e.g.
-// remote_desktop_capability_receipt, portable_kvm_owner_wake_required).
-const HIGH_ENTROPY_RUN_RE = /^(?:[0-9a-f]{32,}|[a-z0-9-]{32,}|(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])[A-Za-z0-9_-]{32,})$/;
+const FORBIDDEN_KEY_RE = /(?:token|secret|password|passwd|cookie|email|auth|api_?key|bearer|url|host|ip|prompt|message|body|header|private|jwt|credential|user_?id|verifier|pkce|signature|(?:access|signing|ssh|session|encryption)_?key)/i;
+const SECRET_VALUE_PREFIX_RE = /^(?:sk-|hws1_|hwe1_|hrs1_|hbg_|hven_|hvra_|sb_|sbp_|whsec_|pk_|rk_|phc_|ghp_|gho_|akia|aiza|xox|glpat-|pat_|user_|org_|sess_|cus_|sub_|bearer|eyj)/i;
+// Rejects 32+ char hex/alphanumeric runs and 16+ char hex+digit digests anywhere
+// in a token (including prefixed secrets) while allowing lowercase snake_case enums.
+const HIGH_ENTROPY_RUN_RE = /^(?:[0-9a-f]{32,}|[a-z0-9-]{32,})$/i;
+const EMBEDDED_HEX_DIGEST_RE = /(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{16,}/i;
 const UUID_DETAIL_KEYS = new Set(["session_id", "operation_id"]);
 
 export interface WorkspaceOpenSpanInput {
@@ -103,7 +106,7 @@ export function sanitizeOpenLatencyDetail(
   for (const [rawKey, rawValue] of Object.entries(detail)) {
     if (count >= MAX_DETAIL_KEYS) break;
     if (rawValue === undefined || rawValue === null) continue;
-    if (!SAFE_KEY_RE.test(rawKey) || FORBIDDEN_KEY_RE.test(rawKey)) continue;
+    if (PROTOTYPE_KEYS.has(rawKey) || !SAFE_KEY_RE.test(rawKey) || FORBIDDEN_KEY_RE.test(rawKey)) continue;
 
     if (typeof rawValue === "boolean") {
       out[rawKey] = rawValue;
@@ -132,7 +135,8 @@ export function sanitizeOpenLatencyDetail(
       if (
         !SAFE_SHORT_STRING_RE.test(trimmed) ||
         SECRET_VALUE_PREFIX_RE.test(trimmed) ||
-        HIGH_ENTROPY_RUN_RE.test(trimmed)
+        HIGH_ENTROPY_RUN_RE.test(trimmed) ||
+        EMBEDDED_HEX_DIGEST_RE.test(trimmed)
       ) {
         continue;
       }

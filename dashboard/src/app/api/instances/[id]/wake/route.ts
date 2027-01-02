@@ -25,6 +25,7 @@ import { auth } from "@clerk/nextjs/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { captureWakeEvent } from "@/lib/telemetry/wake-events";
 import {
   extractOpenIdFromHeaders,
@@ -47,6 +48,35 @@ interface WakeStatusRow {
  *  pointed at the dashboard where the richer recovery UI lives. */
 const WAKEABLE_STATUSES = new Set(["stopped", "paused"]);
 
+function noStore<T extends Response>(response: T): T {
+  response.headers.set("Cache-Control", "no-store, private");
+  return response;
+}
+
+/**
+ * Only allow telemetry side-effects on same-origin GET requests so a same-site
+ * or cross-site page (e.g. a user/model-controlled box-*.hermesos.cloud page)
+ * cannot poison wake SLOs via SameSite=Lax subresource GETs.
+ */
+function isSameOriginTelemetryGet(req: NextRequest): boolean {
+  const fetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (fetchSite) {
+    if (fetchSite !== "same-origin") return false;
+    return isSameOriginRequest(req);
+  }
+  const referer = req.headers.get("referer")?.trim();
+  if (referer && !req.headers.get("origin")) {
+    try {
+      const refOrigin = new URL(referer).origin;
+      const reqOrigin = new URL(req.url).origin;
+      if (refOrigin !== reqOrigin) return false;
+    } catch {
+      return false;
+    }
+  }
+  return isSameOriginRequest(req);
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -54,8 +84,8 @@ export async function GET(
   const startedAt = Date.now();
   try {
     const { userId } = await auth();
-    if (!userId) return apiError("Unauthorized", 401);
-    if (!supabaseAdmin) return apiError("Database not configured", 500);
+    if (!userId) return noStore(apiError("Unauthorized", 401));
+    if (!supabaseAdmin) return noStore(apiError("Database not configured", 500));
 
     const { id } = await params;
 
@@ -64,12 +94,13 @@ export async function GET(
       .select("id, status, lifecycle_state, paused_reason, gateway_url, backend")
       .eq("id", id)
       .eq("user_id", userId)
-      .neq("status", "deleted")
+      .is("deleted_at", null)
+      .not("status", "in", '("deleted","scheduled_for_deletion")')
       .single<WakeStatusRow>();
     if (instError && !["PGRST116", "22P02"].includes(instError.code)) {
-      return apiError("Failed to look up instance", 500);
+      return noStore(apiError("Failed to look up instance", 500));
     }
-    if (!instance) return apiError("Instance not found or unauthorized", 404);
+    if (!instance) return noStore(apiError("Instance not found or unauthorized", 404));
 
     const status = instance.status ?? null;
     const running = status === "running";
@@ -82,8 +113,9 @@ export async function GET(
     const rawElapsed = req.nextUrl.searchParams.get("elapsed_ms");
     const elapsedMsRaw = rawElapsed !== null && rawElapsed.trim() !== "" ? Number(rawElapsed) : Number.NaN;
     const hasElapsedMs = Number.isFinite(elapsedMsRaw) && elapsedMsRaw >= 0;
+    const allowTelemetryWrite = isSameOriginTelemetryGet(req);
 
-    if (running && wakeId) {
+    if (running && wakeId && allowTelemetryWrite) {
       captureWakeEvent("wake_succeeded", {
         userId,
         instanceId: id,
@@ -96,10 +128,11 @@ export async function GET(
       });
     }
 
-    // Only persist correlated UUID spans and throttle per user so repeated
-    // status polls or path-casing variants cannot bypass limits or flood writes.
+    // Only persist correlated UUID spans on same-origin calls and throttle per
+    // user so repeated polls or cross-origin/same-site GETs cannot poison SLOs.
     if (
       running &&
+      allowTelemetryWrite &&
       correlatedOpenId &&
       enforceRateLimit(`instance_wake_span:${userId}`, { limit: 30, windowMs: 60_000 }).success
     ) {
@@ -119,19 +152,19 @@ export async function GET(
       });
     }
 
-    const response = apiSuccess({
+    const response = noStore(apiSuccess({
       status,
       lifecycleState: instance.lifecycle_state ?? null,
       pausedReason: instance.paused_reason ?? null,
       running,
       wakeable: !running && WAKEABLE_STATUSES.has(status ?? ""),
       boxUrl: instance.gateway_url ?? null,
-    });
+    }));
     if (correlatedOpenId) {
       response.headers.set(OPEN_ID_HEADER, correlatedOpenId);
     }
     return response;
   } catch (err) {
-    return handleApiError(err);
+    return noStore(handleApiError(err));
   }
 }

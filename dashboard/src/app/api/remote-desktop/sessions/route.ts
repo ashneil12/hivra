@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
     detail: {
       broker: "remote_desktop",
       purpose: parsed.data.purpose,
-      transport: parsed.data.requestedTransport ?? "auto",
+      transport: result.session.transport ?? parsed.data.requestedTransport ?? "auto",
       session_id: result.session.id,
     },
   });

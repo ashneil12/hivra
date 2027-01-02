@@ -20,9 +20,10 @@ export async function POST(req: NextRequest) {
   try {
     const call = await verifiedHostCall(req, WAKE_REPORT_PATH);
     if (!call.ok) return call.response;
-    const answer = await handleWakeReport(call.hostId, call.body, undefined, {
-      openId: extractOpenIdFromHeaders(req.headers),
-    });
+    const headerOpenId = extractOpenIdFromHeaders(req.headers);
+    const answer = headerOpenId
+      ? await handleWakeReport(call.hostId, call.body, undefined, { openId: headerOpenId })
+      : await handleWakeReport(call.hostId, call.body);
     return hostCallJson(answer.status, answer.body);
   } catch (error) {
     log.error("host wake report failed", error instanceof Error ? error : new Error(String(error)), {

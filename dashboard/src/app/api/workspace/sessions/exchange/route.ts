@@ -30,6 +30,9 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return remoteDesktopResponse({ success: false }, 400);
   const result = await exchangeWorkspaceSession(parsed.data);
   if (!result.ok) return remoteDesktopResponse({ success: false }, 403);
+  // Guest broker exchanges do not carry browser headers; consumers stitch
+  // broker_exchange to browser broker_issue via detail->>'session_id' when
+  // x-hivra-open-id is absent.
   const openId = resolveOpenId(extractOpenIdFromHeaders(request.headers), result.grant.sessionId);
   scheduleWorkspaceOpenSpan({
     openId,

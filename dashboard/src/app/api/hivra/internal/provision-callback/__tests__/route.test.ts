@@ -37,8 +37,12 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     mockUpdate.mockReturnValue({
       eq: jest.fn(() => ({
         eq: jest.fn(() => ({
-          select: jest.fn(() => ({
-            maybeSingle: mockUpdateSelectMaybeSingle,
+          in: jest.fn(() => ({
+            eq: jest.fn(() => ({
+              select: jest.fn(() => ({
+                maybeSingle: mockUpdateSelectMaybeSingle,
+              })),
+            })),
           })),
         })),
       })),
@@ -101,6 +105,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       user_id: "user-1",
       status: "provisioning",
       operation_id: "op-1",
+      operation_kind: "provision",
       operation_payload: { vmid: 123 },
     };
     mockMaybeSingle.mockResolvedValue({ data: row, error: null });
@@ -126,6 +131,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       user_id: "user-1",
       status: "provisioning",
       operation_id: "op-1",
+      operation_kind: "provision",
       operation_payload: {},
     };
     mockMaybeSingle.mockResolvedValue({ data: row, error: null });
@@ -210,6 +216,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       type: "codex",
       status: "provisioning",
       operation_id: operationId,
+      operation_kind: "provision",
       created_at: new Date(Date.now() - 12_000).toISOString(),
       operation_payload: { vmid: 123 },
     };
@@ -294,6 +301,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
         type: "codex",
         status: "provisioning",
         operation_id: operationId,
+        operation_kind: "provision",
         created_at: new Date(Date.now() - 8_000).toISOString(),
         operation_payload: { vmid: 123 },
       };
@@ -311,5 +319,24 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     } finally {
       delete supabaseAdmin.rpc;
     }
+  });
+
+  it("ignores delayed callbacks on deleted or non-provision operations without mutating operation_payload", async () => {
+    const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
+
+    for (const row of [
+      { id: "agent-1", user_id: "user-1", status: "deleted", operation_id: "op-1", operation_kind: "provision", operation_payload: {} },
+      { id: "agent-1", user_id: "user-1", status: "provisioning", operation_id: "op-1", operation_kind: "desktop_prepare", operation_payload: {} },
+    ]) {
+      mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+      const res = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+        method: "POST",
+        headers: { "x-hivra-callback-token": `${token}` },
+        body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "cloud_init_ready" }),
+      }));
+      expect(res.status).toBe(200);
+      expect((await res.json()).data.ignored).toBe(true);
+    }
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 });

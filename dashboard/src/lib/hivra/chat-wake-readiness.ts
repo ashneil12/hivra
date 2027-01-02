@@ -1,5 +1,13 @@
 import type { ChatReadiness } from "./chat-readiness";
 
+const wakeReadinessStartedAt = new WeakMap<Promise<ChatReadiness>, number>();
+
+export function getChatWakeReadinessStartedAt(
+  promise: Promise<ChatReadiness> | null | undefined,
+): number | null {
+  return promise ? (wakeReadinessStartedAt.get(promise) ?? null) : null;
+}
+
 export function createChatWakeReadiness() {
   let active: { result: Promise<ChatReadiness>; controller: AbortController } | null = null;
   const listeners = new Set<() => void>();
@@ -18,6 +26,7 @@ export function createChatWakeReadiness() {
     },
     start(caller: AbortSignal, inspect: (signal: AbortSignal) => Promise<ChatReadiness>) {
       active?.controller.abort();
+      const startedAt = Date.now();
       const controller = new AbortController();
       const { signal } = controller;
       const abort = () => controller.abort();
@@ -35,6 +44,7 @@ export function createChatWakeReadiness() {
         signal.removeEventListener("abort", cancel);
         caller.removeEventListener("abort", abort);
       });
+      wakeReadinessStartedAt.set(result, startedAt);
       active = { result, controller };
       notify();
       return { result, signal };

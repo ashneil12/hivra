@@ -598,7 +598,7 @@ fi` : ""}`;
                 current.type === "linux-desktop" && !headlessComputer
                   ? "remote_desktop_capability_receipt"
                   : "host_ready_result";
-              scheduleProvisionAppReadySpan({
+              const { totalProvisionMs, containerToAppMs } = scheduleProvisionAppReadySpan({
                 agentId: String(current.id),
                 operationId: provisionOperationId,
                 agentType: typeof current.type === "string" ? current.type : null,
@@ -617,6 +617,9 @@ fi` : ""}`;
                 operationId: provisionOperationId,
                 vmid: Number.isSafeInteger(Number(current.vmid)) && Number(current.vmid) > 0 ? Number(current.vmid) : null,
                 evidence: readinessEvidence,
+                openId: provisionOperationId,
+                durationMs: totalProvisionMs,
+                containerToAppMs,
               });
               void sendAgentLaunchReadyEmail({
                 userId,

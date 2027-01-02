@@ -22,11 +22,17 @@ import {
 import { scheduleWorkspaceOpenSpan } from "@/lib/telemetry/workspace-open-latency";
 
 const BODY_LIMIT_BYTES = 1_024;
-const SAFE_ENUM_TOKEN = z.string().regex(/^[a-z0-9_-]{1,48}$/i);
+const CHAT_READINESS_STATES = [
+  "provider_configured",
+  "native_connected",
+  "sign_in_required",
+  "upgrade_required",
+  "unavailable",
+] as const;
 
 const detailSchema = z
   .object({
-    readiness_state: SAFE_ENUM_TOKEN.optional(),
+    readiness_state: z.enum(CHAT_READINESS_STATES).optional(),
     from_wake_overlap: z.boolean().optional(),
     revision: z.number().int().min(0).max(1_000_000).optional(),
     load_attempt: z.number().int().min(0).max(1_000).optional(),
@@ -42,7 +48,7 @@ const requestSchema = z
     stage: z.enum(CLIENT_WORKSPACE_OPEN_STAGES),
     outcome: z.enum(CLIENT_WORKSPACE_OPEN_OUTCOMES),
     durationMs: z.number().int().min(0).max(86_400_000),
-    runtime: SAFE_ENUM_TOKEN.optional(),
+    runtime: z.string().regex(/^[a-z0-9_.:-]{1,64}$/i).optional(),
     detail: detailSchema.optional(),
   })
   .strict();
@@ -95,13 +101,18 @@ export async function POST(request: NextRequest) {
     const { openId, resourceKind, resourceId, stage, outcome, durationMs, detail } = parsed.data;
     const table = resourceKind === "hivra_agent" ? "hivra_agents" : "hermes_instances";
     const selectCols = resourceKind === "hivra_agent" ? "id,type" : "id,backend";
-    const { data: ownedRow, error: lookupError } = await supabaseAdmin
+    const baseQuery = supabaseAdmin
       .from(table)
       .select(selectCols)
       .eq("id", resourceId)
-      .eq("user_id", userId)
-      .neq("status", "deleted")
-      .maybeSingle();
+      .eq("user_id", userId);
+    const activeQuery =
+      resourceKind === "hermes_instance"
+        ? baseQuery
+            .is("deleted_at", null)
+            .not("status", "in", '("deleted","scheduled_for_deletion")')
+        : baseQuery.neq("status", "deleted");
+    const { data: ownedRow, error: lookupError } = await activeQuery.maybeSingle();
 
     if (lookupError && !["PGRST116", "22P02"].includes(lookupError.code)) {
       return noStore(apiError("Telemetry unavailable", 503));

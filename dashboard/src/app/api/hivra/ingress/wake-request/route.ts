@@ -22,9 +22,10 @@ export async function POST(req: NextRequest) {
   try {
     const call = await verifiedHostCall(req, WAKE_REQUEST_PATH);
     if (!call.ok) return call.response;
+    const headerOpenId = extractOpenIdFromHeaders(req.headers);
     const answer = await handleWakeRequest(call.hostId, call.body, {
       onBackground: (work) => after(() => work),
-      openId: extractOpenIdFromHeaders(req.headers),
+      ...(headerOpenId ? { openId: headerOpenId } : {}),
     });
     return hostCallJson(answer.status, answer.body);
   } catch (error) {

@@ -84,6 +84,11 @@ describe("POST /api/telemetry/workspace-open", () => {
             neq: () => ({
               maybeSingle: () => mockMaybeSingle(),
             }),
+            is: () => ({
+              not: () => ({
+                maybeSingle: () => mockMaybeSingle(),
+              }),
+            }),
           }),
         }),
       }),
@@ -117,6 +122,7 @@ describe("POST /api/telemetry/workspace-open", () => {
     expect((await POST(makeRequest({ ...VALID_PAYLOAD, stage: "container_ready" }))).status).toBe(400);
     expect((await POST(makeRequest({ ...VALID_PAYLOAD, openId: "not-a-uuid" }))).status).toBe(400);
     expect((await POST(makeRequest({ ...VALID_PAYLOAD, detail: { note: "unknown_key" } }))).status).toBe(400);
+    expect((await POST(makeRequest({ ...VALID_PAYLOAD, detail: { readiness_state: "arbitrary_string" } }))).status).toBe(400);
     expect((await POST(makeRequest({ ...VALID_PAYLOAD, detail: { readiness_state: "box-1.hermesos.cloud" } }))).status).toBe(400);
     expect((await POST(makeRequest({ ...VALID_PAYLOAD, extraField: true }))).status).toBe(400);
     expect(mockScheduleSpan).not.toHaveBeenCalled();

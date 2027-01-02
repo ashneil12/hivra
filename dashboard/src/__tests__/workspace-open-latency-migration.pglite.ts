@@ -133,6 +133,19 @@ describe("workspace_open_latency_events migration, RLS & constraints (PGlite rea
         "non-object detail",
         [openId, "hivra_agent", resourceId, "wake_agent", "ok", 10, "test", "[]"],
       ],
+      [
+        "oversized detail over 2048 bytes",
+        [
+          openId,
+          "hivra_agent",
+          resourceId,
+          "wake_agent",
+          "ok",
+          10,
+          "test",
+          JSON.stringify({ pad: "a".repeat(2100) }),
+        ],
+      ],
     ];
 
     for (const [, params] of invalidCases) {
@@ -171,7 +184,7 @@ describe("workspace_open_latency_events migration, RLS & constraints (PGlite rea
       ).rejects.toThrow(/permission denied/i);
     }
 
-    // First post-cloud-init callback stamps container_ready_at and returns newly_marked=true
+    // First post-cloud-init callback stamps container_ready_at and returns only operation_payload
     const first = await runAsRole(
       db,
       "service_role",
@@ -179,13 +192,17 @@ describe("workspace_open_latency_events migration, RLS & constraints (PGlite rea
       [agentId, opId],
     );
     const firstRow = first.rows[0] as {
-      agent_row: { operation_payload: Record<string, unknown> };
+      operation_payload: Record<string, unknown>;
       container_ready_newly_marked: boolean;
     };
+    expect(Object.keys(firstRow).sort()).toEqual([
+      "container_ready_newly_marked",
+      "operation_payload",
+    ]);
     expect(firstRow.container_ready_newly_marked).toBe(true);
-    const stampedAt = firstRow.agent_row.operation_payload.container_ready_at;
+    const stampedAt = firstRow.operation_payload.container_ready_at;
     expect(typeof stampedAt).toBe("string");
-    expect(firstRow.agent_row.operation_payload.vmid).toBe(912);
+    expect(firstRow.operation_payload.vmid).toBe(912);
 
     // Second concurrent container-ready callback preserves timestamp and returns newly_marked=false
     const second = await runAsRole(
@@ -195,11 +212,11 @@ describe("workspace_open_latency_events migration, RLS & constraints (PGlite rea
       [agentId, opId],
     );
     const secondRow = second.rows[0] as {
-      agent_row: { operation_payload: Record<string, unknown> };
+      operation_payload: Record<string, unknown>;
       container_ready_newly_marked: boolean;
     };
     expect(secondRow.container_ready_newly_marked).toBe(false);
-    expect(secondRow.agent_row.operation_payload.container_ready_at).toBe(stampedAt);
+    expect(secondRow.operation_payload.container_ready_at).toBe(stampedAt);
 
     // Delayed out-of-order vm_booting callback NEVER wipes container_ready_at
     const delayed = await runAsRole(
@@ -209,10 +226,84 @@ describe("workspace_open_latency_events migration, RLS & constraints (PGlite rea
       [agentId, opId],
     );
     const delayedRow = delayed.rows[0] as {
-      agent_row: { operation_payload: Record<string, unknown> };
+      operation_payload: Record<string, unknown>;
       container_ready_newly_marked: boolean;
     };
     expect(delayedRow.container_ready_newly_marked).toBe(false);
-    expect(delayedRow.agent_row.operation_payload.container_ready_at).toBe(stampedAt);
+    expect(delayedRow.operation_payload.container_ready_at).toBe(stampedAt);
+
+    // Non-provision operations and deleted/running rows are strictly ignored by the RPC
+    const nonProvAgent = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const nonProvOp = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    await db.query(
+      `insert into public.hivra_agents (id, user_id, type, name, status, operation_id, operation_kind, operation_started_at, operation_payload)
+       values ($1, 'u_prov_stage', 'codex', 'DesktopBox', 'provisioning', $2, 'desktop_prepare', now(), '{"keep": true}'::jsonb)`,
+      [nonProvAgent, nonProvOp],
+    );
+    const nonProvRes = await runAsRole(
+      db,
+      "service_role",
+      "select * from public.record_hivra_provision_stage($1, $2, 'guest_ssh_wait', 'Connecting', true)",
+      [nonProvAgent, nonProvOp],
+    );
+    expect(nonProvRes.rows).toHaveLength(0);
+
+    await db.query(
+      "update public.hivra_agents set status = 'deleted' where id = $1",
+      [agentId],
+    );
+    const deletedRes = await runAsRole(
+      db,
+      "service_role",
+      "select * from public.record_hivra_provision_stage($1, $2, 'installing_app', 'Installing', false)",
+      [agentId, opId],
+    );
+    expect(deletedRes.rows).toHaveLength(0);
+  });
+
+  it("prunes aged spans in bounded batches strictly as service_role", async () => {
+    for (const role of ["anon", "authenticated"] as const) {
+      await expect(
+        runAsRole(db, role, "select public.prune_workspace_open_latency_events(30, 10)"),
+      ).rejects.toThrow(/permission denied/i);
+    }
+
+    const oldOpenId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const freshOpenId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const resId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+    await runAsRole(
+      db,
+      "service_role",
+      `insert into public.workspace_open_latency_events
+         (open_id, resource_kind, resource_id, stage, outcome, duration_ms, source, created_at)
+       values
+         ($1, 'hivra_agent', $3, 'wake_agent', 'ok', 100, 'test', now() - interval '45 days'),
+         ($1, 'hivra_agent', $3, 'chat_alive', 'ok', 200, 'test', now() - interval '40 days'),
+         ($2, 'hivra_agent', $3, 'wake_agent', 'ok', 50, 'test', now() - interval '1 day')`,
+      [oldOpenId, freshOpenId, resId],
+    );
+
+    const prunedFirst = await runAsRole(
+      db,
+      "service_role",
+      "select public.prune_workspace_open_latency_events(30, 1) as deleted",
+    );
+    expect((prunedFirst.rows[0] as { deleted: number }).deleted).toBe(1);
+
+    const prunedSecond = await runAsRole(
+      db,
+      "service_role",
+      "select public.prune_workspace_open_latency_events(30, 10) as deleted",
+    );
+    expect((prunedSecond.rows[0] as { deleted: number }).deleted).toBe(1);
+
+    const remaining = await runAsRole(
+      db,
+      "service_role",
+      "select open_id from public.workspace_open_latency_events where open_id in ($1, $2)",
+      [oldOpenId, freshOpenId],
+    );
+    expect(remaining.rows).toEqual([{ open_id: freshOpenId }]);
   });
 });

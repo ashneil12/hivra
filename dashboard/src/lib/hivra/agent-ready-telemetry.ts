@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { log } from "@/lib/logger";
 import { posthogClient } from "@/lib/posthog";
+import { parseOpenId } from "@/lib/telemetry/open-id";
 
 export type HivraAgentReadyEvidence =
   | "host_ready_result"
@@ -42,7 +43,7 @@ export async function captureHivraAgentComputerReady(input: {
         operation_id: input.operationId,
         vmid: input.vmid,
         readiness_evidence: input.evidence,
-        ...(input.openId ? { open_id: input.openId } : {}),
+        ...(parseOpenId(input.openId) ? { open_id: parseOpenId(input.openId) } : {}),
         ...(typeof input.durationMs === "number" && Number.isFinite(input.durationMs) && input.durationMs >= 0
           ? { duration_ms: Math.round(input.durationMs) }
           : {}),

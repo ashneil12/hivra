@@ -93,30 +93,40 @@ describe("wake-report", () => {
 });
 
 describe("wake-request", () => {
-  it("starts the normal wake with trigger ingress and answers at once", async () => {
+  it("starts the normal wake with trigger ingress and correlates a minted UUID openId", async () => {
     const d = deps({ findAgent: jest.fn(async () => [napping({ sleep_state: "hibernated" })]) });
     const answer = await handleWakeRequest(HOST, { vmid: 1234, reason: "ticket" }, { deps: d });
     expect(answer).toEqual({ status: 200, body: { ok: true, vmid: 1234, state: "waking" } });
-    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress");
+    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 
-  it("propagates an explicit UUID openId through wake-request and wake-report", async () => {
-    const openId = "99999999-9999-4999-8999-999999999999";
+  it("prefers HMAC-signed body open_id over unsigned header options.openId", async () => {
+    const signedBodyOpenId = "99999999-9999-4999-8999-999999999999";
+    const unsignedHeaderOpenId = "88888888-8888-4888-8888-888888888888";
     const reqDeps = deps({ findAgent: jest.fn(async () => [napping({ sleep_state: "hibernated" })]) });
-    await handleWakeRequest(HOST, { vmid: 1234, reason: "ticket" }, { deps: reqDeps, openId });
-    expect(reqDeps.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", openId);
+    await handleWakeRequest(
+      HOST,
+      { vmid: 1234, reason: "ticket", open_id: signedBodyOpenId },
+      { deps: reqDeps, openId: unsignedHeaderOpenId },
+    );
+    expect(reqDeps.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", signedBodyOpenId);
 
     const repDeps = deps();
-    await handleWakeReport(HOST, { vmid: 1234, woke: "nap", from: "ticket" }, repDeps, { openId });
+    await handleWakeReport(
+      HOST,
+      { vmid: 1234, woke: "nap", from: "ticket", open_id: signedBodyOpenId },
+      repDeps,
+      { openId: unsignedHeaderOpenId },
+    );
     expect(repDeps.logEvent).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.objectContaining({ open_id: openId }),
+      detail: expect.objectContaining({ open_id: signedBodyOpenId }),
     }));
   });
 
-  it("records a doorbell as a channel wake", async () => {
+  it("records a doorbell as a channel wake with a correlated UUID openId", async () => {
     const d = deps();
     await handleWakeRequest(HOST, { vmid: 1234, reason: "doorbell" }, { deps: d });
-    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "channel");
+    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "channel", expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 
   it("does not wake an awake agent, and reports a refused wake", async () => {

@@ -89,3 +89,36 @@ it("emits a correlated readiness_probe span for UUID agents without leaking the 
     global.fetch = originalFetch;
   }
 });
+
+it("measures overlapped wake readiness duration from scope.start() rather than effect mount", async () => {
+  const agentUuid = "77777777-7777-4777-8777-777777777777";
+  const originalFetch = global.fetch;
+  const mockFetch = jest.fn().mockResolvedValue({ ok: true, status: 202 });
+  global.fetch = mockFetch as unknown as typeof fetch;
+  const nowSpy = jest.spyOn(Date, "now");
+  try {
+    nowSpy.mockReturnValue(1_000);
+    const scope = createChatWakeReadiness();
+    const owner = new AbortController();
+    let resolveWake!: (value: "native_connected") => void;
+    const wakePromise = new Promise<"native_connected">(resolve => { resolveWake = resolve; });
+    scope.start(owner.signal, () => wakePromise);
+
+    // Mount hook 450ms after wake readiness started, then settle at +750ms.
+    nowSpy.mockReturnValue(1_450);
+    const { result } = renderHook(() =>
+      useChatReadiness(agentUuid, "running", "https://box.test", "claude-code", "fixture", 0, scope),
+    );
+    nowSpy.mockReturnValue(1_750);
+    await act(async () => { resolveWake("native_connected"); });
+    await waitFor(() => expect(result.current).toBe("native_connected"));
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const parsed = JSON.parse(String(mockFetch.mock.calls[0][1]?.body ?? ""));
+    expect(parsed.durationMs).toBe(750);
+    expect(parsed.detail).toMatchObject({ readiness_state: "native_connected", from_wake_overlap: true });
+  } finally {
+    nowSpy.mockRestore();
+    global.fetch = originalFetch;
+  }
+});

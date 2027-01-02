@@ -85,6 +85,8 @@ describe("Wave 16c API route hardening", () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       neq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      not: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({
         data: { id: "inst-1", status: "running", lifecycle_state: "running", paused_reason: null, gateway_url: null },
         error: null,
@@ -106,6 +108,8 @@ describe("Wave 16c API route hardening", () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       neq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      not: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({
         data: null,
         error: { code: "08006", message: "connection failure" },

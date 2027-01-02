@@ -121,4 +121,22 @@ describe("captureHivraAgentComputerReady", () => {
     expect(posthogClient.flush).toHaveBeenCalledTimes(1);
     resolveFlush();
   });
+
+  it("omits non-UUID openId values while preserving valid timings", async () => {
+    await captureHivraAgentComputerReady({
+      userId: "user_42",
+      agentId: "agent-1",
+      agentType: "codex",
+      deploymentMode: "hivra-managed",
+      operationId: "not-a-uuid",
+      vmid: 1090,
+      evidence: "host_ready_result",
+      openId: "not-a-uuid",
+      durationMs: 12_000,
+    });
+
+    const props = jest.mocked(posthogClient.capture).mock.calls[0][0].properties as Record<string, unknown>;
+    expect(props.open_id).toBeUndefined();
+    expect(props.duration_ms).toBe(12_000);
+  });
 });

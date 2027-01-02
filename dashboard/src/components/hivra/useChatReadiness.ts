@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { inspectChatReadiness, type ChatReadiness } from "@/lib/hivra/chat-readiness";
-import type { ChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
+import {
+  getChatWakeReadinessStartedAt,
+  type ChatWakeReadiness,
+} from "@/lib/hivra/chat-wake-readiness";
 import {
   getOrCreateWorkspaceOpenAttempt,
   reportClientWorkspaceOpenSpan,
@@ -35,7 +38,7 @@ export function useChatReadiness(id: string, status: string | undefined, url: st
           resourceId,
           stage: "readiness_probe",
           outcome: value === "unavailable" ? "unavailable" : "ok",
-          durationMs: Date.now() - startedAt,
+          durationMs: Math.max(0, Date.now() - (getChatWakeReadinessStartedAt(wake) ?? startedAt)),
           runtime: kind,
           detail: {
             readiness_state: value,

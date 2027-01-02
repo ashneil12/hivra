@@ -705,13 +705,14 @@ async function flipToRunning(
   });
   if (isFirstProvision) {
     const evidence = via === "log_marker" ? "recovery_log_marker" : "recovery_tunnel_healthz";
-    scheduleProvisionAppReadySpan({
+    const { totalProvisionMs, containerToAppMs } = scheduleProvisionAppReadySpan({
       agentId: row.id, operationId: row.operation_id, agentType: row.type, evidence, source: "recover-stuck-provisioning",
       operationStartedAt: row.operation_started_at, createdAt: row.created_at, operationPayload: row.operation_payload, nowMs: now.getTime(),
     });
     await captureHivraAgentComputerReady({
       userId: row.user_id, agentId: row.id, agentType: row.type, deploymentMode: row.deployment_mode,
       operationId: row.operation_id, vmid: row.vmid, evidence,
+      openId: row.operation_id, durationMs: totalProvisionMs, containerToAppMs,
     });
     void sendAgentLaunchReadyEmail({ userId: row.user_id, agentId: row.id, agentName: row.name ?? null }).catch(() => undefined);
   }

@@ -46,6 +46,8 @@ export async function POST(request: NextRequest) {
   const result = await exchangeRemoteDesktopSession(parsed.data);
   if (!result.ok) return remoteDesktopResponse({ success: false, error: result.error, code: result.code }, result.status);
   if (result.grant.sessionId && result.grant.computerId) {
+    // When guest exchange omits x-hivra-open-id, consumers stitch broker_exchange
+    // back to browser broker_issue via detail->>'session_id'.
     scheduleWorkspaceOpenSpan({
       openId: extractOpenIdFromHeaders(request.headers) ?? result.grant.sessionId,
       resourceKind: result.grant.computerKind === "hermes-instance" ? "hermes_instance" : "hivra_agent",

@@ -95,7 +95,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         try {
           while (deferredTasks.length > 0) {
             const batch = deferredTasks.splice(0);
-            await Promise.allSettled(batch.map((fn) => fn()));
+            await Promise.allSettled(batch.map((fn) => Promise.resolve().then(fn)));
           }
         } finally {
           afterFinished = true;
@@ -111,6 +111,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       outcome: WorkspaceOpenOutcome,
       extra: Record<string, unknown> = {},
     ) => {
+      // Capture handler latency synchronously before deferring persistence to after().
+      const durationMs = Math.max(0, Date.now() - startMs);
       scheduleAfterOnce(() =>
         recordWorkspaceOpenSpan({
           openId,
@@ -118,7 +120,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           resourceId: String(agent.id),
           stage: "wake_agent",
           outcome,
-          durationMs: Date.now() - startMs,
+          durationMs,
           source: "api-hivra-agent-wake",
           runtime: typeof agent.type === "string" ? agent.type : null,
           detail: {

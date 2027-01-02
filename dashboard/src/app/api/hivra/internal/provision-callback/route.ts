@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
     const record = body as Record<string, unknown>;
     const agentId = typeof record.agentId === "string" ? record.agentId.trim() : "";
     const operationId = typeof record.operationId === "string" ? record.operationId.trim() : "";
-    const rawStage = typeof record.stage === "string" ? record.stage.trim() : "";
+    const rawStage = typeof record.stage === "string" ? record.stage.trim().toLowerCase() : "";
     const stage = isProvisionStage(rawStage)
       ? rawStage
       : mapHostLaunchStageToProvisionStage(rawStage);
@@ -70,6 +70,12 @@ export async function POST(req: NextRequest) {
 
     if (String(agent.operation_id ?? "") !== operationId) {
       return apiSuccess({ ignored: true, reason: "operation_mismatch" });
+    }
+    if (agent.status !== "provisioning" && agent.status !== "starting") {
+      return apiSuccess({ ignored: true, reason: "inactive_status" });
+    }
+    if (agent.operation_kind !== "provision") {
+      return apiSuccess({ ignored: true, reason: "non_provision_operation" });
     }
 
     const stageLabel = formatProvisionStageLabel(stage);
@@ -94,19 +100,30 @@ export async function POST(req: NextRequest) {
       if (!missingRpc) {
         usedRpc = true;
         const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
-        if (rpcRow && typeof rpcRow === "object" && "agent_row" in rpcRow) {
+        if (rpcRow && typeof rpcRow === "object") {
           const recordRow = rpcRow as {
+            operation_payload?: Record<string, unknown> | null;
             agent_row?: Record<string, unknown> | null;
             container_ready_newly_marked?: boolean;
           };
-          updatedAgent = recordRow.agent_row ?? null;
+          if (
+            recordRow.operation_payload &&
+            typeof recordRow.operation_payload === "object" &&
+            !Array.isArray(recordRow.operation_payload)
+          ) {
+            updatedAgent = { ...agent, operation_payload: recordRow.operation_payload };
+          } else if (recordRow.agent_row && typeof recordRow.agent_row === "object") {
+            updatedAgent = recordRow.agent_row;
+          }
           containerReadyNewlyMarked = recordRow.container_ready_newly_marked === true;
         }
       }
     }
     if (!usedRpc) {
       const existingPayload =
-        agent.operation_payload && typeof agent.operation_payload === "object"
+        agent.operation_payload &&
+        typeof agent.operation_payload === "object" &&
+        !Array.isArray(agent.operation_payload)
           ? (agent.operation_payload as Record<string, unknown>)
           : {};
       const nowIso = new Date().toISOString();
@@ -125,6 +142,8 @@ export async function POST(req: NextRequest) {
         .update({ operation_payload: nextPayload })
         .eq("id", agentId)
         .eq("operation_id", operationId)
+        .in("status", ["provisioning", "starting"])
+        .eq("operation_kind", "provision")
         .select("*")
         .maybeSingle();
       if (updateError) return apiError("Failed to record provision stage", 503);

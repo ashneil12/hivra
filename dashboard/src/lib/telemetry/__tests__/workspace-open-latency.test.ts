@@ -101,6 +101,33 @@ describe("workspace-open-latency telemetry helper", () => {
     });
   });
 
+  it("blocks secret/token prefixes, uppercase/mixed-case blobs, Clerk IDs, and prototype keys", () => {
+    const supabaseStyle = ["sbp", "0123456789abcdef0123456789abcdef01234567"].join("_");
+    const awsStyle = ["AK", "IA", "0123456789ABCDEF"].join("");
+    const upperHex = "0123456789ABCDEF0123456789ABCDEF";
+    const mixedAlpha = "AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGhIj";
+    const clerkUser = ["user", "2abc123def456"].join("_");
+
+    const sanitized = sanitizeOpenLatencyDetail({
+      constructor: "polluted",
+      prototype: "polluted",
+      user_id: "u_123",
+      pkce_verifier: "abc",
+      access_key: "abc",
+      signature: "abc",
+      a: supabaseStyle,
+      b: awsStyle,
+      c: upperHex,
+      d: mixedAlpha,
+      e: clerkUser,
+      f: "safe_enum_value",
+    });
+
+    expect(Object.prototype.hasOwnProperty.call(sanitized, "constructor")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(sanitized, "prototype")).toBe(false);
+    expect(sanitized).toEqual({ f: "safe_enum_value" });
+  });
+
   it("anchors app_ready total_provision_ms on immutable createdAt even if recovery rewrote operation_started_at", () => {
     const nowMs = Date.parse("2027-01-02T04:15:00.000Z");
     const result = scheduleProvisionAppReadySpan({
