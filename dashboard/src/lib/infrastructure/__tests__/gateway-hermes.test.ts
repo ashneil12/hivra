@@ -35,6 +35,8 @@ describe("gateway Hermes mount", () => {
   const closers: Array<() => Promise<void>> = [];
   let hermesOutput: string | null;
   let webappOutput: string | null;
+  let webappStderr: string;
+  let webappExecHook: ((args: string[], callback: (error: Error | null, stdout: string, stderr?: string) => void) => boolean) | null;
   let hermesCalls: string[][];
   // Hermes's own config, as `hermes config get/set` sees it.
   let hermesConfig: Record<string, string>;
@@ -46,6 +48,8 @@ describe("gateway Hermes mount", () => {
     fs.mkdirSync(state);
     hermesOutput = "Hermes Agent v0.23.1 (2026.11.1)\nInstall directory: /home/bux/.hermes/hermes-agent\n";
     webappOutput = `→ Reusing Hermes Webapp renderer\nOpen the Webapp with this one-use link (valid for 60 seconds):\n  http://127.0.0.1:9120/webapp/launch#ticket=${"T".repeat(43)}\n`;
+    webappStderr = "";
+    webappExecHook = null;
     hermesCalls = [];
     hermesConfig = { "model.default": "deepseek-v4-1-flash", "model.base_url": "https://hivra.test/api/managed-venice/v1", "model.provider": "custom" };
     hermesConfigSetFails = false;
@@ -78,25 +82,27 @@ describe("gateway Hermes mount", () => {
     };
     const childProcess = {
       spawn: () => ({ on: () => undefined, unref: () => undefined, stdout: { on: () => undefined }, stderr: { on: () => undefined } }),
-      execFile: (file: string, args: string[], _options: unknown, callback?: (error: Error | null, stdout: string) => void) => {
+      execFile: (file: string, args: string[], _options: unknown, callback?: (error: Error | null, stdout: string, stderr?: string) => void) => {
         if (typeof callback !== "function") return;
         if (file.endsWith("hermes")) {
           hermesCalls.push(args);
+          if (args[0] === "webapp" && webappExecHook && webappExecHook(args, callback)) return;
           if (args[0] === "config" && args[1] === "get") {
             const value = hermesConfig[args[2]];
-            setImmediate(() => value === undefined ? callback(new Error(`Config key not set: ${args[2]}`), "") : callback(null, `${value}\n`));
+            setImmediate(() => value === undefined ? callback(new Error(`Config key not set: ${args[2]}`), "", "") : callback(null, `${value}\n`, ""));
             return;
           }
           if (args[0] === "config" && args[1] === "set") {
             if (!hermesConfigSetFails) hermesConfig[args[2]] = args[3];
-            setImmediate(() => callback(hermesConfigSetFails ? new Error("exit 1") : null, ""));
+            setImmediate(() => callback(hermesConfigSetFails ? new Error("exit 1") : null, "", ""));
             return;
           }
           const output = args[0] === "webapp" ? webappOutput : hermesOutput;
-          setImmediate(() => output === null ? callback(new Error("not found"), "") : callback(null, output));
+          const stderr = args[0] === "webapp" ? webappStderr : "";
+          setImmediate(() => output === null ? callback(new Error("not found"), "", stderr) : callback(null, output, stderr));
           return;
         }
-        setImmediate(() => callback(new Error(`unexpected ${file}`), ""));
+        setImmediate(() => callback(new Error(`unexpected ${file}`), "", ""));
       },
     };
     const { record, status, lock } = files();
@@ -758,9 +764,17 @@ describe("gateway Hermes mount", () => {
     expect(dashboard.http.filter((e) => e.url === "/")).toHaveLength(0);
 
     // Authenticated browser reload on /hermes/ bounces to /hermes-sign-in instead of landing on unsigned port 9119.
-    const bounced = await request(port, "/hermes/", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    const bootstrap = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const browserCookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
+    const bounced = await request(port, "/hermes/", { Cookie: browserCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate" }, { auth: false });
     expect(bounced.status).toBe(303);
     expect(bounced.headers.location).toBe("/hermes-sign-in");
+
+    // Cookie-less bearer HTML clients (e.g. curl -L or legacy watchdogs) are not trapped in a 303 auto-bounce loop.
+    const bearerProbe = await request(port, "/hermes/", { Accept: "text/html" });
+    expect(bearerProbe.status).toBe(200);
 
     // Once hermes-gateway finishes restarting, /hermes-sign-in mints a fresh launch link and /api/meta advances hermesSurfaceEpoch.
     await web.start();
@@ -821,16 +835,18 @@ describe("gateway Hermes mount", () => {
     const corsFetch = await request(port, "/hermes/", { Cookie: cookieA, Accept: "text/html", "Sec-Fetch-Mode": "cors" }, { auth: false });
     expect(corsFetch.status).toBe(200);
 
-    // /hermes/webapp/launch strips frame-ancestors & X-Frame-Options, then POST /hermes/webapp/window-session sets the one-shot landing cookie.
+    // /hermes/webapp/launch strips frame-ancestors & X-Frame-Options, forces Cache-Control: no-store, then POST /hermes/webapp/window-session sets the one-shot landing cookie.
     const launch = await request(port, "/hermes/webapp/launch", { Cookie: cookieA, Accept: "text/html" }, { auth: false });
     expect(launch.status).toBe(200);
     expect(launch.headers["x-frame-options"]).toBeUndefined();
     expect(launch.headers["content-security-policy"]).toBe("default-src 'none'; script-src 'self'");
+    expect(launch.headers["cache-control"]).toBe("no-store");
 
     const exchanged = await request(port, "/hermes/webapp/window-session", {
       Cookie: cookieA, Origin: "https://box.hivra.test", "X-Hermes-Window-Ticket": "T".repeat(43),
     }, { auth: false, method: "POST" });
     expect(exchanged.status).toBe(200);
+    expect(exchanged.headers["cache-control"]).toBe("no-store");
     const landCookie = (exchanged.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_land="));
     expect(landCookie).toBeDefined();
 
@@ -1043,6 +1059,9 @@ describe("gateway Hermes mount", () => {
     const sessionCookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
     expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, "Sec-Fetch-Mode": "cors" }, { auth: false })).status).toBe(403);
     expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, "Sec-Fetch-Mode": "no-cors" }, { auth: false })).status).toBe(403);
+    // Absent Sec-Fetch-Mode also rejects non-HTML or cross-origin cookie requests.
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "application/json" }, { auth: false })).status).toBe(403);
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", Origin: "https://evil.example" }, { auth: false })).status).toBe(403);
 
     // Mid-body socket reset on port 9119 /api/webapp/window-ticket resolves cleanly to /hermes/ fallback instead of hanging.
     const fallbackPort = await boot("hermes", { HERMES_DASHBOARD_PORT: String(brokenDashPort), HERMES_WEBAPP_PORT: String(await closedPort()) });
@@ -1050,5 +1069,366 @@ describe("gateway Hermes mount", () => {
     const fallbackSignIn = await request(fallbackPort, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
     expect(fallbackSignIn.status).toBe(303);
     expect(fallbackSignIn.headers.location).toBe("/hermes/");
+  });
+
+  it("uses agent:false, coalesces probes, ignores stale probe completions, detects WS ECONNREFUSED, and settles /api/meta immediately on recovery", async () => {
+    const now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    const dashboard = await upstream({ type: "text/html; charset=utf-8", body: "<!doctype html><title>Dashboard</title>" });
+    const probeHeaders: http.IncomingHttpHeaders[] = [];
+    let delayProbes = false;
+    const pendingProbes: Array<() => void> = [];
+    const webSockets = new Set<net.Socket>();
+    const webServer = http.createServer((req, res) => {
+      if (req.url === "/") {
+        probeHeaders.push(req.headers);
+        const finish = () => {
+          if (res.destroyed || res.writableEnded) return;
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Hermes Webapp</title>");
+        };
+        if (delayProbes) {
+          pendingProbes.push(finish);
+          return;
+        }
+        finish();
+        return;
+      }
+      if (req.url?.split("?", 1)[0] === "/api/webapp/socket-ticket") {
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ticket: "ws-ticket-1" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Hermes API</title>");
+    });
+    webServer.on("connection", (s) => webSockets.add(s));
+    webServer.on("upgrade", (_req, socket) => {
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+    });
+    webServer.listen(0, "127.0.0.1");
+    await once(webServer, "listening");
+    const webPort = (webServer.address() as AddressInfo).port;
+    const stopWeb = async () => { for (const s of webSockets) s.destroy(); if (webServer.listening) await new Promise<void>((r) => webServer.close(() => r())); };
+    const startWeb = async () => { webServer.listen(webPort, "127.0.0.1"); await once(webServer, "listening"); };
+    closers.push(stopWeb);
+
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(webPort) }, clock);
+    for (let i = 0; i < 40 && probeHeaders.length === 0; i += 1) await new Promise((r) => setTimeout(r, 15));
+    expect(probeHeaders[0]?.connection).toBe("close");
+    expect((await request(port, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch).toBe(1);
+
+    // Stop 9120 and trigger ONLY a pinned WebSocket reconnect (ECONNREFUSED) — no HTTP request or /hermes-sign-in.
+    await stopWeb();
+    const wsDrop = await upgrade(port, "/hermes/api/ws", {
+      Authorization: `Bearer ${TOKEN}`, Origin: "https://box.hivra.test",
+      "Sec-WebSocket-Protocol": "hermes-gateway-v1, hermes-gateway-ticket.ws-ticket-1",
+      "Sec-WebSocket-Key": WS_NONCE, "Sec-WebSocket-Version": "13",
+    });
+    expect(wsDrop).toBe("closed");
+
+    // Restart 9120 and call GET /api/meta directly (within <5s, without hitting /hermes-sign-in): must return epoch 2 on THAT very request.
+    await startWeb();
+    const probesBeforeRecovery = probeHeaders.length;
+    delayProbes = true;
+    const [metaA, metaB] = [
+      request(port, "/api/meta", {}, { auth: false }),
+      request(port, "/api/meta", {}, { auth: false }),
+    ];
+    for (let i = 0; i < 40 && pendingProbes.length === 0; i += 1) await new Promise((r) => setTimeout(r, 15));
+    // Both concurrent /api/meta calls coalesced onto ONE loopback probe.
+    expect(probeHeaders.length - probesBeforeRecovery).toBe(1);
+    for (const release of pendingProbes.splice(0)) release();
+    const [resA, resB] = await Promise.all([metaA, metaB]);
+    expect(resA.json.hermesSurfaceEpoch).toBe(2);
+    expect(resB.json.hermesSurfaceEpoch).toBe(2);
+
+    // Out-of-order probe safety: if a slow probe is in flight while a pinned socket-ticket confirms 9120 is up,
+    // failing the slow probe afterwards must NOT flip hermesWebappServing=false.
+    delayProbes = false;
+    await stopWeb();
+    await upgrade(port, "/hermes/api/ws", {
+      Authorization: `Bearer ${TOKEN}`, Origin: "https://box.hivra.test",
+      "Sec-WebSocket-Protocol": "hermes-gateway-v1, hermes-gateway-ticket.ws-ticket-1",
+      "Sec-WebSocket-Key": WS_NONCE, "Sec-WebSocket-Version": "13",
+    });
+    await startWeb();
+    let destroySlowProbe: (() => void) | null = null;
+    const slowSockets = new Set<net.Socket>();
+    await stopWeb();
+    const raceServer = http.createServer((req, res) => {
+      if (req.url === "/") {
+        destroySlowProbe = () => res.socket?.destroy();
+        return;
+      }
+      if (req.url?.split("?", 1)[0] === "/api/webapp/socket-ticket") {
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ticket: "ws-ticket-2" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Still Webapp</title>");
+    });
+    raceServer.on("connection", (s) => slowSockets.add(s));
+    raceServer.listen(webPort, "127.0.0.1");
+    await once(raceServer, "listening");
+    closers.push(async () => { for (const s of slowSockets) s.destroy(); if (raceServer.listening) await new Promise<void>((r) => raceServer.close(() => r())); });
+
+    const slowMeta = request(port, "/api/meta", {}, { auth: false });
+    for (let i = 0; i < 40 && !destroySlowProbe; i += 1) await new Promise((r) => setTimeout(r, 15));
+    // Pinned socket-ticket succeeds while the probe is still hanging -> marks webapp UP and advances epoch.
+    const ticketRes = await request(port, "/hermes/api/webapp/socket-ticket", {}, { method: "POST" });
+    expect(ticketRes.status).toBe(200);
+    // Now destroy the stale hanging probe -> must NOT overwrite hermesWebappServing=false.
+    destroySlowProbe!();
+    const settledMeta = await slowMeta;
+    expect(settledMeta.json.hermesSurfaceEpoch).toBe(3);
+    const followUp = await request(port, "/hermes/api/check");
+    expect(followUp.status).toBe(200);
+    expect(followUp.text).toContain("Still Webapp");
+  });
+
+  it("does not latch stale hermesWebappDownSince at cold boot/idle for standby VMs (holds 60s on restart and keeps epoch=1 when healthy)", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    fs.mkdirSync(path.join(home, ".hermes"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".hermes", "config.yaml"), "webapp:\n  enabled: true\n");
+    const dashboard = await upstream({ type: "text/html; charset=utf-8", body: "<!doctype html><title>Dashboard</title>" });
+    const web = await webapp();
+    await web.stop();
+
+    // Case (a): Boot at t=0 with 9120 closed, start 9120 at t=5s, idle until t=65s, then stop 9120 (/restart) and hit /hermes-sign-in -> must hold 503.
+    const portA = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await new Promise((r) => setTimeout(r, 40));
+    now += 5_000;
+    await web.start();
+    now += 60_000;
+    await web.stop();
+    const heldAfterIdle = await request(portA, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(heldAfterIdle.status).toBe(503);
+    expect(heldAfterIdle.headers["retry-after"]).toBe("3");
+    expect(heldAfterIdle.headers["x-hivra-hermes-unavailable"]).toBe("loopback_connection_refused");
+
+    // Case (b): Boot at t=0 with 9120 closed, start 9120 at t=5s, idle until t=65s, keep 9120 UP, call GET /api/meta -> must stay epoch=1 (no spurious reload).
+    const portB = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await new Promise((r) => setTimeout(r, 40));
+    now += 5_000;
+    await web.start();
+    now += 60_000;
+    expect((await request(portB, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch).toBe(1);
+    now += 6_000;
+    expect((await request(portB, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch).toBe(1);
+  });
+
+  it("avoids split-brain routing on 'The Webapp is off' (including stderr), bounds port 9119 concurrency, and handles execFile throws/stale failures", async () => {
+    let now = Date.now();
+    const clock = class extends Date { static override now() { return now; } };
+    const dashboard = await upstream({ type: "text/html; charset=utf-8", body: "<!doctype html><title>Dashboard 9119</title>" });
+    const web = await webapp();
+    const port = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashboard.port), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await settle(port, web);
+
+    // 1. "The Webapp is off" written to stderr clears hermesWebappServing so follow-up /hermes/api/* routes to port 9119 (no split-brain).
+    webappOutput = "";
+    webappStderr = "The Webapp is off.\n";
+    const offSignIn = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(offSignIn.status).toBe(303);
+    expect(offSignIn.headers.location).toBe("/hermes/");
+    const dashBefore = dashboard.http.length;
+    const webBefore = web.http.length;
+    const apiFollowUp = await request(port, "/hermes/api/sessions");
+    expect(apiFollowUp.status).toBe(200);
+    expect(apiFollowUp.text).toContain("Dashboard 9119");
+    expect(dashboard.http.length).toBe(dashBefore + 1);
+    expect(web.http.length).toBe(webBefore);
+
+    // Re-enable webapp for execFile robustness tests.
+    webappStderr = "";
+    webappOutput = `  http://127.0.0.1:9120/webapp/launch#ticket=${"T".repeat(43)}\n`;
+    now += 6_000;
+    await settle(port, web);
+
+    // 2. Synchronous throw from execFile must NOT leak hermesSignInInFlight slots.
+    webappExecHook = () => { throw new Error("spawn EAGAIN"); };
+    for (let i = 0; i < 6; i += 1) {
+      const thrown = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+      expect(thrown.status).toBe(503);
+    }
+    webappExecHook = null;
+    const recoveredAfterThrow = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    expect(recoveredAfterThrow.status).toBe(303);
+    expect(recoveredAfterThrow.headers.location).toBe(`/hermes/webapp/launch#ticket=${"T".repeat(43)}`);
+
+    // 3. Transient failure written to stderr holds 503, and an idle gap (>120s) expires stale hermesSignInFailedSince so the next incident still gets a fresh hold.
+    webappOutput = null;
+    webappStderr = "The gateway is still starting the Webapp.\n";
+    expect((await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" })).status).toBe(503);
+    now += 130_000;
+    expect((await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" })).status).toBe(503);
+
+    // 4. Concurrency cap (4) bounds port 9119 fallback mintHermesDashboardTicket calls.
+    const mintHolders: Array<() => void> = [];
+    let maxConcurrentMints = 0;
+    let activeMints = 0;
+    const slowDashSockets = new Set<net.Socket>();
+    const slowDash = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/api/webapp/window-ticket") {
+        activeMints += 1;
+        maxConcurrentMints = Math.max(maxConcurrentMints, activeMints);
+        mintHolders.push(() => {
+          activeMints -= 1;
+          res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ticket: "M".repeat(43) }));
+        });
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Slow Dash</title>");
+    });
+    slowDash.on("connection", (s) => slowDashSockets.add(s));
+    slowDash.listen(0, "127.0.0.1");
+    await once(slowDash, "listening");
+    const slowDashPort = (slowDash.address() as AddressInfo).port;
+    closers.push(async () => { for (const s of slowDashSockets) s.destroy(); await new Promise<void>((r) => slowDash.close(() => r())); });
+
+    fs.writeFileSync(path.join(home, ".hivra", "hermes-desktop-token"), DASHBOARD_TOKEN + "\n", { mode: 0o600 });
+    const boundedPort = await boot("hermes", { HERMES_DASHBOARD_PORT: String(slowDashPort), HERMES_WEBAPP_PORT: String(await closedPort()) });
+    const burst = Array.from({ length: 6 }, () => request(boundedPort, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" }));
+    for (let i = 0; i < 40 && mintHolders.length < 4; i += 1) await new Promise((r) => setTimeout(r, 15));
+    expect(maxConcurrentMints).toBe(4);
+    for (const release of mintHolders.splice(0)) release();
+    const results = await Promise.all(burst);
+    expect(results.filter((r) => r.status === 303)).toHaveLength(4);
+    expect(results.filter((r) => r.status === 503)).toHaveLength(2);
+    // Slots released cleanly after burst.
+    const afterBurstPromise = request(boundedPort, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    for (let i = 0; i < 40 && mintHolders.length < 1; i += 1) await new Promise((r) => setTimeout(r, 15));
+    for (const release of mintHolders.splice(0)) release();
+    expect((await afterBurstPromise).status).toBe(303);
+
+    // 5. If hermesWebappServing flips false mid-flight during a failing execFile (non-HTML / past hold), route via fallbackToDashboard() (port 9119 ticket).
+    const portMidFlight = await boot("hermes", { HERMES_DASHBOARD_PORT: String(slowDashPort), HERMES_WEBAPP_PORT: String(web.port) }, clock);
+    await settle(portMidFlight, web);
+    let failExec: (() => void) | null = null;
+    webappExecHook = (_args, cb) => {
+      failExec = () => cb(new Error("exit 1"), "", "boom");
+      return true;
+    };
+    const midFlightReq = request(portMidFlight, "/hermes-sign-in", { Accept: "application/json" });
+    for (let i = 0; i < 40 && !failExec; i += 1) await new Promise((r) => setTimeout(r, 15));
+    await web.stop();
+    await upgrade(portMidFlight, "/hermes/api/ws", {
+      Authorization: `Bearer ${TOKEN}`, Origin: "https://box.hivra.test",
+      "Sec-WebSocket-Protocol": "hermes-gateway-v1, hermes-gateway-ticket.t",
+      "Sec-WebSocket-Key": WS_NONCE, "Sec-WebSocket-Version": "13",
+    });
+    failExec!();
+    for (let i = 0; i < 40 && mintHolders.length < 1; i += 1) await new Promise((r) => setTimeout(r, 15));
+    for (const release of mintHolders.splice(0)) release();
+    const midFlightRes = await midFlightReq;
+    expect(midFlightRes.status).toBe(303);
+    expect(midFlightRes.headers.location).toBe(`/hermes/webapp/launch#ticket=${"M".repeat(43)}`);
+    webappExecHook = null;
+  });
+
+  it("re-checks update_lock across async execFile, mintHermesDashboardTicket, and proxyHttp error paths (including mid-body resets)", async () => {
+    const webSockets = new Set<net.Socket>();
+    let releaseResetReq: (() => void) | null = null;
+    const webServer = http.createServer((req, res) => {
+      if (req.url === "/stall-reset") {
+        releaseResetReq = () => res.socket?.destroy();
+        return;
+      }
+      if (req.url === "/mid-body-reset") {
+        res.writeHead(200, { "Content-Type": "text/plain", "Content-Length": "100" });
+        res.write("partial");
+        setTimeout(() => res.socket?.destroy(), 15);
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Webapp</title>");
+    });
+    webServer.on("connection", (s) => webSockets.add(s));
+    webServer.listen(0, "127.0.0.1");
+    await once(webServer, "listening");
+    const webPort = (webServer.address() as AddressInfo).port;
+    closers.push(async () => { for (const s of webSockets) s.destroy(); await new Promise<void>((r) => webServer.close(() => r())); });
+
+    const dashSockets = new Set<net.Socket>();
+    let releaseMint: (() => void) | null = null;
+    const dashServer = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/api/webapp/window-ticket") {
+        releaseMint = () => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ticket: "L".repeat(43) }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end("<!doctype html><title>Dash</title>");
+    });
+    dashServer.on("connection", (s) => dashSockets.add(s));
+    dashServer.listen(0, "127.0.0.1");
+    await once(dashServer, "listening");
+    const dashPort = (dashServer.address() as AddressInfo).port;
+    closers.push(async () => { for (const s of dashSockets) s.destroy(); await new Promise<void>((r) => dashServer.close(() => r())); });
+
+    // 1. Mid-flight update_lock during execFile callback -> 503 update_lock (Retry-After: 15), not 303.
+    const portWeb = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashPort), HERMES_WEBAPP_PORT: String(webPort) });
+    await new Promise((r) => setTimeout(r, 40));
+    let finishExec: (() => void) | null = null;
+    webappExecHook = (_args, cb) => {
+      finishExec = () => cb(null, `  http://127.0.0.1:9120/webapp/launch#ticket=${"U".repeat(43)}\n`, "");
+      return true;
+    };
+    const execReq = request(portWeb, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    for (let i = 0; i < 40 && !finishExec; i += 1) await new Promise((r) => setTimeout(r, 15));
+    fs.writeFileSync(files().lock, "");
+    finishExec!();
+    const execRes = await execReq;
+    expect(execRes.status).toBe(503);
+    expect(execRes.headers["retry-after"]).toBe("15");
+    expect(execRes.headers["x-hivra-hermes-unavailable"]).toBe("update_lock");
+    fs.unlinkSync(files().lock);
+    webappExecHook = null;
+
+    // 2. Mid-flight update_lock during proxyHttp upstream error -> 503 update_lock (Retry-After: 15), no false loopback_connection_reset.
+    const proxyReq = request(portWeb, "/hermes/stall-reset", { Accept: "text/html" });
+    for (let i = 0; i < 40 && !releaseResetReq; i += 1) await new Promise((r) => setTimeout(r, 15));
+    fs.writeFileSync(files().lock, "");
+    const triggerLockedReset = releaseResetReq!;
+    releaseResetReq = null;
+    triggerLockedReset();
+    const proxyRes = await proxyReq;
+    expect(proxyRes.status).toBe(503);
+    expect(proxyRes.headers["retry-after"]).toBe("15");
+    expect(proxyRes.headers["x-hivra-hermes-unavailable"]).toBe("update_lock");
+    fs.unlinkSync(files().lock);
+
+    // 3. Mid-body upstream reset after headersSent does not throw ERR_HTTP_HEADERS_SENT, flip serving=false, or break subsequent requests.
+    const epochBeforeReset = (await request(portWeb, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch;
+    await new Promise<void>((resolve) => {
+      const req = http.request({
+        hostname: "127.0.0.1", port: portWeb, path: "/hermes/mid-body-reset", method: "GET", agent: false,
+        headers: { Host: "box.hivra.test", Authorization: `Bearer ${TOKEN}` },
+      }, (res) => {
+        res.on("data", () => undefined);
+        res.on("end", () => resolve());
+        res.on("close", () => resolve());
+        res.on("error", () => resolve());
+      });
+      req.on("error", () => resolve());
+      req.end();
+    });
+    expect((await request(portWeb, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch).toBe(epochBeforeReset);
+    // Single-connection pre-header ECONNRESET while 9120 is healthy triggers re-probe without causing a 5s split-brain or spurious epoch bump.
+    const singleResetReq = request(portWeb, "/hermes/stall-reset", { Accept: "application/json" });
+    for (let i = 0; i < 40 && !releaseResetReq; i += 1) await new Promise((r) => setTimeout(r, 15));
+    const triggerReset = releaseResetReq!;
+    releaseResetReq = null;
+    triggerReset();
+    expect((await singleResetReq).status).toBe(503);
+    expect((await request(portWeb, "/hermes/api/ok")).text).toContain("Webapp");
+    expect((await request(portWeb, "/api/meta", {}, { auth: false })).json.hermesSurfaceEpoch).toBe(epochBeforeReset);
+
+    // 4. Mid-flight update_lock during mintHermesDashboardTicket callback -> 503 update_lock (Retry-After: 15), not 303.
+    fs.writeFileSync(path.join(home, ".hivra", "hermes-desktop-token"), DASHBOARD_TOKEN + "\n", { mode: 0o600 });
+    const portDash = await boot("hermes", { HERMES_DASHBOARD_PORT: String(dashPort), HERMES_WEBAPP_PORT: String(await closedPort()) });
+    const mintReq = request(portDash, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
+    for (let i = 0; i < 40 && !releaseMint; i += 1) await new Promise((r) => setTimeout(r, 15));
+    fs.writeFileSync(files().lock, "");
+    releaseMint!();
+    const mintRes = await mintReq;
+    expect(mintRes.status).toBe(503);
+    expect(mintRes.headers["retry-after"]).toBe("15");
+    expect(mintRes.headers["x-hivra-hermes-unavailable"]).toBe("update_lock");
   });
 });
