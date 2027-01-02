@@ -140,8 +140,13 @@ export const BATCHED_LAUNCH_PREPARED_IMAGE_PROBE_TIMEOUT_MS = 45_000;
 // BATCHED_LAUNCH_PREPARED_IMAGE_PROBE_TIMEOUT_MS (45s) so an optional or
 // fallback image verification timeout degrades cleanly to HIVRA_PREPARED_IMAGE_FAILED
 // without killing SSH and discarding fast CPU/RAM capacity markers:
+// - required: (32+3) + (5+2) = 42s < 45s (prevents orphaned sha256sum on SSH disconnect)
 // - optional: (20+3) + (5+2) = 30s < 45s
 // - explicit_with_fallback: 2 * ((12+2) + (3+1)) = 36s < 45s
+const REQUIRED_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS = 32;
+const REQUIRED_PREPARED_IMAGE_HASH_KILL_AFTER_SECONDS = 3;
+const REQUIRED_PREPARED_IMAGE_QEMU_TIMEOUT_SECONDS = 5;
+const REQUIRED_PREPARED_IMAGE_QEMU_KILL_AFTER_SECONDS = 2;
 const OPTIONAL_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS = 20;
 const OPTIONAL_PREPARED_IMAGE_HASH_KILL_AFTER_SECONDS = 3;
 const OPTIONAL_PREPARED_IMAGE_QEMU_TIMEOUT_SECONDS = 5;
@@ -320,7 +325,12 @@ fi`;
       qemuTimeoutSeconds: OPTIONAL_PREPARED_IMAGE_QEMU_TIMEOUT_SECONDS,
       qemuKillAfterSeconds: OPTIONAL_PREPARED_IMAGE_QEMU_KILL_AFTER_SECONDS,
     })
-    : preparedKvmImageGate(spec.image);
+    : preparedKvmImageGate(spec.image, {
+      hashTimeoutSeconds: REQUIRED_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS,
+      hashKillAfterSeconds: REQUIRED_PREPARED_IMAGE_HASH_KILL_AFTER_SECONDS,
+      qemuTimeoutSeconds: REQUIRED_PREPARED_IMAGE_QEMU_TIMEOUT_SECONDS,
+      qemuKillAfterSeconds: REQUIRED_PREPARED_IMAGE_QEMU_KILL_AFTER_SECONDS,
+    });
   return `(
   set -euo pipefail
   ${gate}

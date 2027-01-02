@@ -56,7 +56,7 @@ for pin_sha in "$NODE_LINUX_X64_SHA256" "$CLOUDFLARED_LINUX_AMD64_SHA256" "$TTYD
   [[ "$pin_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid pinned SHA-256: $pin_sha" >&2; exit 2; }
 done
 if [ -n "$TEMPLATE_VMID" ]; then
-  [[ "$TEMPLATE_VMID" =~ ^[0-9]+$ ]] && [ "$TEMPLATE_VMID" -ge 100 ] \
+  [[ "$TEMPLATE_VMID" =~ ^[1-9][0-9]{2,8}$ ]] \
     && ! { [ "$TEMPLATE_VMID" -ge 9300 ] && [ "$TEMPLATE_VMID" -le 9399 ]; } \
     || { echo "invalid or reserved --template-vmid: $TEMPLATE_VMID (9300-9399 reserved for Hermes standby)" >&2; exit 2; }
 fi
@@ -81,9 +81,9 @@ SHA=""
 cleanup_bake() {
   if [ -n "${CREATED_TEMPLATE_VMID:-}" ] && [ -n "${SHA:-}" ]; then
     local cleanup_cfg
-    cleanup_cfg="$(qm config "$CREATED_TEMPLATE_VMID" 2>/dev/null || true)"
-    if printf '%s\n' "$cleanup_cfg" | grep -Eq '^name:[[:space:]]*hivra-universal-base$' \
-      && printf '%s\n' "$cleanup_cfg" | grep -Eq "hivra-image-sha256(=|%3[Dd])${SHA}([[:space:]]|$)"; then
+    cleanup_cfg="$(qm config "$CREATED_TEMPLATE_VMID" --current 1 2>/dev/null || true)"
+    if grep -Eq '^name:[[:space:]]*hivra-universal-base$' <<< "$cleanup_cfg" \
+      && grep -Eq "^description:[[:space:]]*.*hivra-image-sha256(=|%3[Dd])${SHA}([[:space:]]|$)" <<< "$cleanup_cfg"; then
       qm destroy "$CREATED_TEMPLATE_VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true
     fi
   fi
@@ -254,16 +254,21 @@ if [ -n "$TEMPLATE_VMID" ]; then
   exec 8>/run/lock/hivra-allocation.lock
   flock -w 60 8 || { echo "[bake] timed out waiting for /run/lock/hivra-allocation.lock" >&2; exit 1; }
   TEMPLATE_CONF="/etc/pve/qemu-server/${TEMPLATE_VMID}.conf"
+  LXC_CONF="/etc/pve/lxc/${TEMPLATE_VMID}.conf"
+  if [ -e "$LXC_CONF" ] || [ -L "$LXC_CONF" ]; then
+    echo "[bake] REFUSING to use VMID $TEMPLATE_VMID: already belongs to an LXC container" >&2
+    exit 1
+  fi
   TEMPLATE_EXISTS=0
   if [ -e "$TEMPLATE_CONF" ] || [ -L "$TEMPLATE_CONF" ] || qm status "$TEMPLATE_VMID" >/dev/null 2>&1; then
     TEMPLATE_EXISTS=1
-    EXISTING_CFG="$(qm config "$TEMPLATE_VMID")" \
+    EXISTING_CFG="$(qm config "$TEMPLATE_VMID" --current 1)" \
       || { echo "[bake] REFUSING to destroy VMID $TEMPLATE_VMID: config could not be verified" >&2; exit 1; }
-    if ! printf '%s\n' "$EXISTING_CFG" | grep -Eq '^template:[[:space:]]*1$'; then
+    if ! grep -Eq '^template:[[:space:]]*1$' <<< "$EXISTING_CFG"; then
       echo "[bake] REFUSING to destroy VMID $TEMPLATE_VMID: it is not a template (template: 1 missing)" >&2
       exit 1
     fi
-    if ! printf '%s\n' "$EXISTING_CFG" | grep -Eq '^name:[[:space:]]*hivra-universal-base$'; then
+    if ! grep -Eq '^name:[[:space:]]*hivra-universal-base$' <<< "$EXISTING_CFG"; then
       echo "[bake] REFUSING to destroy VMID $TEMPLATE_VMID: not a hivra-universal-base template" >&2
       exit 1
     fi
@@ -271,18 +276,18 @@ if [ -n "$TEMPLATE_VMID" ]; then
   [ ! -L /var/lib/hivra ] && [ ! -L "$TEMPLATE_DIR" ] \
     || { echo "[bake] refusing to use symlinked template directory" >&2; exit 1; }
   install -d -o root -g root -m 0755 "$TEMPLATE_DIR"
-  # Purge stale .vmid pointers referencing TEMPLATE_VMID BEFORE destroying or
-  # recreating the template so no crash window can leave an old SHA mapped to a
-  # newer image.
+  if [ "$TEMPLATE_EXISTS" = "1" ]; then
+    qm destroy "$TEMPLATE_VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null
+  fi
+  # Purge stale .vmid pointers referencing TEMPLATE_VMID AFTER destroy succeeds
+  # (keeping a working pointer intact if destroy fails due to linked clones)
+  # and BEFORE qm create so no crash window maps an old SHA to a newer image.
   for stale in "${TEMPLATE_DIR}"/*.vmid; do
     [ -f "$stale" ] && [ ! -L "$stale" ] || continue
     if [ "$(tr -d '[:space:]' < "$stale" 2>/dev/null || true)" = "$TEMPLATE_VMID" ]; then
       rm -f -- "$stale"
     fi
   done
-  if [ "$TEMPLATE_EXISTS" = "1" ]; then
-    qm destroy "$TEMPLATE_VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null
-  fi
   qm create "$TEMPLATE_VMID" --name "hivra-universal-base" \
     --description "hivra-image-sha256=${SHA}" \
     --memory 2048 --cores 2 --cpu host --scsihw virtio-scsi-single \

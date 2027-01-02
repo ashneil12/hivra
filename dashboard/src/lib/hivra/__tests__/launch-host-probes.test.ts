@@ -413,10 +413,26 @@ exit 1
         expect(run.stderr).toContain("prepared KVM image metadata unavailable");
         expect(spawnSync("test", ["-e", shaMarker]).status).toBe(1);
 
-        // Also verify an unchecked command inside the subshell halts under set -e (not swallowed by `if`/`||`).
+        // Also verify an unchecked command inside the subshell halts under set -e (not swallowed by `if`/`||`),
+        // using a passing stat stub so execution actually reaches the injected `false`.
+        writeFileSync(
+          stubStat,
+          `#!/usr/bin/env bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a:%h" ] && [ "$4" = ${JSON.stringify(imagePath)} ]; then
+  echo '0:0:444:1'
+  exit 0
+fi
+if [ "$1" = "-c" ] && [ "$2" = "%d:%i:%s:%y:%z" ]; then
+  echo '1:2:16:2027-01-02:2027-01-02'
+  exit 0
+fi
+exit 1
+`,
+        );
+        chmodSync(stubStat, 0o755);
         const errexitCheck = script.replace(
           "PREPARED_VERIFIED=0",
-          "false\necho ERREXIT_BYPASSED >&2\nPREPARED_VERIFIED=0",
+          "echo BEFORE_FALSE >&2\nfalse\necho ERREXIT_BYPASSED >&2\nPREPARED_VERIFIED=0",
         );
         const errexitRun = spawnSync("bash", ["-s"], {
           input: errexitCheck,
@@ -424,6 +440,8 @@ exit 1
           env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
         });
         expect(errexitRun.status).toBe(0);
+        expect(errexitRun.stdout).toContain(HIVRA_PREPARED_IMAGE_FAILED_MARKER);
+        expect(errexitRun.stderr).toContain("BEFORE_FALSE");
         expect(errexitRun.stderr).not.toContain("ERREXIT_BYPASSED");
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -437,6 +455,7 @@ exit 1
     function runMockedBake(scenario: {
       templateVmid: string;
       existingConf?: boolean;
+      existingLxcConf?: boolean;
       qmStatusExit?: number;
       qmConfigExit?: number;
       qmConfigOutput?: string;
@@ -451,6 +470,7 @@ exit 1
         const hivraDir = path.join(root, "hivra");
         const templateDir = path.join(hivraDir, "base-templates");
         const pveConfDir = path.join(root, "pve-qemu-server");
+        const lxcConfDir = path.join(root, "pve-lxc");
         const lockDir = path.join(root, "lock");
         const qmLog = path.join(root, "qm.log");
         const stateCreated = path.join(root, "qm-created");
@@ -458,6 +478,7 @@ exit 1
         mkdirSync(binDir, { recursive: true });
         mkdirSync(isoDir, { recursive: true });
         mkdirSync(pveConfDir, { recursive: true });
+        mkdirSync(lxcConfDir, { recursive: true });
         mkdirSync(lockDir, { recursive: true });
         writeFileSync(srcImg, "mock-source-qcow2-bytes");
         writeFileSync(qmLog, "");
@@ -465,6 +486,9 @@ exit 1
 
         if (scenario.existingConf) {
           writeFileSync(path.join(pveConfDir, `${scenario.templateVmid}.conf`), "# existing\n");
+        }
+        if (scenario.existingLxcConf) {
+          writeFileSync(path.join(lxcConfDir, `${scenario.templateVmid}.conf`), "# existing lxc\n");
         }
 
         const writeStub = (name: string, body: string) => {
@@ -496,10 +520,13 @@ esac`,
         );
         const existingCfgFile = path.join(root, "existing-qm.cfg");
         const cleanupCfgFile = path.join(root, "cleanup-qm.cfg");
+        // Multi-line realistic Proxmox config (>64 KiB padding) ensures pipe/SIGPIPE
+        // regressions under `set -euo pipefail` + `grep -Eq` fail deterministically.
+        const multiLinePadding = Array.from({ length: 120 }, (_, i) => `unused${i}: local-lvm:vm-9000-disk-${i},size=8G`).join("\n");
         writeFileSync(existingCfgFile, scenario.qmConfigOutput ?? "");
         writeFileSync(
           cleanupCfgFile,
-          scenario.cleanupConfigOutput ?? `name: hivra-universal-base\ndescription: hivra-image-sha256%3D${srcSha}\n`,
+          scenario.cleanupConfigOutput ?? `name: hivra-universal-base\ndescription: hivra-image-sha256%3D${srcSha}\n${multiLinePadding}\n`,
         );
 
         writeStub(
@@ -533,6 +560,7 @@ esac`,
           .replaceAll('TEMPLATE_DIR="/var/lib/hivra/base-templates"', `TEMPLATE_DIR=${JSON.stringify(templateDir)}`)
           .replaceAll("/var/lib/hivra", hivraDir)
           .replaceAll("/etc/pve/qemu-server", pveConfDir)
+          .replaceAll("/etc/pve/lxc", lxcConfDir)
           .replaceAll("/run/lock", lockDir)
           .replaceAll("install -d -o root -g root -m", "install -d -m");
         writeFileSync(patchedScript, scriptContent);
@@ -613,12 +641,25 @@ esac`,
       expect(res.vmidFileExists).toBe(false);
     });
 
-    it("replaces an existing verified hivra-universal-base template with --purge 1 --destroy-unreferenced-disks 1 and writes .vmid", () => {
+    it("rejects leading-zero VMIDs and existing LXC container VMIDs", () => {
+      const leadingZero = runMockedBake({ templateVmid: "09000" });
+      expect(leadingZero.status).toBe(2);
+      expect(leadingZero.stderr).toContain("invalid or reserved --template-vmid");
+      expect(leadingZero.qmCalls).toEqual([]);
+
+      const lxcCollision = runMockedBake({ templateVmid: "9000", existingLxcConf: true });
+      expect(lxcCollision.status).toBe(1);
+      expect(lxcCollision.stderr).toContain("LXC container");
+      expect(lxcCollision.qmCalls).toEqual([]);
+    });
+
+    it("replaces an existing verified hivra-universal-base template (including multi-line qm config without SIGPIPE) with --purge 1 --destroy-unreferenced-disks 1 and writes .vmid", () => {
+      const multiLinePadding = Array.from({ length: 120 }, (_, i) => `unused${i}: local-lvm:vm-9000-disk-${i},size=8G`).join("\n");
       const res = runMockedBake({
         templateVmid: "9000",
         existingConf: true,
         qmStatusExit: 0,
-        qmConfigOutput: "template: 1\nname: hivra-universal-base\ndescription: hivra-image-sha256=old\n",
+        qmConfigOutput: `template: 1\nname: hivra-universal-base\ndescription: hivra-image-sha256=old\n${multiLinePadding}\n`,
       });
       expect(res.status).toBe(0);
       expect(res.qmCalls).toContain("qm destroy 9000 --purge 1 --destroy-unreferenced-disks 1");

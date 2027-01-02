@@ -1759,6 +1759,9 @@ export async function launchHivraAgentForUser(
         if (!["2026.11.27.2", "2026.11.27.3", "2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].some(version => version === canaryProvisionerVersion)) {
           return apiError("The selected Canary host does not support the pinned Hermes image.", 503);
         }
+        if (!pilot.image_sha256 || !/^[a-f0-9]{64}$/.test(pilot.image_sha256)) {
+          return apiError("The Canary prepared image selection is not configured safely.", 503);
+        }
         hermesImageSha256 = pilot.image_sha256;
         useHermesStandby = pilot.standby_enabled && pilot.owner_id === userId;
       }
