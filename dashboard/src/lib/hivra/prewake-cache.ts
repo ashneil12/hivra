@@ -2,6 +2,7 @@
 
 import { wakeAgent, type WakeAgentResult } from "./agent-api";
 import { agentSleepUiEnabled } from "./agent-sleep-ui";
+import { parseOpenId, resetWorkspaceOpenAttempt } from "@/lib/telemetry/open-id";
 import type { UnifiedAgent } from "./unified-agent";
 
 export const PREWAKE_HOVER_DELAY_MS = 180;
@@ -75,6 +76,9 @@ export function prewakeAgent(
   lastStartedAt.set(agentId, ts);
   recentStarts.push(ts);
 
+  if (parseOpenId(agentId)) {
+    resetWorkspaceOpenAttempt(agentId, ts);
+  }
   let rawPromise: Promise<WakeAgentResult>;
   try {
     rawPromise = wakeImpl(agentId);
@@ -103,6 +107,14 @@ export function prewakeAgent(
 /**
  * Claims and removes a cached pre-wake promise if it is still fresh.
  */
+export function hasPendingPrewake(
+  agentId: string,
+  now: () => number = Date.now,
+): boolean {
+  const entry = inFlight.get(agentId);
+  return Boolean(entry && now() - entry.startedAt < PREWAKE_CONSUME_TTL_MS);
+}
+
 export function consumePrewake(
   agentId: string,
   now: () => number = Date.now,

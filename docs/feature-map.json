@@ -250,7 +250,8 @@
       "apiRoutes": [
         "/api/hivra/agents/[id]",
         "/api/hivra/agents/[id]/action",
-        "/api/workspace/sessions"
+        "/api/workspace/sessions",
+        "/api/telemetry/workspace-open"
       ],
       "owningFiles": [
         "dashboard/src/components/hivra/HivraChat.tsx",
@@ -261,7 +262,9 @@
         "dashboard/src/components/hivra/__tests__/HivraChat.gateway.test.tsx",
         "dashboard/src/app/dashboard/agent/[id]/__tests__/page.test.tsx",
         "dashboard/src/app/dashboard/chat/__tests__/page.test.tsx",
-        "dashboard/src/app/dashboard/workspace/__tests__/page.test.tsx"
+        "dashboard/src/app/dashboard/workspace/__tests__/page.test.tsx",
+        "dashboard/src/app/api/telemetry/workspace-open/__tests__/route.test.ts",
+        "dashboard/src/lib/telemetry/__tests__/workspace-open-latency.test.ts"
       ],
       "e2eSpecs": [
         "dashboard/e2e/workspace-canary.authed.spec.ts"

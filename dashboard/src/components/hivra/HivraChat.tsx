@@ -1058,7 +1058,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
 
  const wakeChatGuest = useCallback(async (wakeId: string, caller: AbortSignal, source: ChatWakeSource): Promise<ChatWakeResult> => {
  let failure: Extract<ChatWakeResult, { kind: "wake_failed" }> | undefined;
- const inspect = async (signal: AbortSignal) => {
+ const inspect = async (signal: AbortSignal, markProbeStart: () => void) => {
  for (let step = 0; ; step++) {
  const woke = await wakeAgent(wakeId, signal, source);
  if (signal.aborted) return "unavailable" as const;
@@ -1074,10 +1074,10 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  await waitUnlessAborted(CHAT_WAKE_RECHECK_MS[step], signal);
  if (signal.aborted) return "unavailable" as const;
  }
- const kind = agentKind === "codex" ? "codex" : "claude-code";
- return wakeReadiness ? inspectChatReadiness(boxUrl, kind, token, signal) : inspectChatReadiness(boxUrl, kind, token);
+ markProbeStart();
+ return wakeReadiness ? inspectChatReadiness(boxUrl, agentKind === "codex" ? "codex" : "claude-code", token, signal) : inspectChatReadiness(boxUrl, agentKind === "codex" ? "codex" : "claude-code", token);
  };
- const { result, signal } = wakeReadiness?.start(caller, inspect) ?? { result: inspect(caller), signal: caller };
+ const { result, signal } = wakeReadiness?.start(caller, inspect) ?? { result: inspect(caller, () => {}), signal: caller };
  const readiness = await result;
  if (caller.aborted || signal.aborted) return { kind: "superseded" };
  return readiness === "native_connected" || readiness === "provider_configured"

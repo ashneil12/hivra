@@ -39,6 +39,7 @@ import { randomUUID } from "node:crypto";
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
+import { scheduleProvisionAppReadySpan } from "@/lib/telemetry/workspace-open-latency";
 import {
   needsDashboardAppPublicReadiness,
   verifyDashboardAppPublicRuntime,
@@ -703,20 +704,17 @@ async function flipToRunning(
     detail: { vmid: row.vmid, recovered: true, via },
   });
   if (isFirstProvision) {
-    await captureHivraAgentComputerReady({
-      userId: row.user_id,
-      agentId: row.id,
-      agentType: row.type,
-      deploymentMode: row.deployment_mode,
-      operationId: row.operation_id,
-      vmid: row.vmid,
-      evidence: via === "log_marker" ? "recovery_log_marker" : "recovery_tunnel_healthz",
+    const evidence = via === "log_marker" ? "recovery_log_marker" : "recovery_tunnel_healthz";
+    const { totalProvisionMs, containerToAppMs } = scheduleProvisionAppReadySpan({
+      agentId: row.id, operationId: row.operation_id, agentType: row.type, evidence, source: "recover-stuck-provisioning",
+      operationStartedAt: row.operation_started_at, createdAt: row.created_at, operationPayload: row.operation_payload, nowMs: now.getTime(),
     });
-    void sendAgentLaunchReadyEmail({
-      userId: row.user_id,
-      agentId: row.id,
-      agentName: row.name ?? null,
-    }).catch(() => undefined);
+    await captureHivraAgentComputerReady({
+      userId: row.user_id, agentId: row.id, agentType: row.type, deploymentMode: row.deployment_mode,
+      operationId: row.operation_id, vmid: row.vmid, evidence,
+      openId: row.operation_id, durationMs: totalProvisionMs, containerToAppMs,
+    });
+    void sendAgentLaunchReadyEmail({ userId: row.user_id, agentId: row.id, agentName: row.name ?? null }).catch(() => undefined);
   }
   log.info("recovered stuck hivra agent to running", {
     source: LOG_SOURCE,

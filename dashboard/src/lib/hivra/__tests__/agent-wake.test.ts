@@ -1315,4 +1315,34 @@ describe("sandbox_startup_events KVM wake telemetry", () => {
       p_outcome: "ready",
     });
   });
+
+  it("correlates canonical lowercase openId across sandbox_startup_events, sleep events, and onTimings (#2048 / #2043)", async () => {
+    const rawOpenId = "44444444-4444-4444-8444-44444444444A";
+    const expectedOpenId = rawOpenId.toLowerCase();
+    const onTimings = jest.fn();
+    mockReadRow
+      .mockResolvedValueOnce({ data: row({ proxmox_host: "node-a" }), error: null })
+      .mockResolvedValue({ data: row({ proxmox_host: "node-a", sleep_state: "awake", sleep_generation: 6 }), error: null });
+    mockRunScript.mockResolvedValueOnce({ ok: true, stdout: wakeReceipt(), stderr: "" });
+
+    const res = await ensureHivraAgentAwake(AGENT_ID, {
+      ...fast,
+      trigger: "open",
+      openId: rawOpenId,
+      onTimings,
+    });
+    expect(res.state).toBe("awake");
+    const startupCalls = mockMemoryGrant.mock.calls.filter(([fn]) => fn === "record_sandbox_startup_event");
+    expect(startupCalls).toHaveLength(1);
+    expect(startupCalls[0][1]).toMatchObject({ p_open_id: expectedOpenId, p_outcome: "ready" });
+    expect(mockLogEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: AGENT_ID,
+        kind: "wake",
+        detail: expect.objectContaining({ open_id: expectedOpenId }),
+      }),
+    );
+    expect(onTimings).toHaveBeenCalledTimes(1);
+    expect(onTimings).toHaveBeenCalledWith(expect.objectContaining({ healthzMs: expect.any(Number) }));
+  });
 });

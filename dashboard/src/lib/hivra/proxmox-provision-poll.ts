@@ -38,6 +38,7 @@ import { scheduleAutoHostIngressEnrollment } from "@/lib/hivra/ingress/auto-enro
 import { verifyLinuxServerPublicRuntime } from "@/lib/hivra/linux-server-readiness";
 import { shellQuote } from "@/lib/hivra/proxmox-target";
 import { log } from "@/lib/logger";
+import { scheduleProvisionAppReadySpan } from "@/lib/telemetry/workspace-open-latency";
 import { deleteBoxTunnel } from "@/lib/services/cloudflare-tunnel";
 import { runProxmoxHostScript } from "@/lib/services/proxmox-instance-service";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -593,6 +594,20 @@ fi` : ""}`;
             // ready result, provider ownership, endpoint and bearer have passed
             // validation above. Start/restart/resize transitions never re-fire.
             if (isFirstProvision) {
+              const readinessEvidence =
+                current.type === "linux-desktop" && !headlessComputer
+                  ? "remote_desktop_capability_receipt"
+                  : "host_ready_result";
+              const { totalProvisionMs, containerToAppMs } = scheduleProvisionAppReadySpan({
+                agentId: String(current.id),
+                operationId: provisionOperationId,
+                agentType: typeof current.type === "string" ? current.type : null,
+                evidence: readinessEvidence,
+                source: "proxmox-provision-poll",
+                operationStartedAt: current.operation_started_at,
+                createdAt: current.created_at,
+                operationPayload: current.operation_payload,
+              });
               await captureHivraAgentComputerReady({
                 userId,
                 agentId: String(current.id),
@@ -601,9 +616,10 @@ fi` : ""}`;
                   typeof current.deployment_mode === "string" ? current.deployment_mode : null,
                 operationId: provisionOperationId,
                 vmid: Number.isSafeInteger(Number(current.vmid)) && Number(current.vmid) > 0 ? Number(current.vmid) : null,
-                evidence: current.type === "linux-desktop" && !headlessComputer
-                  ? "remote_desktop_capability_receipt"
-                  : "host_ready_result",
+                evidence: readinessEvidence,
+                openId: provisionOperationId,
+                durationMs: totalProvisionMs,
+                containerToAppMs,
               });
               void sendAgentLaunchReadyEmail({
                 userId,

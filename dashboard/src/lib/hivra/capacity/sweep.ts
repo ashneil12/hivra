@@ -33,6 +33,7 @@ import { agentMemorySamplingEnabled, recordHostMemorySamples } from "@/lib/hivra
 import {
   pruneHostCapacityHistoryIfDue,
   pruneSandboxStartupEventsIfDue,
+  pruneWorkspaceOpenLatencyEventsIfDue,
   recordHostCapacityHistorySample,
 } from "@/lib/hivra/capacity/history";
 import { isIdleRamReclaimEnabled } from "@/lib/hivra/idle-ram-reclaim";
@@ -384,12 +385,23 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
   const db = deps.db ?? supabaseAdmin;
   if (!hostCapacityAlertsEnabled(env)) {
     if (db) {
-      const startupPrune = await pruneSandboxStartupEventsIfDue(db, now());
+      const tickMs = now();
+      const [startupPrune, openLatencyPrune] = await Promise.all([
+        pruneSandboxStartupEventsIfDue(db, tickMs),
+        pruneWorkspaceOpenLatencyEventsIfDue(db, tickMs),
+      ]);
       if (startupPrune.failed) {
         log.warn("host capacity: failed to prune expired sandbox startup events", {
           source: LOG_SOURCE,
           failureType: "sandbox_startup_events_prune_failed",
           ...(startupPrune.errorCode ? { errorCode: startupPrune.errorCode } : {}),
+        });
+      }
+      if (openLatencyPrune.failed) {
+        log.warn("host capacity: failed to prune expired workspace open latency events", {
+          source: LOG_SOURCE,
+          failureType: "workspace_open_latency_events_prune_failed",
+          ...(openLatencyPrune.errorCode ? { errorCode: openLatencyPrune.errorCode } : {}),
         });
       }
     }

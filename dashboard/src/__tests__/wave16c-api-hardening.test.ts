@@ -85,6 +85,8 @@ describe("Wave 16c API route hardening", () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       neq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      not: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({
         data: { id: "inst-1", status: "running", lifecycle_state: "running", paused_reason: null, gateway_url: null },
         error: null,
@@ -92,7 +94,9 @@ describe("Wave 16c API route hardening", () => {
     };
     mockSupabaseFrom.mockReturnValue(chain);
 
-    const req = new NextRequest("https://example.test/api/instances/inst-1/wake?wake_id=wake-1");
+    const req = new NextRequest("https://example.test/api/instances/inst-1/wake?wake_id=wake-1", {
+      headers: { "sec-fetch-site": "same-origin" },
+    });
     const res = await getWakeStatus(req, { params: Promise.resolve({ id: "inst-1" }) });
     expect(res.status).toBe(200);
     expect(mockCaptureWakeEvent).toHaveBeenCalledWith(
@@ -106,6 +110,8 @@ describe("Wave 16c API route hardening", () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       neq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(),
+      not: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({
         data: null,
         error: { code: "08006", message: "connection failure" },

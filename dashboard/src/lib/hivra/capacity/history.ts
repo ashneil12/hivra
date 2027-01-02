@@ -19,6 +19,7 @@ type RpcCapableDb = {
 } | null | undefined;
 
 export const CAPACITY_HISTORY_RETENTION_DAYS = 90;
+export const WORKSPACE_OPEN_LATENCY_RETENTION_DAYS = 30;
 export const CAPACITY_HISTORY_PRUNE_BATCH_LIMIT = 5000;
 /** Prune once per day during the 03:00-03:04 UTC cron tick so table size stays bounded. */
 const DAILY_PRUNE_UTC_HOUR = 3;
@@ -150,7 +151,10 @@ export function shouldRunDailyHistoryPrune(nowMs: number): boolean {
 
 async function runDailyRetentionPruneRpc(
   db: RpcCapableDb,
-  rpcName: "prune_proxmox_host_capacity_history" | "prune_sandbox_startup_events",
+  rpcName:
+    | "prune_proxmox_host_capacity_history"
+    | "prune_sandbox_startup_events"
+    | "prune_workspace_open_latency_events",
   retentionDays: number,
   limit: number = CAPACITY_HISTORY_PRUNE_BATCH_LIMIT,
 ): Promise<{ pruned: boolean; deleted: number; failed: boolean; errorCode?: string }> {
@@ -205,8 +209,26 @@ export async function pruneSandboxStartupEventsIfDue(
 }
 
 /**
- * Runs bounded 90-day retention pruning for both proxmox_host_capacity_history and
- * sandbox_startup_events once daily during the 03:00 UTC window. Never throws.
+ * Runs bounded 30-day retention pruning for workspace_open_latency_events once
+ * daily during the 03:00 UTC window, decoupled from HIVRA_HOST_CAPACITY_ALERTS.
+ * Never throws.
+ */
+export async function pruneWorkspaceOpenLatencyEventsIfDue(
+  db: RpcCapableDb,
+  nowMs: number,
+  retentionDays: number = WORKSPACE_OPEN_LATENCY_RETENTION_DAYS,
+  limit: number = CAPACITY_HISTORY_PRUNE_BATCH_LIMIT,
+): Promise<{ pruned: boolean; deleted: number; failed: boolean; errorCode?: string }> {
+  if (!shouldRunDailyHistoryPrune(nowMs) || !db || typeof db.rpc !== "function") {
+    return { pruned: false, deleted: 0, failed: false };
+  }
+  return runDailyRetentionPruneRpc(db, "prune_workspace_open_latency_events", retentionDays, limit);
+}
+
+/**
+ * Runs bounded retention pruning for proxmox_host_capacity_history (90d),
+ * sandbox_startup_events (90d), and workspace_open_latency_events (30d) once
+ * daily during the 03:00 UTC window. Never throws.
  */
 export async function pruneHostCapacityHistoryIfDue(
   db: RpcCapableDb,
@@ -217,23 +239,37 @@ export async function pruneHostCapacityHistoryIfDue(
   pruned: boolean;
   deleted: number;
   startupEventsDeleted: number;
+  workspaceOpenLatencyEventsDeleted: number;
   failed: boolean;
   errorCode?: string;
 }> {
   if (!shouldRunDailyHistoryPrune(nowMs) || !db || typeof db.rpc !== "function") {
-    return { pruned: false, deleted: 0, startupEventsDeleted: 0, failed: false };
+    return {
+      pruned: false,
+      deleted: 0,
+      startupEventsDeleted: 0,
+      workspaceOpenLatencyEventsDeleted: 0,
+      failed: false,
+    };
   }
-  const [capRes, startupRes] = await Promise.all([
+  const [capRes, startupRes, openLatencyRes] = await Promise.all([
     runDailyRetentionPruneRpc(db, "prune_proxmox_host_capacity_history", retentionDays, limit),
     runDailyRetentionPruneRpc(db, "prune_sandbox_startup_events", retentionDays, limit),
+    runDailyRetentionPruneRpc(
+      db,
+      "prune_workspace_open_latency_events",
+      WORKSPACE_OPEN_LATENCY_RETENTION_DAYS,
+      limit,
+    ),
   ]);
   return {
-    pruned: capRes.pruned || startupRes.pruned,
+    pruned: capRes.pruned || startupRes.pruned || openLatencyRes.pruned,
     deleted: capRes.deleted,
     startupEventsDeleted: startupRes.deleted,
-    failed: capRes.failed || startupRes.failed,
-    ...(capRes.errorCode || startupRes.errorCode
-      ? { errorCode: capRes.errorCode ?? startupRes.errorCode }
+    workspaceOpenLatencyEventsDeleted: openLatencyRes.deleted,
+    failed: capRes.failed || startupRes.failed || openLatencyRes.failed,
+    ...(capRes.errorCode || startupRes.errorCode || openLatencyRes.errorCode
+      ? { errorCode: capRes.errorCode ?? startupRes.errorCode ?? openLatencyRes.errorCode }
       : {}),
   };
 }
