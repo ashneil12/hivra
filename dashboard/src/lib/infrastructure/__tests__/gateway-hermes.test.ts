@@ -772,8 +772,8 @@ describe("gateway Hermes mount", () => {
     expect(bounced.status).toBe(303);
     expect(bounced.headers.location).toBe("/hermes-sign-in");
 
-    // Cookie-less bearer HTML clients (e.g. curl -L or legacy watchdogs) are not trapped in a 303 auto-bounce loop.
-    const bearerProbe = await request(port, "/hermes/", { Accept: "text/html" });
+    // Cookie-less bearer HTML clients (e.g. curl -L or hivra-surface-watchdog.py without key) are not trapped in a 303 auto-bounce loop.
+    const bearerProbe = await request(port, "/hermes/", { Accept: "application/json, text/html" });
     expect(bearerProbe.status).toBe(200);
 
     // Once hermes-gateway finishes restarting, /hermes-sign-in mints a fresh launch link and /api/meta advances hermesSurfaceEpoch.
@@ -781,6 +781,7 @@ describe("gateway Hermes mount", () => {
     const recovered = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
     expect(recovered.status).toBe(303);
     expect(recovered.headers.location).toBe(`/hermes/webapp/launch#ticket=${"T".repeat(43)}`);
+    expect((recovered.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_launch="))).toBe(false);
     const metaAfter = await request(port, "/api/meta", {}, { auth: false });
     expect(metaAfter.json.hermesSurfaceEpoch).toBe(2);
   });
@@ -907,10 +908,12 @@ describe("gateway Hermes mount", () => {
     const watchdog = await request(port, "/api/surface-watchdog");
     expect(watchdog.text).not.toContain(freshTicket);
 
-    // Persistent failure exits the bounded 60s hold window instead of looping forever.
+    // Persistent failure with active auto-refresh exits the bounded 60s hold window instead of looping forever.
     webappOutput = null;
     expect((await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" })).status).toBe(503);
-    now += 61_000;
+    now += 30_000;
+    expect((await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" })).status).toBe(503);
+    now += 31_000;
     const escaped = await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
     expect(escaped.status).toBe(303);
     expect(escaped.headers.location).toBe("/hermes/");
@@ -950,15 +953,21 @@ describe("gateway Hermes mount", () => {
     const bootstrap = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
       auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
     });
-    const sessionCookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
+    const bootstrapCookies = (bootstrap.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]);
+    const sessionCookie = bootstrapCookies.find((c) => c.startsWith("__Host-hivra_auth=")) ?? "";
+    const entryCookie = bootstrapCookies.find((c) => c.startsWith("__Host-hivra_hermes_entry=")) ?? "";
+    expect(entryCookie).toBeTruthy();
 
-    // /hermes-sign-in mints a ticket on port 9119 and issues __Host-hivra_hermes_launch without leaking DASHBOARD_TOKEN.
-    const signIn = await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate" }, { auth: false });
+    // /hermes-sign-in mints a ticket on port 9119 via cross-site iframe bootstrap entry cookie without leaking DASHBOARD_TOKEN.
+    const signIn = await request(port, "/hermes-sign-in", {
+      Cookie: `${sessionCookie}; ${entryCookie}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site",
+    }, { auth: false });
     expect(signIn.status).toBe(303);
     expect(signIn.headers.location).toBe(`/hermes/webapp/launch#ticket=${mintedTicket}`);
     expect(JSON.stringify(signIn.headers)).not.toContain(DASHBOARD_TOKEN);
     const launchCookie = (signIn.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_launch="));
     expect(launchCookie).toBeDefined();
+    expect((signIn.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_entry=;") && c.includes("Max-Age=0"))).toBe(true);
 
     // GET /hermes/webapp/launch and POST /hermes/webapp/window-session route to port 9119 (not closed 9120), stripping frame-ancestors & gateway cookies.
     const launchPage = await request(port, "/hermes/webapp/launch", { Cookie: `${sessionCookie}; ${launchCookie}`, Accept: "text/html" }, { auth: false });
@@ -1009,8 +1018,10 @@ describe("gateway Hermes mount", () => {
     // Stalling upstream endpoint on Webapp for testing client-aborted request isolation.
     const webSockets = new Set<net.Socket>();
     const webSeen: string[] = [];
+    const webSeenCookies: Array<string | undefined> = [];
     const webServer = http.createServer((req, res) => {
       webSeen.push(req.url ?? "");
+      webSeenCookies.push(req.headers.cookie);
       if (req.url === "/slow") {
         // Never reply; client aborts before headers arrive.
         return;
@@ -1052,16 +1063,76 @@ describe("gateway Hermes mount", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(webSeen.filter((u) => u === "/").length).toBe(probesBeforeBg);
 
-    // Cookie-authenticated non-navigate subresource fetch to /hermes-sign-in is rejected with 403 (Fetch Metadata CSRF defense).
-    const bootstrap = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+    // Cookie-authenticated Fetch Metadata & cross-site navigation CSRF defense on /hermes-sign-in.
+    const bootstrapA = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
       auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
     });
-    const sessionCookie = bootstrap.headers["set-cookie"]?.[0]?.split(";", 1)[0] ?? "";
+    const cookiesA = (bootstrapA.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]);
+    const sessionCookie = cookiesA.find((c) => c.startsWith("__Host-hivra_auth=")) ?? "";
+    const entryCookieA = cookiesA.find((c) => c.startsWith("__Host-hivra_hermes_entry=")) ?? "";
+    const bootstrapB = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const sessionCookieB = (bootstrapB.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_auth=")) ?? "";
+
+    const callsBeforeCsrf = hermesCalls.length;
     expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, "Sec-Fetch-Mode": "cors" }, { auth: false })).status).toBe(403);
     expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, "Sec-Fetch-Mode": "no-cors" }, { auth: false })).status).toBe(403);
-    // Absent Sec-Fetch-Mode also rejects non-HTML or cross-origin cookie requests.
+    // Absent Sec-Fetch-Mode fails closed even with Accept: text/html.
     expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "application/json" }, { auth: false })).status).toBe(403);
-    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", Origin: "https://evil.example" }, { auth: false })).status).toBe(403);
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html" }, { auth: false })).status).toBe(403);
+    // Cross-site / same-site top-level navigation without a session-bound entry cookie is rejected with 403 (zero subprocess spawns).
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" }, { auth: false })).status).toBe(403);
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-site" }, { auth: false })).status).toBe(403);
+    // Session B cannot redeem Session A's entry cookie.
+    expect((await request(port, "/hermes-sign-in", { Cookie: `${sessionCookieB}; ${entryCookieA}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" }, { auth: false })).status).toBe(403);
+    expect(hermesCalls.length).toBe(callsBeforeCsrf);
+
+    // Rejected non-navigate request carrying a pending entry cookie must NOT consume/burn it before the real navigation arrives.
+    const corsWithEntry = await request(port, "/hermes-sign-in", {
+      Cookie: `${sessionCookie}; ${entryCookieA}`, "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Site": "cross-site",
+    }, { auth: false });
+    expect(corsWithEntry.status).toBe(403);
+    expect((corsWithEntry.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_entry="))).toBe(false);
+
+    // Same-origin / user-initiated ("none") navigations and valid one-shot cross-site bootstrap entry cookies succeed; replay fails 403.
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin" }, { auth: false })).status).toBe(303);
+    expect((await request(port, "/hermes-sign-in", { Cookie: sessionCookie, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" }, { auth: false })).status).toBe(303);
+    expect((await request(port, "/hermes-sign-in", { Cookie: `${sessionCookie}; ${entryCookieA}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" }, { auth: false })).status).toBe(303);
+    expect((await request(port, "/hermes-sign-in", { Cookie: `${sessionCookie}; ${entryCookieA}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" }, { auth: false })).status).toBe(403);
+
+    // Query-bearing /hermes/?... bootstrap also mints __Host-hivra_hermes_entry so cross-site iframe auto-bounce succeeds.
+    const bootstrapQuery = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/?profile=work" }).toString(),
+    });
+    expect((bootstrapQuery.headers["set-cookie"] ?? []).some((c) => c.startsWith("__Host-hivra_hermes_entry="))).toBe(true);
+
+    // Cross-site iframe hold refresh chain re-mints __Host-hivra_hermes_entry on 503 hold so recovery continues seamlessly.
+    const bootstrapHold = await request(port, "/auth/bootstrap", { "Content-Type": "application/x-www-form-urlencoded" }, {
+      auth: false, method: "POST", body: new URLSearchParams({ token: TOKEN, destination: "/hermes/" }).toString(),
+    });
+    const holdCookies = (bootstrapHold.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]);
+    const holdSession = holdCookies.find((c) => c.startsWith("__Host-hivra_auth=")) ?? "";
+    const holdEntry1 = holdCookies.find((c) => c.startsWith("__Host-hivra_hermes_entry=")) ?? "";
+    webappOutput = "The gateway is still starting the Webapp.\n";
+    const iframeHold = await request(port, "/hermes-sign-in", {
+      Cookie: `${holdSession}; ${holdEntry1}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site",
+    }, { auth: false });
+    expect(iframeHold.status).toBe(503);
+    const holdEntry2 = (iframeHold.headers["set-cookie"] ?? []).map((c) => c.split(";", 1)[0]).find((c) => c.startsWith("__Host-hivra_hermes_entry=")) ?? "";
+    expect(holdEntry2).toBeTruthy();
+    expect(holdEntry2).not.toBe(holdEntry1);
+    webappOutput = `  http://127.0.0.1:9120/webapp/launch#ticket=${"T".repeat(43)}\n`;
+    const iframeRecovered = await request(port, "/hermes-sign-in", {
+      Cookie: `${holdSession}; ${holdEntry2}`, Accept: "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site",
+    }, { auth: false });
+    expect(iframeRecovered.status).toBe(303);
+
+    // Upstream HTTP scrubbing strips __Host-hivra_hermes_entry alongside other gateway cookies.
+    const entryStripBefore = webSeen.length;
+    expect((await request(port, "/hermes/api/ping", { Cookie: `${holdSession}; ${holdEntry2}; hermes_session=keep` }, { auth: false })).status).toBe(200);
+    expect(webSeen.length).toBeGreaterThan(entryStripBefore);
+    expect(webSeenCookies[webSeenCookies.length - 1]).toBe("hermes_session=keep");
 
     // Mid-body socket reset on port 9119 /api/webapp/window-ticket resolves cleanly to /hermes/ fallback instead of hanging.
     const fallbackPort = await boot("hermes", { HERMES_DASHBOARD_PORT: String(brokenDashPort), HERMES_WEBAPP_PORT: String(await closedPort()) });
@@ -1254,11 +1325,11 @@ describe("gateway Hermes mount", () => {
     expect(recoveredAfterThrow.status).toBe(303);
     expect(recoveredAfterThrow.headers.location).toBe(`/hermes/webapp/launch#ticket=${"T".repeat(43)}`);
 
-    // 3. Transient failure written to stderr holds 503, and an idle gap (>120s) expires stale hermesSignInFailedSince so the next incident still gets a fresh hold.
+    // 3. Transient failure written to stderr holds 503, and an idle gap (>60s) expires stale hermesSignInFailedSince so the next incident still gets a fresh hold.
     webappOutput = null;
     webappStderr = "The gateway is still starting the Webapp.\n";
     expect((await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" })).status).toBe(503);
-    now += 130_000;
+    now += 61_000;
     expect((await request(port, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" })).status).toBe(503);
 
     // 4. Concurrency cap (4) bounds port 9119 fallback mintHermesDashboardTicket calls.
@@ -1293,6 +1364,8 @@ describe("gateway Hermes mount", () => {
     const results = await Promise.all(burst);
     expect(results.filter((r) => r.status === 303)).toHaveLength(4);
     expect(results.filter((r) => r.status === 503)).toHaveLength(2);
+    // Concurrency shedding must NOT pollute /api/surface-watchdog with false hermes_proxy_unavailable incidents.
+    expect((await request(boundedPort, "/api/surface-watchdog")).json.proxyEvents).toBeUndefined();
     // Slots released cleanly after burst.
     const afterBurstPromise = request(boundedPort, "/hermes-sign-in", { Accept: "text/html", "Sec-Fetch-Mode": "navigate" });
     for (let i = 0; i < 40 && mintHolders.length < 1; i += 1) await new Promise((r) => setTimeout(r, 15));
