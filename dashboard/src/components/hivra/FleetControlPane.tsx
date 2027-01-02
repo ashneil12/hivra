@@ -23,7 +23,8 @@ import { InboxAnswer } from "./InboxAnswer";
 import { OnboardingChecklist } from "@/components/dashboard/OnboardingChecklist";
 import { StatusText } from "@/components/ui/StatusText";
 import { inRecentOrder } from "@/lib/workspace/recent-order";
-import { listRecents, visitHref, type RecentVisit } from "@/lib/workspace/recents";
+import { isRecentTab, listRecents, visitHref, type RecentVisit } from "@/lib/workspace/recents";
+import { isWorkspaceAgentUid } from "@/lib/workspace/workspace-persistence";
 import { isAppOpenAtHome, markHomeOpened } from "@/lib/workspace/app-open";
 import { isRunningState, unifiedStateLabel, type UnifiedAgent } from "@/lib/hivra/unified-agent";
 import { agentComputerPairDetail } from "@/lib/agent-computers/agent-surfaces";
@@ -32,6 +33,12 @@ import { isLaunchCatalogEnabled, primaryCatalogJob, tryNextSuggestions } from "@
 import { isLocalAuthMode } from "@/lib/self-host/config";
 
 const NO_RECENTS: RecentVisit[] = [];
+
+/** Best-effort route URL for a recent visit so Home can prefetch its chunk while inventory loads. */
+function recentPrefetchHref(visit: RecentVisit | undefined): string | null {
+  if (!visit || !isWorkspaceAgentUid(visit.uid) || visit.uid.startsWith("a-")) return null;
+  return visitHref(visit.uid, isRecentTab(visit.tab) ? visit.tab : null);
+}
 
 /** Home lists your agents and computers, led by the one you were last in and
  * the others you used recently. Only opening the app at Home resumes it
@@ -47,23 +54,54 @@ export function FleetControlPane({ requested = false, attentionRequested = false
   // last use as it closes, which comes after this view first renders. Read
   // before paint, and Home counts as loading until it has been.
   const [recentView, setRecentView] = useState<{ recents: RecentVisit[]; now: number } | null>(null);
+  const resumedHrefRef = useRef<string | null>(null);
+  const mountPrefetchRef = useRef({ requested, attentionRequested, router });
   useLayoutEffect(() => {
+    const openingAtHome = isAppOpenAtHome();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Deliberate post-hydration flip of a render-gating flag read from browser-only state.
-    if (isAppOpenAtHome()) setAppOpen(true);
+    if (openingAtHome) setAppOpen(true);
     markHomeOpened();
-    setRecentView({ recents: listRecents(), now: Date.now() });
+    const recents = listRecents();
+    setRecentView({ recents, now: Date.now() });
+    const { requested: initRequested, attentionRequested: initAttention, router: initRouter } = mountPrefetchRef.current;
+    if (openingAtHome && !initRequested && !initAttention && typeof initRouter.prefetch === "function") {
+      const prefetchHref = recentPrefetchHref(recents[0]);
+      if (prefetchHref) initRouter.prefetch(prefetchHref);
+    }
   }, []);
   // Home acts on this list (Continue, resuming on app open), so it waits for
   // a read made since it opened: a held one can still list an agent deleted
   // or stopped a moment ago.
-  const { agents, loading: listLoading, hermesError, hivraError, attachedError, retryHermes, retryHivra } =
-    useWorkspaceAgents();
+  const {
+    agents,
+    loading: listLoading,
+    hermesSettled: rawHermesSettled,
+    hivraSettled: rawHivraSettled,
+    attachedSettled: rawAttachedSettled,
+    hermesError,
+    hivraError,
+    attachedError,
+    retryHermes,
+    retryHivra,
+  } = useWorkspaceAgents();
+  const hermesSettled = rawHermesSettled ?? !listLoading;
+  const hivraSettled = rawHivraSettled ?? !listLoading;
+  const attachedSettled = rawAttachedSettled ?? !listLoading;
   const loading = listLoading || recentView === null;
   const recents = recentView?.recents ?? NO_RECENTS;
   // Which failed list a row came from: an agent added to a computer has its own.
   const staleSource = useCallback(
     (agent: UnifiedAgent) => agent.kind === "hermes" ? hermesError : agent.attachment ? attachedError || hivraError : hivraError,
     [attachedError, hermesError, hivraError],
+  );
+  // Whether the source that owns this agent has settled a fresh read since Home opened.
+  const resumeSourceSettled = useCallback(
+    (agent: UnifiedAgent) => agent.kind === "hermes"
+      ? hermesSettled
+      : agent.attachment
+        ? hivraSettled && attachedSettled
+        : hivraSettled,
+    [attachedSettled, hermesSettled, hivraSettled],
   );
   const [query, setQuery] = useState("");
   // Set by the "needs attention" button: narrows the list to the broken ones.
@@ -106,29 +144,40 @@ export function FleetControlPane({ requested = false, attentionRequested = false
    * off", which follows the same rule.
    */
   const resume = useMemo(() => {
+    if (recentView === null) return null;
     const last = recents[0];
     if (!last) return null;
     const agent = currentAgents.find((candidate) => candidate.uid === last.uid);
-    if (!agent || !isRunningState(agent.state)) return null;
+    if (!agent || !resumeSourceSettled(agent) || !isRunningState(agent.state)) return null;
     return { agent, href: visitHref(agent.uid, last.tab, fleetEntryHref(agent)) };
-  }, [currentAgents, recents]);
+  }, [currentAgents, recents, recentView, resumeSourceSettled]);
 
-  // Opening the app at Home resumes, once both inventory sources have
-  // settled. Everywhere else the saved surface is offered, never followed.
+  // Opening the app at Home resumes as soon as the target resource's own
+  // inventory source has freshly settled (without blocking behind unrelated
+  // families). Everywhere else the saved surface is offered, never followed.
   useLayoutEffect(() => {
-    if (!appOpen || requested || attentionRequested || loading || !resume) return;
+    if (!appOpen || requested || attentionRequested || !resume) return;
+    if (resumedHrefRef.current === resume.href) return;
+    resumedHrefRef.current = resume.href;
     if (canPrewakeAgent(resume.agent, recents[0]?.tab)) {
       prewakeAgent(resume.agent.id);
     }
     router.replace(resume.href);
-  }, [appOpen, requested, attentionRequested, loading, recents, resume, router]);
+  }, [appOpen, requested, attentionRequested, recents, resume, router]);
 
 
   // Opening the app at Home is a doorway to the working surface: do not paint
-  // the list while inventory loads or while the resume navigation is pending.
-  if (appOpen && !requested && !attentionRequested && (loading || resume)) {
+  // the list while inventory loads, while an attached-agent resume target is
+  // still settling, or while the resume navigation is pending.
+  const awaitingAttachedResume = Boolean(
+    recents[0]?.uid.startsWith("a-")
+      && !(hivraSettled && attachedSettled)
+      && !hivraError
+      && !attachedError,
+  );
+  if (appOpen && !requested && !attentionRequested && (loading || awaitingAttachedResume || resume)) {
     return <div className={styles.opening} role="status">
-      <span>{resume && !loading ? `Opening ${resume.agent.name}…` : "Loading your agents and computers…"}</span>
+      <span>{resume ? `Opening ${resume.agent.name}…` : "Loading your agents and computers…"}</span>
       <Link href="/dashboard?runtimes=1">Choose another agent or computer</Link>
     </div>;
   }

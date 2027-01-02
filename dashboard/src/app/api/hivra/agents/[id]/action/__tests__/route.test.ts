@@ -322,6 +322,14 @@ describe("POST /api/hivra/agents/[id]/action", () => {
       expect(response.status).toBe(200);
       expect(mockMutateGvisorComputer).toHaveBeenCalledWith("user-free", "agent-1", { action: adapterAction });
       expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      if (action === "sleep") {
+        expect(mockSupabaseRpc).not.toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.anything());
+      } else {
+        expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+          p_agent_id: "agent-1",
+          p_user_id: "user-free",
+        }));
+      }
     },
   );
 
@@ -480,10 +488,14 @@ describe("POST /api/hivra/agents/[id]/action", () => {
       expect(mockClaimProviderPower).toHaveBeenCalledWith(operation, action);
       expect(mockProviderPower).toHaveBeenCalledWith(operation, "dispatch");
       expect(mockSupabaseRpc.mock.calls.map((call) => call[0]).filter((name) => name !== "touch_hivra_agent_last_activity")).toEqual([]);
-      expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
-        p_agent_id: "agent-1",
-        p_user_id: "user-free",
-      }));
+      if (action === "stop") {
+        expect(mockSupabaseRpc).not.toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.anything());
+      } else {
+        expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+          p_agent_id: "agent-1",
+          p_user_id: "user-free",
+        }));
+      }
     });
     it.each<Record<string, string>>([{ Origin: "" }, { Origin: "https://other.example" }, { "Sec-Fetch-Site": "cross-site" }])("refuses a foreign mutation boundary %j", async headers => {
       expect((await POST(request("restart", headers), params)).status).toBe(403);

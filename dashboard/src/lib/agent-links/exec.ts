@@ -5,10 +5,12 @@ import "server-only";
 
 import { runProxmoxHostScriptWithStdin } from "@/lib/services/proxmox-instance-service";
 import { resolveHivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import { executeGvisorComputerCommand } from "@/lib/hivra/gvisor-computer-service";
 import { checkProxmoxInstanceEncryptionPosture } from "@/lib/hivra/proxmox-lockdown";
 import { wakeAgentForUserAction } from "@/lib/hivra/sleep-aware";
 import { log } from "@/lib/logger";
+import { supabaseAdmin } from "@/lib/supabase";
 import { linkTarget } from "./eligibility";
 import { buildLinkExecHostScript, buildLinkExecPayload, LINK_EXEC_STDERR_MAX, LINK_EXEC_STDOUT_MAX, parseLinkExecOutput,
   validExecRequest, type LinkExecOutcome, type LinkExecRequest } from "./exec-program";
@@ -57,7 +59,12 @@ async function runOnProxmox(userId: string, computer: OwnedRow, request: LinkExe
     maxOutputBytes: 2 * 1024 * 1024,
   });
   const parsed = parseLinkExecOutput(result.stdout || "");
-  if (parsed) return parsed;
+  if (parsed) {
+    if (parsed.status === "ran") {
+      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: computer.id, userId });
+    }
+    return parsed;
+  }
   log.warn("agent link command had no answer", { source: "agent-links/exec", failureType: "agent_link_exec_unrecognized",
     userId, computerId: computer.id, ok: result.ok, errorMessage: result.error ?? null });
   return { status: "refused", reason: "guest_unreachable" };

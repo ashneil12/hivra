@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 
 import { useRecordVisit } from "@/components/workspace/useRecordVisit";
 import { resetResourceInventory, resourceInventory } from "@/lib/workspace/resource-inventory";
@@ -8,12 +8,15 @@ import { listRecents, recordVisit } from "@/lib/workspace/recents";
 
 import { FleetControlPane } from "../FleetControlPane";
 
+const replaceMock = jest.fn();
+const prefetchMock = jest.fn();
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: jest.fn(), push: jest.fn(), prefetch: jest.fn() }),
+  useRouter: () => ({ replace: replaceMock, push: jest.fn(), prefetch: prefetchMock }),
 }));
 jest.mock("@/components/dashboard/OnboardingChecklist", () => ({ OnboardingChecklist: () => null }));
+let appOpenAtHome = false;
 jest.mock("@/lib/workspace/app-open", () => ({
-  isAppOpenAtHome: () => false,
+  isAppOpenAtHome: () => appOpenAtHome,
   markHomeOpened: () => undefined,
 }));
 
@@ -42,6 +45,9 @@ beforeEach(() => {
   resetResourceInventory();
   window.localStorage.clear();
   fetchMock.mockClear();
+  replaceMock.mockClear();
+  prefetchMock.mockClear();
+  appOpenAtHome = false;
   global.fetch = fetchMock as unknown as typeof fetch;
   clock = 1_800_000_000_000;
   now = jest.spyOn(Date, "now").mockImplementation(() => clock);
@@ -121,4 +127,41 @@ it("offers the agent you were just working in, not the one opened last", async (
   const card = await screen.findByTestId("home-continue");
   expect(card).toHaveTextContent("AGENT_A");
   expect(card).toHaveTextContent("used just now");
+});
+
+it("resumes on app open as soon as the fresh Hivra read settles even while legacy /api/instances is still pending", async () => {
+  await holdTheList();
+  recordVisit("x-codex", "chat");
+  appOpenAtHome = true;
+
+  let resolveInstances!: (value: unknown) => void;
+  const instancesPending = new Promise((resolve) => { resolveInstances = resolve; });
+  let resolveHivra!: (value: unknown) => void;
+  const hivraPending = new Promise((resolve) => { resolveHivra = resolve; });
+
+  global.fetch = jest.fn((url: string) => {
+    if (url.startsWith("/api/instances")) return instancesPending;
+    if (url === "/api/hivra/agents") return hivraPending;
+    return Promise.resolve({ ok: true, json: async () => ({ success: true, data: { enabled: false, agents: [] } }) });
+  }) as unknown as typeof fetch;
+
+  render(<FleetControlPane />);
+  // Stale held list from before Home opened must never trigger auto-resume.
+  expect(replaceMock).not.toHaveBeenCalled();
+  expect(prefetchMock).toHaveBeenCalledWith("/dashboard/agent/codex?tab=chat");
+
+  // Once fresh /api/hivra/agents settles, resume fires without waiting for /api/instances.
+  await act(async () => {
+    resolveHivra({ ok: true, json: async () => ({ success: true, data: { agents: listed } }) });
+    await hivraPending;
+  });
+  await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/dashboard/agent/codex?tab=chat"));
+  expect(replaceMock).toHaveBeenCalledTimes(1);
+
+  // Resolving /api/instances afterward must not double-navigate.
+  await act(async () => {
+    resolveInstances({ ok: true, json: async () => ({ success: true, data: [] }) });
+    await instancesPending;
+  });
+  expect(replaceMock).toHaveBeenCalledTimes(1);
 });

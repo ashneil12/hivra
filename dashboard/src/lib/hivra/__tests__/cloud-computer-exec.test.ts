@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 const mockFrom = jest.fn();
+const mockRpc = jest.fn();
 const mockExecuteGvisor = jest.fn();
 const mockWakeForUserAction = jest.fn();
 const mockResolveExecCtx = jest.fn();
@@ -9,6 +10,7 @@ const mockRunProxmoxStdin = jest.fn();
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {
     from: (...args: unknown[]) => mockFrom(...args),
+    rpc: (...args: unknown[]) => mockRpc(...args),
   },
 }));
 
@@ -44,6 +46,7 @@ import {
   executeCloudComputerCommand,
   supportsCloudComputerExecRow,
 } from "../cloud-computer-exec";
+import { resetAgentLastActivityThrottleForTests } from "../agent-last-activity";
 
 function makeMaybeSingleChain(result: { data: unknown; error: unknown }) {
   const chain: Record<string, jest.Mock> = {};
@@ -164,5 +167,75 @@ describe("cloud-computer-exec", () => {
         stdin: Buffer.alloc(4096),
       }),
     ).rejects.toThrow(CloudComputerExecError);
+  });
+
+  it("threads internal: true to executeGvisorComputerCommand so internal preview probes skip user telemetry", async () => {
+    mockExecuteGvisor.mockResolvedValueOnce({ exitCode: 0, stdout: '{"error":"refused"}', stderr: "" });
+    const out = await executeCloudComputerCommand("user_1", "00000000-0000-4000-8000-000000000706", {
+      argv: ["python3", "-I", "-c", "print(1)"],
+      computerRow: {
+        id: "00000000-0000-4000-8000-000000000706",
+        user_id: "user_1",
+        status: "running",
+        computer_substrate: "gvisor",
+        gvisor_sandbox_id: "sbx-1",
+      },
+      internal: true,
+    });
+    expect(out.exitCode).toBe(0);
+    expect(mockExecuteGvisor).toHaveBeenCalledWith(
+      "user_1",
+      "00000000-0000-4000-8000-000000000706",
+      ["python3", "-I", "-c", "print(1)"],
+      { internal: true },
+    );
+  });
+
+  it("stamps last_activity_at on user Proxmox KVM exec and skips it on internal preview probes", async () => {
+    resetAgentLastActivityThrottleForTests();
+    mockRpc.mockReset();
+    mockRpc.mockResolvedValue({ data: true, error: null });
+    const computerRow = {
+      id: "00000000-0000-4000-8000-000000000707",
+      user_id: "user_1",
+      status: "running",
+      computer_substrate: "proxmox-kvm",
+      vmid: 507,
+      infrastructure_binding_token_enforced: true,
+    };
+    const stdoutPayload = `HIVRA_LINK_EXEC ${JSON.stringify({
+      status: "ran",
+      exitCode: 0,
+      stdout: Buffer.from("ok").toString("base64"),
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      timedOut: false,
+      durationMs: 12,
+      user: "bux",
+    })}\n`;
+    mockWakeForUserAction.mockResolvedValue({ ok: true, woke: false });
+    mockResolveExecCtx.mockResolvedValue({
+      env: {},
+      infrastructureBindingTag: `hivra-bind-${"a".repeat(32)}`,
+      infrastructureBindingTagEnforced: true,
+    });
+    mockRunProxmoxStdin.mockResolvedValue({ ok: true, stdout: stdoutPayload, stderr: "" });
+
+    await executeCloudComputerCommand("user_1", computerRow.id, {
+      command: "echo ok",
+      computerRow,
+      internal: true,
+    });
+    expect(mockRpc).not.toHaveBeenCalled();
+
+    await executeCloudComputerCommand("user_1", computerRow.id, {
+      command: "echo ok",
+      computerRow,
+    });
+    expect(mockRpc).toHaveBeenCalledWith(
+      "touch_hivra_agent_last_activity",
+      expect.objectContaining({ p_agent_id: computerRow.id, p_user_id: "user_1" }),
+    );
   });
 });

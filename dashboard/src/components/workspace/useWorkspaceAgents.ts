@@ -54,6 +54,10 @@ export interface UseWorkspaceAgentsOptions {
 export interface UseWorkspaceAgentsResult {
   agents: UnifiedAgent[];
   loading: boolean;
+  /** Whether each individual source has settled a fresh read since this view opened. */
+  hermesSettled?: boolean;
+  hivraSettled?: boolean;
+  attachedSettled?: boolean;
   hermesError: string | null;
   /** The owner's agents and computers could not be read. */
   hivraError: string | null;
@@ -290,6 +294,9 @@ export function useWorkspaceAgents(
   return {
     agents,
     loading: !hermes.settled || !hivra.settled,
+    hermesSettled: hermes.settled,
+    hivraSettled: hivra.settled,
+    attachedSettled: attached.settled,
     hermesError: hermes.failed ? HERMES_ERROR : null,
     hivraError: hivra.failed ? HIVRA_ERROR : null,
     attachedError: attached.failed ? ATTACHED_ERROR : null,

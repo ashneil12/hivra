@@ -702,6 +702,7 @@ describe('ops-events helper', () => {
 
   it('soft-archives the requested events for the current operator', async () => {
     const inMock = jest.fn().mockReturnThis();
+    const isMock = jest.fn().mockReturnThis();
     const select = jest.fn().mockReturnThis();
     const then = (resolve: (value: { data: Array<{ id: string }>; error: null }) => void) =>
       resolve({ data: [{ id: 'evt_123' }, { id: 'evt_456' }], error: null });
@@ -710,6 +711,7 @@ describe('ops-events helper', () => {
     (supabaseAdmin!.from as jest.Mock).mockReturnValue({
       update,
       in: inMock,
+      is: isMock,
       select,
       then,
     });
@@ -724,6 +726,7 @@ describe('ops-events helper', () => {
       archived_at: expect.any(String),
     }));
     expect(inMock).toHaveBeenCalledWith('id', ['evt_123', 'evt_456']);
+    expect(isMock).toHaveBeenCalledWith('archived_at', null);
     expect(result).toEqual({
       archivedCount: 2,
     });
@@ -1248,6 +1251,7 @@ describe('ops-events helper', () => {
     expect(compensateUpdate).toHaveBeenCalledWith({
       archived_at: '2026-11-22T11:30:00.000Z',
       archived_by_user_id: 'ops_user_9',
+      occurrence_count: 3,
     });
     expect(compensateEq).toHaveBeenCalledWith('id', 'evt_incident');
     expect(compensateIs).toHaveBeenCalledWith('archived_at', null);

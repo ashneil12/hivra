@@ -4,7 +4,7 @@ import { GET, POST } from "../route";
 import { ModelKeyError, type ModelKeyProblem } from "@/lib/hivra/model-key-coordinator";
 import { ModelKeyStoreError } from "@/lib/hivra/model-key-store";
 
-const mockAuth = jest.fn(), mockLimit = jest.fn();
+const mockAuth = jest.fn(), mockLimit = jest.fn(), mockTouchLastActivity = jest.fn();
 const mockSummary = jest.fn(), mockStart = jest.fn(), mockResume = jest.fn(), mockCreate = jest.fn();
 const mockLaunchCreate = jest.fn(), mockLaunchSummary = jest.fn(), mockContinueLaunch = jest.fn(), mockCancelLaunch = jest.fn(), mockNoLaunch = jest.fn();
 jest.mock("@clerk/nextjs/server", () => ({ auth: () => mockAuth() }));
@@ -20,6 +20,10 @@ jest.mock("@/lib/authenticated-rate-limit", () => ({
   enforceAuthenticatedRouteRateLimit: (...args: unknown[]) => mockLimit(...args),
   RATE_LIMIT_PRESETS: { secretWrite: { limit: 20, windowMs: 60_000 } },
 }));
+jest.mock("@/lib/hivra/agent-last-activity", () => ({
+  touchHivraAgentLastActivity: (...args: unknown[]) => mockTouchLastActivity(...args),
+}));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 
 const agentId = randomUUID(), operationId = randomUUID(), requestId = randomUUID();
@@ -181,4 +185,24 @@ it.each([new ModelKeyStoreError(), new Error("PRIVATE synthetic-fixture-secret")
   const response = await POST(req({ action: "apply", operationId, llm: byok }), params);
   expect(response.status).toBe(503);
   expect(JSON.stringify(await response.json())).not.toMatch(/PRIVATE|synthetic-fixture-secret|boxPayload/);
+});
+
+it("skips last_activity_at on automatic continue_launch or pending 202 outcomes, and stamps on confirmed interactive apply", async () => {
+  mockTouchLastActivity.mockResolvedValue(true);
+
+  mockContinueLaunch.mockResolvedValueOnce({ requestId, operationId, status: "applied" });
+  expect((await POST(req({ action: "continue_launch", requestId, automatic: true }), params)).status).toBe(200);
+  expect(mockTouchLastActivity).not.toHaveBeenCalled();
+
+  mockContinueLaunch.mockResolvedValueOnce({ requestId, operationId, status: "pending" });
+  expect((await POST(req({ action: "continue_launch", requestId, automatic: false }), params)).status).toBe(202);
+  expect(mockTouchLastActivity).not.toHaveBeenCalled();
+
+  mockResume.mockResolvedValueOnce({ operationId, status: "pending", reason: "computer_busy" });
+  expect((await POST(req({ action: "resume", operationId }), params)).status).toBe(202);
+  expect(mockTouchLastActivity).not.toHaveBeenCalled();
+
+  mockContinueLaunch.mockResolvedValueOnce({ requestId, operationId, status: "applied" });
+  expect((await POST(req({ action: "continue_launch", requestId, automatic: false }), params)).status).toBe(200);
+  expect(mockTouchLastActivity).toHaveBeenCalledTimes(1);
 });

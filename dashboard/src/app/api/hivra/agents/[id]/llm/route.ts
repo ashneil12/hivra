@@ -67,7 +67,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const launches = createLaunchModelCoordinator();
     if (input.action === "continue_launch") {
       const outcome = await launches.continue(userId, id, input.requestId, input.automatic);
-      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+      if (!input.automatic && outcome.status === "applied") {
+        await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+      }
       return noStore(apiSuccess(outcome, outcome.status === "applied" ? 200 : 202));
     }
     if (input.action === "cancel_launch") return noStore(apiSuccess(await launches.cancel(userId, id, input.requestId)));
@@ -75,7 +77,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const outcome = input.action === "resume"
       ? await coordinator.resume(userId, id, input.operationId)
       : await coordinator.start(userId, id, input.operationId, input.llm);
-    await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+    if (outcome.status !== "pending") {
+      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+    }
     return noStore(apiSuccess(outcome, outcome.status === "pending" ? 202 : 200));
   } catch (cause) { return failure(cause); }
 }

@@ -73,6 +73,7 @@ describe("POST /api/hivra/agents/[id]/first-usage", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, data: { stamped: false } });
+    expect(mockSupabaseRpc).not.toHaveBeenCalled();
   });
 
   it("returns 404 for a malformed agent id without writing", async () => {

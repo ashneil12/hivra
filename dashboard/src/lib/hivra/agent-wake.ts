@@ -42,6 +42,7 @@ import {
 import { scheduleAutoHostIngressEnrollment } from "./ingress/auto-enroll";
 import { loadAgentIngressState, wakeViaIngress, type LoadedIngressState } from "./ingress/wake-client";
 import { waitForPublicChatGateway } from "./public-chat-wake";
+import { normalizeStartupOpenId, recordKvmWakeStartupEvent } from "./sandbox-startup-events";
 
 /**
  * Wake an agent that is asleep, and say when it can be used.
@@ -139,6 +140,8 @@ export interface KnownAsleepLapseRow {
 
 export interface EnsureAwakeOptions {
   trigger: AgentSleepEventTrigger;
+  /** Optional correlation UUID linking container_ready wake telemetry to downstream app/chat readiness (#2048 / #2043). */
+  openId?: string;
   portableOwnerId?: string;
   /** Full lapse-gate fields when the caller already verified the agent is asleep, so the lapse check can overlap safely with the row read. */
   knownAsleepRow?: KnownAsleepLapseRow;
@@ -1120,38 +1123,30 @@ async function performWakeSteps(
  */
 type DeferWork = (work: Promise<unknown>) => boolean;
 
-/** Writes the wake event, with the generation the row has once the lease is given back. */
+/** Writes the wake event and (when lease commit succeeded) fail-open startup telemetry row. */
 async function recordWakeEvent(input: {
-  agentId: string;
-  trigger: AgentSleepEventTrigger;
-  fromState: string;
-  outcome: WakeOutcome;
-  wakeMs: number;
-  after?: AgentRow | null;
+  agentId: string; operationId: string; openId: string; fallbackHost: unknown; fallbackTargetId?: unknown;
+  recordStartupEvent: boolean; trigger: AgentSleepEventTrigger; fromState: string; outcome: WakeOutcome; wakeMs: number; after?: AgentRow | null;
 }): Promise<void> {
   const after = input.after === undefined ? await tryReadRow(input.agentId) : input.after;
-  await logAgentSleepEvent({
-    agentId: input.agentId,
-    kind: input.outcome.result === "awake" ? "wake" : "fail",
-    trigger: input.trigger,
-    fromState: input.fromState,
-    toState: input.outcome.result,
-    generation: parseSleepGeneration(after?.sleep_generation),
-    durationMs: input.wakeMs,
-    reason: input.outcome.reason,
-    detail: { ...input.outcome.detail, total_ms: input.wakeMs },
-  });
+  await Promise.allSettled([
+    logAgentSleepEvent({
+      agentId: input.agentId, kind: input.outcome.result === "awake" ? "wake" : "fail", trigger: input.trigger,
+      fromState: input.fromState, toState: input.outcome.result, generation: parseSleepGeneration(after?.sleep_generation),
+      durationMs: input.wakeMs, reason: input.outcome.reason, detail: { ...input.outcome.detail, total_ms: input.wakeMs },
+    }),
+    ...(input.recordStartupEvent ? [recordKvmWakeStartupEvent({
+      openId: input.openId, agentId: input.agentId, operationId: input.operationId,
+      afterHost: after?.proxmox_host, fallbackHost: input.fallbackHost, fallbackTargetId: after?.deployment_target_id ?? input.fallbackTargetId,
+      result: input.outcome.result, cold: input.outcome.cold, reason: input.outcome.reason, wakeMs: input.wakeMs,
+    })] : []),
+  ]);
 }
 
 /** Runs the wake under a lease this call already holds, and always gives the lease back. */
 async function wakeUnderLease(
-  row: AgentRow,
-  agentId: string,
-  operationId: string,
-  trigger: AgentSleepEventTrigger,
-  workDeadlineMs: number,
-  deferWork?: DeferWork,
-  chatGateway?: WakeChatGatewayCheck,
+  row: AgentRow, agentId: string, operationId: string, openId: string, trigger: AgentSleepEventTrigger,
+  workDeadlineMs: number, deferWork?: DeferWork, chatGateway?: WakeChatGatewayCheck,
   retainPostWakeWork?: (task: () => Promise<unknown>) => Promise<void> | void,
 ): Promise<EnsureAwakeResult> {
   const startedAt = Date.now();
@@ -1162,13 +1157,14 @@ async function wakeUnderLease(
   // The lease is always given back before the answer.
   const finished = await finishAgentWake({ agentId, operationId, result: outcome.result });
   let after: AgentRow | null = null;
+  const eventBase = { agentId, operationId, openId, fallbackHost: row.proxmox_host, fallbackTargetId: row.deployment_target_id, trigger, fromState, outcome, wakeMs };
   if (finished && deferWork) {
     // Only the event still needs the row. Both can wait until the answer is sent.
-    const record = recordWakeEvent({ agentId, trigger, fromState, outcome, wakeMs }).catch(() => undefined);
+    const record = recordWakeEvent({ ...eventBase, recordStartupEvent: true }).catch(() => undefined);
     if (!deferWork(record)) await record;
   } else {
     after = await tryReadRow(agentId);
-    await recordWakeEvent({ agentId, trigger, fromState, outcome, wakeMs, after });
+    await recordWakeEvent({ ...eventBase, recordStartupEvent: finished, after });
   }
 
   if (!finished) {
@@ -1385,7 +1381,8 @@ export async function ensureHivraAgentAwake(
         }
       }
     : undefined;
-  const work = wakeUnderLease(row, agentId, operationId, options.trigger, workDeadlineMs, deferWork, options.chatGateway, retainPostWakeWork).catch((error): EnsureAwakeResult => {
+  const openId = normalizeStartupOpenId(options.openId);
+  const work = wakeUnderLease(row, agentId, operationId, openId, options.trigger, workDeadlineMs, deferWork, options.chatGateway, retainPostWakeWork).catch((error): EnsureAwakeResult => {
     log.error("agent wake threw after its lease was taken", error instanceof Error ? error : new Error(String(error)), {
       source: LOG_SOURCE,
       failureType: "agent_wake_lease_error",

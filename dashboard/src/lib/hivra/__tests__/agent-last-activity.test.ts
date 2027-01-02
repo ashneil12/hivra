@@ -79,4 +79,35 @@ describe("touchHivraAgentLastActivity", () => {
     ).resolves.toBe(true);
     expect(rpc).toHaveBeenCalledTimes(2);
   });
+
+  it("normalizes mixed-case agentIds into one throttle bucket and clamps throttleSeconds to Postgres int4 max", async () => {
+    const { db, rpc } = mockClient();
+    const upperAgent = "00000000-0000-4000-8000-0000000000AB";
+    const lowerAgent = upperAgent.toLowerCase();
+
+    await expect(
+      touchHivraAgentLastActivity(db, {
+        agentId: ` ${upperAgent} `,
+        userId: "user_1",
+        activityAt: "2026-12-01T10:00:00.000Z",
+        throttleSeconds: 9_999_999_999,
+      }),
+    ).resolves.toBe(true);
+    expect(rpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", {
+      p_agent_id: lowerAgent,
+      p_user_id: "user_1",
+      p_activity_at: "2026-12-01T10:00:00.000Z",
+      p_throttle_seconds: 2_147_483_647,
+    });
+
+    // Lowercase variant shares the same throttle key and is debounced.
+    await expect(
+      touchHivraAgentLastActivity(db, {
+        agentId: lowerAgent,
+        userId: "user_1",
+        activityAt: "2026-12-01T10:05:00.000Z",
+      }),
+    ).resolves.toBe(false);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
 });

@@ -277,18 +277,10 @@ async function fetchAllPages<T>(
 
 type AdminClient = NonNullable<typeof supabaseAdmin>;
 
-function isMissingSchemaError(error: QueryError | null | undefined): boolean {
+function isMissingTableError(error: QueryError | null | undefined): boolean {
   if (!error) return false;
   const code = error.code ?? "";
-  const msg = error.message ?? "";
-  return (
-    code === "42703" ||
-    code === "42P01" ||
-    code === "PGRST204" ||
-    code === "PGRST205" ||
-    msg.includes("does not exist") ||
-    msg.includes("schema cache")
-  );
+  return code === "42P01" || code === "PGRST205";
 }
 
 /** Does hermes_subscriptions.upgraded_at exist yet? (Separate instrumentation PR.) */
@@ -305,6 +297,15 @@ async function probeHivraLastActivityAtColumn(client: AdminClient): Promise<bool
   const { error } = await client.from("hivra_agents").select("last_activity_at").limit(1);
   if (!error) return true;
   if (error.code === "42703" || error.code === "PGRST204" || (error.message ?? "").includes("last_activity_at")) return false;
+  return true;
+}
+
+/** Does sandbox_credit_ledger_entries exist yet? Probed once so OSS/self-host skips per-chunk queries. */
+async function probePaygSandboxCreditLedgerTable(client: AdminClient): Promise<boolean> {
+  const { error } = await client.from("sandbox_credit_ledger_entries").select("user_id").limit(1);
+  if (!error) return true;
+  if (isMissingTableError(error)) return false;
+  // Unrelated failure (including column errors 42703/PGRST204) — assume present so the real fetch surfaces it.
   return true;
 }
 
@@ -371,9 +372,10 @@ async function fetchInstancesForUsers(
  */
 async function fetchPaygSandboxCreditBuyerIds(
   client: AdminClient,
-  userIds: string[]
+  userIds: string[],
+  hasPaygLedgerTable = true
 ): Promise<Set<string>> {
-  if (userIds.length === 0) return new Set();
+  if (!hasPaygLedgerTable || userIds.length === 0) return new Set();
   const groups = await mapWithConcurrencyLimit(
     chunk(userIds, IN_CHUNK_SIZE),
     IN_CHUNK_CONCURRENCY,
@@ -384,12 +386,14 @@ async function fetchPaygSandboxCreditBuyerIds(
           .from("sandbox_credit_ledger_entries")
           .select("user_id")
           .eq("entry_type", "payg_topup")
+          .eq("wallet_bucket", "prepaid_payg")
           .gt("amount_micro_usd", 0)
+          .not("stripe_checkout_session_id", "is", null)
           .in("user_id", ids)
           .order("id")
           .range(from, from + PAGE_SIZE - 1);
         if (error) {
-          if (isMissingSchemaError(error)) return [];
+          if (isMissingTableError(error)) return [];
           throw queryError("funnel payg sandbox buyers", error);
         }
         const batch = data ?? [];
@@ -434,7 +438,8 @@ function fetchPayments(
 export async function fetchEngagedFreeUserIds(
   client: AdminClient,
   activityCutoffIso: string,
-  hasHivraLastActivityAt = true
+  hasHivraLastActivityAt = true,
+  hasPaygLedgerTable?: boolean
 ): Promise<string[]> {
   const [liveActive, hivraActive] = await Promise.all([
     fetchAllPages<{ user_id: string | null }>(
@@ -456,7 +461,7 @@ export async function fetchEngagedFreeUserIds(
             const { data, error } = await client
               .from("hivra_agents")
               .select("user_id")
-              .eq("status", "running")
+              .neq("status", "deleted")
               .gte("last_activity_at", activityCutoffIso)
               .not("user_id", "is", null)
               .order("id")
@@ -498,15 +503,25 @@ export async function fetchEngagedFreeUserIds(
       }
     }
   );
+  if (engaged.size > 0) {
+    const paygAvailable = hasPaygLedgerTable ?? (await probePaygSandboxCreditLedgerTable(client));
+    if (paygAvailable) {
+      const paygBuyerIds = await fetchPaygSandboxCreditBuyerIds(client, [...engaged], true);
+      for (const buyerId of paygBuyerIds) {
+        engaged.delete(buyerId);
+      }
+    }
+  }
   return [...engaged].sort();
 }
 
 async function fetchEngagedFreePool(
   client: AdminClient,
   activityCutoffIso: string,
-  hasHivraLastActivityAt = true
+  hasHivraLastActivityAt = true,
+  hasPaygLedgerTable?: boolean
 ): Promise<number> {
-  return (await fetchEngagedFreeUserIds(client, activityCutoffIso, hasHivraLastActivityAt)).length;
+  return (await fetchEngagedFreeUserIds(client, activityCutoffIso, hasHivraLastActivityAt, hasPaygLedgerTable)).length;
 }
 
 async function fetchPlanTotals(
@@ -585,9 +600,10 @@ export async function getConversionFunnel(now = new Date()): Promise<ConversionF
   ).toISOString();
 
   try {
-    const [hasUpgradedAt, hasHivraLastActivityAt] = await Promise.all([
+    const [hasUpgradedAt, hasHivraLastActivityAt, hasPaygLedgerTable] = await Promise.all([
       probeUpgradedAtColumn(client),
       probeHivraLastActivityAtColumn(client),
+      probePaygSandboxCreditLedgerTable(client),
     ]);
 
     const [
@@ -635,14 +651,14 @@ export async function getConversionFunnel(now = new Date()): Promise<ConversionF
             .range(from, to)
         ),
         fetchPayments(client, dailyWindowStartIso, hasUpgradedAt),
-        fetchEngagedFreePool(client, engagedCutoffIso, hasHivraLastActivityAt),
+        fetchEngagedFreePool(client, engagedCutoffIso, hasHivraLastActivityAt, hasPaygLedgerTable),
         fetchPlanTotals(client),
       ]);
 
     const cohortUserIds = [...new Set(windowSubs.map((s) => s.user_id))];
     const [cohortInstances, paygBuyerIds] = await Promise.all([
       fetchInstancesForUsers(client, cohortUserIds, hasHivraLastActivityAt),
-      fetchPaygSandboxCreditBuyerIds(client, cohortUserIds),
+      fetchPaygSandboxCreditBuyerIds(client, cohortUserIds, hasPaygLedgerTable),
     ]);
 
     return {

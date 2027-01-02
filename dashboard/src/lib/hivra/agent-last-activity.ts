@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** Minimum staleness (15 minutes) before rewriting hivra_agents.last_activity_at. */
 export const HIVRA_AGENT_LAST_ACTIVITY_THROTTLE_SECONDS = 900;
+const MAX_INT4_THROTTLE_SECONDS = 2_147_483_647;
 const MAX_THROTTLE_CACHE_ENTRIES = 2048;
 
 const lastAttemptByAgent = new Map<string, number>();
@@ -49,7 +50,7 @@ export async function touchHivraAgentLastActivity(
   input: TouchHivraAgentLastActivityInput,
 ): Promise<boolean> {
   if (!client || typeof client.rpc !== "function") return false;
-  const agentId = input.agentId?.trim();
+  const agentId = input.agentId?.trim().toLowerCase();
   const userId = input.userId?.trim();
   if (!agentId || !userId) return false;
 
@@ -57,7 +58,9 @@ export async function touchHivraAgentLastActivity(
   if (atMs === null) return false;
 
   const rawThrottle = input.throttleSeconds ?? HIVRA_AGENT_LAST_ACTIVITY_THROTTLE_SECONDS;
-  const throttleSeconds = Number.isFinite(rawThrottle) ? Math.max(0, Math.floor(rawThrottle)) : HIVRA_AGENT_LAST_ACTIVITY_THROTTLE_SECONDS;
+  const throttleSeconds = Number.isFinite(rawThrottle)
+    ? Math.min(MAX_INT4_THROTTLE_SECONDS, Math.max(0, Math.floor(rawThrottle)))
+    : HIVRA_AGENT_LAST_ACTIVITY_THROTTLE_SECONDS;
   const throttleMs = throttleSeconds * 1000;
   const cacheKey = `${userId}\0${agentId}`;
   const prevMs = lastAttemptByAgent.get(cacheKey);

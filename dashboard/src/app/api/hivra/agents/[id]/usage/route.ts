@@ -58,7 +58,6 @@ import {
   type ComputerUsageCacheRow,
 } from "@/lib/hivra/computer-usage-cache";
 import { recordComputerMissingOnHost } from "@/lib/hivra/computer-missing";
-import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import { UUID_V1_TO_8 } from "@/app/api/hivra/managed-sessions/route-support";
 
 const SOURCE = "hivra/agents/[id]/usage";
@@ -258,13 +257,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     });
     if (limited) return limited;
 
-    const respondActive = async (view: ComputerUsageView) => {
-      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: row.id, userId });
-      return respond(view);
-    };
-
     const other = statusOnly(row);
-    if (other) return respondActive(other);
+    if (other) return respond(other);
 
     // Proxmox from here: Hivra Cloud, My server and prepared computers.
     if (row.deployment_mode === "self-managed" && !hasOwnershipBinding(row)) return fail(USAGE_MESSAGES.notBound, 409);
@@ -285,14 +279,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const fresh = stored !== null && !statusChanged && Number.isFinite(observedMs)
       && Date.now() - observedMs < COMPUTER_USAGE_FRESH_SECONDS * 1000;
     if (cachedOnly || fresh) {
-      return respondActive(viewFrom(row, cache, { refreshing: false }));
+      return respond(viewFrom(row, cache, { refreshing: false }));
     }
 
     let claim;
     try {
       claim = await claimComputerUsageRefresh({ agentId: row.id, userId, source: "proxmox", force: statusChanged });
     } catch {
-      return cache ? respondActive(viewFrom(row, cache, { refreshing: false })) : fail(USAGE_MESSAGES.cacheUnavailable, 503);
+      return cache ? respond(viewFrom(row, cache, { refreshing: false })) : fail(USAGE_MESSAGES.cacheUnavailable, 503);
     }
     if (!claim.claimed) {
       // Someone else is reading the host, just did, or the last read failed
@@ -302,7 +296,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       // that isn't happening.
       const latest = claim.row ?? cache;
       if (refusedByBinding(latest)) return fail(USAGE_MESSAGES.bindingMismatch, 409);
-      return respondActive(viewFrom(row, latest, { refreshing: claim.refreshing }));
+      return respond(viewFrom(row, latest, { refreshing: claim.refreshing }));
     }
 
     const authority = await proxmoxAuthority(userId, row, vmid);
@@ -319,7 +313,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       const kept = await recordComputerUsage({ agentId: row.id, userId, sample: null, errorCode: read.code }).catch(() => null);
       const latest = kept ?? (cache ? { ...cache, lastErrorCode: read.code } : null);
       if (!readStoredUsage(latest?.sample)) return fail(USAGE_MESSAGES.hostUnreachable, 503, "host_unreachable");
-      return respondActive(viewFrom(row, latest, { refreshing: false }));
+      return respond(viewFrom(row, latest, { refreshing: false }));
     }
     if (read.outcome.kind === "binding_mismatch") {
       log.error("hivra computer usage refused: the host's computer does not carry this row's identity", new Error("Usage binding mismatch"), {
@@ -340,7 +334,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
     const next = storedUsageFor(read.outcome, String(viewRow.status));
     const saved = await recordComputerUsage({ agentId: row.id, userId, sample: next, errorCode: null }).catch(() => null);
-    return respondActive(viewFrom(viewRow, saved ?? { sample: next, observedAt: new Date().toISOString(), lastErrorCode: null }, { refreshing: false }));
+    return respond(viewFrom(viewRow, saved ?? { sample: next, observedAt: new Date().toISOString(), lastErrorCode: null }, { refreshing: false }));
   } catch (error) {
     return handleApiError(error);
   }

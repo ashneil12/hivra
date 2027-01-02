@@ -100,7 +100,7 @@ describe("force_stop", () => {
     expect(await response.json()).toEqual({ success: true, data: { status: "stopped", forced: true } });
     expect(claimArgs()).toMatchObject({ p_operation_kind: "stop", p_desired_state: "stopped" });
     expect(lifecycleRpcNames()).toEqual(["claim_hivra_agent_operation", "complete_hivra_agent_operation"]);
-    expect(rpcNames()).toContain("touch_hivra_agent_last_activity");
+    expect(rpcNames()).not.toContain("touch_hivra_agent_last_activity");
     const body = script();
     expect(body).toContain("flock -w 60 8");
     expect(body).toContain(`EXPECTED_BINDING_TAG='hivra-bind-${"b".repeat(32)}'`);

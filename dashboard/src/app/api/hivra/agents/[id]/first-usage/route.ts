@@ -27,8 +27,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .select("id");
 
     if (error) return apiError("Could not stamp first usage", 500);
-    await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
-    return apiSuccess({ stamped: (data?.length ?? 0) === 1 });
+    const stamped = (data?.length ?? 0) === 1;
+    if (stamped) {
+      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+    }
+    return apiSuccess({ stamped });
   } catch (err) {
     return handleApiError(err);
   }

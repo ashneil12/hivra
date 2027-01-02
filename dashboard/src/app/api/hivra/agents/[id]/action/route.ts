@@ -181,7 +181,7 @@ async function handleActionPost(req: NextRequest, { params }: { params: Promise<
       return apiError("Could not load this computer.", 503);
     }
     if (!agent) return apiError("Agent not found", 404);
-    if (action !== "delete") { touched.agentId = String(agent.id); touched.userId = userId; }
+    if (action !== "delete" && action !== "stop" && action !== "force_stop" && action !== "sleep") { touched.agentId = String(agent.id); touched.userId = userId; }
 
     // rename is metadata-only — no box required.
     if (action === "rename") {

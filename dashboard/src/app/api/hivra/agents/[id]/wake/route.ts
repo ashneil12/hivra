@@ -118,7 +118,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           });
         }
       }
-      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: String(agent.id), userId });
+      if (source === "chat" || source === "chat-typing") {
+        await touchHivraAgentLastActivity(supabaseAdmin, { agentId: String(agent.id), userId });
+      }
       const response = apiSuccess({
         state: result.state,
         ...(result.wakeMs !== undefined ? { wakeMs: result.wakeMs } : {}),

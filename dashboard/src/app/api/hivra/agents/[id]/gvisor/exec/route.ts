@@ -9,9 +9,7 @@ import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import { executeGvisorComputerCommand, GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
-import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
-import { supabaseAdmin } from "@/lib/supabase";
 
 const Input = z.object({ argv: z.array(z.string().min(1).max(4096)).min(1).max(32) }).strict()
   .refine(value => value.argv.reduce((size, item) => size + Buffer.byteLength(item), 0) <= 16 * 1024);
@@ -28,7 +26,6 @@ async function handlePOST(request: NextRequest, context: { params: Promise<{ id:
   try {
     const agentId = (await context.params).id;
     const result = await executeGvisorComputerCommand(userId, agentId, parsed.data.argv);
-    await touchHivraAgentLastActivity(supabaseAdmin, { agentId, userId });
     return apiSuccess({ result });
   }
   catch (error) {

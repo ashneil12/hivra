@@ -6,6 +6,7 @@ const mockMaybeSingle = jest.fn();
 const mockEnsure = jest.fn();
 const mockAfter = jest.fn();
 const mockEq = jest.fn();
+const mockRpc = jest.fn();
 const mockPublicFetch = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({ auth: () => mockAuth() }));
@@ -23,16 +24,19 @@ jest.mock("@/lib/supabase", () => ({
       q.maybeSingle = () => mockMaybeSingle();
       return q;
     },
+    rpc: (...args: unknown[]) => mockRpc(...args),
   },
 }));
 jest.mock("@/lib/hivra/agent-wake", () => ({
   ensureHivraAgentAwake: (...a: unknown[]) => mockEnsure(...a),
   MANAGED_WAKE_WORK_BUDGET_MS: 330_000,
 }));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 jest.mock("@/lib/ssrf-safe-fetch", () => ({ ssrfSafeFetch: (...args: unknown[]) => mockPublicFetch(...args) }));
 
 import { maxDuration, POST } from "../route";
+import { resetAgentLastActivityThrottleForTests } from "@/lib/hivra/agent-last-activity";
 
 const ID = "00000000-0000-4000-8000-000000001022";
 const params = { params: Promise.resolve({ id: ID }) };
@@ -366,5 +370,46 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
     mockEnsure.mockClear();
     expect((await POST(request(), params)).status).toBe(404);
     expect(mockEnsure).not.toHaveBeenCalled();
+  });
+
+  it("stamps last_activity_at strictly on explicit chat/chat-typing wakes, never passive hover or open pre-wakes", async () => {
+    resetAgentLastActivityThrottleForTests();
+    mockRpc.mockReset().mockResolvedValue({ data: true, error: null });
+    const prevEnv = { ...process.env };
+    Object.assign(process.env, CANARY);
+    try {
+      // Passive open / hover pre-wakes MUST NOT stamp last_activity_at.
+      for (const body of [{}, { source: "switcher" }, { source: "home" }, { source: "chat-open" }]) {
+        ownedWakeRow();
+        mockPublicFetch.mockResolvedValueOnce(ready());
+        const res = await POST(request({}, body), params);
+        expect(res.status).toBe(200);
+      }
+      expect(mockRpc).not.toHaveBeenCalled();
+
+      // Explicit chat action wake DOES stamp last_activity_at.
+      ownedWakeRow();
+      mockPublicFetch.mockResolvedValueOnce(ready());
+      const chatRes = await POST(request({}, { source: "chat" }), params);
+      expect(chatRes.status).toBe(200);
+      expect(mockRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+        p_agent_id: ID,
+        p_user_id: "user-1",
+      }));
+
+      // Explicit chat-typing wake also stamps after throttle reset.
+      resetAgentLastActivityThrottleForTests();
+      mockRpc.mockClear();
+      ownedWakeRow();
+      mockPublicFetch.mockResolvedValueOnce(ready());
+      const typingRes = await POST(request({}, { source: "chat-typing" }), params);
+      expect(typingRes.status).toBe(200);
+      expect(mockRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+        p_agent_id: ID,
+        p_user_id: "user-1",
+      }));
+    } finally {
+      process.env = prevEnv;
+    }
   });
 });

@@ -60,4 +60,37 @@ describe("surface metadata cache", () => {
     expect(await cache.read(META, "token-1")).toMatchObject({ metadata: null, failure: "metadata answered HTTP 502" });
     expect((await cache.read(META, "token-1")).metadata).toEqual(ready("aaaaaaaa"));
   });
+
+  it("exposes synchronous peek only for verified, fresh, matching-token metadata", async () => {
+    answers.push(ready("aaaaaaaa"), ready("bbbbbbbb"));
+    const cache = createSurfaceMetadataCache();
+    expect(cache.peek?.(META, "token-1")).toBeNull();
+
+    await cache.read(META, "token-1");
+    expect(cache.peek?.(META, "token-1")?.metadata).toEqual(ready("aaaaaaaa"));
+    expect(cache.peek?.(META, "token-2")).toBeNull();
+
+    // Explicit refresh clears the synchronous peek until the new check resolves.
+    const refresh = cache.read(META, "token-1", true);
+    expect(cache.peek?.(META, "token-1")).toBeNull();
+    await refresh;
+    expect(cache.peek?.(META, "token-1")?.metadata).toEqual(ready("bbbbbbbb"));
+
+    // After the recheck TTL expires, peek drops back to null.
+    await jest.advanceTimersByTimeAsync(SURFACE_RECHECK_INTERVAL_MS);
+    expect(cache.peek?.(META, "token-1")).toBeNull();
+  });
+
+  it("evicts stale cached entries on wall-clock expiry even if the eviction timer was throttled", async () => {
+    answers.push(ready("aaaaaaaa"), ready("bbbbbbbb"));
+    const cache = createSurfaceMetadataCache();
+    await cache.read(META, "token-1");
+    expect(cache.peek?.(META, "token-1")?.metadata).toEqual(ready("aaaaaaaa"));
+
+    // Jump wall clock past TTL without running pending timers (simulating laptop sleep / throttled tab).
+    jest.setSystemTime(Date.now() + SURFACE_RECHECK_INTERVAL_MS + 1_000);
+    expect(cache.peek?.(META, "token-1")).toBeNull();
+    expect((await cache.read(META, "token-1")).metadata).toEqual(ready("bbbbbbbb"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
