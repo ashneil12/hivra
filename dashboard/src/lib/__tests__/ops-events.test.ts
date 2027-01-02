@@ -1251,6 +1251,7 @@ describe('ops-events helper', () => {
     expect(compensateUpdate).toHaveBeenCalledWith({
       archived_at: '2026-11-22T11:30:00.000Z',
       archived_by_user_id: 'ops_user_9',
+      occurrence_count: 3,
     });
     expect(compensateEq).toHaveBeenCalledWith('id', 'evt_incident');
     expect(compensateIs).toHaveBeenCalledWith('archived_at', null);

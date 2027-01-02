@@ -580,7 +580,8 @@ describe("20270102052000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
       { resolution_reason: "auto_recovered", duration_ms: String(5 * 60_000) },
     ]);
 
-    // Operator archive must classify as manual_archive even if untrusted metadata carries closed_reason.
+    // Operator archive must classify as manual_archive even if untrusted metadata supplies
+    // closed_reason on the closing UPDATE itself.
     const spoofId = await insertOpenEvent({
       fingerprint: "fp_spoof_closed_reason",
       severity: "error",
@@ -588,13 +589,9 @@ describe("20270102052000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
     });
     await pg.query(
       `update public.ops_events
-          set metadata = '{"closed_reason":"false_positive"}'::jsonb
-        where id = $1`,
-      [spoofId],
-    );
-    await pg.query(
-      `update public.ops_events
-          set archived_at = $2, archived_by_user_id = 'user_ops_1'
+          set archived_at = $2,
+              archived_by_user_id = 'user_ops_1',
+              metadata = '{"closed_reason":"false_positive"}'::jsonb
         where id = $1`,
       [spoofId, at(12)],
     );
@@ -681,5 +678,251 @@ describe("20270102052000_ops_events_resolved_at_mttr.sql (PGlite)", () => {
     expect(postLedger.rows).toEqual([
       { opened_at: new Date(at(0)), resolved_at: new Date(at(10)), resolution_reason: "fixed" },
     ]);
+  });
+
+  it("prevents phantom 0ms resolutions when verdictGuard reopen compensation sends legacy PGRST204 patch with restored occurrence_count", async () => {
+    const legacy = await pg.query<{ id: string }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count, archived_at, archived_by_user_id
+       ) values (
+         'fp_pgrst204_comp', 'incident.box_unreachable', 'fatal', 'Outage', 'Msg', 'production',
+         $1, $2, 3, $3, 'user_ops'
+       ) returning id`,
+      [at(0), at(4), at(5)],
+    );
+    const id = legacy.rows[0].id;
+
+    // Reopen increments occurrence_count 3 -> 4 (without resolution columns during PostgREST schema-cache skew).
+    await pg.query(
+      `update public.ops_events
+          set archived_at = null, archived_by_user_id = null, last_seen_at = $2, occurrence_count = 4
+        where id = $1`,
+      [id, at(30)],
+    );
+
+    // Legacy compensation patch restores archived_at, archived_by_user_id, last_seen_at, and occurrence_count = 3 (no resolved_at).
+    await pg.query(
+      `update public.ops_events
+          set archived_at = $2, archived_by_user_id = 'user_ops', last_seen_at = $3, occurrence_count = 3
+        where id = $1 and archived_at is null`,
+      [id, at(5), at(4)],
+    );
+
+    const row = await pg.query<{ archived_at: Date; last_seen_at: Date; occurrence_count: number; resolved_at: Date | null }>(
+      "select archived_at, last_seen_at, occurrence_count, resolved_at from public.ops_events where id = $1",
+      [id],
+    );
+    expect(row.rows[0]).toEqual({
+      archived_at: new Date(at(5)),
+      last_seen_at: new Date(at(4)),
+      occurrence_count: 3,
+      resolved_at: null,
+    });
+
+    const ledger = await pg.query<{ c: string }>(
+      "select count(*)::text as c from public.ops_event_resolutions where fingerprint = 'fp_pgrst204_comp'",
+    );
+    expect(ledger.rows[0].c).toBe("0");
+  });
+
+  it("strips metadata.closed_reason on open inserts, open refreshes, and metadata-merging Case A reopens, and guards Case B/Case C", async () => {
+    // 1. Open INSERT with closed_reason in metadata strips closed_reason while keeping other keys.
+    const ins = await pg.query<{ id: string; metadata: Record<string, unknown> }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count, metadata
+       ) values (
+         'fp_open_ins_strip', 'test.strip', 'fatal', 'T', 'M', 'production',
+         $1, $1, 1, '{"closed_reason":"false_positive","host":"node-1"}'::jsonb
+       ) returning id, metadata`,
+      [at(0)],
+    );
+    expect(ins.rows[0].metadata).toEqual({ host: "node-1" });
+
+    // 2. Open-to-open refresh strips closed_reason unconditionally.
+    const ref = await pg.query<{ metadata: Record<string, unknown> }>(
+      `update public.ops_events
+          set last_seen_at = $2,
+              occurrence_count = 2,
+              metadata = '{"closed_reason":"expired_unresolved","host":"node-2"}'::jsonb
+        where id = $1
+        returning metadata`,
+      [ins.rows[0].id, at(3)],
+    );
+    expect(ref.rows[0].metadata).toEqual({ host: "node-2" });
+
+    // 3. Cycle 1 closes with expired_unresolved, then metadata-merging Case A reopen strips closed_reason
+    //    while preserving the merged keys, so Cycle 2 automated close records auto_recovered.
+    await pg.query(
+      `update public.ops_events
+          set archived_at = $2,
+              metadata = '{"closed_reason":"expired_unresolved","host":"node-2"}'::jsonb
+        where id = $1`,
+      [ins.rows[0].id, at(10)],
+    );
+    const mergedReopen = await pg.query<{ metadata: Record<string, unknown> }>(
+      `update public.ops_events
+          set archived_at = null,
+              last_seen_at = $2,
+              occurrence_count = 3,
+              metadata = metadata || '{"attempt":2}'::jsonb
+        where id = $1
+        returning metadata`,
+      [ins.rows[0].id, at(20)],
+    );
+    expect(mergedReopen.rows[0].metadata).toEqual({ host: "node-2", attempt: 2 });
+
+    await pg.query("update public.ops_events set archived_at = $2 where id = $1", [ins.rows[0].id, at(25)]);
+    const mergedLedger = await pg.query<{ resolution_reason: string; duration_ms: string }>(
+      `select resolution_reason, duration_ms::text
+         from public.ops_event_resolutions
+        where fingerprint = 'fp_open_ins_strip'
+        order by opened_at asc`,
+    );
+    expect(mergedLedger.rows).toEqual([
+      { resolution_reason: "expired_unresolved", duration_ms: String(10 * 60_000) },
+      { resolution_reason: "auto_recovered", duration_ms: String(5 * 60_000) },
+    ]);
+
+    // 3b. Case B: pre-migration open row that already carried metadata.closed_reason before
+    //     triggers were installed cannot hijack an automated close (NEW = OLD closed_reason).
+    await pg.exec("alter table public.ops_events disable trigger ops_events_init_cycle_before_insert_trg");
+    let preMigOpenId: string;
+    try {
+      const preMigOpen = await pg.query<{ id: string }>(
+        `insert into public.ops_events (
+           fingerprint, source, severity, title, message, environment,
+           first_seen_at, last_seen_at, occurrence_count, metadata
+         ) values (
+           'fp_premig_open_closed_reason', 'test.case_b', 'fatal', 'T', 'M', 'production',
+           $1, $1, 1, '{"closed_reason":"false_positive"}'::jsonb
+         ) returning id`,
+        [at(0)],
+      );
+      preMigOpenId = preMigOpen.rows[0].id;
+    } finally {
+      await pg.exec("alter table public.ops_events enable trigger ops_events_init_cycle_before_insert_trg");
+    }
+    const caseBAuto = await pg.query<{ resolution_reason: string }>(
+      `update public.ops_events
+          set archived_at = $2
+        where id = $1
+        returning resolution_reason`,
+      [preMigOpenId, at(8)],
+    );
+    expect(caseBAuto.rows[0].resolution_reason).toBe("auto_recovered");
+
+    // 4. Case C: metadata.closed_reason = 'quota_counter' on an operator-archived legacy incident
+    //    (occurrence_count > 0, archived_by_user_id set) MUST NOT override an explicit 'fixed' backfill.
+    const legacyOp = await pg.query<{ id: string }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count, archived_at, archived_by_user_id, metadata
+       ) values (
+         'fp_case_c_op_override', 'test.case_c', 'fatal', 'Outage', 'Msg', 'production',
+         $1, $1, 2, $2, 'user_ops_1', '{"closed_reason":"quota_counter"}'::jsonb
+       ) returning id`,
+      [at(0), at(10)],
+    );
+    const caseCOp = await pg.query<{ resolution_reason: string; resolved_by: string }>(
+      `update public.ops_events
+          set resolved_at = $2, resolution_reason = 'fixed'
+        where id = $1
+        returning resolution_reason, resolved_by`,
+      [legacyOp.rows[0].id, at(10)],
+    );
+    expect(caseCOp.rows[0]).toEqual({
+      resolution_reason: "fixed",
+      resolved_by: "user_ops_1",
+    });
+
+    // 5. Case C: explicit resolved_by on an unowned legacy incident (occurrence_count > 0) also
+    //    prevents spoofed quota_counter metadata from overriding 'fixed'.
+    const legacyUnowned = await pg.query<{ id: string }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count, archived_at, metadata
+       ) values (
+         'fp_case_c_resby_override', 'test.case_c', 'fatal', 'Outage', 'Msg', 'production',
+         $1, $1, 2, $2, '{"closed_reason":"quota_counter"}'::jsonb
+       ) returning id`,
+      [at(0), at(10)],
+    );
+    const caseCResBy = await pg.query<{ resolution_reason: string; resolved_by: string }>(
+      `update public.ops_events
+          set resolved_at = $2, resolved_by = 'user_ops_2', resolution_reason = 'fixed'
+        where id = $1
+        returning resolution_reason, resolved_by`,
+      [legacyUnowned.rows[0].id, at(10)],
+    );
+    expect(caseCResBy.rows[0]).toEqual({
+      resolution_reason: "fixed",
+      resolved_by: "user_ops_2",
+    });
+  });
+
+  it("coalesces trimmed resolved_by over archived_by_user_id and matches TS p95 rounding on [0, 2, 17]", async () => {
+    // Whitespace-only resolved_by must NOT shadow archived_by_user_id on insert, Case B, or Case C.
+    const ins = await pg.query<{ resolved_by: string; resolution_reason: string }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count,
+         archived_at, archived_by_user_id, resolved_at, resolved_by
+       ) values (
+         'fp_ws_ins', 'test.ws', 'fatal', 'T', 'M', 'production',
+         $1, $1, 1, $2, 'user_ins', $2, '   '
+       ) returning resolved_by, resolution_reason`,
+      [at(0), at(5)],
+    );
+    expect(ins.rows[0]).toEqual({ resolved_by: "user_ins", resolution_reason: "manual_archive" });
+
+    const bId = await insertOpenEvent({ fingerprint: "fp_ws_b", severity: "fatal", openedAt: at(0) });
+    const updB = await pg.query<{ resolved_by: string; resolution_reason: string }>(
+      `update public.ops_events
+          set archived_at = $2, archived_by_user_id = 'user_b', resolved_at = $2, resolved_by = '  \t '
+        where id = $1
+        returning resolved_by, resolution_reason`,
+      [bId, at(6)],
+    );
+    expect(updB.rows[0]).toEqual({ resolved_by: "user_b", resolution_reason: "manual_archive" });
+
+    const cRow = await pg.query<{ id: string }>(
+      `insert into public.ops_events (
+         fingerprint, source, severity, title, message, environment,
+         first_seen_at, last_seen_at, occurrence_count, archived_at, archived_by_user_id
+       ) values (
+         'fp_ws_c', 'test.ws', 'fatal', 'T', 'M', 'production',
+         $1, $1, 1, $2, 'user_c'
+       ) returning id`,
+      [at(0), at(7)],
+    );
+    const updC = await pg.query<{ resolved_by: string; resolution_reason: string }>(
+      `update public.ops_events
+          set resolved_at = $2, resolved_by = '   '
+        where id = $1
+        returning resolved_by, resolution_reason`,
+      [cRow.rows[0].id, at(7)],
+    );
+    expect(updC.rows[0]).toEqual({ resolved_by: "user_c", resolution_reason: "manual_archive" });
+
+    // Verify SQL p95 on [0, 2, 17] ms equals 16 (matching integer-scaled TS interpolatePercentile).
+    await pg.exec("truncate public.ops_event_resolutions, public.ops_events cascade");
+    for (const [idx, ms] of [0, 2, 17].entries()) {
+      const opened = "2027-01-02T12:00:00.000Z";
+      const resolved = new Date(Date.parse(opened) + ms).toISOString();
+      await pg.query(
+        `insert into public.ops_events (
+           fingerprint, source, severity, title, message, environment,
+           first_seen_at, last_seen_at, occurrence_count, resolved_at, resolution_reason
+         ) values ($1, 'test.p95', 'fatal', 'T', 'M', 'production', $2, $2, 1, $3, 'fixed')`,
+        [`fp_p95_${idx}`, opened, resolved],
+      );
+    }
+    const p95 = await pg.query<{ p50_mttr_ms: string; p95_mttr_ms: string }>(
+      `select p50_mttr_ms::text, p95_mttr_ms::text
+         from public.get_ops_events_mttr('2027-01-02T11:00:00Z', '2027-01-02T13:00:00Z', 'fatal', 'production')`,
+    );
+    expect(p95.rows[0]).toEqual({ p50_mttr_ms: "2", p95_mttr_ms: "16" });
   });
 });

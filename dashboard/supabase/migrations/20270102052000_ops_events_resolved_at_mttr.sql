@@ -9,11 +9,13 @@
 
 set local lock_timeout = '5s';
 
--- 1. Extend public.ops_events without holding ACCESS EXCLUSIVE across a table-wide
---    backfill: `incident_opened_at` stays nullable at the column level (populated
---    on insert/reopen by trigger, with coalesce(incident_opened_at, first_seen_at,
---    created_at) fallback for pre-migration rows), and CHECK constraints use
---    NOT VALID + VALIDATE CONSTRAINT so validation runs under SHARE UPDATE EXCLUSIVE.
+-- 1. Extend public.ops_events without a table-wide rewrite/backfill:
+--    `incident_opened_at` stays nullable at the column level (populated on
+--    insert/reopen by trigger, with coalesce(incident_opened_at, first_seen_at,
+--    created_at) fallback for pre-migration rows). Because migration runners
+--    wrap each file in one transaction, ADD COLUMN / ADD CONSTRAINT ... NOT VALID
+--    retains ACCESS EXCLUSIVE for this transaction under lock_timeout = '5s';
+--    combining all four VALIDATE CONSTRAINT clauses validates them in a single scan.
 alter table public.ops_events
     add column if not exists incident_opened_at timestamptz,
     add column if not exists resolved_at timestamptz,
@@ -57,7 +59,7 @@ begin
             add constraint ops_events_resolved_by_len_check
             check (
                 resolved_by is null
-                or char_length(btrim(resolved_by)) between 1 and 128
+                or char_length(btrim(resolved_by, E' \t\n\r')) between 1 and 128
             ) not valid;
     end if;
 
@@ -71,7 +73,7 @@ begin
             add constraint ops_events_release_sha_len_check
             check (
                 release_sha is null
-                or char_length(btrim(release_sha)) between 1 and 128
+                or char_length(btrim(release_sha, E' \t\n\r')) between 1 and 128
             ) not valid;
     end if;
 
@@ -88,10 +90,11 @@ begin
 end;
 $$;
 
-alter table public.ops_events validate constraint ops_events_resolution_reason_check;
-alter table public.ops_events validate constraint ops_events_resolved_by_len_check;
-alter table public.ops_events validate constraint ops_events_release_sha_len_check;
-alter table public.ops_events validate constraint ops_events_resolved_requires_archived_check;
+alter table public.ops_events
+    validate constraint ops_events_resolution_reason_check,
+    validate constraint ops_events_resolved_by_len_check,
+    validate constraint ops_events_release_sha_len_check,
+    validate constraint ops_events_resolved_requires_archived_check;
 
 create index if not exists ops_events_severity_resolved_at_idx
     on public.ops_events (severity, resolved_at desc)
@@ -110,7 +113,7 @@ create table if not exists public.ops_event_resolutions (
     resolved_at timestamptz not null,
     duration_ms bigint not null check (duration_ms >= 0),
     resolved_by text check (
-        resolved_by is null or char_length(btrim(resolved_by)) between 1 and 128
+        resolved_by is null or char_length(btrim(resolved_by, E' \t\n\r')) between 1 and 128
     ),
     resolution_reason text not null check (
         resolution_reason in (
@@ -126,7 +129,7 @@ create table if not exists public.ops_event_resolutions (
         )
     ),
     release_sha text check (
-        release_sha is null or char_length(btrim(release_sha)) between 1 and 128
+        release_sha is null or char_length(btrim(release_sha, E' \t\n\r')) between 1 and 128
     ),
     occurrence_count integer not null default 1 check (occurrence_count >= 0),
     created_at timestamptz not null default pg_catalog.now(),
@@ -213,16 +216,30 @@ declare
 begin
     NEW.incident_opened_at := coalesce(NEW.incident_opened_at, NEW.first_seen_at, pg_catalog.now());
 
-    if NEW.resolved_at is not null then
+    if NEW.archived_at is null and NEW.resolved_at is null then
+        if pg_catalog.jsonb_typeof(NEW.metadata) = 'object'
+           and NEW.metadata ? 'closed_reason'
+        then
+            NEW.metadata := NEW.metadata - 'closed_reason';
+        end if;
+    elsif NEW.resolved_at is not null then
         if NEW.resolved_at < NEW.incident_opened_at then
             NEW.resolved_at := NEW.incident_opened_at;
         end if;
         if NEW.archived_at is null or NEW.archived_at < NEW.resolved_at then
             NEW.archived_at := NEW.resolved_at;
         end if;
-        NEW.resolved_by := left(nullif(btrim(coalesce(NEW.resolved_by, NEW.archived_by_user_id)), ''), 128);
+        NEW.resolved_by := left(
+            coalesce(
+                nullif(btrim(NEW.resolved_by, E' \t\n\r'), ''),
+                nullif(btrim(NEW.archived_by_user_id, E' \t\n\r'), '')
+            ),
+            128
+        );
         if NEW.resolution_reason is null then
-            v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
+            if pg_catalog.jsonb_typeof(NEW.metadata) = 'object' then
+                v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
+            end if;
             NEW.resolution_reason := case
                 when NEW.resolved_by is not null then 'manual_archive'
                 when v_closed_reason in (
@@ -281,8 +298,7 @@ begin
         NEW.resolved_by := null;
         NEW.resolution_reason := null;
         NEW.release_sha := null;
-        if NEW.metadata is not distinct from OLD.metadata
-           and pg_catalog.jsonb_typeof(NEW.metadata) = 'object'
+        if pg_catalog.jsonb_typeof(NEW.metadata) = 'object'
            and NEW.metadata ? 'closed_reason'
         then
             NEW.metadata := NEW.metadata - 'closed_reason';
@@ -313,10 +329,25 @@ begin
         if NEW.archived_at is null or NEW.archived_at < v_effective_resolved_at then
             NEW.archived_at := v_effective_resolved_at;
         end if;
-        NEW.resolved_by := left(nullif(btrim(coalesce(NEW.resolved_by, NEW.archived_by_user_id)), ''), 128);
+        NEW.resolved_by := left(
+            coalesce(
+                nullif(btrim(NEW.resolved_by, E' \t\n\r'), ''),
+                nullif(btrim(NEW.archived_by_user_id, E' \t\n\r'), '')
+            ),
+            128
+        );
 
         if NEW.resolution_reason is null then
-            v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
+            if pg_catalog.jsonb_typeof(NEW.metadata) = 'object'
+               and (NEW.metadata->>'closed_reason') is distinct from (
+                   case
+                       when pg_catalog.jsonb_typeof(OLD.metadata) = 'object' then OLD.metadata->>'closed_reason'
+                       else null
+                   end
+               )
+            then
+                v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
+            end if;
             NEW.resolution_reason := case
                 when NEW.resolved_by is not null then 'manual_archive'
                 when v_closed_reason in (
@@ -351,9 +382,21 @@ begin
         if NEW.archived_at < NEW.resolved_at then
             NEW.archived_at := NEW.resolved_at;
         end if;
-        NEW.resolved_by := left(nullif(btrim(coalesce(NEW.resolved_by, NEW.archived_by_user_id)), ''), 128);
-        v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
-        if v_closed_reason = 'quota_counter' or coalesce(OLD.occurrence_count, 0) = 0 then
+        NEW.resolved_by := left(
+            coalesce(
+                nullif(btrim(NEW.resolved_by, E' \t\n\r'), ''),
+                nullif(btrim(NEW.archived_by_user_id, E' \t\n\r'), '')
+            ),
+            128
+        );
+        if pg_catalog.jsonb_typeof(NEW.metadata) = 'object' then
+            v_closed_reason := nullif(NEW.metadata->>'closed_reason', '');
+        end if;
+        if (
+            v_closed_reason = 'quota_counter'
+            and OLD.archived_by_user_id is null
+            and NEW.resolved_by is null
+        ) or coalesce(OLD.occurrence_count, 0) = 0 then
             NEW.resolution_reason := coalesce(
                 case
                     when NEW.resolution_reason in (
@@ -421,6 +464,17 @@ begin
         NEW.release_sha := OLD.release_sha;
         NEW.incident_opened_at := OLD.incident_opened_at;
         return NEW;
+    end if;
+
+    -- Case E: Open-to-open refreshes unconditionally strip closed_reason so
+    -- stale or spoofed metadata on an open row cannot hijack a future automated close.
+    if OLD.archived_at is null
+       and NEW.archived_at is null
+       and NEW.resolved_at is null
+       and pg_catalog.jsonb_typeof(NEW.metadata) = 'object'
+       and NEW.metadata ? 'closed_reason'
+    then
+        NEW.metadata := NEW.metadata - 'closed_reason';
     end if;
 
     return NEW;
@@ -538,7 +592,7 @@ begin
         raise exception 'invalid severity filter';
     end if;
     if p_environment is not null then
-        v_environment := btrim(p_environment);
+        v_environment := btrim(p_environment, E' \t\n\r');
         if v_environment = '' or char_length(v_environment) > 64 then
             raise exception 'invalid environment filter';
         end if;

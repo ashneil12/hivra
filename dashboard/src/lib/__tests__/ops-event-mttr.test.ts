@@ -1,6 +1,7 @@
 import {
   archiveOpsEvents,
   computeOpsEventsMttrSummary,
+  deleteOpsEvents,
   getOpsEventsMttr,
   isMttrEligibleResolutionReason,
   reportOpsEvent,
@@ -452,5 +453,172 @@ describe('ops-event MTTR helpers', () => {
       archived_by_user_id: null,
       metadata: { closed_reason: 'superseded_verdict' },
     });
+  });
+
+  it('restores last_seen_at and occurrence_count during verdictGuard reopen compensation under 42703/PGRST204 fallback', async () => {
+    // 1. Lookup hits 42703 -> falls back to legacy projection (with last_seen_at + occurrence_count).
+    const lookupSelect1 = jest.fn().mockReturnThis();
+    const lookupEq1 = jest.fn().mockReturnThis();
+    const lookupMaybeSingle1 = jest.fn().mockResolvedValue({
+      data: null,
+      error: { code: '42703', message: 'column ops_events.resolved_at does not exist' },
+    });
+
+    const lookupSelect2 = jest.fn().mockReturnThis();
+    const lookupEq2 = jest.fn().mockReturnThis();
+    const lookupMaybeSingle2 = jest.fn().mockResolvedValue({
+      data: {
+        id: VALID_UUID_1,
+        occurrence_count: 3,
+        archived_at: '2027-01-02T12:05:00.000Z',
+        archived_by_user_id: 'user_ops',
+        first_seen_at: '2027-01-02T12:00:00.000Z',
+        last_seen_at: '2027-01-02T12:04:00.000Z',
+      },
+      error: null,
+    });
+
+    const reopenUpdate = jest.fn().mockReturnThis();
+    const reopenEq = jest.fn().mockReturnThis();
+    const reopenSelect = jest.fn().mockReturnThis();
+    const reopenMaybeSingle = jest.fn().mockResolvedValue({ data: { id: VALID_UUID_1 }, error: null });
+
+    const guardSelect = jest.fn().mockReturnThis();
+    const guardEq = jest.fn().mockReturnThis();
+    const guardIs = jest.fn().mockReturnThis();
+    const guardLimit = jest.fn().mockResolvedValue({ data: [], error: null });
+
+    const compUpdate = jest.fn().mockReturnThis();
+    const compEq = jest.fn().mockReturnThis();
+    const compIs = jest.fn().mockResolvedValue({ data: null, error: null });
+
+    (supabaseAdmin!.from as jest.Mock)
+      .mockReturnValueOnce({ select: lookupSelect1, eq: lookupEq1, maybeSingle: lookupMaybeSingle1 })
+      .mockReturnValueOnce({ select: lookupSelect2, eq: lookupEq2, maybeSingle: lookupMaybeSingle2 })
+      .mockReturnValueOnce({ update: reopenUpdate, eq: reopenEq, select: reopenSelect, maybeSingle: reopenMaybeSingle })
+      .mockReturnValueOnce({ select: guardSelect, eq: guardEq, is: guardIs, limit: guardLimit })
+      .mockReturnValueOnce({ update: compUpdate, eq: compEq, is: compIs });
+
+    const res1 = await reportOpsEvent({
+      source: 'incident.box_unreachable',
+      severity: 'fatal',
+      title: 'Outage',
+      message: 'Stale reopen during schema skew',
+      instanceId: 'agent_1',
+      observedAt: '2027-01-02T12:30:00.000Z',
+      verdictGuard: {
+        source: 'box.public_probe.unreachable',
+        instanceId: 'agent_1',
+        firstSeenAt: '2027-01-02T12:15:00.000Z',
+      },
+    });
+
+    expect(res1).toEqual({ fingerprint: expect.any(String), superseded: true });
+    expect(compUpdate).toHaveBeenCalledWith({
+      archived_at: '2027-01-02T12:05:00.000Z',
+      archived_by_user_id: 'user_ops',
+      last_seen_at: '2027-01-02T12:04:00.000Z',
+      occurrence_count: 3,
+    });
+
+    // 2. Compensation itself hits PGRST204 -> retries legacy patch while STILL restoring last_seen_at + occurrence_count.
+    const lookup2Select = jest.fn().mockReturnThis();
+    const lookup2Eq = jest.fn().mockReturnThis();
+    const lookup2MaybeSingle = jest.fn().mockResolvedValue({
+      data: {
+        id: VALID_UUID_1,
+        occurrence_count: 5,
+        archived_at: '2027-01-02T12:05:00.000Z',
+        archived_by_user_id: 'user_ops',
+        first_seen_at: '2027-01-02T12:00:00.000Z',
+        last_seen_at: '2027-01-02T12:04:00.000Z',
+        incident_opened_at: '2027-01-02T12:00:00.000Z',
+        resolved_at: '2027-01-02T12:05:00.000Z',
+        resolved_by: 'user_ops',
+        resolution_reason: 'fixed',
+        release_sha: 'abc1234',
+      },
+      error: null,
+    });
+    const reopen2Update = jest.fn().mockReturnThis();
+    const reopen2Eq = jest.fn().mockReturnThis();
+    const reopen2Select = jest.fn().mockReturnThis();
+    const reopen2MaybeSingle = jest.fn().mockResolvedValue({ data: { id: VALID_UUID_1 }, error: null });
+    const guard2Select = jest.fn().mockReturnThis();
+    const guard2Eq = jest.fn().mockReturnThis();
+    const guard2Is = jest.fn().mockReturnThis();
+    const guard2Limit = jest.fn().mockResolvedValue({ data: [], error: null });
+    const comp2Update1 = jest.fn().mockReturnThis();
+    const comp2Eq1 = jest.fn().mockReturnThis();
+    const comp2Is1 = jest.fn().mockResolvedValue({
+      data: null,
+      error: { code: 'PGRST204', message: 'schema cache stale for resolved_at' },
+    });
+    const comp2Update2 = jest.fn().mockReturnThis();
+    const comp2Eq2 = jest.fn().mockReturnThis();
+    const comp2Is2 = jest.fn().mockResolvedValue({ data: null, error: null });
+
+    (supabaseAdmin!.from as jest.Mock)
+      .mockReturnValueOnce({ select: lookup2Select, eq: lookup2Eq, maybeSingle: lookup2MaybeSingle })
+      .mockReturnValueOnce({ update: reopen2Update, eq: reopen2Eq, select: reopen2Select, maybeSingle: reopen2MaybeSingle })
+      .mockReturnValueOnce({ select: guard2Select, eq: guard2Eq, is: guard2Is, limit: guard2Limit })
+      .mockReturnValueOnce({ update: comp2Update1, eq: comp2Eq1, is: comp2Is1 })
+      .mockReturnValueOnce({ update: comp2Update2, eq: comp2Eq2, is: comp2Is2 });
+
+    const res2 = await reportOpsEvent({
+      source: 'incident.box_unreachable',
+      severity: 'fatal',
+      title: 'Outage',
+      message: 'Stale reopen PGRST204 retry',
+      instanceId: 'agent_1',
+      observedAt: '2027-01-02T12:30:00.000Z',
+      verdictGuard: {
+        source: 'box.public_probe.unreachable',
+        instanceId: 'agent_1',
+        firstSeenAt: '2027-01-02T12:15:00.000Z',
+      },
+    });
+
+    expect(res2).toEqual({ fingerprint: expect.any(String), superseded: true });
+    expect(comp2Update2).toHaveBeenCalledWith({
+      archived_at: '2027-01-02T12:05:00.000Z',
+      archived_by_user_id: 'user_ops',
+      last_seen_at: '2027-01-02T12:04:00.000Z',
+      occurrence_count: 5,
+    });
+  });
+
+  it('uses integer-scaled percentile interpolation matching SQL ::numeric half-away-from-zero rounding on [0, 2, 17]', () => {
+    const summary = computeOpsEventsMttrSummary([
+      { openedAt: '2027-01-02T00:00:00.000Z', resolvedAt: '2027-01-02T00:00:00.000Z', durationMs: 0, resolutionReason: 'fixed' },
+      { openedAt: '2027-01-02T00:00:00.000Z', resolvedAt: '2027-01-02T00:00:00.002Z', durationMs: 2, resolutionReason: 'fixed' },
+      { openedAt: '2027-01-02T00:00:00.000Z', resolvedAt: '2027-01-02T00:00:00.017Z', durationMs: 17, resolutionReason: 'fixed' },
+    ]);
+
+    expect(summary).toEqual({
+      resolvedCount: 3,
+      excludedCount: 0,
+      meanMttrMs: 6,
+      p50MttrMs: 2,
+      p95MttrMs: 16,
+      minMttrMs: 0,
+      maxMttrMs: 17,
+    });
+  });
+
+  it('validates deleteOpsEvents ids defensively inside try/catch without throwing on non-array or non-string entries', async () => {
+    const badIds = await deleteOpsEvents({ ids: null as unknown as string[] });
+    expect(badIds).toEqual({ deletedCount: 0, error: 'invalid ids list' });
+
+    const select = jest.fn().mockResolvedValue({ data: [{ id: VALID_UUID_1 }], error: null });
+    const inMock = jest.fn().mockReturnValue({ select });
+    const delMock = jest.fn().mockReturnValue({ in: inMock });
+    (supabaseAdmin!.from as jest.Mock).mockReturnValue({ delete: delMock });
+
+    const mixed = await deleteOpsEvents({
+      ids: [null as unknown as string, 123 as unknown as string, '  ', ` ${VALID_UUID_1} `, VALID_UUID_1],
+    });
+    expect(mixed).toEqual({ deletedCount: 1 });
+    expect(inMock).toHaveBeenCalledWith('id', [VALID_UUID_1]);
   });
 });

@@ -90,16 +90,16 @@ export function buildOpsReopenCompensatePatch(
     archived_at: row.archived_at,
     archived_by_user_id: row.archived_by_user_id ?? null,
   };
+  if (row.last_seen_at !== undefined && row.last_seen_at !== null) patch.last_seen_at = row.last_seen_at;
+  if (row.occurrence_count !== null && row.occurrence_count !== undefined) {
+    patch.occurrence_count = row.occurrence_count;
+  }
   if (!includeResolutionCols) return patch;
   if (row.incident_opened_at !== undefined) patch.incident_opened_at = row.incident_opened_at;
   if (row.resolved_at !== undefined) patch.resolved_at = row.resolved_at;
   if (row.resolved_by !== undefined) patch.resolved_by = row.resolved_by;
   if (row.resolution_reason !== undefined) patch.resolution_reason = row.resolution_reason;
   if (row.release_sha !== undefined) patch.release_sha = row.release_sha;
-  if (row.last_seen_at !== undefined && row.last_seen_at !== null) patch.last_seen_at = row.last_seen_at;
-  if (row.occurrence_count !== null && row.occurrence_count !== undefined) {
-    patch.occurrence_count = row.occurrence_count;
-  }
   return patch;
 }
 
@@ -168,14 +168,17 @@ export function sanitizeOpsActorId(value: string | null | undefined): string | n
   return trimmed;
 }
 
-function interpolatePercentile(sorted: number[], percentile: number): number {
+function interpolatePercentile(sorted: number[], percentilePct: number): number {
   if (sorted.length === 1) return sorted[0];
-  const position = (sorted.length - 1) * percentile;
-  const lower = Math.floor(position);
-  const upper = Math.ceil(position);
-  if (lower === upper) return sorted[lower];
-  const weight = position - lower;
-  return Math.round(sorted[lower] + (sorted[upper] - sorted[lower]) * weight);
+  const numerator = BigInt(sorted.length - 1) * BigInt(percentilePct);
+  const lower = Number(numerator / BigInt(100));
+  const remainder = numerator % BigInt(100);
+  if (remainder === BigInt(0)) return sorted[lower];
+  const upper = lower + 1;
+  const base = BigInt(sorted[lower]);
+  const diff = BigInt(sorted[upper] - sorted[lower]);
+  const scaled = base * BigInt(100) + diff * remainder;
+  return Number((scaled + BigInt(50)) / BigInt(100));
 }
 
 /**
@@ -231,8 +234,8 @@ export function computeOpsEventsMttrSummary(
     resolvedCount: durations.length,
     excludedCount,
     meanMttrMs: Math.round(total / durations.length),
-    p50MttrMs: interpolatePercentile(durations, 0.5),
-    p95MttrMs: interpolatePercentile(durations, 0.95),
+    p50MttrMs: interpolatePercentile(durations, 50),
+    p95MttrMs: interpolatePercentile(durations, 95),
     minMttrMs: durations[0],
     maxMttrMs: durations[durations.length - 1],
   };
@@ -474,12 +477,20 @@ export async function archiveOpsEvents(
 export async function deleteOpsEvents(
   input: DeleteOpsEventsInput,
 ): Promise<{ deletedCount: number; error?: string }> {
-  if (!supabaseAdmin) return { deletedCount: 0, error: 'supabase admin client unavailable' };
-
-  const ids = Array.from(new Set(input.ids.filter((id) => id.trim().length > 0)));
-  if (ids.length === 0) return { deletedCount: 0 };
-
   try {
+    if (!supabaseAdmin) return { deletedCount: 0, error: 'supabase admin client unavailable' };
+    if (!Array.isArray(input.ids)) return { deletedCount: 0, error: 'invalid ids list' };
+
+    const ids = Array.from(
+      new Set(
+        input.ids
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0),
+      ),
+    );
+    if (ids.length === 0) return { deletedCount: 0 };
+
     const { data, error } = await supabaseAdmin
       .from('ops_events')
       .delete()
