@@ -8,7 +8,7 @@ const { openMigratedDatabase, readMigration } = require("../../../../scripts/lib
   readMigration: (name: string) => string;
 };
 
-const TARGET_MIGRATION = "20270102050000_cloud_infra_startup_and_capacity_history.sql";
+const TARGET_MIGRATION = "20270102051500_cloud_infra_startup_and_capacity_history.sql";
 
 const HOSTED_SUPABASE_DEFAULTS = `
   alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
