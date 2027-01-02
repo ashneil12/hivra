@@ -136,8 +136,20 @@ export const HIVRA_WAKE_CAPACITY_FREE_MB_MARKER = "HIVRA_WAKE_CAPACITY_FREE_MB";
 
 export const BATCHED_LAUNCH_PROBE_TIMEOUT_MS = 15_000;
 export const BATCHED_LAUNCH_PREPARED_IMAGE_PROBE_TIMEOUT_MS = 45_000;
-const OPTIONAL_PREPARED_IMAGE_VERIFY_TIMEOUT_SECONDS = 25;
-const FALLBACK_BRANCH_VERIFY_TIMEOUT_SECONDS = 15;
+// Worst-case inner probe budgets (including --kill-after) stay strictly below
+// BATCHED_LAUNCH_PREPARED_IMAGE_PROBE_TIMEOUT_MS (45s) so an optional or
+// fallback image verification timeout degrades cleanly to HIVRA_PREPARED_IMAGE_FAILED
+// without killing SSH and discarding fast CPU/RAM capacity markers:
+// - optional: (20+3) + (5+2) = 30s < 45s
+// - explicit_with_fallback: 2 * ((12+2) + (3+1)) = 36s < 45s
+const OPTIONAL_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS = 20;
+const OPTIONAL_PREPARED_IMAGE_HASH_KILL_AFTER_SECONDS = 3;
+const OPTIONAL_PREPARED_IMAGE_QEMU_TIMEOUT_SECONDS = 5;
+const OPTIONAL_PREPARED_IMAGE_QEMU_KILL_AFTER_SECONDS = 2;
+const FALLBACK_BRANCH_HASH_TIMEOUT_SECONDS = 12;
+const FALLBACK_BRANCH_HASH_KILL_AFTER_SECONDS = 2;
+const FALLBACK_BRANCH_QEMU_TIMEOUT_SECONDS = 3;
+const FALLBACK_BRANCH_QEMU_KILL_AFTER_SECONDS = 1;
 const WAKE_RAM_SAFETY_MARGIN_MB = 512;
 
 const PREPARED_DIGEST_RE = /^[a-f0-9]{64}$/;
@@ -167,18 +179,33 @@ export const PREPARED_IMAGE_VERIFIED_STAMP_DIR = "/run/hivra-provision/verified-
 
 export function preparedKvmImageGate(
   image: PreparedKvmImage,
-  options?: { hashTimeoutSeconds?: number },
+  options?: {
+    hashTimeoutSeconds?: number;
+    hashKillAfterSeconds?: number;
+    qemuTimeoutSeconds?: number;
+    qemuKillAfterSeconds?: number;
+  },
 ): string {
   assertValidPreparedKvmImage(image);
   const diskGiB = image.kind === "agent-zero" ? 24 : 8;
   const stampFile = `${PREPARED_IMAGE_VERIFIED_STAMP_DIR}/${image.kind}-${image.digest}.stamp`;
   const hashTimeoutSeconds = options?.hashTimeoutSeconds;
-  const hasTimeout = Boolean(hashTimeoutSeconds && Number.isInteger(hashTimeoutSeconds) && hashTimeoutSeconds > 0);
-  const shaCheckCmd = hasTimeout
-    ? `if command -v timeout >/dev/null 2>&1; then timeout --kill-after=5s ${hashTimeoutSeconds}s sha256sum --check --status; else sha256sum --check --status; fi`
+  const hashKillAfterSeconds = options?.hashKillAfterSeconds ?? 5;
+  const hasHashTimeout = Boolean(
+    hashTimeoutSeconds && Number.isInteger(hashTimeoutSeconds) && hashTimeoutSeconds > 0
+      && Number.isInteger(hashKillAfterSeconds) && hashKillAfterSeconds > 0,
+  );
+  const qemuTimeoutSeconds = options?.qemuTimeoutSeconds ?? hashTimeoutSeconds;
+  const qemuKillAfterSeconds = options?.qemuKillAfterSeconds ?? 2;
+  const hasQemuTimeout = Boolean(
+    qemuTimeoutSeconds && Number.isInteger(qemuTimeoutSeconds) && qemuTimeoutSeconds > 0
+      && Number.isInteger(qemuKillAfterSeconds) && qemuKillAfterSeconds > 0,
+  );
+  const shaCheckCmd = hasHashTimeout
+    ? `if command -v timeout >/dev/null 2>&1; then timeout --kill-after=${hashKillAfterSeconds}s ${hashTimeoutSeconds}s sha256sum --check --status; else sha256sum --check --status; fi`
     : "sha256sum --check --status";
-  const qemuCmd = hasTimeout
-    ? `if command -v timeout >/dev/null 2>&1; then timeout --kill-after=5s ${hashTimeoutSeconds}s qemu-img info --output=json "$PREPARED_IMAGE"; else qemu-img info --output=json "$PREPARED_IMAGE"; fi`
+  const qemuCmd = hasQemuTimeout
+    ? `if command -v timeout >/dev/null 2>&1; then timeout --kill-after=${qemuKillAfterSeconds}s ${qemuTimeoutSeconds}s qemu-img info --output=json "$PREPARED_IMAGE"; else qemu-img info --output=json "$PREPARED_IMAGE"; fi`
     : `qemu-img info --output=json "$PREPARED_IMAGE"`;
   // Fail-closed tmpfs verification stamp: the immutable 0:0:444:1 file check
   // runs on every call; full multi-GB sha256sum + qemu-img inspection is
@@ -195,7 +222,10 @@ export function preparedKvmImageGate(
 PREPARED_STAMP_PARENT='/run/hivra-provision'
 PREPARED_STAMP_DIR=${shellQuote(PREPARED_IMAGE_VERIFIED_STAMP_DIR)}
 PREPARED_STAMP=${shellQuote(stampFile)}
-PREPARED_IMAGE_META="$(LC_ALL=C TZ=UTC stat -c '%d:%i:%s:%y:%z' -- "$PREPARED_IMAGE")"
+PREPARED_IMAGE_META="$(LC_ALL=C TZ=UTC stat -c '%d:%i:%s:%y:%z' -- "$PREPARED_IMAGE")" \\
+  || { echo 'prepared KVM image metadata unavailable' >&2; exit 1; }
+[ -n "$PREPARED_IMAGE_META" ] \\
+  || { echo 'prepared KVM image metadata unavailable' >&2; exit 1; }
 PREPARED_FP="${diskGiB}:$PREPARED_IMAGE_META:"${shellQuote(image.digest)}
 PREPARED_VERIFIED=0
 PREPARED_PARENT_STAT="$(stat -c '%u:%g:%a' -- "$PREPARED_STAMP_PARENT" 2>/dev/null || true)"
@@ -252,28 +282,51 @@ fi`;
 }
 
 function buildPreparedImageProbeSection(spec: PreparedImageProbeSpec): string {
+  // Run each verification subshell as a standalone statement (NOT inside an
+  // `if` condition or `||` LHS, where POSIX/Bash silently disables `set -e`).
+  // The outer script runs with `set -uo pipefail` (no `-e`), so a non-zero
+  // subshell exit is captured cleanly in `$?`.
   if (spec.mode === "explicit_with_fallback") {
-    return `if (
+    const branchTimeouts = {
+      hashTimeoutSeconds: FALLBACK_BRANCH_HASH_TIMEOUT_SECONDS,
+      hashKillAfterSeconds: FALLBACK_BRANCH_HASH_KILL_AFTER_SECONDS,
+      qemuTimeoutSeconds: FALLBACK_BRANCH_QEMU_TIMEOUT_SECONDS,
+      qemuKillAfterSeconds: FALLBACK_BRANCH_QEMU_KILL_AFTER_SECONDS,
+    };
+    return `(
   set -euo pipefail
-  ${preparedKvmImageGate(spec.explicit, { hashTimeoutSeconds: FALLBACK_BRANCH_VERIFY_TIMEOUT_SECONDS })}
-); then
+  ${preparedKvmImageGate(spec.explicit, branchTimeouts)}
+)
+PREPARED_PROBE_RC=$?
+if [ "$PREPARED_PROBE_RC" -eq 0 ]; then
   printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER} explicit\\n'
-elif (
-  set -euo pipefail
-  ${preparedKvmImageGate(spec.fallback, { hashTimeoutSeconds: FALLBACK_BRANCH_VERIFY_TIMEOUT_SECONDS })}
-); then
-  printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER} fallback\\n'
 else
-  printf '${HIVRA_PREPARED_IMAGE_FAILED_MARKER}\\n'
+  (
+    set -euo pipefail
+    ${preparedKvmImageGate(spec.fallback, branchTimeouts)}
+  )
+  PREPARED_PROBE_RC=$?
+  if [ "$PREPARED_PROBE_RC" -eq 0 ]; then
+    printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER} fallback\\n'
+  else
+    printf '${HIVRA_PREPARED_IMAGE_FAILED_MARKER}\\n'
+  fi
 fi`;
   }
   const gate = spec.mode === "optional"
-    ? preparedKvmImageGate(spec.image, { hashTimeoutSeconds: OPTIONAL_PREPARED_IMAGE_VERIFY_TIMEOUT_SECONDS })
+    ? preparedKvmImageGate(spec.image, {
+      hashTimeoutSeconds: OPTIONAL_PREPARED_IMAGE_HASH_TIMEOUT_SECONDS,
+      hashKillAfterSeconds: OPTIONAL_PREPARED_IMAGE_HASH_KILL_AFTER_SECONDS,
+      qemuTimeoutSeconds: OPTIONAL_PREPARED_IMAGE_QEMU_TIMEOUT_SECONDS,
+      qemuKillAfterSeconds: OPTIONAL_PREPARED_IMAGE_QEMU_KILL_AFTER_SECONDS,
+    })
     : preparedKvmImageGate(spec.image);
-  return `if (
+  return `(
   set -euo pipefail
   ${gate}
-); then
+)
+PREPARED_PROBE_RC=$?
+if [ "$PREPARED_PROBE_RC" -eq 0 ]; then
   printf '${HIVRA_PREPARED_IMAGE_VERIFIED_MARKER}\\n'
 else
   printf '${HIVRA_PREPARED_IMAGE_FAILED_MARKER}\\n'
@@ -283,7 +336,7 @@ fi`;
 function buildResourceMaximumProbeSection(spec: ResourceMaximumProbeSpec): string {
   const requiredCpu = Math.ceil(spec.maximumCpu);
   const requiredRamMb = Math.ceil(spec.maximumRamMb);
-  return `if (
+  return `(
   set -euo pipefail
   HOST_CPU="$(nproc)"
   HOST_RAM_MB="$(awk '$1=="MemTotal:" {print int($2/1024)}' /proc/meminfo)"
@@ -292,9 +345,9 @@ function buildResourceMaximumProbeSection(spec: ResourceMaximumProbeSpec): strin
   [ "$HOST_CPU" -ge ${requiredCpu} ] && [ "$HOST_RAM_MB" -ge ${requiredRamMb} ] \\
     || { echo "resource maximum exceeds selected host totals" >&2; exit 1; }
   printf '${HIVRA_RESOURCE_MAXIMUM_FITS_MARKER} %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"
-); then
-  :
-else
+)
+RESOURCE_MAX_RC=$?
+if [ "$RESOURCE_MAX_RC" -ne 0 ]; then
   printf '${HIVRA_RESOURCE_MAXIMUM_EXCEEDED_MARKER}\\n'
 fi`;
 }

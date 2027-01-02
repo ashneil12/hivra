@@ -49,14 +49,24 @@ if [ -z "$SOURCE_IMG" ] && [ -n "$SOURCE_SHA256" ]; then
   exit 2
 fi
 case "$MEMORY_MB" in 2048|4096|6144|8192) ;; *) echo "unsupported HIVRA_BAKE_MEMORY_MB: $MEMORY_MB" >&2; exit 2 ;; esac
+[[ "$NODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid NODE_VERSION: $NODE_VERSION" >&2; exit 2; }
+[[ "$CLOUDFLARED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid CLOUDFLARED_VERSION: $CLOUDFLARED_VERSION" >&2; exit 2; }
+[[ "$TTYD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid TTYD_VERSION: $TTYD_VERSION" >&2; exit 2; }
+for pin_sha in "$NODE_LINUX_X64_SHA256" "$CLOUDFLARED_LINUX_AMD64_SHA256" "$TTYD_LINUX_X64_SHA256"; do
+  [[ "$pin_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid pinned SHA-256: $pin_sha" >&2; exit 2; }
+done
 if [ -n "$TEMPLATE_VMID" ]; then
   [[ "$TEMPLATE_VMID" =~ ^[0-9]+$ ]] && [ "$TEMPLATE_VMID" -ge 100 ] \
-    || { echo "invalid --template-vmid: $TEMPLATE_VMID" >&2; exit 2; }
+    && ! { [ "$TEMPLATE_VMID" -ge 9300 ] && [ "$TEMPLATE_VMID" -le 9399 ]; } \
+    || { echo "invalid or reserved --template-vmid: $TEMPLATE_VMID (9300-9399 reserved for Hermes standby)" >&2; exit 2; }
 fi
 
 for cmd in guestfish virt-customize virt-sparsify qemu-img python3 sha256sum; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "required command missing: $cmd" >&2; exit 1; }
 done
+if [ -z "$SOURCE_IMG" ]; then
+  command -v curl >/dev/null 2>&1 || { echo "required command missing: curl" >&2; exit 1; }
+fi
 if [ -n "$TEMPLATE_VMID" ]; then
   for cmd in qm flock; do
     command -v "$cmd" >/dev/null 2>&1 || { echo "required command missing for --template-vmid: $cmd" >&2; exit 1; }
@@ -67,9 +77,15 @@ WORK_DIR="$(mktemp -d /var/tmp/hivra-universal-bake.XXXXXX)"
 PUBLISH_TMP=""
 VMID_TMP=""
 CREATED_TEMPLATE_VMID=""
+SHA=""
 cleanup_bake() {
-  if [ -n "${CREATED_TEMPLATE_VMID:-}" ]; then
-    qm destroy "$CREATED_TEMPLATE_VMID" --purge >/dev/null 2>&1 || true
+  if [ -n "${CREATED_TEMPLATE_VMID:-}" ] && [ -n "${SHA:-}" ]; then
+    local cleanup_cfg
+    cleanup_cfg="$(qm config "$CREATED_TEMPLATE_VMID" 2>/dev/null || true)"
+    if printf '%s\n' "$cleanup_cfg" | grep -Eq '^name:[[:space:]]*hivra-universal-base$' \
+      && printf '%s\n' "$cleanup_cfg" | grep -Eq "hivra-image-sha256(=|%3[Dd])${SHA}([[:space:]]|$)"; then
+      qm destroy "$CREATED_TEMPLATE_VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true
+    fi
   fi
   if [ -n "${PUBLISH_TMP:-}" ]; then rm -f -- "$PUBLISH_TMP" 2>/dev/null || true; fi
   if [ -n "${VMID_TMP:-}" ]; then rm -f -- "$VMID_TMP" 2>/dev/null || true; fi
@@ -84,17 +100,22 @@ if [ -n "$SOURCE_IMG" ]; then
   # Copy into root-only 0700 workspace before hashing so backing-file reads
   # cannot be swapped via TOCTOU and relative --source-img paths resolve safely.
   cp --no-dereference -- "$SOURCE_IMG" "$VERIFIED_BASE_IMG"
+  [ -f "$VERIFIED_BASE_IMG" ] && [ ! -L "$VERIFIED_BASE_IMG" ] \
+    || { echo "copied source image is missing or symlink" >&2; exit 1; }
   printf '%s  %s\n' "$SOURCE_SHA256" "$VERIFIED_BASE_IMG" | sha256sum --strict --check --status - \
     || { echo "source image digest mismatch" >&2; exit 1; }
   qemu-img info --output=json "$VERIFIED_BASE_IMG" | python3 -I -B -c '
 import json, sys
 d = json.load(sys.stdin)
+vsize = d.get("virtual-size", 0)
 sys.exit(0 if d.get("format") == "qcow2"
+         and isinstance(vsize, int) and 0 < vsize <= 8 * 1024**3
          and not any(k in d for k in ("backing-filename", "full-backing-filename"))
          and not d.get("format-specific", {}).get("data", {}).get("data-file") else 1)
-' || { echo "source image must be a standalone qcow2 without backing/data files" >&2; exit 1; }
+' || { echo "source image must be a standalone qcow2 (<= 8 GiB) without backing/data files" >&2; exit 1; }
   VERIFIED_BASE_SHA256="$SOURCE_SHA256"
 else
+  [[ "$BASE_IMAGE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid BASE_IMAGE_SHA256" >&2; exit 2; }
   VERIFIED_BASE_SHA256="$BASE_IMAGE_SHA256"
   echo "[bake] fetching pinned Ubuntu base image ($VERIFIED_BASE_SHA256)"
   fetch "$BASE_IMAGE_URL" "$VERIFIED_BASE_SHA256" "$VERIFIED_BASE_IMG"
@@ -232,13 +253,17 @@ if [ -n "$TEMPLATE_VMID" ]; then
   install -d -o root -g root -m 0755 /run/lock
   exec 8>/run/lock/hivra-allocation.lock
   flock -w 60 8 || { echo "[bake] timed out waiting for /run/lock/hivra-allocation.lock" >&2; exit 1; }
-  if qm status "$TEMPLATE_VMID" >/dev/null 2>&1; then
-    EXISTING_CFG="$(qm config "$TEMPLATE_VMID")"
+  TEMPLATE_CONF="/etc/pve/qemu-server/${TEMPLATE_VMID}.conf"
+  TEMPLATE_EXISTS=0
+  if [ -e "$TEMPLATE_CONF" ] || [ -L "$TEMPLATE_CONF" ] || qm status "$TEMPLATE_VMID" >/dev/null 2>&1; then
+    TEMPLATE_EXISTS=1
+    EXISTING_CFG="$(qm config "$TEMPLATE_VMID")" \
+      || { echo "[bake] REFUSING to destroy VMID $TEMPLATE_VMID: config could not be verified" >&2; exit 1; }
     if ! printf '%s\n' "$EXISTING_CFG" | grep -Eq '^template:[[:space:]]*1$'; then
       echo "[bake] REFUSING to destroy VMID $TEMPLATE_VMID: it is not a template (template: 1 missing)" >&2
       exit 1
     fi
-    if ! printf '%s\n' "$EXISTING_CFG" | grep -Eq '^name:[[:space:]]*hivra-universal-base$|hivra-image-sha256='; then
+    if ! printf '%s\n' "$EXISTING_CFG" | grep -Eq '^name:[[:space:]]*hivra-universal-base$'; then
       echo "[bake] REFUSING to destroy VMID $TEMPLATE_VMID: not a hivra-universal-base template" >&2
       exit 1
     fi
@@ -255,14 +280,14 @@ if [ -n "$TEMPLATE_VMID" ]; then
       rm -f -- "$stale"
     fi
   done
-  if qm status "$TEMPLATE_VMID" >/dev/null 2>&1; then
-    qm destroy "$TEMPLATE_VMID" --purge >/dev/null
+  if [ "$TEMPLATE_EXISTS" = "1" ]; then
+    qm destroy "$TEMPLATE_VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null
   fi
-  CREATED_TEMPLATE_VMID="$TEMPLATE_VMID"
   qm create "$TEMPLATE_VMID" --name "hivra-universal-base" \
     --description "hivra-image-sha256=${SHA}" \
     --memory 2048 --cores 2 --cpu host --scsihw virtio-scsi-single \
     --serial0 socket --vga serial0 --ostype l26 --agent enabled=1 >/dev/null
+  CREATED_TEMPLATE_VMID="$TEMPLATE_VMID"
   qm set "$TEMPLATE_VMID" --scsi0 "${STORAGE}:0,import-from=${FINAL_IMG},discard=on,ssd=1" >/dev/null
   qm template "$TEMPLATE_VMID" >/dev/null
   CREATED_TEMPLATE_VMID=""

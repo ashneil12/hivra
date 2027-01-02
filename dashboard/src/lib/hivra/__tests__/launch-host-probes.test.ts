@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -264,8 +264,366 @@ ${toctouGate}`,
       expect(script.indexOf(HIVRA_WAKE_CAPACITY_FREE_MB_MARKER)).toBeLessThan(
         script.indexOf(HIVRA_PREPARED_IMAGE_VERIFIED_MARKER),
       );
-      expect(script).toContain("timeout --kill-after=5s 25s sha256sum --check --status");
-      expect(script).toContain("timeout --kill-after=5s 25s qemu-img info --output=json");
+      expect(script).toContain("timeout --kill-after=3s 20s sha256sum --check --status");
+      expect(script).toContain("timeout --kill-after=2s 5s qemu-img info --output=json");
+
+      const fallbackScript = buildBatchedLaunchHostProbeScript({
+        preparedImage: {
+          mode: "explicit_with_fallback",
+          explicit: EXPLICIT_IMAGE,
+          fallback: FALLBACK_IMAGE,
+        },
+      });
+      expect(fallbackScript).toContain("timeout --kill-after=2s 12s sha256sum --check --status");
+      expect(fallbackScript).toContain("timeout --kill-after=1s 3s qemu-img info --output=json");
+      // Never wrap the probe subshell inside `if (` or `||`, which silently disables `set -e` in Bash.
+      expect(script).not.toMatch(/\bif\s*\(\s*\n\s*set -euo pipefail/);
+      expect(fallbackScript).not.toMatch(/\b(if|elif)\s*\(\s*\n\s*set -euo pipefail/);
+    });
+
+    it("terminates slow optional sha256sum cleanly via timeout, exits 0, and preserves resourceMaximum and wakeCapacity markers", () => {
+      const root = mkdtempSync(path.join(tmpdir(), "hivra-probe-timeout-"));
+      try {
+        const binDir = path.join(root, "bin");
+        const isoDir = path.join(root, "iso");
+        const runParent = path.join(root, "run-hivra-provision");
+        const stampDir = path.join(runParent, "verified-images");
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(isoDir, { recursive: true });
+
+        const digest = "d".repeat(64);
+        const image: PreparedKvmImage = { kind: "universal-base", digest };
+        const imagePath = path.join(isoDir, `hivra-universal-base-${digest}.qcow2`);
+        writeFileSync(imagePath, "slow-hash-fixture");
+
+        // External stub binaries so GNU `timeout` executes and signals them directly.
+        const slowSha = path.join(binDir, "sha256sum");
+        writeFileSync(slowSha, "#!/usr/bin/env bash\nsleep 15\n");
+        chmodSync(slowSha, 0o755);
+
+        const realStat = spawnSync("command", ["-v", "stat"], { shell: true, encoding: "utf8" }).stdout.trim();
+        const stubStat = path.join(binDir, "stat");
+        writeFileSync(
+          stubStat,
+          `#!/usr/bin/env bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a:%h" ] && [ "$4" = ${JSON.stringify(imagePath)} ]; then
+  echo '0:0:444:1'
+  exit 0
+fi
+exec ${JSON.stringify(realStat)} "$@"
+`,
+        );
+        chmodSync(stubStat, 0o755);
+
+        const stubNproc = path.join(binDir, "nproc");
+        writeFileSync(stubNproc, "#!/usr/bin/env bash\necho 16\n");
+        chmodSync(stubNproc, 0o755);
+
+        const stubFree = path.join(binDir, "free");
+        writeFileSync(stubFree, "#!/usr/bin/env bash\nprintf 'Mem: 65536 10000 40000 0 0 12000\\n'\n");
+        chmodSync(stubFree, 0o755);
+
+        const spec = {
+          preparedImage: { mode: "optional" as const, image },
+          resourceMaximum: { maximumCpu: 4, maximumRamMb: 4096 },
+          wakeCapacity: { neededRamMb: 2048 },
+        };
+        const script = buildBatchedLaunchHostProbeScript(spec)
+          .replaceAll("/var/lib/vz/template/iso", isoDir)
+          .replaceAll(PREPARED_IMAGE_VERIFIED_STAMP_DIR, stampDir)
+          .replaceAll("/run/hivra-provision", runParent)
+          .replaceAll("timeout --kill-after=3s 20s sha256sum", "timeout --kill-after=1s 1s sha256sum");
+
+        const run = spawnSync("bash", ["-s"], {
+          input: script,
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+          timeout: 10_000,
+        });
+
+        expect(run.status).toBe(0);
+        expect(run.stdout).toContain(HIVRA_PREPARED_IMAGE_FAILED_MARKER);
+        expect(run.stdout).toContain(HIVRA_RESOURCE_MAXIMUM_FITS_MARKER);
+        expect(run.stdout).toContain(HIVRA_WAKE_CAPACITY_FREE_MB_MARKER);
+
+        const parsed = parseBatchedLaunchHostProbeOutput(spec, { ok: run.status === 0, stdout: run.stdout });
+        expect(parsed).toEqual({
+          resourceMaximumFits: true,
+          preparedImage: null,
+          wakeCapacity: { ok: true, freeMb: 12000 },
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("enforces set -e inside probe subshells and fails closed when PREPARED_IMAGE_META stat fails", () => {
+      const root = mkdtempSync(path.join(tmpdir(), "hivra-probe-errexit-"));
+      try {
+        const binDir = path.join(root, "bin");
+        const isoDir = path.join(root, "iso");
+        const runParent = path.join(root, "run-hivra-provision");
+        const stampDir = path.join(runParent, "verified-images");
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(isoDir, { recursive: true });
+
+        const digest = "e".repeat(64);
+        const image: PreparedKvmImage = { kind: "universal-base", digest };
+        const imagePath = path.join(isoDir, `hivra-universal-base-${digest}.qcow2`);
+        const shaMarker = path.join(root, "sha-ran");
+        writeFileSync(imagePath, "meta-fail-fixture");
+
+        const stubSha = path.join(binDir, "sha256sum");
+        writeFileSync(stubSha, `#!/usr/bin/env bash\necho ran > ${JSON.stringify(shaMarker)}\nexit 0\n`);
+        chmodSync(stubSha, 0o755);
+
+        const stubStat = path.join(binDir, "stat");
+        writeFileSync(
+          stubStat,
+          `#!/usr/bin/env bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a:%h" ] && [ "$4" = ${JSON.stringify(imagePath)} ]; then
+  echo '0:0:444:1'
+  exit 0
+fi
+if [ "$1" = "-c" ] && [ "$2" = "%d:%i:%s:%y:%z" ]; then
+  exit 1
+fi
+exit 1
+`,
+        );
+        chmodSync(stubStat, 0o755);
+
+        const spec = {
+          preparedImage: { mode: "optional" as const, image },
+          resourceMaximum: { maximumCpu: 1, maximumRamMb: 512 },
+        };
+        const script = buildBatchedLaunchHostProbeScript(spec)
+          .replaceAll("/var/lib/vz/template/iso", isoDir)
+          .replaceAll(PREPARED_IMAGE_VERIFIED_STAMP_DIR, stampDir)
+          .replaceAll("/run/hivra-provision", runParent);
+
+        const run = spawnSync("bash", ["-s"], {
+          input: script,
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+        });
+        expect(run.status).toBe(0);
+        expect(run.stdout).toContain(HIVRA_PREPARED_IMAGE_FAILED_MARKER);
+        expect(run.stdout).not.toContain(HIVRA_PREPARED_IMAGE_VERIFIED_MARKER);
+        expect(run.stderr).toContain("prepared KVM image metadata unavailable");
+        expect(spawnSync("test", ["-e", shaMarker]).status).toBe(1);
+
+        // Also verify an unchecked command inside the subshell halts under set -e (not swallowed by `if`/`||`).
+        const errexitCheck = script.replace(
+          "PREPARED_VERIFIED=0",
+          "false\necho ERREXIT_BYPASSED >&2\nPREPARED_VERIFIED=0",
+        );
+        const errexitRun = spawnSync("bash", ["-s"], {
+          input: errexitCheck,
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+        });
+        expect(errexitRun.status).toBe(0);
+        expect(errexitRun.stderr).not.toContain("ERREXIT_BYPASSED");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("hivra-bake-universal-base.sh template safety guards", () => {
+    const scriptPath = path.resolve(process.cwd(), "scripts/hivra-bake-universal-base.sh");
+
+    function runMockedBake(scenario: {
+      templateVmid: string;
+      existingConf?: boolean;
+      qmStatusExit?: number;
+      qmConfigExit?: number;
+      qmConfigOutput?: string;
+      qmCreateExit?: number;
+      qmSetExit?: number;
+      cleanupConfigOutput?: string;
+    }) {
+      const root = mkdtempSync(path.join(tmpdir(), "hivra-bake-qm-test-"));
+      try {
+        const binDir = path.join(root, "bin");
+        const isoDir = path.join(root, "iso");
+        const hivraDir = path.join(root, "hivra");
+        const templateDir = path.join(hivraDir, "base-templates");
+        const pveConfDir = path.join(root, "pve-qemu-server");
+        const lockDir = path.join(root, "lock");
+        const qmLog = path.join(root, "qm.log");
+        const stateCreated = path.join(root, "qm-created");
+        const srcImg = path.join(root, "source.qcow2");
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(isoDir, { recursive: true });
+        mkdirSync(pveConfDir, { recursive: true });
+        mkdirSync(lockDir, { recursive: true });
+        writeFileSync(srcImg, "mock-source-qcow2-bytes");
+        writeFileSync(qmLog, "");
+        const srcSha = createHash("sha256").update("mock-source-qcow2-bytes").digest("hex");
+
+        if (scenario.existingConf) {
+          writeFileSync(path.join(pveConfDir, `${scenario.templateVmid}.conf`), "# existing\n");
+        }
+
+        const writeStub = (name: string, body: string) => {
+          const p = path.join(binDir, name);
+          writeFileSync(p, `#!/usr/bin/env bash\n${body}\n`);
+          chmodSync(p, 0o755);
+        };
+
+        writeStub("id", 'if [ "$1" = "-u" ]; then echo 0; else /usr/bin/id "$@"; fi');
+        writeStub("chown", "exit 0");
+        writeStub("guestfish", "exit 0");
+        writeStub("virt-customize", "exit 0");
+        writeStub("virt-sparsify", 'cp -- "${@: -2:1}" "${@: -1}"');
+        writeStub("flock", "exit 0");
+        const realStat = spawnSync("command", ["-v", "stat"], { shell: true, encoding: "utf8" }).stdout.trim();
+        writeStub(
+          "stat",
+          `if [ "$1" = "-c" ] && [ "$2" = "%u:%g" ]; then echo '0:0'; exit 0; fi
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g:%a:%h" ]; then echo '0:0:444:1'; exit 0; fi
+exec ${JSON.stringify(realStat)} "$@"`,
+        );
+        writeStub(
+          "qemu-img",
+          `case "$1" in
+  create) cp -- "$7" "$8" ;;
+  check) exit 0 ;;
+  info) printf '{"format":"qcow2","virtual-size":%s}\\n' $((8 * 1024 * 1024 * 1024)) ;;
+esac`,
+        );
+        const existingCfgFile = path.join(root, "existing-qm.cfg");
+        const cleanupCfgFile = path.join(root, "cleanup-qm.cfg");
+        writeFileSync(existingCfgFile, scenario.qmConfigOutput ?? "");
+        writeFileSync(
+          cleanupCfgFile,
+          scenario.cleanupConfigOutput ?? `name: hivra-universal-base\ndescription: hivra-image-sha256%3D${srcSha}\n`,
+        );
+
+        writeStub(
+          "qm",
+          `echo "qm $*" >> ${JSON.stringify(qmLog)}
+case "$1" in
+  status) exit ${scenario.qmStatusExit ?? 1} ;;
+  config)
+    if [ -f ${JSON.stringify(stateCreated)} ]; then
+      cat ${JSON.stringify(cleanupCfgFile)}
+      exit 0
+    fi
+    if [ ${scenario.qmConfigExit ?? 0} -ne 0 ]; then exit ${scenario.qmConfigExit ?? 0}; fi
+    cat ${JSON.stringify(existingCfgFile)}
+    exit 0
+    ;;
+  create)
+    if [ ${scenario.qmCreateExit ?? 0} -ne 0 ]; then exit ${scenario.qmCreateExit ?? 0}; fi
+    touch ${JSON.stringify(stateCreated)}
+    exit 0
+    ;;
+  set) exit ${scenario.qmSetExit ?? 0} ;;
+  template|destroy) exit 0 ;;
+esac`,
+        );
+
+        const patchedScript = path.join(root, "hivra-bake-universal-base.sh");
+        const scriptContent = readFileSync(scriptPath, "utf8")
+          .replace('SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"', `SCRIPT_DIR=${JSON.stringify(path.dirname(scriptPath))}`)
+          .replaceAll('OUT_DIR="/var/lib/vz/template/iso"', `OUT_DIR=${JSON.stringify(isoDir)}`)
+          .replaceAll('TEMPLATE_DIR="/var/lib/hivra/base-templates"', `TEMPLATE_DIR=${JSON.stringify(templateDir)}`)
+          .replaceAll("/var/lib/hivra", hivraDir)
+          .replaceAll("/etc/pve/qemu-server", pveConfDir)
+          .replaceAll("/run/lock", lockDir)
+          .replaceAll("install -d -o root -g root -m", "install -d -m");
+        writeFileSync(patchedScript, scriptContent);
+        chmodSync(patchedScript, 0o755);
+
+        const run = spawnSync(
+          "bash",
+          [patchedScript, "--source-img", srcImg, "--source-sha256", srcSha, "--template-vmid", scenario.templateVmid],
+          {
+            encoding: "utf8",
+            env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+          },
+        );
+        return {
+          status: run.status,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          qmCalls: readFileSync(qmLog, "utf8").trim().split("\n").filter(Boolean),
+          vmidFileExists: spawnSync("test", ["-f", path.join(templateDir, `hivra-universal-base-${srcSha}.qcow2.vmid`)]).status === 0,
+        };
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+
+    it("rejects reserved Hermes standby VMIDs 9300-9399", () => {
+      const res = runMockedBake({ templateVmid: "9300" });
+      expect(res.status).toBe(2);
+      expect(res.stderr).toContain("reserved --template-vmid");
+      expect(res.qmCalls).toEqual([]);
+    });
+
+    it("refuses to overwrite a non-universal-base template even if its description contains hivra-image-sha256=", () => {
+      const res = runMockedBake({
+        templateVmid: "9000",
+        existingConf: true,
+        qmStatusExit: 0,
+        qmConfigOutput: "template: 1\nname: hivra-hermes-base\ndescription: hivra-image-sha256=deadbeef\n",
+      });
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain("not a hivra-universal-base template");
+      expect(res.qmCalls.some(line => line.startsWith("qm destroy"))).toBe(false);
+    });
+
+    it("fails closed without destroying when .conf exists and qm status/config fail", () => {
+      const res = runMockedBake({
+        templateVmid: "9000",
+        existingConf: true,
+        qmStatusExit: 1,
+        qmConfigExit: 1,
+      });
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain("config could not be verified");
+      expect(res.qmCalls.some(line => line.startsWith("qm destroy"))).toBe(false);
+    });
+
+    it("never destroys an existing/colliding VMID if qm create fails before arming CREATED_TEMPLATE_VMID", () => {
+      const res = runMockedBake({
+        templateVmid: "9000",
+        existingConf: false,
+        qmStatusExit: 1,
+        qmCreateExit: 255,
+      });
+      expect(res.status).toBe(255);
+      expect(res.qmCalls.some(line => line.startsWith("qm destroy"))).toBe(false);
+    });
+
+    it("verifies ownership (including URL-encoded Proxmox description) and destroys with --purge 1 --destroy-unreferenced-disks 1 when qm set fails", () => {
+      const res = runMockedBake({
+        templateVmid: "9000",
+        existingConf: false,
+        qmStatusExit: 1,
+        qmCreateExit: 0,
+        qmSetExit: 1,
+      });
+      expect(res.status).toBe(1);
+      expect(res.qmCalls).toContain("qm destroy 9000 --purge 1 --destroy-unreferenced-disks 1");
+      expect(res.vmidFileExists).toBe(false);
+    });
+
+    it("replaces an existing verified hivra-universal-base template with --purge 1 --destroy-unreferenced-disks 1 and writes .vmid", () => {
+      const res = runMockedBake({
+        templateVmid: "9000",
+        existingConf: true,
+        qmStatusExit: 0,
+        qmConfigOutput: "template: 1\nname: hivra-universal-base\ndescription: hivra-image-sha256=old\n",
+      });
+      expect(res.status).toBe(0);
+      expect(res.qmCalls).toContain("qm destroy 9000 --purge 1 --destroy-unreferenced-disks 1");
+      expect(res.qmCalls.some(line => line.startsWith("qm template 9000"))).toBe(true);
+      expect(res.vmidFileExists).toBe(true);
     });
   });
 

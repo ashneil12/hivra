@@ -1783,6 +1783,9 @@ export async function launchHivraAgentForUser(
               if (bakeHost !== host || bakeUser !== userId) continue;
             }
             if (!bakeSha) continue;
+            if (!/^[a-f0-9]{64}$/.test(bakeSha)) {
+              return apiError("The Canary prepared image selection is not configured safely.", 503);
+            }
             if (!supportsPreparedKvmImage(kind, canaryProvisionerVersion, agentKind)) {
               return apiError("The selected Canary host does not support the prepared image.", 503);
             }
