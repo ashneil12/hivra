@@ -40,6 +40,23 @@ export function formatProvisionStageLabel(stage: ProvisionStage): string {
   return PROVISION_STAGE_LABELS[stage];
 }
 
+const CONTAINER_READY_RAW_STAGES = new Set<string>([
+  "cloud_init_ready",
+  "guest_ssh_ready",
+  "bundle_transferred",
+  "guest_bundle_transferred",
+  "bundle_handoff",
+]);
+
+/**
+ * True only once guest cloud-init / OS provisioning has completed and the VM
+ * is ready for Hivra app-layer installation (strictly post-cloud-init; excludes
+ * pre-cloud-init `ssh_attested` and generic `guest_ssh_wait`).
+ */
+export function isContainerReadyRawStage(rawStage: string): boolean {
+  return CONTAINER_READY_RAW_STAGES.has(rawStage.trim().toLowerCase());
+}
+
 export function mapHostLaunchStageToProvisionStage(rawStage: string): ProvisionStage | null {
   const normalized = rawStage.trim().toLowerCase();
   if (isProvisionStage(normalized)) return normalized;
@@ -55,8 +72,11 @@ export function mapHostLaunchStageToProvisionStage(rawStage: string): ProvisionS
     case "vm_started":
       return "vm_booting";
     case "guest_ssh_ready":
+    case "ssh_attested":
+    case "cloud_init_ready":
       return "guest_ssh_wait";
     case "bundle_transferred":
+    case "guest_bundle_transferred":
       return "bundle_handoff";
     case "base_installed":
       return "installing_base";

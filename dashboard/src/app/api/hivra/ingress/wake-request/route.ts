@@ -16,6 +16,7 @@ import { log } from "@/lib/logger";
 import { WAKE_REQUEST_PATH } from "@/lib/hivra/ingress/host-credential";
 import { hostCallJson, verifiedHostCall } from "@/lib/hivra/ingress/host-call-http";
 import { handleWakeRequest } from "@/lib/hivra/ingress/host-calls";
+import { extractOpenIdFromHeaders } from "@/lib/telemetry/workspace-open-latency";
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest) {
     if (!call.ok) return call.response;
     const answer = await handleWakeRequest(call.hostId, call.body, {
       onBackground: (work) => after(() => work),
+      openId: extractOpenIdFromHeaders(req.headers),
     });
     return hostCallJson(answer.status, answer.body);
   } catch (error) {

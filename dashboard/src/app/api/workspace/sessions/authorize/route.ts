@@ -7,8 +7,13 @@ import { hasStrictJsonContentType, readBoundedJson } from "@/app/api/infrastruct
 import { remoteDesktopResponse } from "@/app/api/remote-desktop/session-response";
 import { authorizeWorkspaceSession, WorkspaceBinding } from "@/lib/hivra/workspace-session-broker";
 import { enforceRateLimit, getIP } from "@/lib/rate-limit";
+import {
+  extractOpenIdFromHeaders,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   if (request.nextUrl.search || ["origin", "sec-fetch-site", "cookie"].some(name => request.headers.has(name))) {
     return remoteDesktopResponse({ authorized: false }, 403);
   }
@@ -25,5 +30,31 @@ export async function POST(request: NextRequest) {
   const parsed = WorkspaceBinding.safeParse(body.body);
   if (!parsed.success) return remoteDesktopResponse({ authorized: false }, 400);
   const result = await authorizeWorkspaceSession({ ...parsed.data, sessionToken });
-  return result.ok ? remoteDesktopResponse({ authorized: true, data: result.grant }, 200) : remoteDesktopResponse({ authorized: false }, 403);
+  if (!result.ok) return remoteDesktopResponse({ authorized: false }, 403);
+  const explicitOpenId = extractOpenIdFromHeaders(request.headers);
+  // Only record verified, explicitly open-correlated checks under a tight
+  // per-session cap so routine heartbeats or session replays cannot amplify DB writes.
+  if (
+    explicitOpenId &&
+    enforceRateLimit(`workspace_authorize_span:${result.grant.sessionId}`, {
+      limit: 4,
+      windowMs: 60_000,
+    }).success
+  ) {
+    scheduleWorkspaceOpenSpan({
+      openId: explicitOpenId,
+      resourceKind: "hivra_agent",
+      resourceId: result.grant.computerId,
+      stage: "broker_authorize",
+      outcome: "ok",
+      durationMs: Date.now() - startedAt,
+      source: "api-workspace-sessions-authorize",
+      detail: {
+        broker: "workspace",
+        surface: result.grant.surface,
+        session_id: result.grant.sessionId,
+      },
+    });
+  }
+  return remoteDesktopResponse({ authorized: true, data: result.grant }, 200);
 }

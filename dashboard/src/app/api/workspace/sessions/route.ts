@@ -10,6 +10,12 @@ import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson 
 import { remoteDesktopResponse } from "@/app/api/remote-desktop/session-response";
 import { issueProviderWorkspaceSession, revokeProviderWorkspaceSession, WorkspaceIssueRequest } from "@/lib/hivra/provider-workspace-session-issuer";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import {
+  extractOpenIdFromHeaders,
+  OPEN_ID_HEADER,
+  resolveOpenId,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 
 async function ownerRequest(request: NextRequest, kind: "issue" | "revoke") {
   const { userId } = await auth();
@@ -27,13 +33,33 @@ async function ownerRequest(request: NextRequest, kind: "issue" | "revoke") {
 }
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   const result = await ownerRequest(request, "issue");
   if (result.response) return result.response;
   const body = WorkspaceIssueRequest.safeParse(result.body);
   if (!body.success) return remoteDesktopResponse({ success: false }, 400);
   const issued = await issueProviderWorkspaceSession({ ...body.data, userId: result.userId });
-  return issued.ok ? remoteDesktopResponse({ success: true, data: issued.session }, 201)
-    : remoteDesktopResponse({ success: false, code: issued.code, error: issued.error }, 409);
+  if (!issued.ok) {
+    return remoteDesktopResponse({ success: false, code: issued.code, error: issued.error }, 409);
+  }
+  const openId = resolveOpenId(extractOpenIdFromHeaders(request.headers), issued.session.sessionId);
+  scheduleWorkspaceOpenSpan({
+    openId,
+    resourceKind: "hivra_agent",
+    resourceId: issued.session.computerId,
+    stage: "broker_issue",
+    outcome: "ok",
+    durationMs: Date.now() - startedAt,
+    source: "api-workspace-sessions-issue",
+    detail: {
+      broker: "workspace",
+      surface: issued.session.surface,
+      session_id: issued.session.sessionId,
+    },
+  });
+  const response = remoteDesktopResponse({ success: true, data: issued.session }, 201);
+  response.headers.set(OPEN_ID_HEADER, openId);
+  return response;
 }
 
 export async function DELETE(request: NextRequest) {

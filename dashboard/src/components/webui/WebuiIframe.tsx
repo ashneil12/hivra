@@ -11,6 +11,7 @@ import {
   type Locale,
 } from '@/lib/i18n-core';
 import { trackIframeError, trackIframeLoaded, trackIframeStopped } from '@/lib/telemetry/iframe-events';
+import { emitChatAliveTelemetry, resetWorkspaceOpenAttempt } from '@/lib/telemetry/open-id';
 import { isSafeHttpNavigationUrl } from '@/lib/safe-http-url';
 import {
   WEBUI_DASHBOARD_APPEARANCE_MESSAGE_TYPE,
@@ -774,6 +775,7 @@ export function WebuiIframe({
     // ceiling instead — users stared at "Preparing your workspace" for twice as
     // long as intended before being told anything was wrong.
     if (options?.force && !options.silent) {
+      resetWorkspaceOpenAttempt(instanceId, now);
       gatewayUnreachableSinceRef.current = null;
       repairReportedRef.current = false;
       pendingSinceRef.current = null;
@@ -884,17 +886,13 @@ export function WebuiIframe({
     }
   }, [instanceStatus]);
 
-  const confirmLiveness = useCallback(
-    (loadAttempt: number, source: 'postmessage' | 'probe') => {
-      clearLivenessWatchdog();
-      // Confirm at most once per handoff session, so a chatty box can't spam
-      // chat_alive and skew the document_loaded → chat_alive funnel.
-      if (livenessConfirmedAttemptRef.current === loadAttempt) return;
-      livenessConfirmedAttemptRef.current = loadAttempt;
-      trackIframeLoaded(instanceId, 'chat_alive', { loadAttempt, source });
-    },
-    [clearLivenessWatchdog, instanceId],
-  );
+  const confirmLiveness = useCallback((loadAttempt: number, source: 'postmessage' | 'probe') => {
+    clearLivenessWatchdog();
+    // Confirm at most once per handoff session so chat_alive stays deduped.
+    if (livenessConfirmedAttemptRef.current === loadAttempt) return;
+    livenessConfirmedAttemptRef.current = loadAttempt;
+    trackIframeLoaded(instanceId, 'chat_alive', { loadAttempt, source, ...emitChatAliveTelemetry(instanceId, loadAttempt, source) });
+  }, [clearLivenessWatchdog, instanceId]);
 
   // Watchdog expiry. A silent frame is NOT proof of a broken box: every box on
   // an image older than the HERMES_WEBUI_READY emit is silent by definition,

@@ -14,6 +14,10 @@ import {
   SESSION_TOKEN_RE,
 } from "@/lib/remote-computers/session-broker";
 import { enforceRateLimit, getIP } from "@/lib/rate-limit";
+import {
+  extractOpenIdFromHeaders,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 import { remoteDesktopResponse } from "../../session-response";
 
 const schema = z.object({
@@ -29,6 +33,7 @@ const schema = z.object({
 }).strict();
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   // Broker-to-control-plane only: browsers, URL capabilities and cookies are
   // not alternate authentication channels for this endpoint.
   if (
@@ -52,5 +57,32 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return remoteDesktopResponse({ authorized: false }, 400);
   const result = await authorizeRemoteDesktopSession({ sessionToken, ...parsed.data });
   if (!result.ok) return remoteDesktopResponse({ authorized: false }, result.status);
+  const explicitOpenId = extractOpenIdFromHeaders(request.headers);
+  const authorizedSessionId =
+    typeof result.authorization.sessionId === "string"
+      ? result.authorization.sessionId
+      : null;
+  if (
+    explicitOpenId &&
+    enforceRateLimit(`remote_desktop_authorize_span:${authorizedSessionId ?? parsed.data.computerId}`, {
+      limit: 4,
+      windowMs: 60_000,
+    }).success
+  ) {
+    scheduleWorkspaceOpenSpan({
+      openId: explicitOpenId,
+      resourceKind: parsed.data.computerKind === "hermes-instance" ? "hermes_instance" : "hivra_agent",
+      resourceId: parsed.data.computerId,
+      stage: "broker_authorize",
+      outcome: "ok",
+      durationMs: Date.now() - startedAt,
+      source: "api-remote-desktop-sessions-authorize",
+      detail: {
+        broker: "remote_desktop",
+        transport: parsed.data.transport,
+        ...(authorizedSessionId ? { session_id: authorizedSessionId } : {}),
+      },
+    });
+  }
   return remoteDesktopResponse({ authorized: true, data: result.authorization }, 200);
 }

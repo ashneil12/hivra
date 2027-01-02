@@ -199,4 +199,117 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     const res = await POST(req);
     expect(res.status).toBe(200);
   });
+
+  it("maps ssh_attested/cloud_init_ready/guest_bundle_transferred and stamps container_ready_at only post-cloud-init", async () => {
+    const agentId = "11111111-1111-4111-8111-111111111111";
+    const operationId = "22222222-2222-4222-8222-222222222222";
+    const token = issueProvisionCallbackToken({ agentId, operationId })!;
+    const row = {
+      id: agentId,
+      user_id: "user-1",
+      type: "codex",
+      status: "provisioning",
+      operation_id: operationId,
+      created_at: new Date(Date.now() - 12_000).toISOString(),
+      operation_payload: { vmid: 123 },
+    };
+
+    // Pre-cloud-init ssh_attested maps to guest_ssh_wait UI stage but must NOT stamp container_ready_at yet.
+    mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    const attestedRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId, operationId, stage: "ssh_attested" }),
+    }));
+    expect(attestedRes.status).toBe(200);
+    expect((await attestedRes.json()).data.stage).toBe("guest_ssh_wait");
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation_payload: expect.not.objectContaining({ container_ready_at: expect.anything() }),
+      }),
+    );
+
+    // Post-cloud-init cloud_init_ready stamps container_ready_at.
+    mockUpdate.mockClear();
+    mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+    const cloudInitRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId, operationId, stage: "cloud_init_ready" }),
+    }));
+    expect(cloudInitRes.status).toBe(200);
+    expect((await cloudInitRes.json()).data.stage).toBe("guest_ssh_wait");
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation_payload: expect.objectContaining({
+          stage: "guest_ssh_wait",
+          container_ready_at: expect.any(String),
+        }),
+      }),
+    );
+
+    // Subsequent guest_bundle_transferred preserves the existing container_ready_at timestamp.
+    const existingReadyAt = "2027-01-02T04:00:00.000Z";
+    mockUpdate.mockClear();
+    mockMaybeSingle.mockResolvedValueOnce({
+      data: { ...row, operation_payload: { vmid: 123, container_ready_at: existingReadyAt } },
+      error: null,
+    });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+
+    const bundleRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId, operationId, stage: "guest_bundle_transferred" }),
+    }));
+    expect(bundleRes.status).toBe(200);
+    expect((await bundleRes.json()).data.stage).toBe("bundle_handoff");
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation_payload: expect.objectContaining({
+          stage: "bundle_handoff",
+          container_ready_at: existingReadyAt,
+        }),
+      }),
+    );
+  });
+
+  it("falls back cleanly to legacy update when record_hivra_provision_stage RPC is not yet deployed (PGRST202)", async () => {
+    const { supabaseAdmin } = jest.requireMock("@/lib/supabase") as {
+      supabaseAdmin: { rpc?: jest.Mock };
+    };
+    supabaseAdmin.rpc = jest.fn().mockResolvedValueOnce({
+      data: null,
+      error: { code: "PGRST202", message: "Could not find the function" },
+    });
+    try {
+      const agentId = "11111111-1111-4111-8111-111111111111";
+      const operationId = "22222222-2222-4222-8222-222222222222";
+      const token = issueProvisionCallbackToken({ agentId, operationId })!;
+      const row = {
+        id: agentId,
+        user_id: "user-1",
+        type: "codex",
+        status: "provisioning",
+        operation_id: operationId,
+        created_at: new Date(Date.now() - 8_000).toISOString(),
+        operation_payload: { vmid: 123 },
+      };
+      mockMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+      mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: row, error: null });
+
+      const res = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+        method: "POST",
+        headers: { "x-hivra-callback-token": `${token}` },
+        body: JSON.stringify({ agentId, operationId, stage: "cloud_init_ready" }),
+      }));
+      expect(res.status).toBe(200);
+      expect(supabaseAdmin.rpc).toHaveBeenCalledTimes(1);
+      expect(mockUpdate).toHaveBeenCalledTimes(1);
+    } finally {
+      delete supabaseAdmin.rpc;
+    }
+  });
 });

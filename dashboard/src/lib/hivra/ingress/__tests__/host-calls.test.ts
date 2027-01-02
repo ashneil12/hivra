@@ -100,6 +100,19 @@ describe("wake-request", () => {
     expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress");
   });
 
+  it("propagates an explicit UUID openId through wake-request and wake-report", async () => {
+    const openId = "99999999-9999-4999-8999-999999999999";
+    const reqDeps = deps({ findAgent: jest.fn(async () => [napping({ sleep_state: "hibernated" })]) });
+    await handleWakeRequest(HOST, { vmid: 1234, reason: "ticket" }, { deps: reqDeps, openId });
+    expect(reqDeps.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", openId);
+
+    const repDeps = deps();
+    await handleWakeReport(HOST, { vmid: 1234, woke: "nap", from: "ticket" }, repDeps, { openId });
+    expect(repDeps.logEvent).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({ open_id: openId }),
+    }));
+  });
+
   it("records a doorbell as a channel wake", async () => {
     const d = deps();
     await handleWakeRequest(HOST, { vmid: 1234, reason: "doorbell" }, { deps: d });

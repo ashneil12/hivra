@@ -3,6 +3,7 @@ import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   formatProvisionStageLabel,
+  isContainerReadyRawStage,
   isProvisionStage,
   mapHostLaunchStageToProvisionStage,
   verifyProvisionCallbackToken,
@@ -10,6 +11,10 @@ import {
 import { advanceProxmoxProvisionPoll } from "@/lib/hivra/proxmox-provision-poll";
 import { resolveHivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
 import { log } from "@/lib/logger";
+import {
+  elapsedMsSince,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 
 export const maxDuration = 60;
 
@@ -67,27 +72,85 @@ export async function POST(req: NextRequest) {
       return apiSuccess({ ignored: true, reason: "operation_mismatch" });
     }
 
-    const existingPayload =
-      agent.operation_payload && typeof agent.operation_payload === "object"
-        ? (agent.operation_payload as Record<string, unknown>)
-        : {};
     const stageLabel = formatProvisionStageLabel(stage);
-    const nextPayload = {
-      ...existingPayload,
-      stage,
-      stage_label: stageLabel,
-      stage_updated_at: new Date().toISOString(),
-    };
+    const markContainerReady = isContainerReadyRawStage(rawStage);
+    let updatedAgent: Record<string, unknown> | null = null;
+    let containerReadyNewlyMarked = false;
 
-    const { data: updatedAgent, error: updateError } = await supabaseAdmin
-      .from("hivra_agents")
-      .update({ operation_payload: nextPayload })
-      .eq("id", agentId)
-      .eq("operation_id", operationId)
-      .select("*")
-      .maybeSingle();
-    if (updateError) return apiError("Failed to record provision stage", 503);
+    let usedRpc = false;
+    if (typeof supabaseAdmin.rpc === "function") {
+      const { data: rpcData, error: rpcError } = await supabaseAdmin.rpc(
+        "record_hivra_provision_stage",
+        {
+          p_agent_id: agentId,
+          p_operation_id: operationId,
+          p_stage: stage,
+          p_stage_label: stageLabel,
+          p_mark_container_ready: markContainerReady,
+        },
+      );
+      const missingRpc = rpcError?.code === "PGRST202" || rpcError?.code === "42883";
+      if (rpcError && !missingRpc) return apiError("Failed to record provision stage", 503);
+      if (!missingRpc) {
+        usedRpc = true;
+        const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+        if (rpcRow && typeof rpcRow === "object" && "agent_row" in rpcRow) {
+          const recordRow = rpcRow as {
+            agent_row?: Record<string, unknown> | null;
+            container_ready_newly_marked?: boolean;
+          };
+          updatedAgent = recordRow.agent_row ?? null;
+          containerReadyNewlyMarked = recordRow.container_ready_newly_marked === true;
+        }
+      }
+    }
+    if (!usedRpc) {
+      const existingPayload =
+        agent.operation_payload && typeof agent.operation_payload === "object"
+          ? (agent.operation_payload as Record<string, unknown>)
+          : {};
+      const nowIso = new Date().toISOString();
+      containerReadyNewlyMarked =
+        markContainerReady && typeof existingPayload.container_ready_at !== "string";
+      const nextPayload = {
+        ...existingPayload,
+        stage,
+        stage_label: stageLabel,
+        stage_updated_at: nowIso,
+        ...(containerReadyNewlyMarked ? { container_ready_at: nowIso } : {}),
+      };
+
+      const { data: updatedRow, error: updateError } = await supabaseAdmin
+        .from("hivra_agents")
+        .update({ operation_payload: nextPayload })
+        .eq("id", agentId)
+        .eq("operation_id", operationId)
+        .select("*")
+        .maybeSingle();
+      if (updateError) return apiError("Failed to record provision stage", 503);
+      updatedAgent = (updatedRow as Record<string, unknown> | null) ?? null;
+    }
+
     if (!updatedAgent) return apiSuccess({ ok: true, stage, stageLabel, converged: false, stale: true });
+
+    if (containerReadyNewlyMarked) {
+      const containerReadyMs =
+        elapsedMsSince(agent.created_at ?? agent.operation_started_at) ?? 0;
+      scheduleWorkspaceOpenSpan({
+        openId: operationId,
+        resourceKind: "hivra_agent",
+        resourceId: agentId,
+        stage: "container_ready",
+        outcome: "ok",
+        durationMs: containerReadyMs,
+        source: "provision-callback",
+        runtime: typeof agent.type === "string" ? agent.type : null,
+        detail: {
+          provision_stage: stage,
+          raw_stage: rawStage,
+        },
+      });
+    }
 
     let converged = false;
     const targetAgent = updatedAgent as Record<string, unknown>;

@@ -12,6 +12,10 @@ import {
 } from "@/app/api/infrastructure/connections/request-security";
 import { exchangeRemoteDesktopSession } from "@/lib/remote-computers/session-broker";
 import { enforceRateLimit, getIP } from "@/lib/rate-limit";
+import {
+  extractOpenIdFromHeaders,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 import { remoteDesktopResponse } from "../../session-response";
 
 const schema = z.object({
@@ -20,6 +24,7 @@ const schema = z.object({
 }).strict();
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   if (request.nextUrl.search) return remoteDesktopResponse({ success: false, error: "Request denied" }, 403);
   const hasBrowserHeaders = request.headers.has("origin") || request.headers.has("sec-fetch-site");
   if (hasBrowserHeaders && !isSameOriginMutationRequest(request)) {
@@ -40,5 +45,21 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return remoteDesktopResponse({ success: false, error: "Invalid request" }, 400);
   const result = await exchangeRemoteDesktopSession(parsed.data);
   if (!result.ok) return remoteDesktopResponse({ success: false, error: result.error, code: result.code }, result.status);
+  if (result.grant.sessionId && result.grant.computerId) {
+    scheduleWorkspaceOpenSpan({
+      openId: extractOpenIdFromHeaders(request.headers) ?? result.grant.sessionId,
+      resourceKind: result.grant.computerKind === "hermes-instance" ? "hermes_instance" : "hivra_agent",
+      resourceId: result.grant.computerId,
+      stage: "broker_exchange",
+      outcome: "ok",
+      durationMs: Date.now() - startedAt,
+      source: "api-remote-desktop-sessions-exchange",
+      detail: {
+        broker: "remote_desktop",
+        transport: result.grant.transport,
+        session_id: result.grant.sessionId,
+      },
+    });
+  }
   return remoteDesktopResponse({ success: true, data: result.grant }, 200);
 }

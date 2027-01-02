@@ -7,9 +7,9 @@ import { Loader2, Maximize2, Minimize2, Monitor, RefreshCw, Settings2, ShieldChe
 import styles from "./HivraRemoteDesktop.module.css";
 import { useWorkspaceModalLayer } from "@/components/workspace/WorkspaceModalLayerContext";
 import { useInertOutside } from "@/hooks/primitives/use-inert-outside";
-
 export { useInertOutside };
 import { clientLog } from "@/lib/client/logger";
+import { jsonHeadersWithOpenId } from "@/lib/telemetry/open-id";
 import { useDocumentEvent, useWindowEvent } from "@/hooks/primitives";
 import {
   armImmediateReturnRecovery,
@@ -550,7 +550,7 @@ export function HivraRemoteDesktop({
         const response = await fetch("/api/remote-desktop/sessions", {
           method: "POST",
           credentials: "same-origin",
-          headers: { "content-type": "application/json" },
+          headers: jsonHeadersWithOpenId(computerId),
           body: JSON.stringify({
             computerKind: "hivra-agent",
             ownerHandoff: requestOwnerHandoff,

@@ -50,3 +50,42 @@ it("uses the active wake result instead of a separate GET, even if the older pag
   expect(result.current).toBe("sign_in_required");
   expect(inspect).toHaveBeenCalledTimes(2);
 });
+
+it("emits a correlated readiness_probe span for UUID agents without leaking the bearer token", async () => {
+  const agentUuid = "88888888-8888-4888-8888-888888888888";
+  const secretFixture = "bearer-placeholder-must-not-leak";
+  const originalFetch = global.fetch;
+  const mockFetch = jest.fn().mockResolvedValue({ ok: true, status: 202 });
+  global.fetch = mockFetch as unknown as typeof fetch;
+  try {
+    inspect.mockResolvedValueOnce("native_connected");
+    const { result } = renderHook(() =>
+      useChatReadiness(agentUuid, "running", "https://box.test", "claude-code", secretFixture, 0),
+    );
+    await waitFor(() => expect(result.current).toBe("native_connected"));
+    expect(mockFetch).toHaveBeenCalledWith(
+      "/api/telemetry/workspace-open",
+      expect.objectContaining({
+        method: "POST",
+        keepalive: true,
+        credentials: "same-origin",
+      }),
+    );
+    const sentBody = String(mockFetch.mock.calls[0][1]?.body ?? "");
+    expect(sentBody).not.toContain(secretFixture);
+    expect(sentBody).not.toContain("https://box.test");
+    const parsed = JSON.parse(sentBody);
+    expect(parsed).toMatchObject({
+      resourceKind: "hivra_agent",
+      resourceId: agentUuid,
+      stage: "readiness_probe",
+      outcome: "ok",
+      runtime: "claude-code",
+      detail: { readiness_state: "native_connected", from_wake_overlap: false, revision: 0 },
+    });
+    expect(parsed.openId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(parsed.durationMs).toBeGreaterThanOrEqual(0);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
