@@ -41,7 +41,7 @@ import {
   type HivraAgent, type HivraAgentSnapshot, type PlanInfo, type BoxRestrict, type McpServer,
 } from "@/lib/hivra/agent-api";
 import { BOX_MODEL_OPTIONS } from "@/lib/hivra/agent-models";
-import { resizeFloor, hostingDisclaimer, MAX_CPU, MAX_RAM, type AgentDef } from "@/lib/hivra/agent-catalog";
+import { getAgent as catalogAgent, resizeFloor, hostingDisclaimer, MAX_CPU, MAX_RAM, type AgentDef } from "@/lib/hivra/agent-catalog";
 import { catalogToolsUnavailableReason } from "@/lib/hivra/catalog-tool-availability";
 import { PoolMeter } from "./PoolMeter";
 import { resizeBudget } from "@/lib/hivra/resize-budget";
@@ -50,7 +50,7 @@ import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";
 import { providerRuntimeUpdateMessage } from "@/lib/hivra/provider-runtime-update-contract";
 import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
 import { computerHasDesktop } from "@/lib/hivra/resource-landing";
-import { COMPUTER_PLACEMENT_LABEL, agentComputerPairLabel, computerPlacementFor } from "@/lib/agent-computers/agent-surfaces";
+import { COMPUTER_PLACEMENT_LABEL, agentComputerPairLabel, computerPlacementFor, isSandboxComputer } from "@/lib/agent-computers/agent-surfaces";
 import {
   capAvailable, capReason, capShown,
   type ManageCap, type ManageSectionId,
@@ -592,8 +592,8 @@ function HivraManageContent({
   const providerComputer = agent.computer_substrate === "provider-vm";
   const computerTemplate = agent.computer_profile && agent.computer_profile !== "linux-terminal" ? getComputerTemplate(agent.computer_profile) : undefined;
   const preparedComputer = computerTemplate?.launchMode === "prepared-canary";
-  const isComputerOnly = manage ? manage.kind === "computer" : agent.type === "linux-desktop" || Boolean(agent.computer_profile);
-  const headlessComputer = agent.type === "linux-desktop" && !computerHasDesktop(agent.computer_profile);
+  const isComputerOnly = manage ? manage.kind === "computer" : agent.type === "linux-desktop" || isSandboxComputer(agent) || Boolean(agent.computer_profile);
+  const headlessComputer = isComputerOnly && (isSandboxComputer(agent) || !computerHasDesktop(agent.computer_profile));
 
   // What the server says this computer supports. An older server that sends
   // no map gets the controls this page offered before sections existed.
@@ -809,7 +809,7 @@ function HivraManageContent({
     </>
   );
 
-  const productName = computerTemplate?.name || (agent.type === "linux-desktop" && agent.computer_profile ? "Linux computer" : def?.name) || "the agent";
+  const productName = isSandboxComputer(agent) ? "Linux Sandbox" : (computerTemplate?.name || (agent.type === "linux-desktop" && agent.computer_profile ? "Linux computer" : def?.name) || "the agent");
   // A running agent that is not awake reads "Asleep" (or "Waking up"), with a calm dot.
   const sleepView = agentSleepView(agent);
   const statusKey = lifecyclePending || sleepView === "awake" ? agent.status : sleepView;
@@ -817,7 +817,7 @@ function HivraManageContent({
     ? agentActivityPresentation(agent, productName).label
     : sleepView === "asleep" ? "Asleep" : sleepView === "waking" ? "Waking up" : agent.status;
   const subtitle = isComputerOnly
-    ? `${computerTemplate?.name ?? def?.name ?? "Computer"} · ${placementLabel}`
+    ? `${productName === "the agent" ? "Computer" : productName} · ${placementLabel}`
     : `${def?.name ?? agent.type} · ${agentComputerPairLabel(agent)}`;
   const powerUnavailable = power.start.state === "unavailable" && power.stop.state === "unavailable";
   // Force off / Force restart (Advanced). Where no power control works at all,
@@ -847,7 +847,7 @@ function HivraManageContent({
   const signInLine = !isComputerOnly && isChatCli && chatReadiness ? CHAT_READINESS_LINE[chatReadiness] : null;
   const disclaimer = computerTemplate
     ? computerHostingDisclaimer(computerTemplate)
-    : def ? hostingDisclaimer(def, agent.deployment_mode === "self-managed" ? "self-managed" : "hivra-managed") : null;
+    : (isSandboxComputer(agent) ? catalogAgent("linux-terminal") : def) ? hostingDisclaimer(isSandboxComputer(agent) ? catalogAgent("linux-terminal") : def, agent.deployment_mode === "self-managed" ? "self-managed" : "hivra-managed", { headless: headlessComputer }) : null;
 
   return (
     <ManageLayout
@@ -896,7 +896,7 @@ function HivraManageContent({
           ) : null}
           <div style={card}>
             <div style={{ display: "grid", gap: 9, gridTemplateColumns: "minmax(0, 1fr)" }}>
-              <Row icon={<Server size={14} />} k={isComputerOnly ? "Computer" : "Agent"}><span style={valStyle}>{computerTemplate ? computerTemplate.name : `${def?.name || agent.type} · ${def?.vendor || "—"}`}</span></Row>
+              <Row icon={<Server size={14} />} k={isComputerOnly ? "Computer" : "Agent"}><span style={valStyle}>{isComputerOnly ? (productName === "the agent" ? "Computer" : productName) : `${def?.name || agent.type} · ${def?.vendor || "—"}`}</span></Row>
               <Row icon={<Cpu size={14} />} k="Size">
                 <span style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <span style={valStyle}>{agent.cpu} CPU · {agent.ram} GB reserved · up to {agent.cpu_max ?? agent.cpu} CPU · {agent.ram_max ?? agent.ram} GB</span>

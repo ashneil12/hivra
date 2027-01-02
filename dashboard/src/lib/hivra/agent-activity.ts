@@ -1,14 +1,15 @@
+import { isSandboxComputer } from "@/lib/agent-computers/agent-surfaces";
 import type { HivraAgent } from "./agent-api";
 import { computerHasDesktop } from "./resource-landing";
 
 /** Older servers may omit activity. Do not infer a fresh install from a URL or
  * the overloaded provisioning status, which also covers restarts and resizes. */
 export function agentActivityPresentation(
-  agent: Pick<HivraAgent, "activity" | "provisioned_at" | "cpu" | "ram" | "computer_profile" | "type">,
+  agent: Pick<HivraAgent, "activity" | "provisioned_at" | "cpu" | "ram" | "computer_profile" | "type"> & { computer_substrate?: string | null },
   productName: string,
 ) {
   const freshLaunch = agent.activity === "provision" && !agent.provisioned_at;
-  const isSandbox = agent.type === "linux-terminal" || agent.computer_profile === "linux-terminal";
+  const isSandbox = isSandboxComputer(agent);
   const computerOnly = agent.type === "linux-desktop" || isSandbox || Boolean(agent.computer_profile);
   if (freshLaunch) {
     const tail = "First-time installations can take longer. You can leave this page and return later; status checks continue automatically while it is open.";

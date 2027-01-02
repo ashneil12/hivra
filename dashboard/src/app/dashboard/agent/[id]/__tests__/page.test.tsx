@@ -1034,6 +1034,203 @@ describe("AgentPage", () => {
       expect(screen.queryByText("Manage panel")).not.toBeInTheDocument();
     });
 
+    it("canonicalizes ?tab=desktop immediately and skips desktop mount/prefetch for sandboxes when computer_substrate is null", async () => {
+      const fetchMock = global.fetch as unknown as jest.Mock;
+      const baseFetch = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation((input: unknown, init?: RequestInit) => String(input) === "/api/hivra/agents/agent_123/remote-desktop"
+        ? Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true, data: { prepared: true } }) })
+        : baseFetch(input, init));
+      const proofRequests = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/hivra/agents/agent_123/remote-desktop");
+
+      window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=desktop");
+      mockSearchGet.mockImplementation((key: string) => new URLSearchParams(window.location.search).get(key));
+      const sandboxBase = {
+        id: "agent_123",
+        type: "linux-terminal",
+        computer_profile: null,
+        name: "SANDBOX_NULL",
+        cpu: 1,
+        ram: 1,
+        computer_substrate: null,
+        deployment_mode: "hivra-managed",
+        chat_url: "https://sandbox.example.com",
+        api_token: "sandbox-token",
+      };
+      mockGetAgent.mockResolvedValue({
+        ...sandboxBase,
+        status: "provisioning",
+        activity: "provision",
+        provisioned_at: null,
+        chat_url: null,
+        api_token: null,
+      });
+
+      const first = render(<AgentPage />);
+      expect(await screen.findByText(/Setting up SANDBOX_NULL/)).toBeVisible();
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("manage"));
+      expect(screen.queryByTestId("remote-desktop")).not.toBeInTheDocument();
+      first.unmount();
+
+      window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=desktop");
+      mockGetAgent.mockResolvedValue({
+        ...sandboxBase,
+        status: "running",
+        activity: null,
+        provisioned_at: "2027-01-01T00:00:00Z",
+      });
+
+      render(<AgentPage />);
+      expect(await screen.findByText("Manage panel")).toBeVisible();
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("manage"));
+      expect(screen.queryByTestId("remote-desktop")).not.toBeInTheDocument();
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(proofRequests()).toHaveLength(0);
+    });
+
+    it("canonicalizes ?tab=chat immediately and skips attach-gate/meta probes on running linux-desktop sandboxes", async () => {
+      const fetchMock = global.fetch as unknown as jest.Mock;
+      window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=chat");
+      mockSearchGet.mockImplementation((key: string) => new URLSearchParams(window.location.search).get(key));
+      mockGetAgent.mockResolvedValue({
+        id: "agent_123",
+        type: "linux-desktop",
+        computer_profile: "linux-terminal",
+        name: "SANDBOX_PROFILE",
+        status: "running",
+        activity: null,
+        provisioned_at: "2027-01-01T00:00:00Z",
+        cpu: 1,
+        ram: 1,
+        computer_substrate: null,
+        deployment_mode: "hivra-managed",
+        chat_url: "https://sandbox.example.com",
+        api_token: "sandbox-token",
+      });
+
+      render(<AgentPage />);
+      expect(await screen.findByText("Manage panel")).toBeVisible();
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get("tab")).toBe("manage"));
+      expect(screen.queryByText(/Checking this computer/)).not.toBeInTheDocument();
+      expect(mockFetchAttachGate).not.toHaveBeenCalled();
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("sandbox.example.com/api/meta"))).toHaveLength(0);
+    });
+
+    it("preserves ?tab=files and Recents across stopped -> provisioning -> running so starting a stopped Linux computer lands on Files", async () => {
+      jest.useFakeTimers();
+      try {
+        window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=files");
+        mockSearchGet.mockImplementation((key: string) => new URLSearchParams(window.location.search).get(key));
+        const stopped = { ...LINUX_COMPUTER, status: "stopped", activity: null, chat_url: null, api_token: null };
+        const starting = { ...LINUX_COMPUTER, status: "provisioning", activity: "start", chat_url: null, api_token: null };
+        const running = { ...LINUX_COMPUTER, status: "running", activity: null, provisioned_at: "2027-01-01T00:00:00Z" };
+        mockGetAgent
+          .mockResolvedValueOnce(stopped)
+          .mockResolvedValueOnce(starting)
+          .mockResolvedValue(running);
+
+        const view = render(<AgentPage />);
+        expect(await screen.findByText("Manage panel")).toBeVisible();
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("files");
+        expect(lastTabFor("x-agent_123")).toBe("files");
+        view.rerender(<AgentPage />);
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("files");
+
+        await act(async () => { jest.advanceTimersByTime(SETTLED_AGENT_POLL_MS); });
+        expect(await screen.findByText(/Starting LINUX_COMPUTER/)).toBeVisible();
+        expect(screen.queryByText("Manage panel")).not.toBeVisible();
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("files");
+        expect(lastTabFor("x-agent_123")).toBe("files");
+
+        await act(async () => { jest.advanceTimersByTime(5000); });
+        expect(await screen.findByText("Files panel")).toBeVisible();
+        expect(screen.queryByText("Manage panel")).not.toBeVisible();
+        expect(new URLSearchParams(window.location.search).get("tab")).toBe("files");
+        expect(lastTabFor("x-agent_123")).toBe("files");
+      } finally {
+        mockGetAgent.mockReset();
+        jest.useRealTimers();
+      }
+    });
+
+    it("clears manageChosenFor on selectTab so a subsequent restart shows progress instead of Manage", async () => {
+      jest.useFakeTimers();
+      try {
+        window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=files");
+        // Keep requestedTab static so selectTab("files") is the sole path that clears manageChosenFor.
+        mockSearchGet.mockImplementation((key: string) => key === "tab" ? "files" : null);
+        const provisioning = {
+          ...LINUX_COMPUTER,
+          status: "provisioning",
+          activity: "provision",
+          provisioned_at: null,
+          chat_url: null,
+          api_token: null,
+        };
+        const running = { ...LINUX_COMPUTER, status: "running", activity: null, provisioned_at: "2027-01-01T00:00:00Z" };
+        const restarting = { ...running, status: "provisioning", activity: "restart" };
+        mockGetAgent
+          .mockResolvedValueOnce(provisioning)
+          .mockResolvedValueOnce(running)
+          .mockResolvedValue(restarting);
+
+        render(<AgentPage />);
+        expect(await screen.findByText(/Setting up LINUX_COMPUTER/)).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Open Manage" }));
+        expect(await screen.findByText("Manage panel")).toBeVisible();
+
+        await act(async () => { jest.advanceTimersByTime(5000); });
+        fireEvent.click(await findSurfaceButton("Files"));
+        expect(await screen.findByText("Files panel")).toBeVisible();
+
+        await act(async () => { jest.advanceTimersByTime(SETTLED_AGENT_POLL_MS); });
+        expect(await screen.findByText(/Restarting LINUX_COMPUTER/)).toBeVisible();
+        expect(screen.queryByText("Manage panel")).not.toBeVisible();
+      } finally {
+        mockGetAgent.mockReset();
+        jest.useRealTimers();
+      }
+    });
+
+    it("clears manageChosenFor on requestedTab deep-link navigation away from Manage before a later restart", async () => {
+      jest.useFakeTimers();
+      try {
+        let requested = "files";
+        window.history.replaceState(null, "", "/dashboard/agent/agent_123?tab=files");
+        mockSearchGet.mockImplementation((key: string) => key === "tab" ? requested : null);
+        const provisioning = {
+          ...LINUX_COMPUTER,
+          status: "provisioning",
+          activity: "provision",
+          provisioned_at: null,
+          chat_url: null,
+          api_token: null,
+        };
+        const running = { ...LINUX_COMPUTER, status: "running", activity: null, provisioned_at: "2027-01-01T00:00:00Z" };
+        const restarting = { ...running, status: "provisioning", activity: "restart" };
+        mockGetAgent
+          .mockResolvedValueOnce(provisioning)
+          .mockResolvedValueOnce(running)
+          .mockResolvedValue(restarting);
+
+        const view = render(<AgentPage />);
+        expect(await screen.findByText(/Setting up LINUX_COMPUTER/)).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Open Manage" }));
+        expect(await screen.findByText("Manage panel")).toBeVisible();
+
+        await act(async () => { jest.advanceTimersByTime(5000); });
+        requested = "box";
+        view.rerender(<AgentPage />);
+        expect(await screen.findByTitle("Terminal")).toBeVisible();
+
+        await act(async () => { jest.advanceTimersByTime(SETTLED_AGENT_POLL_MS); });
+        expect(await screen.findByText(/Restarting LINUX_COMPUTER/)).toBeVisible();
+        expect(screen.queryByText("Manage panel")).not.toBeVisible();
+      } finally {
+        mockGetAgent.mockReset();
+        jest.useRealTimers();
+      }
+    });
+
     it("never reads a desktop capability for it, and still does for Ubuntu Desktop", async () => {
       const fetchMock = global.fetch as unknown as jest.Mock;
       fetchMock.mockImplementation((input: unknown) => String(input) === "/api/hivra/agents/agent_123/remote-desktop"
@@ -3013,28 +3210,36 @@ describe("AgentPage", () => {
         mockSearchGet.mockImplementation((key: string) => new URLSearchParams(window.location.search).get(key));
         const stopped = { ...CONNECTED_UBUNTU, status: "stopped", activity: null };
         const starting = { ...CONNECTED_UBUNTU, status: "provisioning", activity: "start" };
+        const attachmentId = "77777777-7777-4777-8777-777777777777";
         mockGetAgent
           .mockResolvedValueOnce(stopped)
           .mockResolvedValueOnce(starting)
           .mockResolvedValue(CONNECTED_UBUNTU);
-        mockFetchAttachGate.mockResolvedValue(gateWith({ phase: "attached", installationId: INSTALLATION, agentName: "Codex" }));
+        mockFetchAttachGate.mockResolvedValue(gateWith({ id: attachmentId, phase: "attached", installationId: INSTALLATION, agentName: "Codex" }));
 
         const view = render(<AgentPage />);
         expect(await screen.findByText("Manage panel")).toBeVisible();
-        // While stopped, ?tab=chat stays intact instead of being rewritten to ?tab=manage.
+        // While stopped, ?tab=chat stays intact instead of being rewritten to ?tab=manage,
+        // and host Recents is not poisoned with "manage".
         expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+        expect(lastTabFor("x-agent_123")).toBeNull();
         view.rerender(<AgentPage />);
         expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+        expect(lastTabFor("x-agent_123")).toBeNull();
 
         await act(async () => { jest.advanceTimersByTime(SETTLED_AGENT_POLL_MS); });
         expect(await screen.findByText(/Starting UBUNTU/)).toBeVisible();
         expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+        expect(lastTabFor("x-agent_123")).toBeNull();
         view.rerender(<AgentPage />);
         expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
 
         await act(async () => { jest.advanceTimersByTime(5000); });
         expect(await screen.findByTestId("attached-chat")).toHaveTextContent(`Codex ${INSTALLATION} via https://box.example.com`);
         expect(new URLSearchParams(window.location.search).get("tab")).toBe("chat");
+        // Host Recents must not be overwritten with "manage" or "desktop" during the running attach check.
+        expect(lastTabFor("x-agent_123")).toBeNull();
+        expect(lastTabFor(`a-${attachmentId}`)).toBe("chat");
       } finally {
         mockGetAgent.mockReset();
         jest.useRealTimers();

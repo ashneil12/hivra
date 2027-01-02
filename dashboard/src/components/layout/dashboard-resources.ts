@@ -1,3 +1,4 @@
+import { isSandboxComputer } from "@/lib/agent-computers/agent-surfaces";
 import { resourceAttention, type ResourceAttention } from "@/lib/hivra/resource-attention";
 import { getAgent } from "@/lib/hivra/agent-catalog";
 import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
@@ -58,7 +59,8 @@ export function parseDashboardResources(value: unknown, source: DashboardResourc
       // Web Home's rule, so the sidebar, native shells and Home list a row in the same group.
       const kind = hivraResourceKind({ type, computer_profile: profileId });
       const profile = profileId ? getComputerTemplate(profileId) : undefined;
-      const isSandbox = type === "linux-terminal" || profileId === "linux-terminal";
+      const substrate = typeof row.computer_substrate === "string" ? row.computer_substrate : null;
+      const isSandbox = isSandboxComputer({ type, computerProfile: profileId, computerSubstrate: substrate });
       const computerQuery = kind !== "computer" ? ""
         : isSandbox ? "?tab=manage"
           : profile?.id === "windows" ? "?tab=desktop&open=fast"

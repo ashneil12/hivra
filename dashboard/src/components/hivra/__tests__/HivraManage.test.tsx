@@ -607,6 +607,60 @@ describe("HivraManage lifecycle guidance", () => {
     openSection("Resources");
     expect(within(screen.getByLabelText("Reserved CPU")).getByRole("button", { name: "0.5 CPU" })).toBeDisabled();
   });
+
+  it("labels sandbox profiles as Linux Sandbox and fails closed on unknown computer profiles without desktop or Ubuntu Desktop copy leaks", () => {
+    window.history.replaceState(null, "", "/dashboard/agent/agent_123");
+    const first = render(<HivraManage
+      agent={{ ...agent, type: "linux-desktop", computer_profile: "linux-terminal", computer_substrate: null } as unknown as HivraAgent}
+      def={getAgent("linux-desktop")}
+      plan={plan}
+      onChanged={jest.fn()}
+      onDestroyed={jest.fn()}
+      browserOn={false}
+    />);
+    expect(screen.getByText("Linux Sandbox · Hivra Cloud")).toBeInTheDocument();
+    expect(within(screen.getByRole("tabpanel", { name: "Overview" })).getByText("Linux Sandbox")).toBeInTheDocument();
+    expect(screen.queryByText(/Ubuntu Desktop/)).not.toBeInTheDocument();
+    openSection("Advanced");
+    expect(screen.getByText(/isolated Linux sandbox with shell and lifecycle controls\. No desktop is attached\./)).toBeInTheDocument();
+    expect(screen.queryByText(/authenticated desktop/i)).not.toBeInTheDocument();
+    first.unmount();
+
+    window.history.replaceState(null, "", "/dashboard/agent/agent_123");
+    const second = render(<HivraManage
+      agent={{ ...agent, type: "linux-terminal", computer_profile: null, computer_substrate: null } as unknown as HivraAgent}
+      def={getAgent("linux-terminal")}
+      plan={plan}
+      onChanged={jest.fn()}
+      onDestroyed={jest.fn()}
+      browserOn={false}
+    />);
+    expect(screen.getByText("Computer settings")).toBeInTheDocument();
+    expect(screen.getByText("Linux Sandbox · Hivra Cloud")).toBeInTheDocument();
+    openSection("Updates");
+    expect(screen.queryByText(/desktop stream disconnects/i)).not.toBeInTheDocument();
+    openSection("Advanced");
+    expect(screen.getByText(/No desktop is attached\./)).toBeInTheDocument();
+    second.unmount();
+
+    window.history.replaceState(null, "", "/dashboard/agent/agent_123");
+    render(<HivraManage
+      agent={{ ...agent, type: "linux-desktop", computer_profile: "plan9", computer_substrate: "proxmox-kvm" } as unknown as HivraAgent}
+      def={getAgent("linux-desktop")}
+      plan={plan}
+      onChanged={jest.fn()}
+      onDestroyed={jest.fn()}
+      browserOn={false}
+    />);
+    expect(screen.getByText("Linux computer · Hivra Cloud")).toBeInTheDocument();
+    expect(within(screen.getByRole("tabpanel", { name: "Overview" })).getByText("Linux computer")).toBeInTheDocument();
+    expect(screen.queryByText(/Ubuntu Desktop/)).not.toBeInTheDocument();
+    openSection("Updates");
+    expect(screen.queryByText(/desktop stream disconnects/i)).not.toBeInTheDocument();
+    openSection("Advanced");
+    expect(screen.getByText(/No desktop is attached\./)).toBeInTheDocument();
+    expect(screen.queryByText(/authenticated desktop/i)).not.toBeInTheDocument();
+  });
   it.each([
     { profile: "windows" as const, name: "Windows" },
     { profile: "omarchy" as const, name: "Omarchy" },

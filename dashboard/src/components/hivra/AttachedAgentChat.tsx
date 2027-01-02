@@ -15,6 +15,7 @@ import { HivraLogin } from "@/components/hivra/HivraLogin";
 import { useChatReadiness } from "@/components/hivra/useChatReadiness";
 import { ATTACH_RUNTIME_NAME } from "@/lib/agent-computers/attach-plan";
 import { fetchAttachGate } from "@/lib/agent-computers/attach-client";
+import { isSandboxComputer } from "@/lib/agent-computers/agent-surfaces";
 import { ATTACHED_AGENTS_CHANGED_EVENT, type AttachedAgentChatTarget } from "@/lib/agent-computers/attached-agent-surface";
 import type { HivraAgent } from "@/lib/hivra/agent-api";
 
@@ -25,9 +26,11 @@ import type { HivraAgent } from "@/lib/hivra/agent-api";
  * computer's attach gate (where attach is not offered the gate is a 404 and
  * the target stays null), and again whenever Manage announces a change.
  */
-export function useAttachedAgentChatRead(agent: Pick<HivraAgent, "id" | "type" | "status"> | null, id: string):
-{ target: AttachedAgentChatTarget | null; checking: boolean } {
-  const eligible = Boolean(agent && agent.id === id && agent.type === "linux-desktop" && agent.status === "running");
+export function useAttachedAgentChatRead(
+  agent: (Pick<HivraAgent, "id" | "type" | "status"> & { computer_profile?: string | null; computer_substrate?: string | null }) | null,
+  id: string,
+): { target: AttachedAgentChatTarget | null; checking: boolean } {
+  const eligible = Boolean(agent && agent.id === id && agent.type === "linux-desktop" && !isSandboxComputer(agent) && agent.status === "running");
   const [version, setVersion] = useState(0);
   const [read, setRead] = useState<{ id: string; value: AttachedAgentChatTarget | null } | null>(null);
   useEffect(() => {
