@@ -7,6 +7,7 @@ jest.mock("@/lib/hivra/paid-kvm-sleep-availability", () => ({
 
 import { paidKvmSleepAvailable } from "@/lib/hivra/paid-kvm-sleep-availability";
 import { buildLlmsTxt, PUBLIC_REPOSITORY_URL } from "@/lib/llms-txt";
+import { resetRateLimitStoreForTest } from "@/lib/rate-limit";
 import { SITE_URL } from "@/lib/seo-urls";
 import { GET, HEAD } from "../route";
 
@@ -34,9 +35,21 @@ function makeRequest(
 const originalAuthMode = process.env.HIVRA_AUTH_MODE;
 const originalPublicAuthMode = process.env.NEXT_PUBLIC_HIVRA_AUTH_MODE;
 const originalRootInstaller = process.env.HIVRA_ROOT_INSTALLER_ENABLED;
+const originalTrustForwarded = process.env.HIVRA_TRUST_FORWARDED_HEADERS;
+const originalVercel = process.env.VERCEL;
+
+beforeEach(() => {
+  resetRateLimitStoreForTest();
+  delete process.env.HIVRA_AUTH_MODE;
+  delete process.env.NEXT_PUBLIC_HIVRA_AUTH_MODE;
+  delete process.env.HIVRA_ROOT_INSTALLER_ENABLED;
+  delete process.env.HIVRA_TRUST_FORWARDED_HEADERS;
+  delete process.env.VERCEL;
+});
 
 afterEach(() => {
   jest.clearAllMocks();
+  resetRateLimitStoreForTest();
   mockedPaidSleep.mockResolvedValue(false);
   if (originalAuthMode === undefined) delete process.env.HIVRA_AUTH_MODE;
   else process.env.HIVRA_AUTH_MODE = originalAuthMode;
@@ -44,16 +57,20 @@ afterEach(() => {
   else process.env.NEXT_PUBLIC_HIVRA_AUTH_MODE = originalPublicAuthMode;
   if (originalRootInstaller === undefined) delete process.env.HIVRA_ROOT_INSTALLER_ENABLED;
   else process.env.HIVRA_ROOT_INSTALLER_ENABLED = originalRootInstaller;
+  if (originalTrustForwarded === undefined) delete process.env.HIVRA_TRUST_FORWARDED_HEADERS;
+  else process.env.HIVRA_TRUST_FORWARDED_HEADERS = originalTrustForwarded;
+  if (originalVercel === undefined) delete process.env.VERCEL;
+  else process.env.VERCEL = originalVercel;
 });
 
 describe("/hivra.txt route", () => {
   it("serves canonical SUITE_TIER_QUOTAS and honest Stage A copy with zero banned terms", async () => {
-    delete process.env.HIVRA_ROOT_INSTALLER_ENABLED;
     const res = await GET(makeRequest());
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("vary")).toBe("Host");
     expect(res.headers.get("cache-control")).toBe(
       "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
     );
@@ -99,31 +116,75 @@ describe("/hivra.txt route", () => {
     expect(headRes.headers.get("content-type")).toBe(getRes.headers.get("content-type"));
     expect(headRes.headers.get("content-length")).toBe(getRes.headers.get("content-length"));
     expect(headRes.headers.get("cache-control")).toBe(getRes.headers.get("cache-control"));
+    expect(headRes.headers.get("vary")).toBe(getRes.headers.get("vary"));
     expect(await headRes.text()).toBe("");
   });
 
-  it("switches to private, no-store on noIndex host, x-forwarded-host, or dynamic paidSleep", async () => {
+  it("ignores untrusted x-forwarded-host when VERCEL and HIVRA_TRUST_FORWARDED_HEADERS are unset", async () => {
+    const res = await GET(
+      makeRequest(`${SITE_URL}/hivra.txt`, { "x-forwarded-host": "spoof.vercel.app" }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe(
+      "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+    );
+    expect(res.headers.get("vary")).toBe("Host");
+    expect(res.headers.get("x-robots-tag")).toBeNull();
+  });
+
+  it("extracts the rightmost x-forwarded-host hop and sets Vary when forwarded headers are trusted", async () => {
+    process.env.HIVRA_TRUST_FORWARDED_HEADERS = "true";
+    const canaryHopRes = await GET(
+      makeRequest("http://127.0.0.1:3000/hivra.txt", {
+        "x-forwarded-host": "attacker.example, canary.hermesos.cloud",
+      }),
+    );
+    expect(canaryHopRes.status).toBe(200);
+    expect(canaryHopRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(canaryHopRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(canaryHopRes.headers.get("vary")).toBe("Host, X-Forwarded-Host");
+
+    const publicRightmostRes = await GET(
+      makeRequest(`${SITE_URL}/hivra.txt`, {
+        "x-forwarded-host": "spoof.vercel.app, hivra.cloud",
+      }),
+    );
+    expect(publicRightmostRes.status).toBe(200);
+    expect(publicRightmostRes.headers.get("cache-control")).toBe(
+      "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+    );
+    expect(publicRightmostRes.headers.get("x-robots-tag")).toBeNull();
+    expect(publicRightmostRes.headers.get("vary")).toBe("Host, X-Forwarded-Host");
+
+    delete process.env.HIVRA_TRUST_FORWARDED_HEADERS;
+    process.env.VERCEL = "1";
+    const vercelHopRes = await GET(
+      makeRequest("http://127.0.0.1:3000/hivra.txt", {
+        "x-forwarded-host": "attacker.example, preview.vercel.app",
+      }),
+    );
+    expect(vercelHopRes.status).toBe(200);
+    expect(vercelHopRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(vercelHopRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(vercelHopRes.headers.get("vary")).toBe("Host, X-Forwarded-Host");
+  });
+
+  it("switches to private, no-store on noIndex host or dynamic paidSleep", async () => {
     const previewRes = await GET(makeRequest("https://preview.vercel.app/hivra.txt"));
     expect(previewRes.status).toBe(200);
     expect(previewRes.headers.get("cache-control")).toBe("private, no-store");
     expect(previewRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
-
-    const forwardedRes = await GET(
-      makeRequest(`${SITE_URL}/hivra.txt`, { "x-forwarded-host": "preview.vercel.app" }),
-    );
-    expect(forwardedRes.status).toBe(200);
-    expect(forwardedRes.headers.get("cache-control")).toBe("private, no-store");
-    expect(forwardedRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
 
     mockedPaidSleep.mockResolvedValueOnce(true);
     const sleepRes = await GET(makeRequest());
     expect(sleepRes.headers.get("cache-control")).toBe("private, no-store");
   });
 
-  it("fails closed to paidSleep=false (200) if paidKvmSleepAvailable rejects", async () => {
+  it("fails closed to paidSleep=false with private, no-store if paidKvmSleepAvailable rejects", async () => {
     mockedPaidSleep.mockRejectedValueOnce(new Error("supabase outage"));
     const res = await GET(makeRequest());
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
     const body = await res.text();
     expect(body).not.toContain("plus idle sleep");
   });

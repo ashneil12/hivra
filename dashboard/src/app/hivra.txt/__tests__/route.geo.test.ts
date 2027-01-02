@@ -11,15 +11,29 @@ jest.mock("@/lib/hivra/paid-kvm-sleep-availability", () => ({
   paidKvmSleepAvailable: jest.fn(async () => false),
 }));
 
+import { resetRateLimitStoreForTest } from "@/lib/rate-limit";
 import { GET } from "../route";
 
 const TOKEN_WORDS = /\$HIVRA|\$HermesOS|tokenomics|\btokens?\b|\bBankr\b/i;
 
 const originalTokenSurfaces = process.env.HIVRA_NEW_TOKEN_SURFACES;
+const originalAuthMode = process.env.HIVRA_AUTH_MODE;
+const originalPublicAuthMode = process.env.NEXT_PUBLIC_HIVRA_AUTH_MODE;
+
+beforeEach(() => {
+  resetRateLimitStoreForTest();
+  delete process.env.HIVRA_AUTH_MODE;
+  delete process.env.NEXT_PUBLIC_HIVRA_AUTH_MODE;
+});
 
 afterEach(() => {
+  resetRateLimitStoreForTest();
   if (originalTokenSurfaces === undefined) delete process.env.HIVRA_NEW_TOKEN_SURFACES;
   else process.env.HIVRA_NEW_TOKEN_SURFACES = originalTokenSurfaces;
+  if (originalAuthMode === undefined) delete process.env.HIVRA_AUTH_MODE;
+  else process.env.HIVRA_AUTH_MODE = originalAuthMode;
+  if (originalPublicAuthMode === undefined) delete process.env.NEXT_PUBLIC_HIVRA_AUTH_MODE;
+  else process.env.NEXT_PUBLIC_HIVRA_AUTH_MODE = originalPublicAuthMode;
 });
 
 describe("/hivra.txt pure-fiat geo firewall", () => {

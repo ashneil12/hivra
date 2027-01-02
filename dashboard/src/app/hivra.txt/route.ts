@@ -24,11 +24,23 @@ function isRootInstallerEnabled(): boolean {
   return raw === "true" || raw === "1";
 }
 
-function isRequestNoIndexHost(request: Request): boolean {
-  return (
-    isNoIndexHost(request.headers.get("x-forwarded-host")) ||
-    isNoIndexHost(request.headers.get("host"))
-  );
+function shouldTrustForwardedHeaders(): boolean {
+  return process.env.HIVRA_TRUST_FORWARDED_HEADERS === "true" || process.env.VERCEL === "1";
+}
+
+function rightmostForwardedHost(request: Request): string | null {
+  const forwardedHosts = (request.headers.get("x-forwarded-host") || "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  return forwardedHosts[forwardedHosts.length - 1] ?? null;
+}
+
+function isRequestNoIndexHost(request: Request, trustForwarded: boolean): boolean {
+  if (trustForwarded && isNoIndexHost(rightmostForwardedHost(request))) {
+    return true;
+  }
+  return isNoIndexHost(request.headers.get("host"));
 }
 
 async function handleHivraTxt(request: Request, isHead: boolean): Promise<Response> {
@@ -47,7 +59,8 @@ async function handleHivraTxt(request: Request, isHead: boolean): Promise<Respon
     });
   }
 
-  const noIndexHost = isRequestNoIndexHost(request);
+  const trustForwarded = shouldTrustForwardedHeaders();
+  const noIndexHost = isRequestNoIndexHost(request, trustForwarded);
   const rate = enforceRateLimit(`hivra_txt:${getIP(request)}`, {
     limit: 120,
     windowMs: 60_000,
@@ -73,10 +86,12 @@ async function handleHivraTxt(request: Request, isHead: boolean): Promise<Respon
   }
 
   let paidSleep = false;
+  let paidSleepFailed = false;
   try {
     paidSleep = await paidKvmSleepAvailable();
   } catch {
     paidSleep = false;
+    paidSleepFailed = true;
   }
 
   const rootInstallerEnabled = isRootInstallerEnabled();
@@ -86,10 +101,12 @@ async function handleHivraTxt(request: Request, isHead: boolean): Promise<Respon
     paidSleep,
   });
 
+  const isPrivate = noIndexHost || paidSleep || paidSleepFailed;
   const headers: Record<string, string> = {
     "Content-Type": "text/plain; charset=utf-8",
     "Content-Length": String(Buffer.byteLength(body, "utf8")),
-    "Cache-Control": noIndexHost || paidSleep ? PRIVATE_NO_STORE : PUBLIC_CACHE_CONTROL,
+    "Cache-Control": isPrivate ? PRIVATE_NO_STORE : PUBLIC_CACHE_CONTROL,
+    Vary: trustForwarded ? "Host, X-Forwarded-Host" : "Host",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   };
