@@ -16,7 +16,7 @@ import {
   type HivraAgentExecutionContext,
 } from "@/lib/hivra/agent-execution-context";
 import {
-  agentPostReadySeedNeeds,
+  hasAgentPostReadySeedNeeds,
   runAgentPostReadySeedsOnce,
 } from "@/lib/hivra/agent-bootstrap-upkeep";
 import { runAfterResponse } from "@/lib/hivra/after-response";
@@ -196,19 +196,27 @@ export async function POST(req: NextRequest) {
 
     let converged = false;
     let targetAgent = updatedAgent as Record<string, unknown>;
+    let hasScopedTarget = true;
     const isTerminalCallbackStage = stage === "ready" || stage === "failed";
     if (isTerminalCallbackStage && usedRpc) {
-      const { data: freshAgent } = await supabaseAdmin
+      const { data: freshAgent, error: freshError } = await supabaseAdmin
         .from("hivra_agents")
         .select("*")
         .eq("id", agentId)
+        .eq("operation_id", operationId)
+        .eq("operation_kind", "provision")
         .maybeSingle();
-      if (freshAgent && typeof freshAgent === "object") {
+      if (freshError || !freshAgent || typeof freshAgent !== "object") {
+        hasScopedTarget = false;
+      } else {
         targetAgent = freshAgent as Record<string, unknown>;
       }
     }
     if (
       isTerminalCallbackStage &&
+      hasScopedTarget &&
+      String(targetAgent.operation_id ?? "") === operationId &&
+      targetAgent.operation_kind === "provision" &&
       (targetAgent.status === "provisioning" || targetAgent.status === "starting")
     ) {
       try {
@@ -224,14 +232,20 @@ export async function POST(req: NextRequest) {
           ownerId,
           targetAgent,
           getExecutionContext,
+          { bypassCallbackThrottle: true },
         );
         converged =
           "agent" in poll &&
           (poll.agent.status === "running" || poll.agent.status === "error");
-        if (stage === "ready" && "agent" in poll && poll.agent.status === "running") {
+        if (
+          stage === "ready" &&
+          "agent" in poll &&
+          !poll.stop &&
+          poll.agent.status === "running" &&
+          poll.agent.desired_state !== "deleted"
+        ) {
           const runningAgent = poll.agent;
-          const needs = agentPostReadySeedNeeds(runningAgent);
-          if (needs.needsBootstrap || needs.needsBankrSkills || needs.needsTemplateSkills) {
+          if (hasAgentPostReadySeedNeeds(runningAgent)) {
             try {
               runAfterResponse(
                 async () => {

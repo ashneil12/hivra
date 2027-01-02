@@ -321,6 +321,11 @@ export function agentPostReadySeedNeeds(agent: Record<string, unknown>): {
   };
 }
 
+export function hasAgentPostReadySeedNeeds(agent: Record<string, unknown>): boolean {
+  const { needsBootstrap, needsBankrSkills, needsTemplateSkills } = agentPostReadySeedNeeds(agent);
+  return needsBootstrap || needsBankrSkills || needsTemplateSkills;
+}
+
 /**
  * Single-flight post-ready bootstrap & skills seeder shared between the
  * host-pushed `ready` callback and `GET /api/hivra/agents/[id]`.
@@ -373,17 +378,7 @@ export async function runAgentBootstrapUpkeep(
   userId: string,
   getExecCtx: () => Promise<HivraAgentExecutionContext>,
 ): Promise<boolean> {
-  if (agent.status !== "running" || !agent.ip) return false;
-  const needsBootstrap = !agent.bootstrapped_at && agent.type !== "linux-desktop";
-  const needsSkills = !agent.bankr_skills_seeded_at;
-  const needsTemplateSkills = !agent.template_skills_seeded_at && coerceSkillIds(agent.template_skills).length > 0;
-  if (!needsBootstrap && !needsSkills && !needsTemplateSkills) return false;
-
+  if (!hasAgentPostReadySeedNeeds(agent)) return false;
   const execCtx = await getExecCtx();
-  const results = await Promise.all([
-    needsBootstrap ? maybeSeedBootstrap(agent, userId, execCtx) : false,
-    needsSkills ? maybeSeedBankrSkills(agent, userId, execCtx) : false,
-    needsTemplateSkills ? maybeSeedTemplateSkills(agent, userId, execCtx) : false,
-  ]);
-  return results.some(Boolean);
+  return runAgentPostReadySeedsOnce(agent, userId, execCtx);
 }

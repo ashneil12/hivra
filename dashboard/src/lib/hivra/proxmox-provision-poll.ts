@@ -20,6 +20,7 @@ import {
 import {
   clearProxmoxProvisionPollThrottle,
   evaluateCallbackBackedPollThrottle,
+  extractPayloadProvisionStage,
   resetProxmoxProvisionPollThrottleForTests,
 } from "@/lib/hivra/provision-poll-throttle";
 
@@ -80,8 +81,10 @@ export async function advanceProxmoxProvisionPoll(
   userId: string,
   agent: AgentRow,
   getExecutionContext: () => Promise<HivraAgentExecutionContext>,
+  options?: { bypassCallbackThrottle?: boolean },
 ): Promise<ProvisionPollResult> {
   if (!supabaseAdmin) return fail("Database not configured", 500);
+  const admin = supabaseAdmin;
   let current = agent;
     if (current.status === "provisioning" && current.vmid) {
       const convergenceOperationKind =
@@ -181,11 +184,13 @@ export async function advanceProxmoxProvisionPoll(
         current.operation_payload && typeof current.operation_payload === "object"
           ? current.operation_payload as Record<string, unknown>
           : null;
-      const throttleDecision = evaluateCallbackBackedPollThrottle({
-        convergenceOperationKind,
-        pollKey: callbackPollKey,
-        payload: compatibilityPayload,
-      });
+      const throttleDecision = options?.bypassCallbackThrottle
+        ? { throttle: false as const, payloadStage: extractPayloadProvisionStage(compatibilityPayload) }
+        : evaluateCallbackBackedPollThrottle({
+            convergenceOperationKind,
+            pollKey: callbackPollKey,
+            payload: compatibilityPayload,
+          });
       if (throttleDecision.throttle) {
         return {
           agent: {
@@ -612,7 +617,7 @@ fi` : ""}`;
             const recordCollectorTask = async () => {
               if (!collectorInstall) return;
               try {
-                const recorded = await recordCollectorInstallResult(supabaseAdmin, {
+                const recorded = await recordCollectorInstallResult(admin, {
                   agentId: String(current.id),
                   userId,
                   status: collectorInstall.status,
@@ -673,19 +678,24 @@ fi` : ""}`;
                 agentName: typeof current.name === "string" ? current.name : null,
               }).catch(() => undefined);
             };
-            const [, , , , reloadResult] = await Promise.all([
-              cleanupSecretTask(),
-              recordCollectorTask(),
-              logHivraAgentEvent({ userId, event: "provisioned", agentId: current.id, agentType: current.type, detail: { vmid: current.vmid } }),
-              activationTelemetryTask(),
-              supabaseAdmin
-                .from("hivra_agents")
-                .select("*")
-                .eq("id", current.id)
-                .eq("user_id", userId)
-                .single(),
-            ]);
-            const { data: updated, error: reloadError } = reloadResult;
+            const [cleanupOutcome, collectorOutcome, eventOutcome, telemetryOutcome, reloadOutcome] =
+              await Promise.allSettled([
+                cleanupSecretTask(),
+                recordCollectorTask(),
+                logHivraAgentEvent({ userId, event: "provisioned", agentId: current.id, agentType: current.type, detail: { vmid: current.vmid } }),
+                activationTelemetryTask(),
+                admin
+                  .from("hivra_agents")
+                  .select("*")
+                  .eq("id", current.id)
+                  .eq("user_id", userId)
+                  .single(),
+              ]);
+            for (const outcome of [cleanupOutcome, collectorOutcome, eventOutcome, telemetryOutcome]) {
+              if (outcome.status === "rejected") throw outcome.reason;
+            }
+            if (reloadOutcome.status === "rejected") throw reloadOutcome.reason;
+            const { data: updated, error: reloadError } = reloadOutcome.value;
             if (reloadError || !updated) {
               throw new Error("Could not reload the completed provision result");
             }
