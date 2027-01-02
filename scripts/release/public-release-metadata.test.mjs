@@ -334,6 +334,7 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
   const approvedActionReferences = new Set([
     'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9',
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131',
     'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
     'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
     'astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d',
@@ -419,7 +420,21 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
   ], 'the suite-repo sync workflow only uses the reviewed checkout and setup-node actions');
-  assert.equal(actionCount, 65, 'review the complete workflow action inventory when it changes');
+  // 74: release-hivra-cli.yml adds checkout, setup-node, and upload-artifact for
+  // sign-release, plus checkout, setup-node, and download-artifact for both
+  // verify-cross-os and publish-github-release (keeping minimal contents perms).
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/release-hivra-cli.yml'), 'release-hivra-cli.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131',
+  ], 'the CLI release workflow only uses the reviewed checkout, setup-node, upload-artifact, and download-artifact actions');
+  assert.equal(actionCount, 74, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {
