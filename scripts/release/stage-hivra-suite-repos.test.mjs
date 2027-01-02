@@ -145,7 +145,11 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
           );
         }
         assert.doesNotMatch(readme, /[\u2014\u2013]/);
+        assert.match(readme, /docs\/assets\/hero-dark\.png/);
+        assert.match(readme, /docs\/assets\/hero-light\.png/);
         assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/hero-dark.png")), true);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/hero-light.png")), true);
 
         const memHelpOut = execFileSync(
           process.execPath,
@@ -174,12 +178,14 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         const packFiles = JSON.parse(
           execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: stagedRepoDir, encoding: "utf8" }),
         )[0].files.map((f) => f.path);
-        assert.equal(packFiles.includes("docs/assets/demo.gif"), false, "docs/assets/demo.gif must stay out of npm tarball");
+        assert.equal(packFiles.some((p) => p.startsWith("docs/assets/")), false, "docs/assets/ must stay out of npm tarball");
       }
 
       if (entry1.repoName === "hivra-fleet") {
         const readme = fs.readFileSync(path.join(stagedRepoDir, "README.md"), "utf8");
         assert.match(readme, /docs\/assets\/demo\.gif/);
+        assert.match(readme, /docs\/assets\/hero-dark\.png/);
+        assert.match(readme, /docs\/assets\/hero-light\.png/);
         assert.match(readme, /bin\/hivra-fleet\.mjs/);
         assert.match(readme, /hivra_connector\.py/);
         assert.doesNotMatch(readme, /npx\s+(?:-y\s+)?@hivra\//);
@@ -235,18 +241,22 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
           { code: 2, signal: null },
         );
         assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/hero-dark.png")), true);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/hero-light.png")), true);
 
         const packFiles = JSON.parse(
           execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: stagedRepoDir, encoding: "utf8" }),
         )[0].files.map((f) => f.path);
         assert.equal(packFiles.includes("bin/hivra-fleet.mjs"), true, "bin/hivra-fleet.mjs must be packed");
-        assert.equal(packFiles.includes("docs/assets/demo.gif"), false, "docs/assets/demo.gif must stay out of npm tarball");
+        assert.equal(packFiles.some((p) => p.startsWith("docs/assets/")), false, "docs/assets/ must stay out of npm tarball");
       }
 
       if (["hivra-vault", "hivra-mesh", "hivra-beam", "hivra-verify"].includes(entry1.repoName)) {
         const readme = fs.readFileSync(path.join(stagedRepoDir, "README.md"), "utf8");
         const binRel = `bin/${entry1.repoName}.mjs`;
         assert.match(readme, /docs\/assets\/demo\.gif/);
+        assert.match(readme, /docs\/assets\/hero-dark\.png/);
+        assert.match(readme, /docs\/assets\/hero-light\.png/);
         assert.match(readme, new RegExp(binRel.replace(".", "\\.")));
         assert.match(readme, /npm install -g \./);
         assert.match(readme, /## Self-Host Free vs\. Hivra Cloud/);
@@ -266,6 +276,8 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
         assert.equal(fs.existsSync(binPath), true, `${binRel} must exist in staged ${entry1.repoName}`);
         assert.notEqual(fs.statSync(binPath).mode & 0o111, 0, `${binRel} must be executable`);
         assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/demo.gif")), true, `docs/assets/demo.gif must exist in staged ${entry1.repoName}`);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/hero-dark.png")), true, `docs/assets/hero-dark.png must exist in staged ${entry1.repoName}`);
+        assert.equal(fs.existsSync(path.join(stagedRepoDir, "docs/assets/hero-light.png")), true, `docs/assets/hero-light.png must exist in staged ${entry1.repoName}`);
 
         const helpOut = execFileSync(process.execPath, [binPath, "--help"], { encoding: "utf8" });
         assert.match(helpOut, /https:\/\/hivra\.cloud/);
@@ -274,7 +286,33 @@ test("stageHivraSuiteRepos stages all in-repo suite tools deterministically, pas
           execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: stagedRepoDir, encoding: "utf8" }),
         )[0].files.map((f) => f.path);
         assert.equal(packFiles.includes(binRel), true, `${binRel} must be packed in tarball`);
-        assert.equal(packFiles.includes("docs/assets/demo.gif"), false, "docs/assets/demo.gif must stay out of npm tarball");
+        assert.equal(packFiles.some((p) => p.startsWith("docs/assets/")), false, "docs/assets/ must stay out of npm tarball");
+
+        if (entry1.repoName === "hivra-verify") {
+          assert.equal(
+            fs.existsSync(path.join(stagedRepoDir, "services/hivra-cli/src/cua")),
+            false,
+            "hivra-verify must not bundle unrelated services/hivra-cli/src/cua files",
+          );
+          assert.equal(
+            packFiles.some((p) => p.startsWith("services/hivra-cli/src/cua/")),
+            false,
+            "hivra-verify npm tarball must not include cua/ files",
+          );
+        }
+
+        if (entry1.repoName === "hivra-mesh") {
+          for (const stagedEntry of entry1.files) {
+            if (stagedEntry.path.endsWith(".mjs") && (stagedEntry.path.startsWith("bin/") || stagedEntry.path.startsWith("services/"))) {
+              const src = fs.readFileSync(path.join(stagedRepoDir, stagedEntry.path), "utf8");
+              assert.equal(
+                src.includes("hivra mesh "),
+                false,
+                `Standalone hivra-mesh file ${stagedEntry.path} must not contain monorepo 'hivra mesh ' hints`,
+              );
+            }
+          }
+        }
 
         if (["hivra-mesh", "hivra-beam", "hivra-verify"].includes(entry1.repoName)) {
           assert.equal(
@@ -534,6 +572,36 @@ test("stageSingleSuiteRepo rejects tarballs leaking CI/test files and cleans up 
       /forbidden CI\/test files/,
     );
     assert.equal(fs.existsSync(leakyOut), false, "Failed npm pack verification must remove --out");
+
+    // 3. Package leaking docs/assets/* into npm pack tarball -> rejected & cleaned up
+    const mediaPackDrive = path.join(parent, "media-pack-drive");
+    fs.mkdirSync(path.join(mediaPackDrive, "docs/assets"), { recursive: true });
+    fs.writeFileSync(
+      path.join(mediaPackDrive, "package.json"),
+      JSON.stringify({
+        name: "@hivra/drive",
+        version: "0.1.0",
+        files: ["README.md", "docs/"],
+        scripts: { test: "node -e 'process.exit(0)'" },
+      }),
+    );
+    fs.writeFileSync(path.join(mediaPackDrive, "README.md"), "# hivra-drive\n");
+    fs.writeFileSync(
+      path.join(mediaPackDrive, "docs/assets/demo.gif"),
+      Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.from([1, 0, 1, 0, 0, 0, 0, 0x3b])]),
+    );
+    const mediaLeakyOut = path.join(parent, "media-leaky-out");
+    assert.throws(
+      () =>
+        stageSingleSuiteRepo("hivra-drive", {
+          outDir: mediaLeakyOut,
+          driveSourceDir: mediaPackDrive,
+          verify: true,
+          runGitleaks: false,
+        }),
+      /forbidden docs\/assets media files/,
+    );
+    assert.equal(fs.existsSync(mediaLeakyOut), false, "Failed docs/assets pack verification must remove --out");
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }

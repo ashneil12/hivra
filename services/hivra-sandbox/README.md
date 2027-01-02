@@ -1,11 +1,21 @@
-# hivra-sandbox
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />
+    <img src="docs/assets/hero-dark.png" alt="Hivra Sandbox: LUKS2 encrypted agent machines with offline Ed25519 attestation" width="860" />
+  </picture>
+</p>
 
-Launch per-instance LUKS2 encrypted cloud computers and isolated cloud sandboxes with zero standing operator access across Hetzner, AWS, GCP, DigitalOcean, Proxmox / bare-metal Linux, and Hivra Cloud.
+# Hivra Sandbox
+
+If an AI agent can run shell commands on your codebase, you deserve cryptographic proof of who can see inside that machine.
+
+Hivra Sandbox launches per-instance LUKS2 encrypted cloud sandboxes across AWS, GCP, DigitalOcean, bare-metal Linux, and Hivra Cloud with zero standing operator access, revocable break-glass keys, and offline-verifiable audit chains, plus an opt-in hardware-attested Confidential Compute tier (AMD SEV-SNP / Intel TDX).
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="Hivra Sandbox CLI providers, honest encryption tiers, and offline cryptographic verification demo" width="860" />
+  <img src="docs/assets/demo.gif" alt="Hivra Sandbox CLI providers, tiers, offline Ed25519 attestation, and hash-chained audit verification demo" width="860" />
   <br />
-  <sub>Real CLI execution: <code>hivra-sandbox providers</code>, honest Tier 1 vs Tier 2 security guarantees, pinned offline Ed25519 lockdown receipt attestation, and tamper-evident SHA-256 audit chain verification.</sub>
+  <sub>Real CLI execution: <code>hivra-sandbox providers</code>, <code>tiers</code>, offline Ed25519 <code>attestation verify</code>, and hash-chained <code>audit verify</code>.</sub>
 </p>
 
 ## Two Honest Security Tiers
@@ -173,9 +183,9 @@ Every Hivra module works standalone with zero account required, or together insi
 | [`hivra-cloud/hivra`](https://github.com/hivra-cloud/hivra) | Self-hostable control plane, local-first CLI, desktop app, and full suite monorepo |
 | [`hivra-cloud/hivra-drive`](https://github.com/hivra-cloud/hivra-drive) | Agent-native file drive, local sync, and MCP server |
 | [`hivra-cloud/hivra-memory`](https://github.com/hivra-cloud/hivra-memory) | Cross-agent persistent memory, local knowledge graph, and MCP bridge |
-| [`hivra-cloud/hivra-fleet`](https://github.com/hivra-cloud/hivra-fleet) | Spare-laptop Host Mode daemon, LAN/tailnet discovery, and NAT-friendly host connector |
+| [`hivra-cloud/hivra-fleet`](https://github.com/hivra-cloud/hivra-fleet) | Spare-laptop Host Mode service, LAN/tailnet discovery, and NAT-friendly host connector |
 | **[`hivra-cloud/hivra-sandbox`](https://github.com/hivra-cloud/hivra-sandbox)** (this repo) | Multi-provider isolated agent sandboxes, attestation verification, and audit chains |
 | [`hivra-cloud/hivra-vault`](https://github.com/hivra-cloud/hivra-vault) | Deterministic secret redaction, capability file broker, and SSRF-safe egress proxy |
 | [`hivra-cloud/hivra-mesh`](https://github.com/hivra-cloud/hivra-mesh) | Local multi-agent peer discovery, presence, wake queueing, and artifact relay |
-| [`hivra-cloud/hivra-beam`](https://github.com/hivra-cloud/hivra-beam) | Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY daemon |
+| [`hivra-cloud/hivra-beam`](https://github.com/hivra-cloud/hivra-beam) | Secret-safe workspace bundles, local-to-cloud session moves, and Go PTY session runner |
 | [`hivra-cloud/hivra-verify`](https://github.com/hivra-cloud/hivra-verify) | Machine-checkable goal contracts, diff audits, browser QA receipts, and failure ledgers |

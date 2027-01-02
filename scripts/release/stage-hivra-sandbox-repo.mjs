@@ -400,6 +400,19 @@ export function stageHivraSandboxRepo({
       if (!readmeText.includes("docs/assets/demo.gif")) {
         throw new Error("Standalone README.md must reference docs/assets/demo.gif.");
       }
+      for (const heroRel of ["docs/assets/hero-dark.png", "docs/assets/hero-light.png"]) {
+        const heroEntry = stagedEntries.find((e) => e.path === heroRel);
+        if (!heroEntry) {
+          throw new Error(`Standalone hivra-sandbox requires ${heroRel} to be staged.`);
+        }
+        const heroBytes = readFileSync(path.join(stageDir, heroRel));
+        if (!isVerifiedMediaAsset(heroRel, heroBytes)) {
+          throw new Error(`Staged ${heroRel} failed PNG magic-byte validation.`);
+        }
+        if (!readmeText.includes(heroRel)) {
+          throw new Error(`Standalone README.md must reference ${heroRel}.`);
+        }
+      }
     }
 
     const binEntry = stagedEntries.find((e) => e.path === "bin/hivra-sandbox.mjs");

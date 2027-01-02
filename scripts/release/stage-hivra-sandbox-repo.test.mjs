@@ -67,10 +67,12 @@ test("stageHivraSandboxRepo stages deterministically with demo.gif excluded from
     // Byte-for-byte deterministic manifest hash across two independent stage runs
     assert.equal(r1.manifest.manifestSha256, r2.manifest.manifestSha256);
 
-    // Confirm docs/assets/demo.gif is staged (<= 3 MB) and bin/hivra-sandbox.mjs is executable (755)
+    // Confirm docs/assets/demo.gif and hero-{dark,light}.png are staged and bin/hivra-sandbox.mjs is executable (755)
     const demoEntry = r1.manifest.files.find((f) => f.path === "docs/assets/demo.gif");
     assert.ok(demoEntry, "docs/assets/demo.gif must be staged");
     assert.ok(demoEntry.bytes > 14 && demoEntry.bytes <= 3 * 1024 * 1024);
+    assert.ok(r1.manifest.files.find((f) => f.path === "docs/assets/hero-dark.png"), "docs/assets/hero-dark.png must be staged");
+    assert.ok(r1.manifest.files.find((f) => f.path === "docs/assets/hero-light.png"), "docs/assets/hero-light.png must be staged");
     const binEntry = r1.manifest.files.find((f) => f.path === "bin/hivra-sandbox.mjs");
     assert.equal(binEntry?.mode, "755");
 
@@ -205,11 +207,51 @@ test("stageHivraSandboxRepo fails closed and cleans up --out if docs/assets/demo
     );
     assert.equal(fs.existsSync(outMissingGif), false, "Failed --out directory must be cleaned up");
 
-    // Now add a valid GIF and README reference, but leak docs/assets into package.json files[] -> verify rejects and cleans up --out
+    // Now add a valid GIF without hero PNGs -> fails closed & cleans up --out
     fs.mkdirSync(path.join(fakePkg, "docs/assets"), { recursive: true });
     const validGif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.from([1, 0, 1, 0, 0, 0, 0, 0x3b])]);
+    const validPng = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(13),
+      Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]),
+    ]);
     fs.writeFileSync(path.join(fakePkg, "docs/assets/demo.gif"), validGif);
     fs.writeFileSync(path.join(fakePkg, "README.md"), "# hivra-sandbox\n\n![Demo](docs/assets/demo.gif)\n");
+    const outMissingHero = path.join(parent, "out-missing-hero");
+    assert.throws(
+      () =>
+        stageHivraSandboxRepo({
+          sourceRoot: fakeRoot,
+          outDir: outMissingHero,
+          verify: false,
+          runGitleaks: false,
+        }),
+      /requires docs\/assets\/hero-dark\.png/,
+    );
+    assert.equal(fs.existsSync(outMissingHero), false, "Missing hero PNG must remove --out");
+
+    // Corrupt hero PNG magic bytes -> fails closed & cleans up --out
+    fs.writeFileSync(path.join(fakePkg, "docs/assets/hero-dark.png"), Buffer.from("NOT_A_PNG"));
+    fs.writeFileSync(path.join(fakePkg, "docs/assets/hero-light.png"), validPng);
+    fs.writeFileSync(
+      path.join(fakePkg, "README.md"),
+      "# hivra-sandbox\n\n![Hero Dark](docs/assets/hero-dark.png)\n![Hero Light](docs/assets/hero-light.png)\n![Demo](docs/assets/demo.gif)\n",
+    );
+    const outBadHero = path.join(parent, "out-bad-hero");
+    assert.throws(
+      () =>
+        stageHivraSandboxRepo({
+          sourceRoot: fakeRoot,
+          outDir: outBadHero,
+          verify: false,
+          runGitleaks: false,
+        }),
+      /failed PNG magic-byte validation/,
+    );
+    assert.equal(fs.existsSync(outBadHero), false, "Invalid hero PNG must remove --out");
+
+    // Now write valid hero PNGs, but leak docs/assets into package.json files[] -> verify rejects and cleans up --out
+    fs.writeFileSync(path.join(fakePkg, "docs/assets/hero-dark.png"), validPng);
     fs.writeFileSync(
       path.join(fakePkg, "bin/hivra-sandbox.mjs"),
       [
