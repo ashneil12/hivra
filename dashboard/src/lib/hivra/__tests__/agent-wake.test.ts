@@ -1173,3 +1173,101 @@ describe("isStuckTransient", () => {
     expect(isStuckTransient(lease("draining", 0, "sleep"), now)).toBe(false);
   });
 });
+
+describe("sandbox_startup_events KVM wake telemetry", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockLapsed.mockResolvedValue(false);
+    mockRoomEnabled.mockReturnValue(false);
+    mockClaim.mockResolvedValue("claimed");
+    mockFinish.mockResolvedValue(true);
+    mockLogEvent.mockResolvedValue(true);
+    mockResolveTarget.mockResolvedValue({ ok: true, target });
+    mockSsrfFetch.mockResolvedValue({ status: 200 });
+    mockMemoryGrant.mockResolvedValue({ data: true, error: null });
+  });
+
+  it("emits container_ready startup telemetry with caller openId and suppresses events when cold", async () => {
+    const openId = "33333333-3333-4333-8333-333333333333";
+    mockReadRow
+      .mockResolvedValueOnce({ data: row({ proxmox_host: "NODE-A" }), error: null })
+      .mockResolvedValue({ data: row({ proxmox_host: "NODE-A", sleep_state: "awake", sleep_generation: 6 }), error: null });
+    mockRunScript.mockResolvedValueOnce({ ok: true, stdout: wakeReceipt(), stderr: "" });
+
+    const res = await ensureHivraAgentAwake(AGENT_ID, { ...fast, trigger: "open", openId });
+    expect(res.state).toBe("awake");
+
+    const startupCalls = mockMemoryGrant.mock.calls.filter(([fn]) => fn === "record_sandbox_startup_event");
+    expect(startupCalls).toHaveLength(1);
+    expect(startupCalls[0][1]).toMatchObject({
+      p_open_id: openId,
+      p_agent_id: AGENT_ID,
+      p_sandbox_id: null,
+      p_host_id: "node-a",
+      p_runtime_kind: "kvm",
+      p_trigger_kind: "wake",
+      p_boot_stage: "container_ready",
+      p_outcome: "ready",
+      p_warm_pool_hit: false,
+      p_error_code: null,
+      p_idempotency_key: expect.stringMatching(new RegExp(`^kvm:wake:${AGENT_ID}:`)),
+    });
+
+    // Cold receipt means VM is off and handed to start path: must NOT emit a container_ready row.
+    mockMemoryGrant.mockClear();
+    mockReadRow
+      .mockResolvedValueOnce({ data: row({ sleep_state: "hibernated", proxmox_host: "node-a" }), error: null })
+      .mockResolvedValue({ data: row({ sleep_state: "awake", sleep_generation: 6, proxmox_host: "node-a" }), error: null });
+    mockAcquire.mockResolvedValueOnce({ admitted: true });
+    mockRelease.mockResolvedValueOnce(undefined);
+    mockRunScript.mockResolvedValueOnce({
+      ok: true,
+      stdout: wakeReceipt({ ok: false, from: "cold", to: "cold", reason: "cold" }),
+      stderr: "",
+    });
+    const coldRes = await ensureHivraAgentAwake(AGENT_ID, { ...fast, trigger: "open", openId });
+    expect(coldRes.state).toBe("cold");
+    expect(mockMemoryGrant.mock.calls.filter(([fn]) => fn === "record_sandbox_startup_event")).toHaveLength(0);
+  });
+
+  it("classifies wake failure and fails open when startup telemetry RPC rejects", async () => {
+    mockMemoryGrant.mockRejectedValueOnce(new Error("telemetry db offline"));
+    mockReadRow
+      .mockResolvedValueOnce({ data: row({ proxmox_host: "node-b" }), error: null })
+      .mockResolvedValue({ data: row({ proxmox_host: "node-b", sleep_state: "wake_failed", sleep_generation: 6 }), error: null });
+    mockRunScript.mockResolvedValueOnce({ ok: false, stdout: "", stderr: "host error" });
+
+    const res = await ensureHivraAgentAwake(AGENT_ID, { ...fast, trigger: "open" });
+    expect(res).toEqual({ state: "failed", reason: "host_script_failed" });
+    const startupCalls = mockMemoryGrant.mock.calls.filter(([fn]) => fn === "record_sandbox_startup_event");
+    expect(startupCalls).toHaveLength(1);
+    expect(startupCalls[0][1]).toMatchObject({
+      p_runtime_kind: "kvm",
+      p_trigger_kind: "wake",
+      p_boot_stage: "container_ready",
+      p_outcome: "failed",
+      p_error_code: "host_script_failed",
+    });
+  });
+
+  it("classifies public_healthz_timeout as timeout outcome with fallback hostId when after row omits proxmox_host", async () => {
+    mockMemoryGrant.mockResolvedValue({ data: true, error: null });
+    mockReadRow
+      .mockResolvedValueOnce({ data: row({ proxmox_host: "node-b", cf_hostname: null }), error: null })
+      .mockResolvedValue({ data: row({ proxmox_host: "", cf_hostname: null, sleep_state: "wake_failed", sleep_generation: 6 }), error: null });
+    mockRunScript.mockResolvedValueOnce({ ok: true, stdout: wakeReceipt(), stderr: "" });
+
+    const res = await ensureHivraAgentAwake(AGENT_ID, { ...fast, trigger: "open" });
+    expect(res).toEqual({ state: "failed", reason: "public_healthz_timeout" });
+    const startupCalls = mockMemoryGrant.mock.calls.filter(([fn]) => fn === "record_sandbox_startup_event");
+    expect(startupCalls).toHaveLength(1);
+    expect(startupCalls[0][1]).toMatchObject({
+      p_host_id: "node-b",
+      p_runtime_kind: "kvm",
+      p_trigger_kind: "wake",
+      p_boot_stage: "container_ready",
+      p_outcome: "timeout",
+      p_error_code: "public_healthz_timeout",
+    });
+  });
+});

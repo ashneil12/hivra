@@ -30,6 +30,7 @@ import {
   type ServerDensityReport,
 } from "@/lib/hivra/capacity/density-admission";
 import { agentMemorySamplingEnabled, recordHostMemorySamples } from "@/lib/hivra/capacity/memory-use";
+import { pruneHostCapacityHistoryIfDue, recordHostCapacityHistorySample } from "@/lib/hivra/capacity/history";
 import { isIdleRamReclaimEnabled } from "@/lib/hivra/idle-ram-reclaim";
 
 /**
@@ -491,10 +492,26 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
       hibernatedRamMb: agents.hibernatedRamMb,
       largestHibernatedRamMb: agents.largestHibernatedRamMb,
     }, thresholds);
+    const previousFresh = previous !== null && isFresh(previous.at);
+    const swapOutPagesDelta = computeCounterDelta(
+      probe.density?.swapOutPages,
+      previous?.vmstatCounters?.swapOutPages,
+      previousFresh,
+    );
+    const oomKillsDelta = computeCounterDelta(
+      probe.density?.oomKills,
+      previous?.vmstatCounters?.oomKills,
+      previousFresh,
+    );
+    let activeVcpuLoad = 0;
+    for (const seat of seats) {
+      if (seat.tier === "awake-stock" || seat.tier === "awake-reclaimed") {
+        activeVcpuLoad += seat.vcpus * DEFAULT_SLOT_PROFILE_4GIB.activeVcpuWeight;
+      }
+    }
     let densityReport: ServerDensityReport | undefined;
     let densityHost: DensityHostSnapshot | undefined;
     try {
-      const previousFresh = previous !== null && isFresh(previous.at);
       const snapshot = buildHostDensitySnapshot(hostId, probe, seats, { env, previous, previousFresh });
       densityReport = computeDensityReport(snapshot, seats, { env });
       densityHost = snapshot;
@@ -551,6 +568,39 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
       });
     }
 
+    // Append-only hourly peak history: strictly fail-open so a transient DB error
+    // never blocks proxmox_hosts.capacity_reading or fleet alerting.
+    const historyResult = await recordHostCapacityHistorySample(db, {
+      hostId,
+      recordedAt: reading.at,
+      level: reading.level,
+      canAdmitStandard: reading.canAdmitStandard,
+      memTotalMb: reading.memTotalMb,
+      memAvailableMb: reading.memAvailableMb,
+      oversubscriptionRatio: reading.oversubscriptionRatio,
+      physicalCores: probe.density?.physicalCores ?? null,
+      activeVcpuLoad: densityHost?.cpu.activeVcpuLoad ?? activeVcpuLoad,
+      pool: reading.pool,
+      memPsiSomeAvg10: probe.density?.memPsiSomeAvg10 ?? null,
+      memPsiFullAvg10: probe.density?.memPsiFullAvg10 ?? null,
+      vmstatOomKillsRaw: probe.density?.oomKills ?? null,
+      vmstatSwapOutPagesRaw: probe.density?.swapOutPages ?? null,
+      oomKillsDelta,
+      swapOutPagesDelta,
+      vms: reading.vms,
+      agentsTotal: agents.total,
+      committedRamMb: agents.committedRamMb,
+    });
+    if (historyResult.failed) {
+      summary.errors += 1;
+      log.warn("host capacity: failed to record capacity history sample", {
+        source: LOG_SOURCE,
+        failureType: "host_capacity_history_store_failed",
+        proxmoxHost: hostId,
+        ...(historyResult.errorCode ? { errorCode: historyResult.errorCode } : {}),
+      });
+    }
+
     if (reading.level !== "ok") {
       await report(hostEvent(hostId, reading));
     } else if (previous && previous.level !== "ok") {
@@ -602,6 +652,16 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
       message: "At least one active host has room for a standard new agent again.",
       route: ROUTE,
       metadata,
+    });
+  }
+
+  const pruneResult = await pruneHostCapacityHistoryIfDue(db, now());
+  if (pruneResult.failed) {
+    summary.errors += 1;
+    log.warn("host capacity: failed to prune expired telemetry history", {
+      source: LOG_SOURCE,
+      failureType: "host_capacity_history_prune_failed",
+      ...(pruneResult.errorCode ? { errorCode: pruneResult.errorCode } : {}),
     });
   }
 
