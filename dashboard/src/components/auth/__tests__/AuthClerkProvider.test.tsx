@@ -241,4 +241,26 @@ describe("AuthClerkProvider", () => {
       __internal_clerkUIUrl: "https://cdn.jsdelivr.net/npm/@clerk/ui@1.7.0/dist/ui.browser.js",
     });
   });
+
+  it("routes Clerk afterSignOutUrl to /sign-in inside desktop shells and keeps / in web browsers", async () => {
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_example";
+
+    render(await AuthClerkProvider({ children: <div>browser</div> }));
+    expect(mockClerkProviderProps[mockClerkProviderProps.length - 1]).toMatchObject({
+      afterSignOutUrl: "/",
+    });
+
+    mockHeaders.mockResolvedValueOnce(
+      new Headers({
+        host: "hivra.cloud",
+        "x-forwarded-host": "hivra.cloud",
+        "x-forwarded-proto": "https",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/142 HivraDesktop/0.3.0",
+      })
+    );
+    render(await AuthClerkProvider({ children: <div>desktop</div> }));
+    expect(mockClerkProviderProps[mockClerkProviderProps.length - 1]).toMatchObject({
+      afterSignOutUrl: "/sign-in",
+    });
+  });
 });
