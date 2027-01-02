@@ -30,9 +30,10 @@ import { advanceProxmoxComputerContract } from "@/lib/hivra/computer-contract-de
 import { advanceProviderAgentUpkeep, providerAgentUpkeepApplies } from "@/lib/hivra/provider-agent-upkeep";
 import { runAfterResponse } from "@/lib/hivra/after-response";
 import { computerContractPlanFor } from "@/lib/agent-computers/computer-contract-input";
-import { bankrSkillsDirForType } from "@/lib/hivra/bankr-skills-seed";
-import { maybeSeedBootstrap, maybeSeedBankrSkills, maybeSeedTemplateSkills } from "@/lib/hivra/agent-bootstrap-upkeep";
-import { coerceSkillIds } from "@/lib/hivra/template-skills";
+import {
+  hasAgentPostReadySeedNeeds,
+  runAgentPostReadySeedsOnce,
+} from "@/lib/hivra/agent-bootstrap-upkeep";
 import { log } from "@/lib/logger";
 import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
 import { HivraAgentDeleteCleanupError } from "@/lib/hivra/agent-delete-cleanup";
@@ -212,26 +213,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // one: the seeds, the contract and the link kit wait until it is awake, and
     // a poll of a sleeping agent just reports it (sleep_state is in the row).
     const awake = isAgentAwake(current);
-    const needsBootstrap =
-      awake &&
-      current.type !== "linux-desktop" &&
-      current.status === "running" && !current.bootstrapped_at && Boolean(current.ip);
-    const supportsBoxSkills = Boolean(bankrSkillsDirForType(current.type as string | null));
-    const needsBankrSkills =
-      awake &&
-      current.status === "running" &&
-      !current.bankr_skills_seeded_at &&
-      Boolean(current.ip) &&
-      supportsBoxSkills;
-    const needsTemplateSkills =
-      awake &&
-      current.status === "running" &&
-      !current.template_skills_seeded_at &&
-      Boolean(current.ip) &&
-      supportsBoxSkills &&
-      coerceSkillIds(current.template_skills).length > 0;
-
-    if (needsBootstrap || needsBankrSkills || needsTemplateSkills) {
+    if (hasAgentPostReadySeedNeeds(current)) {
       let context: HivraAgentExecutionContext;
       try {
         context = await getExecutionContext();
@@ -244,25 +226,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       // owner-scoped execution environment. None may reconstruct ambient fleet
       // credentials from a hostname.
       //
-      // The identity seed and the skills seeds write different files, so they
-      // run side by side instead of adding up (about 2 s and 3 s over SSH) before
-      // the page sees its agent running. The Bankr and template skills write into
-      // the same skills folder, and a template can name a Bankr skill, so those
-      // two stay in order and the template's copy still lands last. A seed that
-      // throws still fails this poll, as before.
-      const seeds = await Promise.allSettled([
-        needsBootstrap ? maybeSeedBootstrap(current, userId, context) : false,
-        (async () => {
-          const bankrStamped = needsBankrSkills && await maybeSeedBankrSkills(current, userId, context);
-          const templateStamped = needsTemplateSkills && await maybeSeedTemplateSkills(current, userId, context);
-          return bankrStamped || templateStamped;
-        })(),
-      ]);
-      const seedFailure = seeds.find((seed): seed is PromiseRejectedResult => seed.status === "rejected");
-      if (seedFailure) throw seedFailure.reason;
+      // Shares the single-flight seeder with the host `ready` callback so a
+      // poll arriving mid-seed joins the in-flight SSH work instead of running
+      // duplicate guest writes.
+      const anySeedStamped = await runAgentPostReadySeedsOnce(current, userId, context);
       // Each seed stamps only its own column. Read the row back once so the
       // response and the Computer Contract step below see every stamp.
-      if (seeds.some((seed) => seed.status === "fulfilled" && seed.value)) {
+      if (anySeedStamped) {
         const { data: seeded, error: seededReloadError } = await supabaseAdmin
           .from("hivra_agents")
           .select("*")
