@@ -691,8 +691,24 @@ fi` : ""}`;
                   .eq("user_id", userId)
                   .single(),
               ]);
-            for (const outcome of [cleanupOutcome, collectorOutcome, eventOutcome, telemetryOutcome]) {
-              if (outcome.status === "rejected") throw outcome.reason;
+            for (const [label, outcome] of [
+              ["cleanup_secret", cleanupOutcome],
+              ["record_collector", collectorOutcome],
+              ["log_event", eventOutcome],
+              ["activation_telemetry", telemetryOutcome],
+            ] as const) {
+              if (outcome.status === "rejected") {
+                log.warn("hivra post-completion side effect threw", {
+                  source: "hivra/agents/[id]",
+                  failureType: `hivra_agent_post_completion_${label}_failed`,
+                  userId,
+                  agentId: current.id,
+                  errorMessage:
+                    outcome.reason instanceof Error
+                      ? outcome.reason.message
+                      : String(outcome.reason),
+                });
+              }
             }
             if (reloadOutcome.status === "rejected") throw reloadOutcome.reason;
             const { data: updated, error: reloadError } = reloadOutcome.value;

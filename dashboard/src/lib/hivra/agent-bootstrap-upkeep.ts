@@ -308,7 +308,11 @@ export function agentPostReadySeedNeeds(agent: Record<string, unknown>): {
   needsTemplateSkills: boolean;
 } {
   const awake = isAgentAwake(agent);
-  const runningWithIp = awake && agent.status === "running" && Boolean(agent.ip);
+  const runningWithIp =
+    awake &&
+    agent.status === "running" &&
+    agent.desired_state !== "deleted" &&
+    Boolean(agent.ip);
   const supportsBoxSkills = Boolean(bankrSkillsDirForType(agent.type as string | null));
   return {
     needsBootstrap: runningWithIp && agent.type !== "linux-desktop" && !agent.bootstrapped_at,

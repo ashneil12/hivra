@@ -48,6 +48,7 @@ function extractCallbackToken(req: NextRequest): string | null {
 export async function POST(req: NextRequest) {
   try {
     if (!supabaseAdmin) return noStore(apiError("Database not configured", 500));
+    const admin = supabaseAdmin;
     const token = extractCallbackToken(req);
     if (!token) return noStore(apiError("Unauthorized", 401));
 
@@ -249,8 +250,27 @@ export async function POST(req: NextRequest) {
             try {
               runAfterResponse(
                 async () => {
+                  const { data: latestAgent, error: latestError } = await admin
+                    .from("hivra_agents")
+                    .select("*")
+                    .eq("id", agentId)
+                    .eq("user_id", ownerId)
+                    .maybeSingle();
+                  if (
+                    latestError ||
+                    !latestAgent ||
+                    latestAgent.status !== "running" ||
+                    latestAgent.desired_state === "deleted" ||
+                    !hasAgentPostReadySeedNeeds(latestAgent as Record<string, unknown>)
+                  ) {
+                    return;
+                  }
                   const ctx = await getExecutionContext();
-                  await runAgentPostReadySeedsOnce(runningAgent, ownerId, ctx);
+                  await runAgentPostReadySeedsOnce(
+                    latestAgent as Record<string, unknown>,
+                    ownerId,
+                    ctx,
+                  );
                 },
                 {
                   source: "hivra/internal/provision-callback",
