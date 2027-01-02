@@ -130,6 +130,10 @@ describe("workspace_open_latency_events migration, RLS & constraints (PGlite rea
         [openId, "hivra_agent", resourceId, "wake_agent", "ok", 10, "", "{}"],
       ],
       [
+        "untrimmed source",
+        [openId, "hivra_agent", resourceId, "wake_agent", "ok", 10, " test", "{}"],
+      ],
+      [
         "non-object detail",
         [openId, "hivra_agent", resourceId, "wake_agent", "ok", 10, "test", "[]"],
       ],
@@ -160,6 +164,17 @@ describe("workspace_open_latency_events migration, RLS & constraints (PGlite rea
         ),
       ).rejects.toThrow(/check constraint/i);
     }
+
+    await expect(
+      runAsRole(
+        db,
+        "service_role",
+        `insert into public.workspace_open_latency_events
+           (open_id, resource_kind, resource_id, stage, outcome, duration_ms, source, runtime)
+         values ($1, 'hivra_agent', $2, 'wake_agent', 'ok', 10, 'test', 'codex ')`,
+        [openId, resourceId],
+      ),
+    ).rejects.toThrow(/check constraint/i);
   });
 
   it("atomically merges provision stages and preserves container_ready_at across out-of-order callbacks", async () => {

@@ -39,8 +39,8 @@ create table if not exists public.workspace_open_latency_events (
     'error'
   )),
   duration_ms   integer     not null check (duration_ms >= 0 and duration_ms <= 86400000),
-  source        text        not null check (char_length(btrim(source)) between 1 and 64),
-  runtime       text        check (runtime is null or char_length(btrim(runtime)) between 1 and 64),
+  source        text        not null check (char_length(btrim(source)) between 1 and 64 and source = btrim(source)),
+  runtime       text        check (runtime is null or (char_length(btrim(runtime)) between 1 and 64 and runtime = btrim(runtime))),
   detail        jsonb       not null default '{}'::jsonb check (
     jsonb_typeof(detail) = 'object' and octet_length(detail::text) <= 2048
   ),
@@ -152,6 +152,8 @@ begin
      or char_length(v_stage_label) not between 1 and 128 then
     return;
   end if;
+
+  set local lock_timeout = '2s';
 
   select * into v_existing
     from public.hivra_agents

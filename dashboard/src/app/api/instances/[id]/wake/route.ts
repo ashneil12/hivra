@@ -25,9 +25,10 @@ import { auth } from "@clerk/nextjs/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import { isSameOriginRequest } from "@/lib/self-host/request-origin";
+import { getAllowedRequestOrigins } from "@/lib/self-host/request-origin";
 import { captureWakeEvent } from "@/lib/telemetry/wake-events";
 import {
+  clampDurationMs,
   extractOpenIdFromHeaders,
   OPEN_ID_HEADER,
   parseOpenId,
@@ -56,25 +57,34 @@ function noStore<T extends Response>(response: T): T {
 /**
  * Only allow telemetry side-effects on same-origin GET requests so a same-site
  * or cross-site page (e.g. a user/model-controlled box-*.hermesos.cloud page)
- * cannot poison wake SLOs via SameSite=Lax subresource GETs.
+ * cannot poison wake SLOs via SameSite=Lax subresource GETs. Fails closed when
+ * Sec-Fetch-Site, Origin, and Referer are all absent, and compares Origin and
+ * Referer against proxy-aware allowed public origins.
  */
 function isSameOriginTelemetryGet(req: NextRequest): boolean {
-  const fetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
-  if (fetchSite) {
-    if (fetchSite !== "same-origin") return false;
-    return isSameOriginRequest(req);
-  }
-  const referer = req.headers.get("referer")?.trim();
-  if (referer && !req.headers.get("origin")) {
+  const fetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase() ?? "";
+  const originHeader = req.headers.get("origin")?.trim() ?? "";
+  const refererHeader = req.headers.get("referer")?.trim() ?? "";
+
+  if (!fetchSite && !originHeader && !refererHeader) return false;
+  if (fetchSite && fetchSite !== "same-origin") return false;
+
+  const allowed = getAllowedRequestOrigins(req);
+  if (originHeader) {
     try {
-      const refOrigin = new URL(referer).origin;
-      const reqOrigin = new URL(req.url).origin;
-      if (refOrigin !== reqOrigin) return false;
+      if (!allowed.has(new URL(originHeader).origin)) return false;
     } catch {
       return false;
     }
   }
-  return isSameOriginRequest(req);
+  if (refererHeader) {
+    try {
+      if (!allowed.has(new URL(refererHeader).origin)) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function GET(
@@ -113,43 +123,47 @@ export async function GET(
     const rawElapsed = req.nextUrl.searchParams.get("elapsed_ms");
     const elapsedMsRaw = rawElapsed !== null && rawElapsed.trim() !== "" ? Number(rawElapsed) : Number.NaN;
     const hasElapsedMs = Number.isFinite(elapsedMsRaw) && elapsedMsRaw >= 0;
+    const clampedElapsedMs = hasElapsedMs ? clampDurationMs(Math.floor(elapsedMsRaw)) : null;
     const allowTelemetryWrite = isSameOriginTelemetryGet(req);
 
-    if (running && wakeId && allowTelemetryWrite) {
-      captureWakeEvent("wake_succeeded", {
-        userId,
-        instanceId: id,
-        wakeId,
-        source: "wake_page",
-        properties: {
-          ...(hasElapsedMs ? { elapsed_ms: Math.floor(elapsedMsRaw) } : {}),
-          ...(explicitOpenId ? { open_id: explicitOpenId } : {}),
-        },
-      });
-    }
-
-    // Only persist correlated UUID spans on same-origin calls and throttle per
-    // user so repeated polls or cross-origin/same-site GETs cannot poison SLOs.
+    // Only emit wake telemetry on same-origin calls and throttle per user so
+    // repeated polls or cross-origin/same-site GETs cannot poison SLOs or
+    // flood PostHog / workspace_open_latency_events.
     if (
       running &&
       allowTelemetryWrite &&
-      correlatedOpenId &&
+      (wakeId || correlatedOpenId) &&
       enforceRateLimit(`instance_wake_span:${userId}`, { limit: 30, windowMs: 60_000 }).success
     ) {
-      scheduleWorkspaceOpenSpan({
-        openId: correlatedOpenId,
-        resourceKind: "hermes_instance",
-        resourceId: instance.id,
-        stage: "wake_instance",
-        outcome: "ok",
-        durationMs: hasElapsedMs ? Math.floor(elapsedMsRaw) : Date.now() - startedAt,
-        source: "api-instance-wake",
-        runtime: instance.backend ?? null,
-        detail: {
-          has_wake_id: Boolean(wakeId),
-          elapsed_reported: hasElapsedMs,
-        },
-      });
+      if (wakeId) {
+        captureWakeEvent("wake_succeeded", {
+          userId,
+          instanceId: id,
+          wakeId,
+          source: "wake_page",
+          properties: {
+            ...(clampedElapsedMs !== null ? { elapsed_ms: clampedElapsedMs } : {}),
+            ...(explicitOpenId ? { open_id: explicitOpenId } : {}),
+          },
+        });
+      }
+
+      if (correlatedOpenId) {
+        scheduleWorkspaceOpenSpan({
+          openId: correlatedOpenId,
+          resourceKind: "hermes_instance",
+          resourceId: instance.id,
+          stage: "wake_instance",
+          outcome: "ok",
+          durationMs: clampedElapsedMs ?? Date.now() - startedAt,
+          source: "api-instance-wake",
+          runtime: instance.backend ?? null,
+          detail: {
+            has_wake_id: Boolean(wakeId),
+            elapsed_reported: clampedElapsedMs !== null,
+          },
+        });
+      }
     }
 
     const response = noStore(apiSuccess({

@@ -100,14 +100,13 @@ describe("wake-request", () => {
     expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 
-  it("prefers HMAC-signed body open_id over unsigned header options.openId", async () => {
+  it("correlates open_id strictly from the HMAC-signed JSON body", async () => {
     const signedBodyOpenId = "99999999-9999-4999-8999-999999999999";
-    const unsignedHeaderOpenId = "88888888-8888-4888-8888-888888888888";
     const reqDeps = deps({ findAgent: jest.fn(async () => [napping({ sleep_state: "hibernated" })]) });
     await handleWakeRequest(
       HOST,
       { vmid: 1234, reason: "ticket", open_id: signedBodyOpenId },
-      { deps: reqDeps, openId: unsignedHeaderOpenId },
+      { deps: reqDeps },
     );
     expect(reqDeps.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", signedBodyOpenId);
 
@@ -116,7 +115,6 @@ describe("wake-request", () => {
       HOST,
       { vmid: 1234, woke: "nap", from: "ticket", open_id: signedBodyOpenId },
       repDeps,
-      { openId: unsignedHeaderOpenId },
     );
     expect(repDeps.logEvent).toHaveBeenCalledWith(expect.objectContaining({
       detail: expect.objectContaining({ open_id: signedBodyOpenId }),

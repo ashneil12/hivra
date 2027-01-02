@@ -94,7 +94,9 @@ describe("Wave 16c API route hardening", () => {
     };
     mockSupabaseFrom.mockReturnValue(chain);
 
-    const req = new NextRequest("https://example.test/api/instances/inst-1/wake?wake_id=wake-1");
+    const req = new NextRequest("https://example.test/api/instances/inst-1/wake?wake_id=wake-1", {
+      headers: { "sec-fetch-site": "same-origin" },
+    });
     const res = await getWakeStatus(req, { params: Promise.resolve({ id: "inst-1" }) });
     expect(res.status).toBe(200);
     expect(mockCaptureWakeEvent).toHaveBeenCalledWith(

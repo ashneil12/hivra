@@ -1159,7 +1159,13 @@ async function wakeUnderLease(
   const outcome = await performWake(row, agentId, operationId, workDeadlineMs, chatGateway);
   const wakeMs = Date.now() - startedAt;
   const timings = extractWakeTimingSummary(outcome.detail);
-  if (timings) onTimings?.(timings);
+  if (timings && onTimings) {
+    try {
+      onTimings(timings);
+    } catch {
+      // Observer errors must never strand the wake lease before finishAgentWake.
+    }
+  }
 
   // The lease is always given back before the answer.
   const finished = await finishAgentWake({ agentId, operationId, result: outcome.result });

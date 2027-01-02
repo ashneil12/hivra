@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { inspectChatReadiness, type ChatReadiness } from "@/lib/hivra/chat-readiness";
 import {
-  getChatWakeReadinessStartedAt,
+  getChatWakeReadinessTiming,
   type ChatWakeReadiness,
 } from "@/lib/hivra/chat-wake-readiness";
 import {
@@ -32,13 +32,16 @@ export function useChatReadiness(id: string, status: string | undefined, url: st
           if (reportedWakePromises.has(wake)) return;
           reportedWakePromises.add(wake);
         }
+        const wakeTiming = getChatWakeReadinessTiming(wake);
+        const spanStart = wakeTiming ? (wakeTiming.probeStartedAt ?? wakeTiming.startedAt) : startedAt;
+        const spanEnd = wakeTiming?.settledAt ?? Date.now();
         reportClientWorkspaceOpenSpan({
           openId,
           resourceKind: "hivra_agent",
           resourceId,
           stage: "readiness_probe",
           outcome: value === "unavailable" ? "unavailable" : "ok",
-          durationMs: Math.max(0, Date.now() - (getChatWakeReadinessStartedAt(wake) ?? startedAt)),
+          durationMs: Math.max(0, spanEnd - spanStart),
           runtime: kind,
           detail: {
             readiness_state: value,

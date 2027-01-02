@@ -14,16 +14,12 @@ import { log } from "@/lib/logger";
 import { WAKE_REPORT_PATH } from "@/lib/hivra/ingress/host-credential";
 import { hostCallJson, verifiedHostCall } from "@/lib/hivra/ingress/host-call-http";
 import { handleWakeReport } from "@/lib/hivra/ingress/host-calls";
-import { extractOpenIdFromHeaders } from "@/lib/telemetry/workspace-open-latency";
 
 export async function POST(req: NextRequest) {
   try {
     const call = await verifiedHostCall(req, WAKE_REPORT_PATH);
     if (!call.ok) return call.response;
-    const headerOpenId = extractOpenIdFromHeaders(req.headers);
-    const answer = headerOpenId
-      ? await handleWakeReport(call.hostId, call.body, undefined, { openId: headerOpenId })
-      : await handleWakeReport(call.hostId, call.body);
+    const answer = await handleWakeReport(call.hostId, call.body);
     return hostCallJson(answer.status, answer.body);
   } catch (error) {
     log.error("host wake report failed", error instanceof Error ? error : new Error(String(error)), {

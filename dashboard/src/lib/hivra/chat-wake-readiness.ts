@@ -1,11 +1,24 @@
 import type { ChatReadiness } from "./chat-readiness";
 
-const wakeReadinessStartedAt = new WeakMap<Promise<ChatReadiness>, number>();
+export interface ChatWakeReadinessTiming {
+  startedAt: number;
+  probeStartedAt: number | null;
+  settledAt: number | null;
+}
+
+const wakeReadinessTiming = new WeakMap<Promise<ChatReadiness>, ChatWakeReadinessTiming>();
+
+export function getChatWakeReadinessTiming(
+  promise: Promise<ChatReadiness> | null | undefined,
+): ChatWakeReadinessTiming | null {
+  return promise ? (wakeReadinessTiming.get(promise) ?? null) : null;
+}
 
 export function getChatWakeReadinessStartedAt(
   promise: Promise<ChatReadiness> | null | undefined,
 ): number | null {
-  return promise ? (wakeReadinessStartedAt.get(promise) ?? null) : null;
+  const timing = getChatWakeReadinessTiming(promise);
+  return timing ? (timing.probeStartedAt ?? timing.startedAt) : null;
 }
 
 export function createChatWakeReadiness() {
@@ -24,9 +37,21 @@ export function createChatWakeReadiness() {
       active = null;
       notify();
     },
-    start(caller: AbortSignal, inspect: (signal: AbortSignal) => Promise<ChatReadiness>) {
+    start(
+      caller: AbortSignal,
+      inspect: (signal: AbortSignal, markProbeStart: () => void) => Promise<ChatReadiness>,
+    ) {
       active?.controller.abort();
-      const startedAt = Date.now();
+      const timing: ChatWakeReadinessTiming = {
+        startedAt: Date.now(),
+        probeStartedAt: null,
+        settledAt: null,
+      };
+      const markProbeStart = () => {
+        if (timing.probeStartedAt === null) {
+          timing.probeStartedAt = Date.now();
+        }
+      };
       const controller = new AbortController();
       const { signal } = controller;
       const abort = () => controller.abort();
@@ -34,17 +59,23 @@ export function createChatWakeReadiness() {
       else caller.addEventListener("abort", abort, { once: true });
       let cancel: () => void = () => {};
       const result = new Promise<ChatReadiness>((resolve) => {
-        cancel = () => resolve("unavailable");
+        const settle = (value: ChatReadiness) => {
+          if (timing.settledAt === null) {
+            timing.settledAt = Date.now();
+          }
+          resolve(value);
+        };
+        cancel = () => settle("unavailable");
         signal.addEventListener("abort", cancel, { once: true });
         void Promise.resolve()
-          .then(() => signal.aborted ? "unavailable" as const : inspect(signal))
-          .then(value => resolve(signal.aborted ? "unavailable" : value), cancel);
+          .then(() => signal.aborted ? "unavailable" as const : inspect(signal, markProbeStart))
+          .then(value => settle(signal.aborted ? "unavailable" : value), cancel);
       });
       void result.then(() => {
         signal.removeEventListener("abort", cancel);
         caller.removeEventListener("abort", abort);
       });
-      wakeReadinessStartedAt.set(result, startedAt);
+      wakeReadinessTiming.set(result, timing);
       active = { result, controller };
       notify();
       return { result, signal };

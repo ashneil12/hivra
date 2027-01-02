@@ -882,7 +882,7 @@ export function WebuiIframe({
     const prev = prevStatusRef.current;
     prevStatusRef.current = instanceStatus;
     if (instanceStatus === 'running' && prev !== 'running' && prev !== undefined) {
-      void refreshRef.current({ force: true, resetAttempt: false });
+      void refreshRef.current({ force: true, resetAttempt: livenessConfirmedAttemptRef.current !== null });
     }
   }, [instanceStatus]);
 

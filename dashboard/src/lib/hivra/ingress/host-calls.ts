@@ -120,7 +120,6 @@ export async function handleWakeReport(
   hostId: string,
   rawBody: unknown,
   overrides: Partial<HostCallDeps> = {},
-  options: { openId?: string | null } = {},
 ): Promise<HostCallAnswer> {
   const deps = { ...defaultDeps(), ...overrides };
   const body = asObject(rawBody);
@@ -129,8 +128,8 @@ export async function handleWakeReport(
   if ("status" in found) return found;
   const { agent, vmid } = found;
   const agentId = String(agent.id);
-  // Prefer HMAC-signed body open_id over unsigned request headers.
-  const explicitOpenId = parseOpenId(body?.open_id) ?? parseOpenId(body?.openId) ?? parseOpenId(options.openId);
+  // Accept open_id strictly from the HMAC-signed JSON body (never unsigned headers).
+  const explicitOpenId = parseOpenId(body?.open_id) ?? parseOpenId(body?.openId);
   const spanOpenId = resolveOpenId(explicitOpenId);
   const runtime = typeof agent.type === "string" ? agent.type : null;
   if (isAgentAwake(agent)) return { status: 200, body: { ok: true, vmid, action: "already_awake" } };
@@ -198,7 +197,7 @@ export async function handleWakeReport(
 export async function handleWakeRequest(
   hostId: string,
   rawBody: unknown,
-  options: { onBackground?: (work: Promise<unknown>) => void; deps?: Partial<HostCallDeps>; openId?: string | null } = {},
+  options: { onBackground?: (work: Promise<unknown>) => void; deps?: Partial<HostCallDeps> } = {},
 ): Promise<HostCallAnswer> {
   const deps = { ...defaultDeps(options.onBackground), ...options.deps };
   const startedMs = deps.nowMs();
@@ -211,8 +210,8 @@ export async function handleWakeRequest(
   if ("status" in found) return found;
   const { agent, vmid } = found;
   const agentId = String(agent.id);
-  // Prefer HMAC-signed body open_id over unsigned request headers.
-  const explicitOpenId = parseOpenId(body?.open_id) ?? parseOpenId(body?.openId) ?? parseOpenId(options.openId);
+  // Accept open_id strictly from the HMAC-signed JSON body (never unsigned headers).
+  const explicitOpenId = parseOpenId(body?.open_id) ?? parseOpenId(body?.openId);
   const spanOpenId = resolveOpenId(explicitOpenId);
   const runtime = typeof agent.type === "string" ? agent.type : null;
   const emitRequestSpan = (

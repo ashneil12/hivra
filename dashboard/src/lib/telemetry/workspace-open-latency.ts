@@ -31,12 +31,18 @@ const SAFE_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const SAFE_SHORT_STRING_RE = /^[a-z][a-z0-9_-]{0,47}$/;
 const SAFE_SOURCE_RE = /^[a-z0-9_./:-]{1,64}$/i;
 const FORBIDDEN_KEY_RE = /(?:token|secret|password|passwd|cookie|email|auth|api_?key|bearer|url|host|ip|prompt|message|body|header|private|jwt|credential|user_?id|verifier|pkce|signature|(?:access|signing|ssh|session|encryption)_?key)/i;
-const SECRET_VALUE_PREFIX_RE = /^(?:sk-|hws1_|hwe1_|hrs1_|hbg_|hven_|hvra_|sb_|sbp_|whsec_|pk_|rk_|phc_|ghp_|gho_|akia|aiza|xox|glpat-|pat_|user_|org_|sess_|cus_|sub_|bearer|eyj)/i;
+const SECRET_VALUE_PREFIX_RE = /^(?:sk-|sk_|hws1_|hwe1_|hrs1_|hbg_|hven_|hvra_|sb_|sbp_|whsec_|pk_|rk_|phc_|ghp_|gho_|gh[sur]_|github_pat_|npm_|hf_|akia|aiza|xox|glpat-|pat_|user_|org_|sess_|cus_|sub_|bearer|eyj)/i;
 // Rejects 32+ char hex/alphanumeric runs and 16+ char hex+digit digests anywhere
 // in a token (including prefixed secrets) while allowing lowercase snake_case enums.
 const HIGH_ENTROPY_RUN_RE = /^(?:[0-9a-f]{32,}|[a-z0-9-]{32,})$/i;
-const EMBEDDED_HEX_DIGEST_RE = /(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{16,}/i;
+const HEX_RUN_16_RE = /[0-9a-f]{16,}/gi;
 const UUID_DETAIL_KEYS = new Set(["session_id", "operation_id"]);
+
+function hasEmbeddedHexDigest(value: string): boolean {
+  const matches = value.match(HEX_RUN_16_RE);
+  if (!matches) return false;
+  return matches.some((run) => /[0-9]/.test(run) && /[a-f]/i.test(run));
+}
 
 export interface WorkspaceOpenSpanInput {
   openId: string;
@@ -136,7 +142,7 @@ export function sanitizeOpenLatencyDetail(
         !SAFE_SHORT_STRING_RE.test(trimmed) ||
         SECRET_VALUE_PREFIX_RE.test(trimmed) ||
         HIGH_ENTROPY_RUN_RE.test(trimmed) ||
-        EMBEDDED_HEX_DIGEST_RE.test(trimmed)
+        hasEmbeddedHexDigest(trimmed)
       ) {
         continue;
       }

@@ -90,32 +90,43 @@ it("emits a correlated readiness_probe span for UUID agents without leaking the 
   }
 });
 
-it("measures overlapped wake readiness duration from scope.start() rather than effect mount", async () => {
+it("measures overlapped wake readiness_probe duration strictly from probe start to settlement without wake time or poll lag", async () => {
   const agentUuid = "77777777-7777-4777-8777-777777777777";
   const originalFetch = global.fetch;
   const mockFetch = jest.fn().mockResolvedValue({ ok: true, status: 202 });
   global.fetch = mockFetch as unknown as typeof fetch;
   const nowSpy = jest.spyOn(Date, "now");
   try {
+    // 1. Wake loop starts at t=1_000 and spends 12_000ms waking the guest.
     nowSpy.mockReturnValue(1_000);
     const scope = createChatWakeReadiness();
     const owner = new AbortController();
-    let resolveWake!: (value: "native_connected") => void;
-    const wakePromise = new Promise<"native_connected">(resolve => { resolveWake = resolve; });
-    scope.start(owner.signal, () => wakePromise);
+    let resolveWakeLoop!: () => void;
+    let resolveProbe!: (value: "native_connected") => void;
+    const wakeLoopPromise = new Promise<void>(resolve => { resolveWakeLoop = resolve; });
+    const probePromise = new Promise<"native_connected">(resolve => { resolveProbe = resolve; });
+    scope.start(owner.signal, async (_signal, markProbeStart) => {
+      await wakeLoopPromise;
+      markProbeStart();
+      return await probePromise;
+    });
 
-    // Mount hook 450ms after wake readiness started, then settle at +750ms.
-    nowSpy.mockReturnValue(1_450);
+    // 2. Wake finishes at t=13_000; probe runs for 200ms and settles at t=13_200.
+    nowSpy.mockReturnValue(13_000);
+    await act(async () => { resolveWakeLoop(); await Promise.resolve(); });
+    nowSpy.mockReturnValue(13_200);
+    await act(async () => { resolveProbe("native_connected"); await Promise.resolve(); });
+
+    // 3. Page poll notices running 4_000ms later at t=17_200 and mounts useChatReadiness.
+    nowSpy.mockReturnValue(17_200);
     const { result } = renderHook(() =>
       useChatReadiness(agentUuid, "running", "https://box.test", "claude-code", "fixture", 0, scope),
     );
-    nowSpy.mockReturnValue(1_750);
-    await act(async () => { resolveWake("native_connected"); });
     await waitFor(() => expect(result.current).toBe("native_connected"));
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const parsed = JSON.parse(String(mockFetch.mock.calls[0][1]?.body ?? ""));
-    expect(parsed.durationMs).toBe(750);
+    expect(parsed.durationMs).toBe(200);
     expect(parsed.detail).toMatchObject({ readiness_state: "native_connected", from_wake_overlap: true });
   } finally {
     nowSpy.mockRestore();

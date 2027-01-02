@@ -96,26 +96,39 @@ function pruneAttempts(now: number): void {
   }
 }
 
+function attemptKey(resourceId: string): string {
+  return resourceId.trim().toLowerCase();
+}
+
 export function getOrCreateWorkspaceOpenAttempt(resourceId: string, now = Date.now()): OpenAttempt {
-  const existing = activeAttempts.get(resourceId);
+  const key = attemptKey(resourceId);
+  const existing = activeAttempts.get(key);
   if (existing && now - existing.startedAt <= ATTEMPT_STALE_MS) {
     return existing;
   }
   pruneAttempts(now);
   const created: OpenAttempt = { openId: mintOpenId(), startedAt: now };
-  activeAttempts.set(resourceId, created);
+  activeAttempts.set(key, created);
   return created;
 }
 
 export function resetWorkspaceOpenAttempt(resourceId: string, now = Date.now()): OpenAttempt {
+  const key = attemptKey(resourceId);
   pruneAttempts(now);
   const created: OpenAttempt = { openId: mintOpenId(), startedAt: now };
-  activeAttempts.set(resourceId, created);
+  activeAttempts.set(key, created);
   return created;
 }
 
-export function getWorkspaceOpenId(resourceId: string): string | null {
-  return activeAttempts.get(resourceId)?.openId ?? null;
+export function getWorkspaceOpenId(resourceId: string, now = Date.now()): string | null {
+  const key = attemptKey(resourceId);
+  const existing = activeAttempts.get(key);
+  if (!existing) return null;
+  if (now - existing.startedAt > ATTEMPT_STALE_MS) {
+    activeAttempts.delete(key);
+    return null;
+  }
+  return existing.openId;
 }
 
 export function jsonHeadersWithOpenId(resourceId: string): Record<string, string> {

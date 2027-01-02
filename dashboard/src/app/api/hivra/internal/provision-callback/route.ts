@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
+import { readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import {
   formatProvisionStageLabel,
   isContainerReadyRawStage,
@@ -17,6 +19,13 @@ import {
 } from "@/lib/telemetry/workspace-open-latency";
 
 export const maxDuration = 60;
+const MAX_CALLBACK_BODY_BYTES = 4_096;
+const CALLBACK_BODY_TIMEOUT_MS = 5_000;
+
+function noStore<T extends Response>(response: T): T {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
 
 function extractCallbackToken(req: NextRequest): string | null {
   const headerToken = req.headers.get("x-hivra-callback-token")?.trim();
@@ -30,18 +39,24 @@ function extractCallbackToken(req: NextRequest): string | null {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!supabaseAdmin) return apiError("Database not configured", 500);
+    if (!supabaseAdmin) return noStore(apiError("Database not configured", 500));
     const token = extractCallbackToken(req);
-    if (!token) return apiError("Unauthorized", 401);
+    if (!token) return noStore(apiError("Unauthorized", 401));
 
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return apiError("Invalid JSON payload", 400);
+    const ip = getIP(req);
+    if (!enforceRateLimit(`provision_callback:${ip}`, { limit: 120, windowMs: 60_000 }).success) {
+      return noStore(apiError("Too many requests", 429));
     }
-    if (!body || typeof body !== "object") {
-      return apiError("Invalid callback payload", 400);
+
+    const parsed = await readBoundedJson(req, MAX_CALLBACK_BODY_BYTES, CALLBACK_BODY_TIMEOUT_MS);
+    if (!parsed.ok) {
+      if (parsed.reason === "too_large") return noStore(apiError("Payload too large", 413));
+      if (parsed.reason === "timeout") return noStore(apiError("Request body timeout", 408));
+      return noStore(apiError("Invalid JSON payload", 400));
+    }
+    const body = parsed.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return noStore(apiError("Invalid callback payload", 400));
     }
 
     const record = body as Record<string, unknown>;
@@ -53,11 +68,11 @@ export async function POST(req: NextRequest) {
       : mapHostLaunchStageToProvisionStage(rawStage);
 
     if (!agentId || !operationId || !stage) {
-      return apiError("Invalid callback payload", 400);
+      return noStore(apiError("Invalid callback payload", 400));
     }
 
     if (!verifyProvisionCallbackToken({ token, agentId, operationId })) {
-      return apiError("Unauthorized", 401);
+      return noStore(apiError("Unauthorized", 401));
     }
 
     const { data: agent, error: loadError } = await supabaseAdmin
@@ -65,17 +80,17 @@ export async function POST(req: NextRequest) {
       .select("*")
       .eq("id", agentId)
       .maybeSingle();
-    if (loadError) return apiError("Failed to load agent", 500);
-    if (!agent) return apiError("Agent not found", 404);
+    if (loadError) return noStore(apiError("Failed to load agent", 500));
+    if (!agent) return noStore(apiError("Agent not found", 404));
 
     if (String(agent.operation_id ?? "") !== operationId) {
-      return apiSuccess({ ignored: true, reason: "operation_mismatch" });
+      return noStore(apiSuccess({ ignored: true, reason: "operation_mismatch" }));
     }
     if (agent.status !== "provisioning" && agent.status !== "starting") {
-      return apiSuccess({ ignored: true, reason: "inactive_status" });
+      return noStore(apiSuccess({ ignored: true, reason: "inactive_status" }));
     }
     if (agent.operation_kind !== "provision") {
-      return apiSuccess({ ignored: true, reason: "non_provision_operation" });
+      return noStore(apiSuccess({ ignored: true, reason: "non_provision_operation" }));
     }
 
     const stageLabel = formatProvisionStageLabel(stage);
@@ -96,7 +111,7 @@ export async function POST(req: NextRequest) {
         },
       );
       const missingRpc = rpcError?.code === "PGRST202" || rpcError?.code === "42883";
-      if (rpcError && !missingRpc) return apiError("Failed to record provision stage", 503);
+      if (rpcError && !missingRpc) return noStore(apiError("Failed to record provision stage", 503));
       if (!missingRpc) {
         usedRpc = true;
         const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
@@ -146,11 +161,11 @@ export async function POST(req: NextRequest) {
         .eq("operation_kind", "provision")
         .select("*")
         .maybeSingle();
-      if (updateError) return apiError("Failed to record provision stage", 503);
+      if (updateError) return noStore(apiError("Failed to record provision stage", 503));
       updatedAgent = (updatedRow as Record<string, unknown> | null) ?? null;
     }
 
-    if (!updatedAgent) return apiSuccess({ ok: true, stage, stageLabel, converged: false, stale: true });
+    if (!updatedAgent) return noStore(apiSuccess({ ok: true, stage, stageLabel, converged: false, stale: true }));
 
     if (containerReadyNewlyMarked) {
       const containerReadyMs =
@@ -172,7 +187,17 @@ export async function POST(req: NextRequest) {
     }
 
     let converged = false;
-    const targetAgent = updatedAgent as Record<string, unknown>;
+    let targetAgent = updatedAgent as Record<string, unknown>;
+    if (stage === "ready" && usedRpc) {
+      const { data: freshAgent } = await supabaseAdmin
+        .from("hivra_agents")
+        .select("*")
+        .eq("id", agentId)
+        .maybeSingle();
+      if (freshAgent && typeof freshAgent === "object") {
+        targetAgent = freshAgent as Record<string, unknown>;
+      }
+    }
     if (
       stage === "ready" &&
       (targetAgent.status === "provisioning" || targetAgent.status === "starting")
@@ -195,13 +220,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return apiSuccess({
+    return noStore(apiSuccess({
       ok: true,
       stage,
       stageLabel,
       converged,
-    });
+    }));
   } catch (err) {
-    return handleApiError(err);
+    return noStore(handleApiError(err));
   }
 }

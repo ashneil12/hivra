@@ -101,12 +101,18 @@ describe("workspace-open-latency telemetry helper", () => {
     });
   });
 
-  it("blocks secret/token prefixes, uppercase/mixed-case blobs, Clerk IDs, and prototype keys", () => {
+  it("blocks secret/token prefixes, uppercase/mixed-case blobs, embedded hex digests, Clerk IDs, and prototype keys", () => {
     const supabaseStyle = ["sbp", "0123456789abcdef0123456789abcdef01234567"].join("_");
+    const stripeStyle = ["sk", "live", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"].join("_");
+    const ghAppStyle = ["ghs", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"].join("_");
+    const ghPatStyle = ["github", "pat", "zzzzzzzzzzzzzzzzzzzzzzzz"].join("_");
+    const npmStyle = ["npm", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"].join("_");
+    const hfStyle = ["hf", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"].join("_");
     const awsStyle = ["AK", "IA", "0123456789ABCDEF"].join("");
     const upperHex = "0123456789ABCDEF0123456789ABCDEF";
     const mixedAlpha = "AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGhIj";
     const clerkUser = ["user", "2abc123def456"].join("_");
+    const embeddedDigest = "prefix_a1b2c3d4e5f60718_suffix";
 
     const sanitized = sanitizeOpenLatencyDetail({
       constructor: "polluted",
@@ -120,6 +126,12 @@ describe("workspace-open-latency telemetry helper", () => {
       c: upperHex,
       d: mixedAlpha,
       e: clerkUser,
+      g: stripeStyle,
+      h: embeddedDigest,
+      i: ghAppStyle,
+      j: ghPatStyle,
+      k: npmStyle,
+      l: hfStyle,
       f: "safe_enum_value",
     });
 

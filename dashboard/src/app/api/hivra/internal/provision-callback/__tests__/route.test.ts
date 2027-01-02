@@ -4,6 +4,7 @@ const mockMaybeSingle = jest.fn();
 const mockUpdateSelectMaybeSingle = jest.fn();
 const mockUpdate = jest.fn();
 const mockAdvanceProxmoxProvisionPoll = jest.fn();
+const mockScheduleWorkspaceOpenSpan = jest.fn();
 
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {
@@ -22,7 +23,13 @@ jest.mock("@/lib/hivra/proxmox-provision-poll", () => ({
   advanceProxmoxProvisionPoll: (...args: unknown[]) => mockAdvanceProxmoxProvisionPoll(...args),
 }));
 
+jest.mock("@/lib/telemetry/workspace-open-latency", () => ({
+  ...jest.requireActual("@/lib/telemetry/workspace-open-latency"),
+  scheduleWorkspaceOpenSpan: (...args: unknown[]) => mockScheduleWorkspaceOpenSpan(...args),
+}));
+
 import { POST } from "../route";
+import { resetRateLimitStoreForTest } from "@/lib/rate-limit";
 import {
   issueProvisionCallbackToken,
   verifyProvisionCallbackToken,
@@ -33,6 +40,7 @@ describe("POST /api/hivra/internal/provision-callback", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetRateLimitStoreForTest();
     process.env.HIVRA_PROVISION_CALLBACK_SECRET = "test-callback-signing-secret-32-chars";
     mockUpdate.mockReturnValue({
       eq: jest.fn(() => ({
@@ -338,5 +346,109 @@ describe("POST /api/hivra/internal/provision-callback", () => {
       expect((await res.json()).data.ignored).toBe(true);
     }
     expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it("uses record_hivra_provision_stage RPC happy path, emits container_ready span once, and re-fetches fresh row on ready", async () => {
+    const { supabaseAdmin } = jest.requireMock("@/lib/supabase") as {
+      supabaseAdmin: { rpc?: jest.Mock };
+    };
+    const agentId = "11111111-1111-4111-8111-111111111111";
+    const operationId = "22222222-2222-4222-8222-222222222222";
+    const token = issueProvisionCallbackToken({ agentId, operationId })!;
+    const initialRow = {
+      id: agentId,
+      user_id: "user-1",
+      type: "codex",
+      status: "provisioning",
+      vmid: null,
+      operation_id: operationId,
+      operation_kind: "provision",
+      created_at: new Date(Date.now() - 10_000).toISOString(),
+      operation_payload: {},
+    };
+    const refreshedRow = {
+      ...initialRow,
+      vmid: 942,
+      operation_payload: {
+        stage: "ready",
+        container_ready_at: "2027-01-02T05:00:00.000Z",
+      },
+    };
+
+    supabaseAdmin.rpc = jest.fn()
+      .mockResolvedValueOnce({
+        data: [{
+          operation_payload: { stage: "guest_ssh_wait", container_ready_at: "2027-01-02T05:00:00.000Z" },
+          container_ready_newly_marked: true,
+        }],
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: [{
+          operation_payload: { stage: "ready", container_ready_at: "2027-01-02T05:00:00.000Z" },
+          container_ready_newly_marked: false,
+        }],
+        error: null,
+      });
+
+    try {
+      // 1. First post-cloud-init callback via RPC emits container_ready span.
+      mockMaybeSingle.mockResolvedValueOnce({ data: initialRow, error: null });
+      const cloudRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+        method: "POST",
+        headers: { "x-hivra-callback-token": `${token}` },
+        body: JSON.stringify({ agentId, operationId, stage: "cloud_init_ready" }),
+      }));
+      expect(cloudRes.status).toBe(200);
+      expect(cloudRes.headers.get("cache-control")).toBe("no-store");
+      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(mockScheduleWorkspaceOpenSpan).toHaveBeenCalledTimes(1);
+      expect(mockScheduleWorkspaceOpenSpan).toHaveBeenCalledWith(expect.objectContaining({
+        openId: operationId,
+        resourceId: agentId,
+        stage: "container_ready",
+        outcome: "ok",
+        source: "provision-callback",
+        runtime: "codex",
+      }));
+
+      // 2. Ready callback via RPC re-fetches fresh agent row (picking up vmid=942) before convergence.
+      mockScheduleWorkspaceOpenSpan.mockClear();
+      mockMaybeSingle
+        .mockResolvedValueOnce({ data: initialRow, error: null })
+        .mockResolvedValueOnce({ data: refreshedRow, error: null });
+      mockAdvanceProxmoxProvisionPoll.mockResolvedValueOnce({
+        agent: { ...refreshedRow, status: "running" },
+        stop: false,
+      });
+
+      const readyRes = await POST(new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+        method: "POST",
+        headers: { "x-hivra-callback-token": `${token}` },
+        body: JSON.stringify({ agentId, operationId, stage: "ready" }),
+      }));
+      expect(readyRes.status).toBe(200);
+      expect((await readyRes.json()).data.converged).toBe(true);
+      expect(mockScheduleWorkspaceOpenSpan).not.toHaveBeenCalled();
+      expect(mockAdvanceProxmoxProvisionPoll).toHaveBeenCalledWith(
+        "user-1",
+        refreshedRow,
+        expect.any(Function),
+      );
+    } finally {
+      delete supabaseAdmin.rpc;
+    }
+  });
+
+  it("rejects oversized callback payloads above 4KB with 413 before parsing", async () => {
+    const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
+    const req = new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { "x-hivra-callback-token": `${token}` },
+      body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "vm_booting", pad: "a".repeat(5_000) }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(413);
+    expect(res.headers.get("cache-control")).toBe("no-store");
   });
 });
