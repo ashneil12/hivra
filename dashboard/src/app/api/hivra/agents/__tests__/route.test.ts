@@ -521,6 +521,7 @@ describe("POST /api/hivra/agents", () => {
     "HIVRA_CANARY_AGENT_ZERO_IMAGE_HOST",
     "HIVRA_CANARY_AGENT_ZERO_IMAGE_SHA256",
     "HIVRA_CANARY_AGENT_ZERO_IMAGE_USER_ID",
+    "HIVRA_UNIVERSAL_BASE_IMAGE_SHA256",
     "VERCEL",
     "VERCEL_ENV",
     "VERCEL_PROJECT_PRODUCTION_URL",
@@ -3446,6 +3447,81 @@ describe("POST /api/hivra/agents", () => {
         expect(kickoff?.includes(`HIVRA_UBUNTU_IMG='/var/lib/vz/template/iso/hivra-${kind}-${digest}.qcow2'`)).toBe(baked);
         expect(kickoff?.includes("HIVRA_PREPARED_RUNTIME=")).toBe(baked && (kind === "agent-zero" || kind === "bux-dependencies"));
         expect(kickoff).not.toContain("b".repeat(64));
+      }
+    });
+
+    it.each([
+      ["codex on 2027.01.02.1", "codex", "2027.01.02.1", false, true, true],
+      ["hermes without baked pilot on 2027.01.02.1", "hermes", "2027.01.02.1", false, true, true],
+      ["optional universal-base probe failure degrades cleanly to stock Ubuntu", "codex", "2027.01.02.1", false, false, false],
+      ["hermes with baked pilot stays on baked hermes image", "hermes", "2027.01.02.1", true, false, false],
+      ["codex on pre-universal-base 2026.12.01.2 stays stock", "codex", "2026.12.01.2", false, false, false],
+      ["ubuntu-server stays off universal-base until provisioner support ships", "ubuntu-server", "2027.01.02.1", false, false, false],
+    ] as const)("selects optional universal-base fast path safely (%s)", async (
+      _case, profile, version, hasBakedHermesPilot, probeVerified, expectsUniversalBase,
+    ) => {
+      paidPlan();
+      const universalSha = "d".repeat(64);
+      const hermesPilotSha = "e".repeat(64);
+      mockCreateManagedVeniceProxyKey.mockResolvedValue({ id: "key-ub", keyPrefix: "hven_live_TEST", plaintextKey: "hven_live_TESTKEY123" });
+      enableManagedGvisorQaFixture({
+        VERCEL_TARGET_ENV: "canary",
+        VERCEL_GIT_COMMIT_REF: "canary",
+        NEXT_PUBLIC_APP_URL: "https://canary.hermesos.cloud",
+        HIVRA_UNIVERSAL_BASE_IMAGE_SHA256: universalSha,
+      });
+      if (hasBakedHermesPilot) {
+        mockCanaryLaunchPilot = {
+          pilot: "hermes", host_id: "fixturenode7", image_sha256: hermesPilotSha, owner_id: null, standby_enabled: false,
+        };
+      }
+      mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+      mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+        ok: true, targetId: "fixturenode7", provisionerVersion: version,
+        env: {
+          PROXMOX_NODE: "fixturenode7", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+          PROXMOX_PRIVATE_GATEWAY: "10.250.21.1", PROXMOX_VMID_START: "200",
+        },
+      });
+      const probesUniversalBase = !hasBakedHermesPilot && version === "2027.01.02.1" && profile !== "ubuntu-server";
+      if (probesUniversalBase) {
+        mockRunProxmoxHostScript.mockReset()
+          .mockResolvedValueOnce({
+            ok: true,
+            stdout: probeVerified ? "HIVRA_PREPARED_IMAGE_VERIFIED\n" : "HIVRA_PREPARED_IMAGE_FAILED\n",
+            stderr: "",
+          })
+          .mockResolvedValueOnce({ ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n' })
+          .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" })
+          .mockResolvedValueOnce({ ok: true, stdout: "cpu units set\n" });
+      }
+      const response = await POST(makeRequest(
+        profile === "ubuntu-server"
+          ? {
+              type: "linux-desktop",
+              computerProfile: "ubuntu-server",
+              name: "UNIVERSAL_BASE_FIXTURE",
+              cpu: 2,
+              ram: 4,
+              browser: false,
+            }
+          : {
+              type: profile,
+              name: "UNIVERSAL_BASE_FIXTURE",
+              cpu: 2,
+              ram: 4,
+              managedVenice: true,
+              browser: false,
+            },
+      ) as never);
+      expect(response.status).toBe(201);
+      const scripts = mockRunProxmoxHostScript.mock.calls.map(([script]) => String(script));
+      const kickoff = scripts.find(script => script.includes("HIVRA_PROVISION_RESULT"));
+      expect(kickoff).toBeDefined();
+      expect(kickoff?.includes(`HIVRA_UBUNTU_IMG='/var/lib/vz/template/iso/hivra-universal-base-${universalSha}.qcow2'`)).toBe(expectsUniversalBase);
+      expect(kickoff?.includes("HIVRA_PREPARED_RUNTIME='universal-base'")).toBe(expectsUniversalBase);
+      if (hasBakedHermesPilot) {
+        expect(kickoff).toContain(`HIVRA_HERMES_IMAGE_SHA256='${hermesPilotSha}'`);
       }
     });
 

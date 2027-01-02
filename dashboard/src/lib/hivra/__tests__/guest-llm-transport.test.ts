@@ -146,7 +146,7 @@ it.each(["operation", "payload", "state", "model", "provider", "extra_secret", "
   await expect(applyGuestLlmApplication(input, fetcher)).resolves.toEqual({ status: "unconfirmed", reason: "delivery_unconfirmed" });
   expect(fetcher).toHaveBeenCalledTimes(4);
 });
-it.each([302, 400, 401, 409, 500, 503])("keeps a possible write unconfirmed after HTTP %s, without retry", async status => {
+it.each([302, 400, 401, 409, 500, 502, 503, 504])("keeps a possible write unconfirmed after HTTP %s, without retry", async status => {
   const { input, fetcher } = fixture(), original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url, options) => options?.method === "POST"
     ? new Response("PRIVATE", { status, headers: { Location: "https://other.example" } }) : original(url, options));
@@ -189,4 +189,70 @@ it("honors the owning caller's earlier cancellation without network work", async
   const { input, fetcher } = fixture(), abort = new AbortController(); abort.abort();
   await expect(applyGuestLlmApplication(input, fetcher, abort.signal)).resolves.toEqual({ status: "not_sent", reason: "unavailable" });
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([502, 503, 504] as const)("retries transient HTTP %s on read-only inspect GET probes and succeeds without retrying POST", async status => {
+  jest.useFakeTimers();
+  const { input, fetcher, store } = fixture(), original = fetcher.getMockImplementation()!;
+  let metaBlips = 2;
+  let authGateBlips = 1;
+  let authedGetBlips = 1;
+  fetcher.mockImplementation(async (url, options) => {
+    const pathname = new URL(url).pathname;
+    const headers = options?.headers as Record<string, string>;
+    if (pathname === "/api/meta" && metaBlips-- > 0) {
+      return new Response("upstream warming", { status });
+    }
+    if (pathname === "/api/llm/application" && options?.method === "GET" && !headers.Authorization && authGateBlips-- > 0) {
+      return new Response("upstream warming", { status });
+    }
+    if (pathname === "/api/llm/application" && options?.method === "GET" && headers.Authorization && authedGetBlips-- > 0) {
+      return new Response("upstream warming", { status });
+    }
+    return original(url, options);
+  });
+  const pending = applyGuestLlmApplication(input, fetcher);
+  await jest.advanceTimersByTimeAsync(2000);
+  await expect(pending).resolves.toEqual({ status: "applied", receipt: store.inspect(), writeAttempted: true });
+  expect(fetcher.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  // All unauthenticated preflight calls (meta + unauth gate) still never leak Authorization.
+  expect(fetcher.mock.calls.slice(0, 5).every(([, init]) => !(init!.headers as Record<string, string>).Authorization)).toBe(true);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+it("stops retrying transient GET 503 after the bounded retry cap, cancels mid-backoff timers on abort, and refuses to starve POST", async () => {
+  jest.useFakeTimers();
+  const { input, fetcher } = fixture();
+  fetcher.mockResolvedValue(new Response("still unavailable", { status: 503 }));
+  const exhausted = inspectGuestLlmApplication(input.target, fetcher);
+  await jest.advanceTimersByTimeAsync(2000);
+  await expect(exhausted).resolves.toEqual({ ok: false, reason: "unavailable" });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(jest.getTimerCount()).toBe(0);
+
+  // Mid-backoff abort: advance 100ms into the 300ms backoff sleep before aborting.
+  fetcher.mockClear();
+  const abort = new AbortController();
+  const aborted = inspectGuestLlmApplication(input.target, fetcher, abort.signal);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  abort.abort();
+  await expect(aborted).resolves.toEqual({ ok: false, reason: "unavailable" });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
+
+  // Write-budget starvation guard: if slow inspect leaves <3s, do not send POST.
+  const slow = fixture();
+  const slowOriginal = slow.fetcher.getMockImplementation()!;
+  slow.fetcher.mockImplementation(async (url, options) => {
+    if (new URL(url).pathname === "/api/meta") {
+      await new Promise(resolve => setTimeout(resolve, 9500));
+    }
+    return slowOriginal(url, options);
+  });
+  const starved = applyGuestLlmApplication(slow.input, slow.fetcher);
+  await jest.advanceTimersByTimeAsync(9600);
+  await expect(starved).resolves.toEqual({ status: "not_sent", reason: "unavailable" });
+  expect(slow.fetcher.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
+  expect(jest.getTimerCount()).toBe(0);
 });

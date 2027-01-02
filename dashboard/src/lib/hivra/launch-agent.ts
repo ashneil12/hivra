@@ -49,9 +49,12 @@ import { priorityToCpuUnits } from "@/lib/proxmox/cpu-priority";
 import { recommendedResourceEnvelope, validateResourceEnvelope } from "@/lib/launch/resource-envelope";
 import { checkHostWakeCapacity } from "@/lib/proxmox/wake-admission";
 import {
+  PREPARED_RUNTIME_BUNDLE_VERSION,
+  STOCK_QGA_AGENT_KINDS,
   preparedKvmImageGate,
   preparedKvmImagePath,
   runBatchedLaunchHostProbes,
+  supportsPreparedKvmImage,
   type PreparedImageProbeSpec,
   type PreparedKvmImage,
 } from "@/lib/hivra/launch-host-probes";
@@ -277,21 +280,6 @@ function submittedLaunchRequestIntent(
 // Phase 1 (synchronous over SSH): pick a free VMID in range, kick the host
 // orchestrator in the background (it does VM create + provisioner + tunnel,
 // ~10 min), and print a marker so this call returns in seconds.
-const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero", "catalog-app", "openbot", "nuphos", "aeon", "linux-server"];
-const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
-
-function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: string | undefined, agentKind: string) {
-  if (kind === "universal-base") {
-    return ["2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4", "2026.12.03.1", "2026.12.03.2"].includes(version ?? "")
-      && ["catalog-app", "openbot", "nuphos", "hermes", "claude", "codex", "openclaw", "agent-zero", "aeon"].includes(agentKind);
-  }
-  if (kind === "agent-zero" || kind === "bux-dependencies") {
-    return (version === PREPARED_RUNTIME_BUNDLE_VERSION || HERMES_STANDBY_PROVISIONER_VERSIONS.includes(version ?? ""))
-      && (kind === "agent-zero" ? agentKind === kind : agentKind === "claude" || agentKind === "codex");
-  }
-  return ["2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].some(candidate => candidate === version)
-    && (kind === "ubuntu-qga" ? STOCK_QGA_AGENT_KINDS.includes(agentKind) : agentKind === kind);
-}
 
 export function phase1Script(params: {
   cpu: number;
@@ -344,6 +332,7 @@ export function phase1Script(params: {
     throw new Error("Hermes standby requires a sealed managed baked-image host");
   }
   const preparedImage = !runtime && candidate && !params.wantBrowser
+    && !(params.agentKind === "hermes" && params.hermesImageSha256)
     && /^[a-f0-9]{64}$/.test(candidate.digest)
     && supportsPreparedKvmImage(candidate.kind, params.canaryProvisionerVersion, params.agentKind)
     ? candidate
@@ -1774,32 +1763,34 @@ export async function launchHivraAgentForUser(
         useHermesStandby = pilot.standby_enabled && pilot.owner_id === userId;
       }
       let preparedImageSpec: PreparedImageProbeSpec | null = null;
-      if (managedGitCanary && STOCK_QGA_AGENT_KINDS.includes(agentKind) && !wantBrowser && !options?.moveFromInstanceId && !qaHolderDeadline) {
-        const trials = [
-          ...(type === "deepseek-harness" ? [["deepseek-harness", "HIVRA_CANARY_DEEPSEEK_IMAGE"]] as const : []),
-          ...(pilot && (pilotKind === "agent-zero" || pilotKind === "bux-dependencies") ? [[pilotKind, null]] as const : []),
-          ["ubuntu-qga", "HIVRA_CANARY_UBUNTU_QGA_IMAGE"],
-        ] as const;
-        for (const [kind, prefix] of trials) {
-          const bakeSha = prefix === null ? pilot?.image_sha256 : process.env[`${prefix}_SHA256`];
-          if (prefix !== null) {
-            const bakeHost = process.env[`${prefix}_HOST`];
-            const bakeUser = process.env[`${prefix}_USER_ID`];
-            if (!bakeHost && !bakeSha && !bakeUser) continue;
-            if (!bakeHost || !/^[a-z0-9][a-z0-9-]*$/.test(bakeHost) || !bakeSha || !/^[a-f0-9]{64}$/.test(bakeSha)
-              || !bakeUser || !/^user_[A-Za-z0-9]+$/.test(bakeUser)) {
-              return apiError("The Canary prepared image selection is not configured safely.", 503);
+      if (managedGitCanary && !wantBrowser && !options?.moveFromInstanceId && !qaHolderDeadline) {
+        if (STOCK_QGA_AGENT_KINDS.includes(agentKind)) {
+          const trials = [
+            ...(type === "deepseek-harness" ? [["deepseek-harness", "HIVRA_CANARY_DEEPSEEK_IMAGE"]] as const : []),
+            ...(pilot && (pilotKind === "agent-zero" || pilotKind === "bux-dependencies") ? [[pilotKind, null]] as const : []),
+            ["ubuntu-qga", "HIVRA_CANARY_UBUNTU_QGA_IMAGE"],
+          ] as const;
+          for (const [kind, prefix] of trials) {
+            const bakeSha = prefix === null ? pilot?.image_sha256 : process.env[`${prefix}_SHA256`];
+            if (prefix !== null) {
+              const bakeHost = process.env[`${prefix}_HOST`];
+              const bakeUser = process.env[`${prefix}_USER_ID`];
+              if (!bakeHost && !bakeSha && !bakeUser) continue;
+              if (!bakeHost || !/^[a-z0-9][a-z0-9-]*$/.test(bakeHost) || !bakeSha || !/^[a-f0-9]{64}$/.test(bakeSha)
+                || !bakeUser || !/^user_[A-Za-z0-9]+$/.test(bakeUser)) {
+                return apiError("The Canary prepared image selection is not configured safely.", 503);
+              }
+              if (bakeHost !== host || bakeUser !== userId) continue;
             }
-            if (bakeHost !== host || bakeUser !== userId) continue;
+            if (!bakeSha) continue;
+            if (!supportsPreparedKvmImage(kind, canaryProvisionerVersion, agentKind)) {
+              return apiError("The selected Canary host does not support the prepared image.", 503);
+            }
+            preparedImageSpec = { mode: "required", image: { kind, digest: bakeSha } };
+            break;
           }
-          if (!bakeSha) continue;
-          if (!supportsPreparedKvmImage(kind, canaryProvisionerVersion, agentKind)) {
-            return apiError("The selected Canary host does not support the prepared image.", 503);
-          }
-          preparedImageSpec = { mode: "required", image: { kind, digest: bakeSha } };
-          break;
         }
-        if (!preparedImageSpec && !wantBrowser) {
+        if (!preparedImageSpec && !hermesImageSha256) {
           const universalSha = resolveUniversalBaseImageSha256(process.env);
           if (universalSha && supportsPreparedKvmImage("universal-base", canaryProvisionerVersion, agentKind)) {
             preparedImageSpec = { mode: "optional", image: { kind: "universal-base", digest: universalSha } };

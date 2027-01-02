@@ -8,6 +8,10 @@ import path from "node:path";
 
 import { DEFAULT_PROXMOX_HOST_CAPACITY_POLICY } from "@/lib/infrastructure/host-capacity-policy";
 import { phase1Script } from "@/lib/hivra/launch-agent";
+import {
+  isProvisionerVersionAtLeast,
+  supportsPreparedKvmImage,
+} from "@/lib/hivra/launch-host-probes";
 
 const OPERATION_ID = "11111111-1111-4111-8111-111111111111";
 const BINDING_TAG = `hivra-bind-${"a".repeat(32)}`;
@@ -320,3 +324,69 @@ it.each([["agent-zero", "agent-zero", 24], ["bux-dependencies", "claude", 8], ["
     ]) expect(fallback).not.toContain("HIVRA_PREPARED_RUNTIME=");
   },
 );
+
+describe("universal-base prepared image version gating (#1938)", () => {
+  it("compares four-part calendar provisioner versions strictly and fails closed on invalid inputs", () => {
+    expect(isProvisionerVersionAtLeast("2026.12.02.1", "2026.12.02.1")).toBe(true);
+    expect(isProvisionerVersionAtLeast("2026.12.29.2", "2026.12.02.1")).toBe(true);
+    expect(isProvisionerVersionAtLeast("2027.01.02.1", "2026.12.02.1")).toBe(true);
+    expect(isProvisionerVersionAtLeast("2026.12.02.10", "2026.12.02.2")).toBe(true);
+    expect(isProvisionerVersionAtLeast("2026.12.01.2", "2026.12.02.1")).toBe(false);
+    expect(isProvisionerVersionAtLeast(undefined, "2026.12.02.1")).toBe(false);
+    expect(isProvisionerVersionAtLeast("2026.12.29", "2026.12.02.1")).toBe(false);
+    expect(isProvisionerVersionAtLeast("not-a-version", "2026.12.02.1")).toBe(false);
+  });
+
+  it("enables universal-base on current sealed Canary bundles (>= 2026.12.02.1) for all supported runtimes including hermes", () => {
+    const universalKinds = ["catalog-app", "openbot", "nuphos", "hermes", "claude", "codex", "openclaw", "agent-zero", "aeon"];
+    for (const kind of universalKinds) {
+      expect(supportsPreparedKvmImage("universal-base", "2026.12.02.1", kind)).toBe(true);
+      expect(supportsPreparedKvmImage("universal-base", "2026.12.29.2", kind)).toBe(true);
+      expect(supportsPreparedKvmImage("universal-base", "2027.01.02.1", kind)).toBe(true);
+      expect(supportsPreparedKvmImage("universal-base", "2026.12.01.2", kind)).toBe(false);
+      expect(supportsPreparedKvmImage("universal-base", "2029.01.01.1", kind)).toBe(false);
+    }
+    // linux-server and deepseek-harness stay gated off universal-base until provisioner support ships.
+    expect(supportsPreparedKvmImage("universal-base", "2027.01.02.1", "linux-server")).toBe(false);
+    expect(supportsPreparedKvmImage("universal-base", "2027.01.02.1", "deepseek-harness")).toBe(false);
+    // ubuntu-qga still excludes hermes.
+    expect(supportsPreparedKvmImage("ubuntu-qga", "2027.01.02.1", "hermes")).toBe(false);
+  });
+
+  it("never combines HIVRA_HERMES_IMAGE_SHA256 with HIVRA_PREPARED_RUNTIME=universal-base in phase1Script", () => {
+    const image = { kind: "universal-base" as const, digest: "b".repeat(64) };
+    const withoutBakedHermes = renderedPhase1(false, "2026.12.29.2", "hermes", image);
+    expect(withoutBakedHermes).toContain("HIVRA_PREPARED_RUNTIME='universal-base'");
+    expect(withoutBakedHermes).toContain(`HIVRA_UBUNTU_IMG='/var/lib/vz/template/iso/hivra-universal-base-${image.digest}.qcow2'`);
+    expect(spawnSync("bash", ["-n"], { input: withoutBakedHermes }).status).toBe(0);
+
+    const withBakedHermes = phase1Script({
+      cpu: 2,
+      cpuLimit: 2,
+      memMb: 4096,
+      guaranteedMemMb: 4096,
+      agentKind: "hermes",
+      tunnelToken: "",
+      tunnelUrl: "",
+      wantBrowser: false,
+      subnetPrefix: "10.251.20",
+      gateway: "10.251.20.1",
+      vmidStart: 200,
+      vmidEnd: 204,
+      reservedVmids: [],
+      ipLastOctetStart: 50,
+      operationId: OPERATION_ID,
+      infrastructureBindingTag: BINDING_TAG,
+      managedRuntimePaths: MANAGED_PATHS,
+      canaryProvisionerVersion: "2026.12.29.2",
+      hermesImageSha256: "c".repeat(64),
+      preparedImage: image,
+      portableRuntime: null,
+      capacityPolicy: DEFAULT_PROXMOX_HOST_CAPACITY_POLICY,
+      catalogAppSpec: null,
+    });
+    expect(withBakedHermes).toContain(`HIVRA_HERMES_IMAGE_SHA256='${"c".repeat(64)}'`);
+    expect(withBakedHermes).not.toContain("HIVRA_PREPARED_RUNTIME=");
+    expect(spawnSync("bash", ["-n"], { input: withBakedHermes }).status).toBe(0);
+  });
+});
