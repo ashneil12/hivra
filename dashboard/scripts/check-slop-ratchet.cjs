@@ -3,6 +3,15 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  analyzePrBloatDiff,
+  countLines,
+  formatPrBloatFailure,
+  isTestFilePath,
+  readGitBlob,
+  resolveCommitRange,
+  stripJsCommentsAndStrings,
+} = require("./pr-bloat-ratchet.cjs");
 let ts = null;
 try {
   ts = require("typescript");
@@ -13,6 +22,27 @@ try {
 const DASHBOARD_ROOT = path.resolve(__dirname, "..");
 const BASELINE_PATH = path.join(__dirname, "slop-ratchet-baseline.json");
 const MAX_NEW_FILE_LINES = 800;
+const EXTRA_GOD_FILE_ROOTS = Object.freeze([
+  "services",
+  "dashboard/provisioner",
+  "apps/desktop/HivraDesktop/src-tauri/src",
+  "agent-overlay",
+]);
+const EXTRA_GOD_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|rs|py)$/i;
+const EXTRA_SKIP_DIRS = new Set([
+  "node_modules",
+  ".next",
+  "dist",
+  "build",
+  "target",
+  "vendor",
+  "fixtures",
+  "testdata",
+  "__tests__",
+  "__mocks__",
+  "test",
+  "tests",
+]);
 
 const TEST_PATH_RE = /(?:^|\/)(?:__tests__|__mocks__|e2e)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const GENERATED_PATH_RE = /(?:^|\/)lib\/generated(?:\/|$)/;
@@ -20,85 +50,72 @@ const PRIMITIVES_PATH_RE = /(?:^|\/)hooks\/primitives(?:\/|$)/;
 const UI_PATH_RE = /^src\/(?:components|app|hooks|lib\/client)\//;
 const API_PATH_RE = /^src\/app\/api\//;
 
-function stripCommentsAndStringsFallback(source) {
-  let out = "";
-  let i = 0;
-  const len = source.length;
-  while (i < len) {
-    const ch = source[i];
-    const next = source[i + 1];
-    if (ch === "/" && next === "/") {
-      while (i < len && source[i] !== "\n") i += 1;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
-        if (source[i] === "\n") out += "\n";
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      out += quote;
-      i += 1;
-      while (i < len && source[i] !== quote) {
-        if (source[i] === "\\") {
-          if (source[i + 1] === "\n") out += "\n";
-          i += 2;
-          continue;
-        }
-        if (source[i] === "\n") out += "\n";
-        i += 1;
-      }
-      out += quote;
-      i += 1;
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
 function stripCommentsAndStrings(source, relPath = "file.tsx") {
-  if (!ts) return stripCommentsAndStringsFallback(source);
+  if (!ts) return stripJsCommentsAndStrings(source, relPath);
+  const text = String(source || "");
   const isTsx = relPath.endsWith(".tsx") || relPath.endsWith(".jsx");
   const sf = ts.createSourceFile(
     relPath,
-    source,
+    text,
     ts.ScriptTarget.Latest,
     false,
     isTsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   );
   const ranges = [];
-  const collectComments = (pos) => {
-    const leading = ts.getLeadingCommentRanges(source, pos) || [];
-    for (const c of leading) ranges.push([c.pos, c.end]);
-    const trailing = ts.getTrailingCommentRanges(source, pos) || [];
-    for (const c of trailing) ranges.push([c.pos, c.end]);
-  };
-  const visit = (node) => {
-    collectComments(node.pos);
-    if (
-      ts.isStringLiteral(node) ||
-      ts.isNoSubstitutionTemplateLiteral(node) ||
-      ts.isRegularExpressionLiteral(node) ||
-      ts.isJsxText(node)
-    ) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-      return;
+  const collectTriviaComments = (fullStart, start) => {
+    if (fullStart < 0 || start <= fullStart || start > text.length) return;
+    let idx = fullStart;
+    while (idx < start) {
+      const ch = text[idx];
+      const next = text[idx + 1];
+      if (ch === "/" && next === "/") {
+        const s = idx;
+        idx += 2;
+        while (idx < start && text[idx] !== "\n" && text[idx] !== "\u2028" && text[idx] !== "\u2029") {
+          idx += 1;
+        }
+        ranges.push([s, idx]);
+      } else if (ch === "/" && next === "*") {
+        const s = idx;
+        idx += 2;
+        while (idx < start && !(text[idx] === "*" && text[idx + 1] === "/")) {
+          idx += 1;
+        }
+        idx = idx + 1 < start ? idx + 2 : start;
+        ranges.push([s, idx]);
+      } else {
+        idx += 1;
+      }
     }
-    if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-      return;
-    }
-    ts.forEachChild(node, visit);
   };
-  visit(sf);
-  if (ranges.length === 0) return source;
+  const stack = [sf];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (ts.isJsxText(node)) {
+      ranges.push([node.pos, node.end]);
+      continue;
+    }
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      const start = node.getStart(sf, false);
+      collectTriviaComments(node.pos, start);
+      if (
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isRegularExpressionLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)
+      ) {
+        ranges.push([start, node.end]);
+      }
+      continue;
+    }
+    for (let idx = children.length - 1; idx >= 0; idx -= 1) {
+      stack.push(children[idx]);
+    }
+  }
+  if (ranges.length === 0) return text;
   ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   const merged = [];
   for (const r of ranges) {
@@ -111,13 +128,13 @@ function stripCommentsAndStrings(source, relPath = "file.tsx") {
   let out = "";
   let cursor = 0;
   for (const [start, end] of merged) {
-    if (start > cursor) out += source.slice(cursor, start);
-    const chunk = source.slice(start, end);
+    if (start > cursor) out += text.slice(cursor, start);
+    const chunk = text.slice(start, end);
     const newlines = chunk.match(/\n/g);
     out += newlines ? " " + "\n".repeat(newlines.length) + " " : " ";
     cursor = end;
   }
-  if (cursor < source.length) out += source.slice(cursor);
+  if (cursor < text.length) out += text.slice(cursor);
   return out;
 }
 
@@ -132,7 +149,7 @@ function isUiFile(relPath) {
 
 function scanSourceMetrics(relPath, source) {
   const codeOnly = stripCommentsAndStrings(source, relPath);
-  const lines = source.length === 0 ? 0 : source.split("\n").length;
+  const lines = countLines(source);
   const ui = isUiFile(relPath) && !PRIMITIVES_PATH_RE.test(relPath);
   return {
     useEffect: ui ? countMatches(codeOnly, /\buseEffect\s*\(/g) : 0,
@@ -166,6 +183,23 @@ function collectSourceFiles(dir, rootDir, acc = []) {
   return acc;
 }
 
+function collectExtraGodFiles(dir, repoRoot, acc = []) {
+  if (!fs.existsSync(dir)) return acc;
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (EXTRA_SKIP_DIRS.has(entry.name)) continue;
+      collectExtraGodFiles(full, repoRoot, acc);
+    } else if (EXTRA_GOD_FILE_EXT_RE.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+      const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+      if (isTestFilePath(rel) || GENERATED_PATH_RE.test(rel)) continue;
+      acc.push({ full, rel });
+    }
+  }
+  return acc;
+}
+
 function scanWorkspace(dashboardRoot = DASHBOARD_ROOT) {
   const srcRoot = path.join(dashboardRoot, "src");
   const files = collectSourceFiles(srcRoot, dashboardRoot).sort((a, b) =>
@@ -186,6 +220,20 @@ function scanWorkspace(dashboardRoot = DASHBOARD_ROOT) {
       if (m[key] > 0) {
         metrics[key][rel] = m[key];
       }
+    }
+  }
+
+  const repoRoot = path.resolve(dashboardRoot, "..");
+  const extraFiles = [];
+  for (const relDir of EXTRA_GOD_FILE_ROOTS) {
+    collectExtraGodFiles(path.join(repoRoot, relDir), repoRoot, extraFiles);
+  }
+  extraFiles.sort((a, b) => a.rel.localeCompare(b.rel));
+  for (const { full, rel } of extraFiles) {
+    const source = fs.readFileSync(full, "utf8");
+    const lines = countLines(source);
+    if (lines > MAX_NEW_FILE_LINES) {
+      metrics.godFileLines[rel] = lines;
     }
   }
   return metrics;
@@ -272,10 +320,36 @@ function buildBaselinePayload(metrics) {
   };
 }
 
+function extractFlagValue(argv, flagName) {
+  const eqPrefix = `${flagName}=`;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === flagName) {
+      const val = argv[i + 1];
+      if (!val || val.startsWith("-")) {
+        throw new Error(`Missing value for ${flagName}.`);
+      }
+      return val;
+    }
+    if (arg.startsWith(eqPrefix)) {
+      const val = arg.slice(eqPrefix.length);
+      if (!val || val.startsWith("-")) {
+        throw new Error(`Missing value for ${flagName}.`);
+      }
+      return val;
+    }
+  }
+  return "";
+}
+
 function main(argv = process.argv.slice(2)) {
   const isInit = argv.includes("--init");
   const isWrite = argv.includes("--write");
   const allowIncrease = argv.includes("--allow-increase");
+  const baseRef = extractFlagValue(argv, "--base");
+  const headRef = extractFlagValue(argv, "--head") || "HEAD";
+  const hotfixExempt =
+    argv.includes("--hotfix-exempt") || process.env.HIVRA_PR_BLOAT_HOTFIX_EXEMPT === "1";
 
   const current = scanWorkspace(DASHBOARD_ROOT);
 
@@ -295,14 +369,72 @@ function main(argv = process.argv.slice(2)) {
   const baseline = loadBaseline(BASELINE_PATH);
   const result = evaluateRatchet(baseline, current);
 
-  if (!result.ok && !(isWrite && allowIncrease)) {
+  const repoRoot = path.resolve(DASHBOARD_ROOT, "..");
+  let effectiveBaseForHotfix = "";
+  if (hotfixExempt && baseRef) {
+    try {
+      effectiveBaseForHotfix = resolveCommitRange(repoRoot, baseRef, headRef).effectiveBase;
+    } catch {
+      effectiveBaseForHotfix = "";
+    }
+  }
+  const isHotfixWaivableGodFile = (v) => {
+    if (v.category !== "godFileLines") return false;
+    if (v.allowed > 0) return true;
+    if (!effectiveBaseForHotfix) return false;
+    const repoRel = v.file.startsWith("src/") ? `dashboard/${v.file}` : v.file;
+    return readGitBlob(repoRoot, effectiveBaseForHotfix, repoRel) !== null;
+  };
+
+  const exemptedGodFiles = hotfixExempt ? result.violations.filter(isHotfixWaivableGodFile) : [];
+  const blockingViolations = hotfixExempt
+    ? result.violations.filter((v) => !isHotfixWaivableGodFile(v))
+    : result.violations;
+
+  if (exemptedGodFiles.length > 0) {
+    const summary = exemptedGodFiles
+      .map((v) => `${v.file} (${v.allowed}->${v.actual})`)
+      .join(", ");
+    console.log(
+      `AUDIT [slop-ratchet hotfix-exempt] waived godFileLines ceiling for: ${summary} (bump slop-ratchet-baseline.json or split before/immediately after merge so post-merge push to canary stays green)`
+    );
+  }
+
+  if (blockingViolations.length > 0 && !(isWrite && allowIncrease)) {
     console.error("FAIL slop-ratchet: new anti-pattern regressions detected:\n");
-    for (const v of result.violations) {
+    for (const v of blockingViolations) {
       console.error(
         `  [${v.category}] ${v.file}: ${v.actual} > ceiling ${v.allowed}\n    -> ${v.remediation}`
       );
     }
     return 1;
+  }
+
+  if (isWrite && exemptedGodFiles.length > 0 && !allowIncrease) {
+    console.error(
+      "FAIL slop-ratchet: refusing --write while --hotfix-exempt waived godFileLines ceilings without explicit --allow-increase."
+    );
+    return 1;
+  }
+
+  if (baseRef) {
+    const repoRoot = path.resolve(DASHBOARD_ROOT, "..");
+    const bloatResult = analyzePrBloatDiff({
+      repoRoot,
+      baseRef,
+      headRef,
+      hotfixExempt,
+    });
+    if (!bloatResult.ok) {
+      console.error(formatPrBloatFailure(bloatResult));
+      return 1;
+    }
+    if (bloatResult.hotfixExemptedFiles && bloatResult.hotfixExemptedFiles.length > 0) {
+      const summary = bloatResult.hotfixExemptedFiles
+        .map((e) => `${e.file} (${e.baseLines}->${e.headLines}, ${e.code})`)
+        .join(", ");
+      console.log(`AUDIT [pr-bloat-ratchet hotfix-exempt] waived line-growth checks for: ${summary}`);
+    }
   }
 
   if (isWrite) {
@@ -325,14 +457,21 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) {
-  process.exit(main());
+  try {
+    process.exit(main());
+  } catch (err) {
+    console.error(`slop-ratchet error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
 }
 
 module.exports = {
   BASELINE_PATH,
+  EXTRA_GOD_FILE_ROOTS,
   MAX_NEW_FILE_LINES,
   REMEDIATION,
   buildBaselinePayload,
+  collectExtraGodFiles,
   evaluateRatchet,
   isUiFile,
   loadBaseline,

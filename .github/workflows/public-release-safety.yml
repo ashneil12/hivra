@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, master, canary]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,23 @@ jobs:
       # unchecked. It needs only Node and git, not npm ci.
       - name: Every test file is run by CI or exempted with a reason
         run: node dashboard/scripts/check-test-wiring.cjs
+
+      - name: Enforce diff-scoped PR bloat and anti-mock-spam guard on all pull requests
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HIVRA_PR_BLOAT_HOTFIX_EXEMPT: ${{ (contains(github.event.pull_request.labels.*.name, 'p0-hotfix') || contains(github.event.pull_request.labels.*.name, 'cve-hotfix') || contains(github.event.pull_request.labels.*.name, 'security-hotfix')) && '1' || '0' }}
+        run: |
+          if [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "$GITHUB_EVENT_PATH" ]; then
+            IS_BRANCH_PROMO="$(node -e 'const e=JSON.parse(require("fs").readFileSync(process.env.GITHUB_EVENT_PATH,"utf8")); const pr=e.pull_request; const same=Boolean(pr?.head?.repo?.id && pr?.base?.repo?.id && pr.head.repo.id===pr.base.repo.id); const b=String(pr?.base?.ref||"").trim().toLowerCase(); const h=String(pr?.head?.ref||"").trim().toLowerCase(); console.log(same && ((h==="canary" && b==="main") || (h==="main" && b==="canary")) ? "1" : "0");')"
+            if [ "$IS_BRANCH_PROMO" = "1" ]; then
+              echo "Skipping diff-scoped PR bloat guard on same-repo canary <-> main promotion PR."
+              exit 0
+            fi
+          fi
+          node dashboard/scripts/pr-bloat-ratchet.cjs --base "$BASE_SHA" --head "$HEAD_SHA"
 
       - name: Tests use standing accounts only
         run: |
