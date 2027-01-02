@@ -436,16 +436,20 @@ describe("pr-bloat-ratchet Stage 2 regression guards (#1870)", () => {
     expect(slopRatchet.scanSourceMetrics("src/components/Demo.tsx", tsxGlobSrc)).toMatchObject({ useEffect: 1, rawTimers: 1, explicitAny: 1 });
     expect(slopRatchet.scanSourceMetrics("src/components/Url.tsx", "export function A() { return <div><code>http://127.0.0.1:*</code><code>/*</code>{/* useEffect(() => {}, []) */}</div>; }\nexport function B(x: any) { useEffect(() => { setTimeout(() => {}, 10); }, []); return x; /* setTimeout(() => {}, 5) */ }\n")).toMatchObject({ useEffect: 1, rawTimers: 1, explicitAny: 1 });
     expect(prBloat.countMockSpyCalls('const cfg = {\n  glob: "/*/{id}",\n};\nrender(<div><code>http://127.0.0.1:*</code><code>src/*</code>{/* jest.fn() */}</div>);\nconst fn = jest.fn();\n', "a.test.tsx")).toBe(1);
+    expect(prBloat.countMockSpyCalls("const fn = <T,> /* jest.fn() */ (a: T) => a;\nconst g = <T extends Foo> // jest.fn()\n  (a: T) => a;\n", "a.test.tsx")).toBe(0);
+    expect(prBloat.countMockSpyCalls("const C = () => <p>Example: /*</p>;\nconst D = () => (\n  <div>\n    /*\n  </div>\n);\nconst E = () => <div><code>URL: http://example.com</code>{jest.fn()}</div>;\nconst F = () => <div>Click \"{a}\" then {jest.fn()} and \"ok\"</div>;\nconst s = jest.fn();\n", "a.test.tsx")).toBe(3);
 
-    // [P1-2] Same-line comma-separated regex, O(N) on `> /[;` / `;/[` / `}/[`, and optional `?.<T>()` / `!()`
+    // [P1-2] Same-line comma-separated regex, O(N) on `> /[;` / `;/[` / `}/[` / `numRuns:` spaces, and optional `?.<T>()` / `!()`
     expect(prBloat.countMockSpyCalls('const x = { a: 1 } / f("["), re = /`/;\nconst fn = jest.fn();\n', "a.test.ts")).toBe(1);
     expect(prBloat.countMockSpyCalls("const a = jest.fn?.<string>(); const b = jest['fn']?.<string>(); const c = jest.fn!();", "a.test.ts")).toBe(3);
     const t0 = Date.now();
     prBloat.scanJsTsSource("> /[;".repeat(10000), "a.ts");
     prBloat.scanJsTsSource(";/[".repeat(10000), "a.ts");
-    prBloat.scanJsTsSource("}/[".repeat(8000) + "]/a", "a.ts");
+    prBloat.scanJsTsSource("/[".repeat(16000) + "][]", "a.ts");
+    prBloat.scanJsTsSource("}/[".repeat(8000) + "]" + "a".repeat(8000) + "/0", "a.ts");
+    prBloat.findMaxPbtNumRuns("numRuns:" + " ".repeat(32000) + "x", "a.test.ts");
     prBloat.countSourceGrepCalls("fs.readFileSync(".repeat(10000), "a.test.ts");
-    expect(Date.now() - t0).toBeLessThan(300);
+    expect(Date.now() - t0).toBeLessThan(350);
 
     // [P1-3] Multi-arg path.join, path.posix.join, `(target)`/chained `as`/`satisfies`, `fs.readFileSync?.()`, bracket/destructured fs, skip decls
     expect(prBloat.countSourceGrepCalls("function readFile(p: string) { return p; }\nclass R { readFile(p: string) { return p; } }\n", "a.test.ts")).toBe(0);

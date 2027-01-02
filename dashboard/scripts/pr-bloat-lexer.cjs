@@ -100,6 +100,7 @@ function scanJsTsSource(source, filePath = "test.ts") {
   let justClosedBrace = false;
   let canPostfixBang = false;
   let afterDot = false;
+  let jsxTextQuoteSkipIdx = -1;
   let noCloseBracketFrom = -1;
   let noCloseBracketLineEnd = -1;
   let cachedBracketStart = -1;
@@ -141,67 +142,15 @@ function scanJsTsSource(source, filePath = "test.ts") {
         else if (c === q) q = "";
       } else if (c === "'" || c === '"' || c === "`") q = c;
       else if (c === "{") bDepth += 1;
-      else if (c === "}") {
-        if (bDepth === 0) return false;
-        bDepth -= 1;
-      } else if (c === ">" && bDepth === 0) return false;
+      else if (c === "}" && bDepth === 0) return false;
+      else if (c === "}") bDepth -= 1;
+      else if ((c === ">" || c === ",") && bDepth === 0) return false;
     }
-    if (bDepth !== 0 || q) return false;
+    if (bDepth !== 0 || q || /^[A-Za-z_$][\w$]*\s+extends\b/.test(tagHead)) return false;
     return lastLt === beforeGt.length - 1 || /[A-Za-z]/.test(beforeGt[lastLt + 1]);
   };
 
-  const isAfterJsxOpenTagOnLine = (startIdx, allowUrlScheme = false) => {
-    const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
-    const linePrefix = text.slice(lineStart, startIdx);
-    const lastGt = linePrefix.lastIndexOf(">");
-    if (lastGt === -1) return false;
-    let afterGt = linePrefix.slice(lastGt + 1);
-    if (allowUrlScheme) afterGt = afterGt.replace(/\b(?:https?|wss?|ftp):$/i, "");
-    if (/[=({[\];?:&|]|=>/.test(afterGt)) return false;
-    return isJsxOpenTagAtEndOfPrefix(linePrefix.slice(0, lastGt + 1));
-  };
-
-  const isMultilineJsxTextQuote = (startIdx, quote) => {
-    const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
-    const linePrefix = text.slice(lineStart, startIdx);
-    if (
-      /[=({[\];,?:+&|]|=>|\b(?:return|case|const|let|var|import|export|throw|await|yield|typeof|void|delete|new|default)\b/.test(
-        linePrefix
-      )
-    ) {
-      return false;
-    }
-    const trimmed = linePrefix.trim();
-    if (trimmed && !/[A-Za-z0-9.,!\-]$/.test(trimmed)) return false;
-    let j = startIdx + 1;
-    let sawOpenBrace = false;
-    let sawCloseBrace = false;
-    let closeQuoteIdx = -1;
-    while (j < len && text[j] !== "\n") {
-      const c = text[j];
-      if (c === "\\") {
-        j += 2;
-        continue;
-      }
-      if (c === quote) {
-        closeQuoteIdx = j;
-        break;
-      }
-      if (c === "{" && text[j - 1] !== "$") sawOpenBrace = true;
-      else if (c === "}" && sawOpenBrace) sawCloseBrace = true;
-      j += 1;
-    }
-    if (closeQuoteIdx === -1 || !sawOpenBrace || !sawCloseBrace) return false;
-    // Reject normal JS string literals followed by delimiters/operators (`,`, `;`, `)`, `]`, `:`, `?`, `+`, `.`, etc.)
-    let after = closeQuoteIdx + 1;
-    while (after < len && (text[after] === " " || text[after] === "\t")) after += 1;
-    if (after < len && text[after] !== "\n") {
-      const ac = text[after];
-      if (/[,;)\]}:?+.[\](=&|!]/.test(ac)) return false;
-      if (ac === "<" && text[after + 1] !== "/") return false;
-    }
-    // Require an enclosing JSX open tag on a preceding non-empty line within 5 lines,
-    // without crossing any JS expression/container boundary (`[`, `(`, `{`, `,`, `;`, `=`, `:`, `?`, `/>`, `</...>`).
+  const hasEnclosingJsxOpenTagAbove = (lineStart) => {
     let scanPos = lineStart - 1;
     let checked = 0;
     while (scanPos > 0 && checked < 5) {
@@ -221,19 +170,90 @@ function scanJsTsSource(source, filePath = "test.ts") {
     return false;
   };
 
-  const quoteSpanContainsJsxExpr = (startIdx, quote) => {
+  const isAfterJsxOpenTagOnLine = (startIdx, forJsxComment = false) => {
+    const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
+    const linePrefix = text.slice(lineStart, startIdx);
+    const lastGt = linePrefix.lastIndexOf(">");
+    if (lastGt === -1) return false;
+    const afterGt = linePrefix.slice(lastGt + 1);
+    if (forJsxComment) {
+      let bDepth = 0;
+      for (let k = 0; k < afterGt.length; k += 1) {
+        if (afterGt[k] === "{") bDepth += 1;
+        else if (afterGt[k] === "}") bDepth = Math.max(0, bDepth - 1);
+      }
+      if (bDepth > 0 || /[=([\];?&|]|=>/.test(afterGt)) return false;
+    } else if (/[=({[\];?:&|]|=>/.test(afterGt)) {
+      return false;
+    }
+    return isJsxOpenTagAtEndOfPrefix(linePrefix.slice(0, lastGt + 1));
+  };
+
+  const isJsxTextSlashComment = (startIdx) => {
+    if (isAfterJsxOpenTagOnLine(startIdx, true)) return true;
+    const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
+    const linePrefix = text.slice(lineStart, startIdx);
+    if (/[=({[\];?&|]|=>|\b(?:const|let|var|return|import|export|case|throw)\b/.test(linePrefix)) {
+      return false;
+    }
+    return hasEnclosingJsxOpenTagAbove(lineStart);
+  };
+
+  const findMultilineJsxTextQuoteClose = (startIdx, quote) => {
+    const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
+    const linePrefix = text.slice(lineStart, startIdx);
+    if (
+      /[=({[\];,?:+&|]|=>|\b(?:return|case|const|let|var|import|export|throw|await|yield|typeof|void|delete|new|default)\b/.test(
+        linePrefix
+      )
+    ) {
+      return -1;
+    }
+    const trimmed = linePrefix.trim();
+    if (trimmed && !/[A-Za-z0-9.,!\-]$/.test(trimmed)) return -1;
     let j = startIdx + 1;
+    let sawOpenBrace = false;
+    let sawCloseBrace = false;
+    let closeQuoteIdx = -1;
     while (j < len && text[j] !== "\n") {
       const c = text[j];
       if (c === "\\") {
         j += 2;
         continue;
       }
-      if (c === quote) return false;
-      if (c === "{") return true;
+      if (c === quote) {
+        closeQuoteIdx = j;
+        break;
+      }
+      if (c === "{" && text[j - 1] !== "$") sawOpenBrace = true;
+      else if (c === "}" && sawOpenBrace) sawCloseBrace = true;
       j += 1;
     }
-    return false;
+    if (closeQuoteIdx === -1 || !sawOpenBrace || !sawCloseBrace) return -1;
+    let after = closeQuoteIdx + 1;
+    while (after < len && (text[after] === " " || text[after] === "\t")) after += 1;
+    if (after < len && text[after] !== "\n") {
+      const ac = text[after];
+      if (/[,;)\]}:?+.[\](=&|!]/.test(ac)) return -1;
+      if (ac === "<" && text[after + 1] !== "/") return -1;
+    }
+    return hasEnclosingJsxOpenTagAbove(lineStart) ? closeQuoteIdx : -1;
+  };
+
+  const findJsxExprQuoteClose = (startIdx, quote) => {
+    let j = startIdx + 1;
+    let sawBrace = false;
+    while (j < len && text[j] !== "\n") {
+      const c = text[j];
+      if (c === "\\") {
+        j += 2;
+        continue;
+      }
+      if (c === quote) return sawBrace ? j : -1;
+      if (c === "{") sawBrace = true;
+      j += 1;
+    }
+    return -1;
   };
 
   const looksLikeJsxTextBacktick = (startIdx) => {
@@ -351,7 +371,7 @@ function scanJsTsSource(source, filePath = "test.ts") {
     const next = text[i + 1];
 
     if (ch === "/" && next === "/") {
-      if (isJsx && isAfterJsxOpenTagOnLine(i, true)) {
+      if (isJsx && isJsxTextSlashComment(i)) {
         outNoComments += "//";
         outNoStrings += "  ";
         i += 2;
@@ -367,7 +387,7 @@ function scanJsTsSource(source, filePath = "test.ts") {
     }
 
     if (ch === "/" && next === "*") {
-      if (isJsx && isAfterJsxOpenTagOnLine(i)) {
+      if (isJsx && isJsxTextSlashComment(i)) {
         outNoComments += "/*";
         outNoStrings += "  ";
         i += 2;
@@ -407,16 +427,27 @@ function scanJsTsSource(source, filePath = "test.ts") {
     }
 
     if (ch === "'" || ch === '"') {
-      if (
-        isJsx &&
-        ((ch === "'" &&
-          i > 0 &&
-          /[A-Za-z0-9]/.test(text[i - 1]) &&
-          !REGEX_PRECEDING_KEYWORDS.has(lastWord)) ||
-          !hasClosingQuoteOnLine(i, ch) ||
-          (isAfterJsxOpenTagOnLine(i) && quoteSpanContainsJsxExpr(i, ch)) ||
-          isMultilineJsxTextQuote(i, ch))
-      ) {
+      let skipAsJsxQuote = false;
+      if (isJsx) {
+        if (i === jsxTextQuoteSkipIdx) {
+          jsxTextQuoteSkipIdx = -1;
+          skipAsJsxQuote = true;
+        } else if (
+          (ch === "'" && i > 0 && /[A-Za-z0-9]/.test(text[i - 1]) && !REGEX_PRECEDING_KEYWORDS.has(lastWord)) ||
+          !hasClosingQuoteOnLine(i, ch)
+        ) {
+          skipAsJsxQuote = true;
+        } else {
+          const closeIdx = isAfterJsxOpenTagOnLine(i)
+            ? findJsxExprQuoteClose(i, ch)
+            : findMultilineJsxTextQuoteClose(i, ch);
+          if (closeIdx !== -1) {
+            jsxTextQuoteSkipIdx = closeIdx;
+            skipAsJsxQuote = true;
+          }
+        }
+      }
+      if (skipAsJsxQuote) {
         outNoComments += ch;
         outNoStrings += " ";
         i += 1;
@@ -656,12 +687,7 @@ function scanJsTsSource(source, filePath = "test.ts") {
         outNoComments += slice;
         outNoStrings += maskKeepingNewlines(slice);
         i = j;
-        canStartRegex = false;
-        regexPositionIsAmbiguous = false;
-        regexAfterGt = false;
-        justClosedBrace = false;
-        canPostfixBang = false;
-        afterDot = false;
+        canStartRegex = regexPositionIsAmbiguous = regexAfterGt = justClosedBrace = canPostfixBang = afterDot = false;
         lastWord = "";
         continue;
       }
@@ -680,24 +706,19 @@ function scanJsTsSource(source, filePath = "test.ts") {
       } else {
         const isPrefixKeyword =
           REGEX_PRECEDING_KEYWORDS.has(word) ||
-          (word === "of" &&
-            parenRegexStack[parenRegexStack.length - 1] === "for" &&
-            (!canStartRegex || justClosedBrace));
+          (word === "of" && parenRegexStack[parenRegexStack.length - 1] === "for" && (!canStartRegex || justClosedBrace));
         lastWord = lastWord === "for" && word === "await" ? "for" : word;
         canStartRegex = isPrefixKeyword;
         canPostfixBang = !isPrefixKeyword;
       }
-      regexPositionIsAmbiguous = false;
-      justClosedBrace = false;
-      afterDot = false;
+      regexPositionIsAmbiguous = justClosedBrace = afterDot = false;
       continue;
     }
 
     if (ch === "\n") {
       canPostfixBang = false;
       if (justClosedBrace) {
-        canStartRegex = true;
-        regexPositionIsAmbiguous = true;
+        canStartRegex = regexPositionIsAmbiguous = true;
         justClosedBrace = false;
       }
       outNoComments += ch;
@@ -709,70 +730,45 @@ function scanJsTsSource(source, filePath = "test.ts") {
     if (!/\s/.test(ch)) {
       justClosedBrace = false;
       if (ch === "." && next === "." && text[i + 2] === ".") {
-        outNoComments += "...";
-        outNoStrings += "...";
-        i += 3;
+        outNoComments += "..."; outNoStrings += "..."; i += 3;
         canStartRegex = true;
-        regexPositionIsAmbiguous = false;
-        regexAfterGt = false;
-        canPostfixBang = false;
-        afterDot = false;
+        regexPositionIsAmbiguous = regexAfterGt = canPostfixBang = afterDot = false;
         lastWord = "";
         continue;
       }
       afterDot = ch === "." && next !== ".";
       if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
-        outNoComments += ch + next;
-        outNoStrings += ch + next;
-        i += 2;
-        canStartRegex = false;
-        regexPositionIsAmbiguous = false;
-        canPostfixBang = false;
+        outNoComments += ch + next; outNoStrings += ch + next; i += 2;
+        canStartRegex = regexPositionIsAmbiguous = canPostfixBang = false;
         lastWord = "";
         continue;
       }
       if (ch === "=" && next === ">") {
-        outNoComments += "=>";
-        outNoStrings += "=>";
-        i += 2;
+        outNoComments += "=>"; outNoStrings += "=>"; i += 2;
         canStartRegex = true;
-        regexPositionIsAmbiguous = false;
-        canPostfixBang = false;
+        regexPositionIsAmbiguous = canPostfixBang = false;
         lastWord = "";
         continue;
       }
       if (ch === "(") {
         parenRegexStack.push(PAREN_REGEX_KEYWORDS.has(lastWord) ? lastWord : "");
-        canStartRegex = true;
-        regexPositionIsAmbiguous = false;
-        canPostfixBang = false;
+        canStartRegex = true; regexPositionIsAmbiguous = canPostfixBang = false;
       } else if (ch === ")") {
         const afterControlParen = Boolean(parenRegexStack.length > 0 ? parenRegexStack.pop() : "");
-        canStartRegex = afterControlParen;
-        regexPositionIsAmbiguous = false;
-        canPostfixBang = !afterControlParen;
+        canStartRegex = afterControlParen; regexPositionIsAmbiguous = false; canPostfixBang = !afterControlParen;
       } else if (ch === ";") {
         if (parenRegexStack.length > 0 && parenRegexStack[parenRegexStack.length - 1] === "for") {
           parenRegexStack[parenRegexStack.length - 1] = "for;";
         }
-        canStartRegex = true;
-        regexPositionIsAmbiguous = false;
-        canPostfixBang = false;
+        canStartRegex = true; regexPositionIsAmbiguous = canPostfixBang = false;
       } else if (ch === "}") {
-        canStartRegex = true;
-        regexPositionIsAmbiguous = true;
-        regexAfterGt = false;
-        justClosedBrace = true;
-        canPostfixBang = false;
+        canStartRegex = regexPositionIsAmbiguous = justClosedBrace = true;
+        regexAfterGt = canPostfixBang = false;
       } else if (ch === "!" && canPostfixBang && next !== "=") {
-        canStartRegex = false;
-        regexPositionIsAmbiguous = false;
-        regexAfterGt = false;
-        canPostfixBang = true;
+        canStartRegex = regexPositionIsAmbiguous = regexAfterGt = false; canPostfixBang = true;
       } else {
         canStartRegex = REGEX_PRECEDING_CHARS.has(ch);
-        regexPositionIsAmbiguous = ch === ">";
-        regexAfterGt = ch === ">";
+        regexPositionIsAmbiguous = regexAfterGt = ch === ">";
         canPostfixBang = ch === "]";
       }
       lastWord = "";
@@ -783,17 +779,11 @@ function scanJsTsSource(source, filePath = "test.ts") {
     i += 1;
   }
 
-  return {
-    codeWithoutComments: outNoComments,
-    codeWithoutStrings: outNoStrings,
-  };
+  return { codeWithoutComments: outNoComments, codeWithoutStrings: outNoStrings };
 }
 
 function stripJsCommentsAndStrings(source, filePath = "test.ts") {
   return scanJsTsSource(source, filePath).codeWithoutStrings;
 }
 
-module.exports = {
-  scanJsTsSource,
-  stripJsCommentsAndStrings,
-};
+module.exports = { scanJsTsSource, stripJsCommentsAndStrings };

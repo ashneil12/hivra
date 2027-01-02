@@ -38,7 +38,7 @@ const REPO_LITERAL_PATH_RE =
   /(?:^|\/)(?:dashboard\/)?(?:src|components|app|provisioner|services)\/|\.(?:tsx|jsx|css|scss)$|(?:^|\/)(?:route\.ts|page\.tsx|layout\.tsx)$/;
 
 const PBT_NUM_RUNS_RE =
-  /(?:["']numRuns["']|\bnumRuns)\s*:\s*(?:\(\s*)*\+?\s*(0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[oO][0-7][0-7_]*|0[bB][01][01_]*|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)\b/g;
+  /(?:["']numRuns["']|\bnumRuns)\s*:\s*(?:\(\s*)*(?:\+\s*)?(0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[oO][0-7][0-7_]*|0[bB][01][01_]*|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)\b/g;
 
 function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -184,7 +184,7 @@ function looksLikeMethodDeclaration(code, openParenIdx, parenMap = null, identSt
       else if (c === ">") angle = Math.max(0, angle - 1);
       else if (c === "(") paren += 1;
       else if (c === ")") paren = Math.max(0, paren - 1);
-      else if (c === ";") return false;
+      else if ((c === ";" || c === "}") && angle === 0 && paren === 0) return identStartIdx >= 0;
       else if (c === "{" && angle === 0 && paren === 0) return true;
       k += 1;
     }
