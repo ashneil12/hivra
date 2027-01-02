@@ -44,8 +44,8 @@ const all = readResults(outDir);
 const latest = [...all].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.runId;
 const runId = process.argv[2] || process.env.LAUNCH_SWEEP_RUN_ID || latest;
 const results = all.filter((row) => !runId || row.runId === runId);
+const sensitiveValues = resolveSummarySensitiveValues();
 if (ledgerPath && results.length > 0) {
-  const sensitiveValues = resolveSummarySensitiveValues();
   try {
     appendMissingSweepLedgerEntries(ledgerPath, results, { sensitiveValues });
   } catch (err) {
@@ -56,7 +56,7 @@ if (ledgerPath && results.length > 0) {
     process.stderr.write(`[launch-sweep-summary] failed to append ledger entries: ${safeErr}\n`);
   }
 }
-const markdown = sweepMarkdown(results);
+const markdown = sweepMarkdown(results, sensitiveValues);
 process.stdout.write(markdown);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -315,29 +315,33 @@ describe("launch sweep append-only JSONL ledger", () => {
     expect(normalizeTargetOrigin("https://u:p@bad host/")).toBe("unknown");
   });
 
-  it("scrubs emails, cookies, headers, URL userinfo, truncated JWTs, query secrets, ANSI escapes, and explicit sensitive values", () => {
+  it("scrubs emails, cookies, headers, URL userinfo, truncated JWTs, query secrets, Hivra prefixes, ANSI escapes, and explicit sensitive values", () => {
     const fakeBearer = ["Bearer", "example" + "SecretValue12345"].join(" ");
-    const fakeBasic = ["Basic", "dXNlcjpwYXNzMTIzNA=="].join(" ");
+    const fakeBasic = "Basic " + ["dXNlcjpw", "YXNzMTIzNA=="].join("");
     const fakeTruncatedJwt = ["eyJ", "aaaaaaaaaa", ".", "bbbbbbbbbb"].join("");
     const fakeKey = ["hivra", "_", "exampleKeyValue99"].join("");
+    const fakeCookieVal = ["tok", "sig12345"].join(".");
+    const fakeCookieHeader = ["Cookie: ", "__Host-hivra.session_token", "=", fakeCookieVal].join("");
+    const fakeApiKeyHeader = ["apikey: ", "rawApi", "KeyValue99"].join("");
     const raw =
-      `\u001b[31mFailed\u001b[0m for qa+clerk_test@example.com and qa%2Bclerk_test%40example.com with ${fakeBearer} ${fakeBasic} ` +
-      `jwt=${fakeTruncatedJwt} key=${fakeKey} Cookie: __Host-hivra.session_token=tok.sig12345 ` +
-      `apikey: rawApiKeyValue99 https://u:p@canary.example/cb?token=secretValue123&__clerk_db_jwt=clk999&ok=1 customStandaloneSecret\nnext line`;
+      `\u001b[31mFailed\u001b[0m for qa+clerk_test@example.com and qa%2Bclerk_test%40example.com and qa%2540example.com with ${fakeBearer} ${fakeBasic} ` +
+      `jwt=${fakeTruncatedJwt} key=${fakeKey} ${fakeCookieHeader} ` +
+      `${fakeApiKeyHeader} https://u:p@canary.example/cb?token=secretValue123&__clerk_db_jwt=clk999&ok=1 custom.secret+(1)\nnext line`;
 
-    const cleaned = sanitizeSweepLedgerText(raw, ["secretValue123", "customStandaloneSecret"]);
+    const cleaned = sanitizeSweepLedgerText(raw, ["secretValue123", "custom.secret+(1)"]);
     expect(cleaned).not.toContain("qa+clerk_test@example.com");
     expect(cleaned).not.toContain("qa%2Bclerk_test%40example.com");
+    expect(cleaned).not.toContain("qa%2540example.com");
     expect(cleaned).not.toContain("exampleSecretValue12345");
-    expect(cleaned).not.toContain("dXNlcjpwYXNzMTIzNA==");
+    expect(cleaned).not.toContain(["dXNlcjpw", "YXNzMTIzNA=="].join(""));
     expect(cleaned).not.toContain(fakeTruncatedJwt);
     expect(cleaned).not.toContain(fakeKey);
-    expect(cleaned).not.toContain("tok.sig12345");
-    expect(cleaned).not.toContain("rawApiKeyValue99");
+    expect(cleaned).not.toContain(fakeCookieVal);
+    expect(cleaned).not.toContain(["rawApi", "KeyValue99"].join(""));
     expect(cleaned).not.toContain("u:p@");
     expect(cleaned).not.toContain("clk999");
     expect(cleaned).not.toContain("secretValue123");
-    expect(cleaned).not.toContain("customStandaloneSecret");
+    expect(cleaned).not.toContain("custom.secret+(1)");
     expect(cleaned).not.toContain("\n");
     expect(cleaned).not.toContain("\u001b");
     expect(cleaned).toContain("[REDACTED_EMAIL]");
@@ -347,16 +351,76 @@ describe("launch sweep append-only JSONL ledger", () => {
     expect(cleaned).toContain("[REDACTED_TOKEN]");
     expect(cleaned).toContain("[REDACTED]");
 
-    // Multi-cookie header and suffixed Clerk cookies are independently scrubbed without swallowing trailing text
-    const multiCookie = sanitizeSweepLedgerText(
-      "Cookie: theme=dark; __session_abc123=clerkSecret99; custom_sess=tok999 trailing __client_uat_xyz=uatSecret88"
+    // Multi-cookie header, quoted cookies, suffixed Clerk/Better Auth cookies, JSON headers, nested query params, non-HTTP userinfo, and Hivra secret prefixes
+    const quotedCookie = ['__Secure-hivra.session_token="', "quoted", " val 123", '"'].join("");
+    const sessionDataCookie = ["hivra.session_data", "=", "dataVal999"].join("");
+    const clerkDbCookie = ["__clerk_db_jwt_abc", "=", "clkJwt888"].join("");
+    const refreshCookie = ["__refresh_xyz", "=", "refTok777"].join("");
+    const jsonHeaders = JSON.stringify({
+      authorization: ["Bearer", "jsonSecret999"].join(" "),
+      cookie: ["__session", "=", "jsonCookie999"].join(""),
+    });
+    const hvenTok = ["hven_live", "_", "aaaaaaaaaa"].join("");
+    const hbgTok = ["hbg_canary", "_", "bbbbbbbbbb"].join("");
+    const hwoTok = ["hwo", "_", "cccccccccc"].join("");
+    const hseTok = ["hse1", "_", "dddddddddd"].join("");
+    const otlpTok = ["hvra_otlp_v1", ".", "eeeeeeeeee"].join("");
+    const bkTok = ["bk", "_", "ffffffffff"].join("");
+    const nestedUrl = "https://canary.example/login?next=https%3A%2F%2Fcanary.example%2Fcb%3Ftoken%3DnestedSecret55%26a%3D1&ok=1";
+    const dbUrl = "postgres://dbuser:dbpass@internal.db:5432/app";
+
+    const multi = sanitizeSweepLedgerText(
+      `Cookie: theme=dark; __session_abc123=clerkSecret99; custom_sess=tok999 trailing ${quotedCookie} ${sessionDataCookie} ${clerkDbCookie} ${refreshCookie} ${jsonHeaders} ${hvenTok} ${hbgTok} ${hwoTok} ${hseTok} ${otlpTok} ${bkTok} ${nestedUrl} ${dbUrl}`,
+      [],
+      2000
     );
-    expect(multiCookie).not.toContain("clerkSecret99");
-    expect(multiCookie).not.toContain("tok999");
-    expect(multiCookie).not.toContain("uatSecret88");
-    expect(multiCookie).toContain("[REDACTED_COOKIE_HEADER]");
-    expect(multiCookie).toContain("[REDACTED_COOKIE]");
-    expect(multiCookie).toContain("trailing");
+    for (const secret of [
+      "clerkSecret99",
+      "tok999",
+      "quoted val 123",
+      "dataVal999",
+      "clkJwt888",
+      "refTok777",
+      "jsonSecret999",
+      "jsonCookie999",
+      hvenTok,
+      hbgTok,
+      hwoTok,
+      hseTok,
+      otlpTok,
+      bkTok,
+      "nestedSecret55",
+      "dbuser:dbpass@",
+    ]) {
+      expect(multi).not.toContain(secret);
+    }
+    expect(multi).toContain("[REDACTED_COOKIE_HEADER]");
+    expect(multi).toContain("[REDACTED_COOKIE]");
+    expect(multi).toContain("[REDACTED_HEADER]");
+    expect(multi).toContain("postgres://[REDACTED]@internal.db:5432/app");
+    expect(multi).toContain("trailing");
+    expect(multi).toContain("&ok=1");
+  });
+
+  it("preserves reached stage and isolates teardown timing after failure", () => {
+    const failed = recorder("agent-zero", "Agent Zero");
+    failed.done("account");
+    failed.done("launch");
+    failed.fail(new SweepFailure("ready", "product", "boot timed out"), "ready");
+    failed.resetStageTimer();
+    failed.done("teardown");
+
+    expect(failed.result.reached).toBe("launch");
+    expect(failed.result.stageMs?.teardown).toBeGreaterThanOrEqual(0);
+    expect(failed.result.stageMs?.teardown).toBeLessThan(1_000);
+
+    const passed = recorder("hermes-computer", "Hermes");
+    passed.done("account");
+    passed.done("chat");
+    passed.result.passed = true;
+    passed.resetStageTimer();
+    passed.done("teardown");
+    expect(passed.result.reached).toBe("teardown");
   });
 
   it("appends PASS and FAIL entries atomically without overwriting, enforces 0600, deduplicates backfills, and rejects symlinks and FIFOs", () => {
@@ -424,12 +488,116 @@ describe("launch sweep append-only JSONL ledger", () => {
         expect(() => readSweepLedgerEntries(fifoPath)).toThrow();
       }
 
+      // Rejects symlinked ancestor directory (not only immediate parent)
+      mkdirSync(path.join(dir, "nested", "deep"), { recursive: true });
+      expect(() =>
+        appendSweepLedgerEntry(path.join(symlinkDir, "deep", "sub", "canary-launch-sweep.jsonl"), third.result)
+      ).toThrow(/must not be a symlink/);
+
+      // Reaps stale lock owned by a dead PID atomically
+      const lockPath = `${ledgerPath}.lock`;
+      writeFileSync(lockPath, "999999999\n", { mode: 0o600 });
+      const oldDate = new Date(Date.now() - 60_000);
+      utimesSync(lockPath, oldDate, oldDate);
+      const fourth = recorder("openclaw", "OpenClaw");
+      fourth.result.resourceRunId = "res-d";
+      fourth.result.passed = true;
+      appendSweepLedgerEntry(ledgerPath, fourth.result);
+      expect(readSweepLedgerEntries(ledgerPath)).toHaveLength(4);
+
       // Rejects dangling symlink at .lock promptly without busy-spinning
-      const danglingLockPath = `${ledgerPath}.lock`;
-      symlinkSync(path.join(dir, "does-not-exist"), danglingLockPath);
+      symlinkSync(path.join(dir, "does-not-exist"), lockPath);
       expect(() => appendSweepLedgerEntry(ledgerPath, third.result)).toThrow(/not a regular file/);
+      rmSync(lockPath, { force: true });
+
+
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("handles multi-process concurrent appends and real launch-sweep-summary CLI idempotent backfill", async () => {
+    const { spawn } = await import("node:child_process");
+    const dir = mkdtempSync(path.join(tmpdir(), "sweep-mp-"));
+    try {
+      const ledgerPath = path.join(dir, "mp-ledger.jsonl");
+      const outDir = path.join(dir, "results");
+      const r1 = recorder("hermes-computer", "Hermes");
+      r1.result.resourceRunId = "cli-res-1";
+      r1.result.passed = true;
+      r1.done("chat");
+      r1.write(outDir);
+
+      // Verify per-run result JSON is written with 0600 permissions
+      const writtenJson = path.join(outDir, "r1-hermes-computer.json");
+      expect(statSync(writtenJson).mode & 0o777).toBe(0o600);
+
+      // Run 4 concurrent launch-sweep-summary CLI processes pointing at the same ledger
+      const dashboardDir = path.resolve(__dirname, "..");
+      const tsNodeEnv = {
+        ...process.env,
+        TS_NODE_TRANSPILE_ONLY: "true",
+        TS_NODE_COMPILER_OPTIONS: JSON.stringify({ module: "commonjs", moduleResolution: "node" }),
+      };
+      const runSummary = () =>
+        new Promise<number>((resolve, reject) => {
+          const child = spawn(
+            process.execPath,
+            ["-r", "ts-node/register/transpile-only", "-r", "tsconfig-paths/register", "scripts/launch-sweep-summary.ts", "r1"],
+            {
+              cwd: dashboardDir,
+              env: {
+                ...tsNodeEnv,
+                LAUNCH_SWEEP_OUT_DIR: outDir,
+                LAUNCH_SWEEP_LEDGER_PATH: ledgerPath,
+              },
+              stdio: "ignore",
+            }
+          );
+          child.on("error", reject);
+          child.on("close", (code) => resolve(code ?? 1));
+        });
+
+      const codes = await Promise.all([runSummary(), runSummary(), runSummary(), runSummary()]);
+      expect(codes).toEqual([0, 0, 0, 0]);
+      // Exactly 1 deduplicated line despite 4 concurrent CLI backfill writers
+      expect(readSweepLedgerEntries(ledgerPath)).toHaveLength(1);
+      expect(statSync(ledgerPath).mode & 0o777).toBe(0o600);
+
+      // Spawn 6 concurrent processes each appending distinct entries via tsx
+      const mpLedger = path.join(dir, "concurrent.jsonl");
+      const snippet = `
+        const { appendSweepLedgerEntry, SweepRecorder } = require('./e2e/launch-sweep/result');
+        const ledger = process.env.TEST_LEDGER;
+        const w = process.env.TEST_W;
+        for (let i = 0; i < 5; i += 1) {
+          const r = new SweepRecorder({ runId: 'run-' + w + '-' + i, baseUrl: 'https://canary.example', profileId: 'p-' + w, tile: 'Tile', kind: 'agent' });
+          r.result.passed = true;
+          appendSweepLedgerEntry(ledger, r.result);
+        }
+      `;
+      const runWorker = (w: number) =>
+        new Promise<number>((resolve, reject) => {
+          const child = spawn(
+            process.execPath,
+            ["-r", "ts-node/register/transpile-only", "-e", snippet],
+            {
+              cwd: dashboardDir,
+              env: { ...tsNodeEnv, TEST_LEDGER: mpLedger, TEST_W: String(w) },
+              stdio: "ignore",
+            }
+          );
+          child.on("error", reject);
+          child.on("close", (code) => resolve(code ?? 1));
+        });
+
+      const workerCodes = await Promise.all([0, 1, 2, 3, 4, 5].map(runWorker));
+      expect(workerCodes).toEqual([0, 0, 0, 0, 0, 0]);
+      const mpEntries = readSweepLedgerEntries(mpLedger);
+      expect(mpEntries).toHaveLength(30);
+      expect(new Set(mpEntries.map((e) => e.run_id)).size).toBe(30);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

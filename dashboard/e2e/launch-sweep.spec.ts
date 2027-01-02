@@ -24,6 +24,7 @@ import {
   SweepFailure,
   SweepRecorder,
   appendSweepLedgerEntry,
+  normalizeTargetOrigin,
   sanitizeSweepLedgerText,
 } from './launch-sweep/result';
 import { OWN_SERVER_ONLY_TILES, SWEEP_TARGETS, selectedTargets, type SweepTarget } from './launch-sweep/targets';
@@ -131,11 +132,62 @@ test.describe('launch sweep', () => {
   for (const target of targets) {
     test(`${target.tile} launches and answers`, async ({ browser }, testInfo) => {
       testInfo.setTimeout(envInt('LAUNCH_SWEEP_TEST_TIMEOUT_MS', 60 * 60_000));
-      const env = sweepEnv();
+      let env: SweepEnv;
+      try {
+        env = sweepEnv();
+      } catch (envErr) {
+        recordPreflightFailureToLedger(target, envErr);
+        throw envErr;
+      }
       await runTarget(browser, env, target);
     });
   }
 });
+
+function recordPreflightFailureToLedger(target: SweepTarget, envErr: unknown): void {
+  const ledgerPath = process.env.LAUNCH_SWEEP_LEDGER_PATH?.trim();
+  if (!ledgerPath) return;
+  const sensitiveValues = [
+    process.env.CANARY_QA_EMAIL,
+    process.env.CANARY_QA_EMAIL ? encodeURIComponent(process.env.CANARY_QA_EMAIL) : undefined,
+    process.env.LAUNCH_SWEEP_CERTIFICATION_EMAIL,
+    process.env.CERTIFICATION_ACCOUNT_EMAIL,
+    process.env.LAUNCH_SWEEP_SUPABASE_SERVICE_ROLE_KEY,
+  ];
+  const rawBaseUrl =
+    process.env.LAUNCH_SWEEP_BASE_URL || process.env.E2E_BASE_URL || 'https://canary.hermesos.cloud';
+  const recorder = new SweepRecorder({
+    runId: process.env.LAUNCH_SWEEP_RUN_ID?.trim() || newRunId(),
+    baseUrl: normalizeTargetOrigin(rawBaseUrl),
+    profileId: target.profileId,
+    tile: target.tile,
+    kind: target.kind,
+    knownBroken: target.knownBroken,
+    catalog: target.catalog,
+    checkoutSha: checkoutSha(),
+    expectedCanarySha: process.env.LAUNCH_SWEEP_CANARY_SHA?.trim() || undefined,
+    expectedProvisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+  });
+  const reason = sanitizeSweepLedgerText(
+    envErr instanceof Error ? envErr.message : String(envErr),
+    sensitiveValues,
+    300,
+  );
+  recorder.fail(
+    new SweepFailure('account', 'harness_environment', reason || 'Launch sweep environment setup failed'),
+    'account',
+  );
+  recorder.result.finishedAt = new Date().toISOString();
+  try {
+    appendSweepLedgerEntry(ledgerPath, recorder.result, { sensitiveValues });
+  } catch (ledgerErr) {
+    const safeErr = sanitizeSweepLedgerText(
+      ledgerErr instanceof Error ? ledgerErr.message : String(ledgerErr),
+      sensitiveValues,
+    );
+    process.stderr.write(`[launch-sweep] failed to append preflight ledger entry: ${safeErr}\n`);
+  }
+}
 
 async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): Promise<void> {
   const resourceRunId = newRunId();
@@ -143,7 +195,7 @@ async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): 
   const recorder = new SweepRecorder({
     runId: env.runId,
     resourceRunId,
-    baseUrl: env.baseUrl,
+    baseUrl: normalizeTargetOrigin(env.baseUrl),
     profileId: target.profileId,
     tile: target.tile,
     kind: target.kind,
@@ -237,6 +289,7 @@ async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): 
   } finally {
     if (session && launchAttempted) {
       const { page, context, userId } = session;
+      recorder.resetStageTimer();
       try {
         await verifyAuditSession(page, env.baseUrl, userId);
         const { agents, instances } = await runInventory(context.request, env.baseUrl, resourceRunId);
@@ -303,7 +356,24 @@ async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): 
     }
     await session?.context.close().catch(() => undefined);
     recorder.result.finishedAt = new Date().toISOString();
-    const sensitiveValues = [env.email, encodeURIComponent(env.email), env.serviceRoleKey];
+    const sensitiveValues = [
+      env.email,
+      encodeURIComponent(env.email),
+      encodeURIComponent(encodeURIComponent(env.email)),
+      env.serviceRoleKey,
+    ];
+    if (recorder.result.failure) {
+      recorder.result.failure = {
+        ...recorder.result.failure,
+        reason: sanitizeSweepLedgerText(recorder.result.failure.reason, sensitiveValues, 600),
+      };
+    }
+    if (recorder.result.privateOnly && recorder.result.privateOnly.state !== 'passed') {
+      recorder.result.privateOnly = {
+        ...recorder.result.privateOnly,
+        reason: sanitizeSweepLedgerText(recorder.result.privateOnly.reason, sensitiveValues, 600),
+      };
+    }
     if (env.ledgerPath) {
       try {
         appendSweepLedgerEntry(env.ledgerPath, recorder.result, { sensitiveValues });
