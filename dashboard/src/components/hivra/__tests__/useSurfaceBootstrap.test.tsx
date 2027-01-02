@@ -208,4 +208,53 @@ describe("useSurfaceBootstrap gateway entry readiness", () => {
     });
     expect(entryCalls).toBe(callsAtStall);
   });
+
+  it("re-bootstraps /hermes/ when /api/meta hermesSurfaceEpoch advances after a hermes-gateway restart without reloading /terminal", async () => {
+    let hermesSurfaceEpoch = 1;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/meta")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            agentKind: "hermes",
+            surfaceAuth: "post-cookie-v1",
+            bootId: "boot_12345678",
+            hermesSurfaceEpoch,
+          }),
+        } as unknown as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const { unmount } = render(<Harness url="https://box.example.com/hermes/" token="tok-123" />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("generation")).toHaveTextContent("1");
+
+    // Unchanged hermesSurfaceEpoch never reloads the loaded Hermes iframe.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(SURFACE_RECHECK_INTERVAL_MS + 100);
+    });
+    expect(screen.getByTestId("generation")).toHaveTextContent("1");
+
+    // Advancing hermesSurfaceEpoch after hermes-gateway restarts increments generation to re-bootstrap /hermes/.
+    hermesSurfaceEpoch = 2;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(SURFACE_RECHECK_INTERVAL_MS + 100);
+    });
+    expect(screen.getByTestId("generation")).toHaveTextContent("2");
+    unmount();
+
+    // Non-Hermes surfaces such as /terminal must ignore hermesSurfaceEpoch changes.
+    render(<Harness url="https://box.example.com/terminal" token="tok-123" />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId("generation")).toHaveTextContent("1");
+    hermesSurfaceEpoch = 3;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(SURFACE_RECHECK_INTERVAL_MS + 100);
+    });
+    expect(screen.getByTestId("generation")).toHaveTextContent("1");
+  });
 });
