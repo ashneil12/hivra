@@ -66,6 +66,28 @@ function maskKeepingNewlines(slice) {
   return out;
 }
 
+function stripRegexCharClasses(body) {
+  let out = "";
+  let inClass = false;
+  for (let k = 0; k < body.length; k += 1) {
+    const c = body[k];
+    if (c === "\\") {
+      k += 1;
+      continue;
+    }
+    if (!inClass && c === "[") {
+      inClass = true;
+      continue;
+    }
+    if (inClass) {
+      if (c === "]") inClass = false;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
 function findUnbalancedQuote(fragment) {
   let open = "";
   for (let k = 0; k < fragment.length; k += 1) {
@@ -484,8 +506,8 @@ function scanJsTsSource(source, filePath = "test.ts") {
             while (afterFlags < len && /[dgimsuvy]/.test(text[afterFlags])) afterFlags += 1;
             const nextAfterRegex = afterFlags < len ? text[afterFlags] : "";
             const invalidPostRegexToken = /[A-Za-z0-9_$'"`]/.test(nextAfterRegex);
-            // Strip `[...]` character classes before checking for embedded comments so `/[/*].*[*/]/` passes.
-            const bodyOutsideClasses = body.replace(/\\.|\[(?:\\.|[^\]])*\]/g, "");
+            // Strip `[...]` character classes linearly so `/[/*].*[*/]/` passes without regex backtracking.
+            const bodyOutsideClasses = stripRegexCharClasses(body);
             const hasCommentInBody =
               (bodyOutsideClasses.includes("/*") && bodyOutsideClasses.includes("*/")) ||
               /(?:^|\s)\/\//.test(bodyOutsideClasses);

@@ -313,10 +313,14 @@ function splitArgStrings(argListText) {
 
 function stripTsAssertions(expr) {
   let out = String(expr || "").trim();
-  // Strip outer grouping parens, trailing `!`, and trailing `as <Type>`
   while (out.endsWith("!")) out = out.slice(0, -1).trim();
-  const asMatch = out.match(/^([\s\S]+?)\s+as\s+[A-Za-z_$][\w$.<>\[\]|& ]*$/);
-  if (asMatch) out = asMatch[1].trim();
+  const asIdx = out.lastIndexOf(" as ");
+  if (asIdx > 0) {
+    const rhs = out.slice(asIdx + 4).trim();
+    if (/^[A-Za-z_$][\w$.<>[\]|& ]*$/.test(rhs)) {
+      out = out.slice(0, asIdx).trim();
+    }
+  }
   while (out.endsWith("!")) out = out.slice(0, -1).trim();
   return out;
 }
