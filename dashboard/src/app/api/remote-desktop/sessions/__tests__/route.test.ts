@@ -174,4 +174,25 @@ describe("POST /api/remote-desktop/sessions", () => {
     expect(response.status).toBe(400);
     expect(issueRemoteDesktopSession).not.toHaveBeenCalled();
   });
+
+  it("echoes a canonical UUID x-hivra-open-id from session.id on 201 and omits it on failed issue", async () => {
+    const sessionUuid = "33333333-3333-4333-8333-333333333333";
+    (issueRemoteDesktopSession as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      session: { id: sessionUuid, transport: "selkies-websocket" },
+    });
+    const okRes = await POST(request(body));
+    expect(okRes.status).toBe(201);
+    expect(okRes.headers.get("x-hivra-open-id")).toBe(sessionUuid);
+
+    (issueRemoteDesktopSession as jest.Mock).mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      code: "capability_unavailable",
+      error: "Desktop unavailable.",
+    });
+    const errRes = await POST(request(body));
+    expect(errRes.status).toBe(409);
+    expect(errRes.headers.get("x-hivra-open-id")).toBeNull();
+  });
 });

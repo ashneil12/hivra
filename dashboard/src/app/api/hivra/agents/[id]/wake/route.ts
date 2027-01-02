@@ -20,6 +20,14 @@ import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compu
 import { allowsOwnerChatPrewake } from "@/lib/hivra/owner-chat-prewake";
 import { waitForPublicChatGateway } from "@/lib/hivra/public-chat-wake";
 import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
+import {
+  extractOpenIdFromHeaders,
+  OPEN_ID_HEADER,
+  recordWorkspaceOpenSpan,
+  resolveOpenId,
+  type WakeTimingSummary,
+  type WorkspaceOpenOutcome,
+} from "@/lib/telemetry/workspace-open-latency";
 
 const WAKE_WAIT_MS = 45_000;
 const CHAT_GATEWAY_WAIT_MS = 8_000;
@@ -41,7 +49,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
     if (limited) return limited;
 
-    const source = (await req.json().catch(() => null))?.source;
+    const parsedBody = await req.json().catch(() => null);
+    const source = parsedBody?.source;
+    const openId = resolveOpenId(
+      parsedBody?.openId,
+      parsedBody?.open_id,
+      extractOpenIdFromHeaders(req.headers),
+    );
     // Owner scope first: ensureHivraAgentAwake reads by id alone.
     const baseWakeQuery = supabaseAdmin
       .from("hivra_agents")
@@ -62,9 +76,68 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const requireChatGateway = chat && allowsOwnerChatPrewake(agent);
     if (source === "chat-typing" && !requireChatGateway) return apiError("Typing wake is unavailable for this computer.", 403);
     if (chatOpen && !requireChatGateway) return apiError("Chat open wake is unavailable for this computer.", 403);
+    const wakeTrigger = chat && !chatOpen ? "action" : "open";
+    const allowedWakeSource =
+      source === "chat" || source === "chat-typing" || source === "chat-open"
+        ? source
+        : null;
+    const deferredTasks: Array<() => Promise<unknown>> = [];
+    let afterScheduled = false;
+    let afterFinished = false;
+    const scheduleAfterOnce = (task: () => Promise<unknown>) => {
+      if (afterFinished) {
+        void task().catch(() => undefined);
+        return;
+      }
+      deferredTasks.push(task);
+      if (afterScheduled) return;
+      afterScheduled = true;
+      const runAll = async () => {
+        try {
+          while (deferredTasks.length > 0) {
+            const batch = deferredTasks.splice(0);
+            await Promise.allSettled(batch.map((fn) => Promise.resolve().then(fn)));
+          }
+        } finally {
+          afterFinished = true;
+        }
+      };
+      try {
+        after(runAll);
+      } catch {
+        void runAll();
+      }
+    };
+    const emitWakeSpan = (
+      outcome: WorkspaceOpenOutcome,
+      extra: Record<string, unknown> = {},
+    ) => {
+      // Capture handler latency synchronously before deferring persistence to after().
+      const durationMs = Math.max(0, Date.now() - startMs);
+      scheduleAfterOnce(() =>
+        recordWorkspaceOpenSpan({
+          openId,
+          resourceKind: "hivra_agent",
+          resourceId: String(agent.id),
+          stage: "wake_agent",
+          outcome,
+          durationMs,
+          source: "api-hivra-agent-wake",
+          runtime: typeof agent.type === "string" ? agent.type : null,
+          detail: {
+            trigger: wakeTrigger,
+            ...(allowedWakeSource ? { wake_source: allowedWakeSource } : {}),
+            ...extra,
+          },
+        }),
+      );
+    };
+    let wakeTimings: WakeTimingSummary | undefined;
     const result = await ensureHivraAgentAwake(String(agent.id), {
-      trigger: chat && !chatOpen ? "action" : "open",
+      trigger: wakeTrigger,
       portableOwnerId: userId,
+      openId,
+      onTimings: (timings) => { wakeTimings = timings; },
       ...(!isAgentAwake(agent) ? {
         knownAsleepRow: {
           user_id: userId,
@@ -77,7 +150,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       } : {}),
       waitMs: WAKE_WAIT_MS,
       workDeadlineMs,
-      onBackground: (work) => after(() => work),
+      onBackground: (work) => scheduleAfterOnce(() => work),
       ...(requireChatGateway ? {
         chatGateway: {
           signal: req.signal,
@@ -91,7 +164,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       } : {}),
     });
 
+    const timingDetail: Record<string, unknown> = {
+      ...(result.wakeMs !== undefined ? { wake_ms: result.wakeMs } : {}),
+      ...(result.reason ? { reason: result.reason } : {}),
+      ...(wakeTimings?.via ? { via: wakeTimings.via } : {}),
+      ...(wakeTimings?.healthzMs !== undefined ? { healthz_ms: wakeTimings.healthzMs } : {}),
+      ...(wakeTimings?.chatGatewayMs !== undefined ? { chat_gateway_ms: wakeTimings.chatGatewayMs } : {}),
+      ...(wakeTimings?.appMs !== undefined ? { app_ms: wakeTimings.appMs } : {}),
+    };
+
     if (result.state === "cold") {
+      emitWakeSpan("cold", timingDetail);
       // The computer is off with nothing saved, so there is nothing to wake. Saying "awake"
       // here would send the page to a tunnel that is down; the normal Start action owns this.
       return apiError("Your computer is switched off. Start it from its power controls.", 409, undefined, {
@@ -100,7 +183,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       });
     }
     if (result.state === "awake") {
+      let chatGatewayProbeMs: number | undefined;
       if (requireChatGateway) {
+        const probeStartedAt = Date.now();
         const { data: current, error: readError } = await supabaseAdmin
           .from("hivra_agents")
           .select("status,deployment_mode,computer_substrate,seat_funding,sleep_stored_at,type,sleep_state,operation_kind,chat_url,cf_hostname,api_token")
@@ -113,28 +198,42 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             current.chat_url !== agent.chat_url || current.cf_hostname !== agent.cf_hostname || current.api_token !== agent.api_token ||
             (current.sleep_state != null && current.sleep_state !== "awake") || current.operation_kind === "delete" ||
             (!alreadyVerified && !(await waitForPublicChatGateway(current, deadline, req.signal)))) {
+          emitWakeSpan("unavailable", {
+            ...timingDetail,
+            reason: "public_chat_not_ready",
+            chat_gateway_probe_ms: Date.now() - probeStartedAt,
+          });
           return apiError("Your computer woke up, but chat couldn’t reach it. Try again in a moment.", 503, undefined, {
             state: "failed", reason: "public_chat_not_ready",
           });
         }
+        chatGatewayProbeMs = Date.now() - probeStartedAt;
       }
       if (source === "chat" || source === "chat-typing") {
         await touchHivraAgentLastActivity(supabaseAdmin, { agentId: String(agent.id), userId });
       }
+      emitWakeSpan("ok", {
+        ...timingDetail,
+        ...(chatGatewayProbeMs !== undefined ? { chat_gateway_probe_ms: chatGatewayProbeMs } : {}),
+      });
       const response = apiSuccess({
         state: result.state,
         ...(result.wakeMs !== undefined ? { wakeMs: result.wakeMs } : {}),
         ...(result.sleepGeneration !== undefined ? { sleepGeneration: result.sleepGeneration } : {}),
       });
       response.headers.set("Cache-Control", "no-store");
+      response.headers.set(OPEN_ID_HEADER, openId);
       return response;
     }
     if (result.state === "waking") {
+      emitWakeSpan("waking", timingDetail);
       const response = apiSuccess({ state: "waking" }, 202);
       response.headers.set("Cache-Control", "no-store");
+      response.headers.set(OPEN_ID_HEADER, openId);
       return response;
     }
     if (result.reason === "lapsed") {
+      emitWakeSpan("denied", timingDetail);
       return apiError(
         `${HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE} This computer's files are kept.`,
         402,
@@ -143,6 +242,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       );
     }
     if (result.reason === "not_found") return apiError("Agent not found", 404);
+    emitWakeSpan("error", timingDetail);
     return apiError("Your agent could not be woken up. Try again in a moment.", 503, undefined, {
       state: "failed",
       reason: result.reason ?? "wake_failed",

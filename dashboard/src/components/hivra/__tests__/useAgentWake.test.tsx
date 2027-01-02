@@ -1,7 +1,9 @@
 /** @jest-environment jsdom */
+import { StrictMode } from "react";
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { holdAutoWake, releaseAutoWake, useAgentWake } from "../useAgentWake";
 import { prewakeAgent, resetPrewakeCache } from "@/lib/hivra/prewake-cache";
+import { buildAgentWakeFetchInit, getWorkspaceOpenId } from "@/lib/telemetry/open-id";
 import type { AgentSleepView } from "@/lib/hivra/agent-sleep-ui";
 
 const mockWakeAgent = jest.fn();
@@ -250,6 +252,53 @@ describe("useAgentWake: the early wake switch", () => {
       });
       await waitFor(() => expect(onWoke).toHaveBeenCalledTimes(1));
       expect(mockWakeAgent).toHaveBeenCalledTimes(1);
+    } finally {
+      resetPrewakeCache();
+    }
+  });
+
+  it("preserves the same open_id between early-wake /wake header and post-mount active attempt (including StrictMode)", () => {
+    process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE = "early_wake";
+    const agentUuid = "11111111-1111-4111-8111-111111111111";
+    let sentOpenId: string | null = null;
+    mockWakeAgent.mockImplementation((id: string) => {
+      const init = buildAgentWakeFetchInit(id);
+      sentOpenId = (init.headers as Record<string, string> | undefined)?.["x-hivra-open-id"] ?? null;
+      return Promise.resolve({ state: "waking" });
+    });
+
+    renderHook(
+      () => useAgentWake(agentUuid, "awake", "napping", jest.fn(), false),
+      { wrapper: StrictMode },
+    );
+
+    expect(mockWakeAgent).toHaveBeenCalledTimes(1);
+    expect(sentOpenId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(getWorkspaceOpenId(agentUuid)).toBe(sentOpenId);
+  });
+
+  it("preserves the hover pre-wake open_id across early-wake consumption and StrictMode remounts", () => {
+    process.env.NEXT_PUBLIC_HIVRA_FAST_WAKE = "early_wake";
+    resetPrewakeCache();
+    const agentUuid = "22222222-2222-4222-8222-222222222222";
+    let prewakeOpenId: string | null = null;
+    mockWakeAgent.mockImplementation((id: string) => {
+      const init = buildAgentWakeFetchInit(id);
+      prewakeOpenId = (init.headers as Record<string, string> | undefined)?.["x-hivra-open-id"] ?? null;
+      return new Promise(() => undefined);
+    });
+
+    try {
+      expect(prewakeAgent(agentUuid)).not.toBeNull();
+      expect(prewakeOpenId).toMatch(/^[0-9a-f-]{36}$/);
+
+      renderHook(
+        () => useAgentWake(agentUuid, "awake", "napping", jest.fn(), false),
+        { wrapper: StrictMode },
+      );
+
+      expect(mockWakeAgent).toHaveBeenCalledTimes(1);
+      expect(getWorkspaceOpenId(agentUuid)).toBe(prewakeOpenId);
     } finally {
       resetPrewakeCache();
     }

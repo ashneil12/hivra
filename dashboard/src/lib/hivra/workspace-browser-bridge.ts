@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import type { BoxFileEntry } from "./agent-api";
+import { jsonHeadersWithOpenId } from "@/lib/telemetry/open-id";
 
 export type WorkspaceSurface = "files" | "box-terminal";
 export type WorkspacePhase = "checking" | "opening" | "connected" | "mounted" | "disconnected";
@@ -62,7 +63,7 @@ export function createWorkspaceBrowserBridge(computerId: string, boxOrigin: stri
       const pkceChallenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
       if (generation !== attempt) return;
       const response = await fetcher("/api/workspace/sessions", { method: "POST", credentials: "same-origin", cache: "no-store",
-        redirect: "error", signal: abort.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ computerId, surface, pkceChallenge }) });
+        redirect: "error", signal: abort.signal, headers: jsonHeadersWithOpenId(computerId), body: JSON.stringify({ computerId, surface, pkceChallenge }) });
       const payload = await response.json();
       const parsed = z.object({ success: z.literal(true), data: Session }).strict().safeParse(payload);
       if (!response.ok || !parsed.success) throw new Error();

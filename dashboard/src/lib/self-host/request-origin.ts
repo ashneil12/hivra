@@ -6,15 +6,7 @@ function normalizedOrigin(value: string): string | null {
   }
 }
 
-export function isSameOriginRequest(request: Request): boolean {
-  const originHeader = request.headers.get("origin");
-  if (!originHeader) {
-    const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
-    return !secFetchSite || secFetchSite === "same-origin" || secFetchSite === "none";
-  }
-  const origin = normalizedOrigin(originHeader);
-  if (!origin) return false;
-
+export function getAllowedRequestOrigins(request: Request): Set<string> {
   const requestUrl = new URL(request.url);
   const allowed = new Set([requestUrl.origin]);
   const forwardedHosts = (request.headers.get("x-forwarded-host") || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -36,7 +28,18 @@ export function isSameOriginRequest(request: Request): boolean {
     const publicOrigin = normalizedOrigin(`${protocol}://${host}`);
     if (publicOrigin) allowed.add(publicOrigin);
   }
-  return allowed.has(origin);
+  return allowed;
+}
+
+export function isSameOriginRequest(request: Request): boolean {
+  const originHeader = request.headers.get("origin");
+  if (!originHeader) {
+    const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+    return !secFetchSite || secFetchSite === "same-origin" || secFetchSite === "none";
+  }
+  const origin = normalizedOrigin(originHeader);
+  if (!origin) return false;
+  return getAllowedRequestOrigins(request).has(origin);
 }
 
 export function isSecureCookieRequest(request: Request): boolean {

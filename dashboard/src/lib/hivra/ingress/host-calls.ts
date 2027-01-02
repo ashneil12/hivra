@@ -17,6 +17,7 @@ import "server-only";
 // toward awake.
 
 import { log } from "@/lib/logger";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 import { resolveHivraProxmoxHost } from "@/lib/hivra/proxmox-target";
 import {
@@ -28,6 +29,11 @@ import {
 } from "@/lib/hivra/agent-sleep-store";
 import { ensureHivraAgentAwake, type AgentRow, type EnsureAwakeResult } from "@/lib/hivra/agent-wake";
 import { disarmChannelsForWake, settleChannelsAfterWake, type ChannelDisarms } from "@/lib/hivra/channel-wake/lifecycle";
+import {
+  parseOpenId,
+  resolveOpenId,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 
 const LOG_SOURCE = "ingress-host-calls";
 
@@ -40,7 +46,7 @@ export interface HostCallDeps {
   logEvent: typeof logAgentSleepEvent;
   disarm: (agentId: string) => Promise<ChannelDisarms>;
   settle: (agentId: string, disarms: ChannelDisarms | null) => Promise<void>;
-  ensureAwake: (agentId: string, trigger: AgentSleepEventTrigger) => Promise<EnsureAwakeResult>;
+  ensureAwake: (agentId: string, trigger: AgentSleepEventTrigger, openId?: string) => Promise<EnsureAwakeResult>;
   nowMs: () => number;
 }
 
@@ -70,7 +76,13 @@ function defaultDeps(onBackground?: (work: Promise<unknown>) => void): HostCallD
     logEvent: logAgentSleepEvent,
     disarm: (agentId) => disarmChannelsForWake(agentId),
     settle: settleChannelsAfterWake,
-    ensureAwake: (agentId, trigger) => ensureHivraAgentAwake(agentId, { trigger, waitMs: 0, ...(onBackground ? { onBackground } : {}) }),
+    ensureAwake: (agentId, trigger, openId) =>
+      ensureHivraAgentAwake(agentId, {
+        trigger,
+        waitMs: 0,
+        ...(openId ? { openId } : {}),
+        ...(onBackground ? { onBackground } : {}),
+      }),
     nowMs: Date.now,
   };
 }
@@ -116,6 +128,10 @@ export async function handleWakeReport(
   if ("status" in found) return found;
   const { agent, vmid } = found;
   const agentId = String(agent.id);
+  // Accept open_id strictly from the HMAC-signed JSON body (never unsigned headers).
+  const explicitOpenId = parseOpenId(body?.open_id) ?? parseOpenId(body?.openId);
+  const spanOpenId = resolveOpenId(explicitOpenId);
+  const runtime = typeof agent.type === "string" ? agent.type : null;
   if (isAgentAwake(agent)) return { status: 200, body: { ok: true, vmid, action: "already_awake" } };
   // Only a nap can be resumed by the proxy. A record under a lease is being moved by its own operation.
   if (agent.sleep_state !== "napping") return { status: 200, body: { ok: true, vmid, action: "ignored" } };
@@ -136,6 +152,7 @@ export async function handleWakeReport(
   }
   const from = typeof body?.from === "string" && /^[a-z_]{1,16}$/.test(body.from) ? body.from : "unknown";
   const atMs = typeof body?.at === "number" && Number.isFinite(body.at) ? Math.round(body.at * 1000) : null;
+  const lagMs = atMs !== null ? Math.max(0, startedMs - atMs) : undefined;
   await deps.logEvent({
     agentId,
     kind: "wake",
@@ -146,7 +163,8 @@ export async function handleWakeReport(
     reason: "proxy_report",
     detail: {
       proxy_from: from,
-      ...(atMs !== null ? { lag_ms: Math.max(0, startedMs - atMs) } : {}),
+      ...(lagMs !== undefined ? { lag_ms: lagMs } : {}),
+      open_id: spanOpenId,
       ...(disarms?.telegram ? { tg_disarm_ok: disarms.telegram.ok, tg_disarm_ms: disarms.telegram.ms } : {}),
       ...(disarms && disarms.generic.length > 0 ? { ch_disarm_ok: disarms.generic.every((d) => d.ok), ch_disarm_ms: disarms.ms } : {}),
     },
@@ -156,6 +174,22 @@ export async function handleWakeReport(
   } catch {
     // Settling only tidies the rows; the channel sweep finishes it.
   }
+  scheduleWorkspaceOpenSpan({
+    openId: spanOpenId,
+    resourceKind: "hivra_agent",
+    resourceId: agentId,
+    stage: "wake_ingress_report",
+    outcome: "ok",
+    durationMs: Math.max(0, deps.nowMs() - startedMs),
+    source: "ingress-wake-report",
+    runtime,
+    detail: {
+      action: "reconciled",
+      proxy_from: from,
+      ...(lagMs !== undefined ? { lag_ms: lagMs } : {}),
+      ...(disarms?.ms !== undefined ? { disarm_ms: disarms.ms } : {}),
+    },
+  });
   return { status: 200, body: { ok: true, vmid, action: "reconciled", disarm_ms: disarms?.ms ?? null } };
 }
 
@@ -166,6 +200,7 @@ export async function handleWakeRequest(
   options: { onBackground?: (work: Promise<unknown>) => void; deps?: Partial<HostCallDeps> } = {},
 ): Promise<HostCallAnswer> {
   const deps = { ...defaultDeps(options.onBackground), ...options.deps };
+  const startedMs = deps.nowMs();
   const body = asObject(rawBody);
   const reason = body?.reason;
   if (body && !(WAKE_REQUEST_REASONS as readonly unknown[]).includes(reason)) {
@@ -175,12 +210,40 @@ export async function handleWakeRequest(
   if ("status" in found) return found;
   const { agent, vmid } = found;
   const agentId = String(agent.id);
-  if (isAgentAwake(agent)) return { status: 200, body: { ok: true, vmid, state: "awake" } };
+  // Accept open_id strictly from the HMAC-signed JSON body (never unsigned headers).
+  const explicitOpenId = parseOpenId(body?.open_id) ?? parseOpenId(body?.openId);
+  const spanOpenId = resolveOpenId(explicitOpenId);
+  const runtime = typeof agent.type === "string" ? agent.type : null;
+  const emitRequestSpan = (
+    outcome: "ok" | "waking" | "cold" | "error",
+    detail: Record<string, unknown>,
+  ) => {
+    if (!enforceRateLimit(`ingress_wake_request_span:${agentId}`, { limit: 10, windowMs: 60_000 }).success) {
+      return;
+    }
+    scheduleWorkspaceOpenSpan({
+      openId: spanOpenId,
+      resourceKind: "hivra_agent",
+      resourceId: agentId,
+      stage: "wake_ingress_request",
+      outcome,
+      durationMs: Math.max(0, deps.nowMs() - startedMs),
+      source: "ingress-wake-request",
+      runtime,
+      detail,
+    });
+  };
+  if (isAgentAwake(agent)) {
+    if (explicitOpenId) {
+      emitRequestSpan("ok", { state: "awake", ...(typeof reason === "string" ? { reason } : {}) });
+    }
+    return { status: 200, body: { ok: true, vmid, state: "awake" } };
+  }
   // A doorbell is a channel message; everything else is a request to the computer's address.
   const trigger: AgentSleepEventTrigger = reason === "doorbell" ? "channel" : "ingress";
   let result: EnsureAwakeResult;
   try {
-    result = await deps.ensureAwake(agentId, trigger);
+    result = await deps.ensureAwake(agentId, trigger, spanOpenId);
   } catch (error) {
     log.warn("host wake request could not start a wake", {
       source: LOG_SOURCE,
@@ -188,10 +251,16 @@ export async function handleWakeRequest(
       instanceId: agentId,
       error: error instanceof Error ? error.message : String(error),
     });
+    emitRequestSpan("error", { trigger, ...(typeof reason === "string" ? { reason } : {}), error_code: "wake_unavailable" });
     return { status: 503, body: { ok: false, vmid, error: "wake_unavailable" } };
   }
   if (result.state === "failed") {
+    emitRequestSpan("error", { trigger, state: "failed", ...(result.reason ? { reason: result.reason } : {}) });
     return { status: 200, body: { ok: false, vmid, state: "failed", error: result.reason ?? "wake_failed" } };
   }
+  emitRequestSpan(
+    result.state === "waking" ? "waking" : result.state === "cold" ? "cold" : "ok",
+    { trigger, state: result.state, ...(typeof reason === "string" ? { reason } : {}) },
+  );
   return { status: 200, body: { ok: true, vmid, state: result.state } };
 }

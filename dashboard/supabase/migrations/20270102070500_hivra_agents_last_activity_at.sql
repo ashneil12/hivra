@@ -146,16 +146,19 @@ begin
   end if;
   -- Allow monotonic finite last_activity_at-only updates on active tier-handed-off
   -- managed gVisor rows while keeping every other column strictly immutable.
-  if tg_op = 'UPDATE' and tg_table_name = 'hivra_agents'
-    and handoff.phase in ('running', 'sleeping')
-    and old.status <> 'deleted'
-    and new.last_activity_at is not null
-    and isfinite(new.last_activity_at)
-    and (old.last_activity_at is null or new.last_activity_at >= old.last_activity_at)
-    and (to_jsonb(new) - array['last_activity_at'])
-      = (to_jsonb(old) - array['last_activity_at'])
-  then
-    return new;
+  -- Nest the hivra_agents check in its own IF so PostgreSQL does not resolve
+  -- hivra_agents-only OLD/NEW fields when this trigger fires on hivra_managed_gvisor_bindings.
+  if tg_op = 'UPDATE' and tg_table_name = 'hivra_agents' then
+    if handoff.phase in ('running', 'sleeping')
+      and old.status <> 'deleted'
+      and new.last_activity_at is not null
+      and isfinite(new.last_activity_at)
+      and (old.last_activity_at is null or new.last_activity_at >= old.last_activity_at)
+      and (to_jsonb(new) - array['last_activity_at'])
+        = (to_jsonb(old) - array['last_activity_at'])
+    then
+      return new;
+    end if;
   end if;
   if tg_op = 'UPDATE' and handoff.phase = 'retired' then
     if tg_table_name = 'hivra_agents' then

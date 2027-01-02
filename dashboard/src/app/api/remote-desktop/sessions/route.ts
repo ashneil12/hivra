@@ -15,6 +15,12 @@ import {
   readBoundedJson,
 } from "@/app/api/infrastructure/connections/request-security";
 import { remoteDesktopResponse } from "../session-response";
+import {
+  extractOpenIdFromHeaders,
+  OPEN_ID_HEADER,
+  resolveOpenId,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 
 const BODY_LIMIT = 24_576;
 const PKCE_CHALLENGE = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -88,6 +94,7 @@ const schema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   const { userId } = await auth();
   if (!userId) return remoteDesktopResponse({ success: false, error: "Unauthorized" }, 401);
   if (request.nextUrl.search || !isSameOriginMutationRequest(request)) {
@@ -126,5 +133,23 @@ export async function POST(request: NextRequest) {
   if (!result.ok) {
     return remoteDesktopResponse({ success: false, error: result.error, code: result.code }, result.status);
   }
-  return remoteDesktopResponse({ success: true, data: result.session }, 201);
+  const openId = resolveOpenId(extractOpenIdFromHeaders(request.headers), result.session.id);
+  scheduleWorkspaceOpenSpan({
+    openId,
+    resourceKind: parsed.data.computerKind === "hermes-instance" ? "hermes_instance" : "hivra_agent",
+    resourceId: parsed.data.computerId,
+    stage: "broker_issue",
+    outcome: "ok",
+    durationMs: Date.now() - startedAt,
+    source: "api-remote-desktop-sessions-issue",
+    detail: {
+      broker: "remote_desktop",
+      purpose: parsed.data.purpose,
+      transport: result.session.transport ?? parsed.data.requestedTransport ?? "auto",
+      session_id: result.session.id,
+    },
+  });
+  const okRes = remoteDesktopResponse({ success: true, data: result.session }, 201);
+  okRes.headers.set(OPEN_ID_HEADER, openId);
+  return okRes;
 }

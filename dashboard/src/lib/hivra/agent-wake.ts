@@ -43,6 +43,7 @@ import { scheduleAutoHostIngressEnrollment } from "./ingress/auto-enroll";
 import { loadAgentIngressState, wakeViaIngress, type LoadedIngressState } from "./ingress/wake-client";
 import { waitForPublicChatGateway } from "./public-chat-wake";
 import { normalizeStartupOpenId, recordKvmWakeStartupEvent } from "./sandbox-startup-events";
+import { extractWakeTimingSummary, parseOpenId, type WakeTimingSummary } from "@/lib/telemetry/workspace-open-latency";
 
 /**
  * Wake an agent that is asleep, and say when it can be used.
@@ -158,6 +159,8 @@ export interface EnsureAwakeOptions {
   workDeadlineMs?: number;
   /** Optional chat gateway readiness probe to overlap with public /healthz on host-ingress wakes. */
   chatGateway?: WakeChatGatewayCheck;
+  /** Optional observer receiving wake sub-span timings without altering EnsureAwakeResult shape. */
+  onTimings?: (timings: WakeTimingSummary) => void;
 }
 
 export type AgentRow = Record<string, unknown>;
@@ -1125,7 +1128,7 @@ type DeferWork = (work: Promise<unknown>) => boolean;
 
 /** Writes the wake event and (when lease commit succeeded) fail-open startup telemetry row. */
 async function recordWakeEvent(input: {
-  agentId: string; operationId: string; openId: string; fallbackHost: unknown; fallbackTargetId?: unknown;
+  agentId: string; operationId: string; openId: string; sleepEventOpenId?: string; fallbackHost: unknown; fallbackTargetId?: unknown;
   recordStartupEvent: boolean; trigger: AgentSleepEventTrigger; fromState: string; outcome: WakeOutcome; wakeMs: number; after?: AgentRow | null;
 }): Promise<void> {
   const after = input.after === undefined ? await tryReadRow(input.agentId) : input.after;
@@ -1133,7 +1136,8 @@ async function recordWakeEvent(input: {
     logAgentSleepEvent({
       agentId: input.agentId, kind: input.outcome.result === "awake" ? "wake" : "fail", trigger: input.trigger,
       fromState: input.fromState, toState: input.outcome.result, generation: parseSleepGeneration(after?.sleep_generation),
-      durationMs: input.wakeMs, reason: input.outcome.reason, detail: { ...input.outcome.detail, total_ms: input.wakeMs },
+      durationMs: input.wakeMs, reason: input.outcome.reason,
+      detail: { ...input.outcome.detail, total_ms: input.wakeMs, ...(input.sleepEventOpenId ? { open_id: input.sleepEventOpenId } : {}) },
     }),
     ...(input.recordStartupEvent ? [recordKvmWakeStartupEvent({
       openId: input.openId, agentId: input.agentId, operationId: input.operationId,
@@ -1148,16 +1152,25 @@ async function wakeUnderLease(
   row: AgentRow, agentId: string, operationId: string, openId: string, trigger: AgentSleepEventTrigger,
   workDeadlineMs: number, deferWork?: DeferWork, chatGateway?: WakeChatGatewayCheck,
   retainPostWakeWork?: (task: () => Promise<unknown>) => Promise<void> | void,
+  sleepEventOpenId?: string, onTimings?: (timings: WakeTimingSummary) => void,
 ): Promise<EnsureAwakeResult> {
   const startedAt = Date.now();
   const fromState = String(row.sleep_state);
   const outcome = await performWake(row, agentId, operationId, workDeadlineMs, chatGateway);
   const wakeMs = Date.now() - startedAt;
+  const timings = extractWakeTimingSummary(outcome.detail);
+  if (timings && onTimings) {
+    try {
+      onTimings(timings);
+    } catch {
+      // Observer errors must never strand the wake lease before finishAgentWake.
+    }
+  }
 
   // The lease is always given back before the answer.
   const finished = await finishAgentWake({ agentId, operationId, result: outcome.result });
   let after: AgentRow | null = null;
-  const eventBase = { agentId, operationId, openId, fallbackHost: row.proxmox_host, fallbackTargetId: row.deployment_target_id, trigger, fromState, outcome, wakeMs };
+  const eventBase = { agentId, operationId, openId, sleepEventOpenId, fallbackHost: row.proxmox_host, fallbackTargetId: row.deployment_target_id, trigger, fromState, outcome, wakeMs };
   if (finished && deferWork) {
     // Only the event still needs the row. Both can wait until the answer is sent.
     const record = recordWakeEvent({ ...eventBase, recordStartupEvent: true }).catch(() => undefined);
@@ -1177,13 +1190,7 @@ async function wakeUnderLease(
     });
     if (after && isAgentAwake(after)) {
       const gen = parseSleepGeneration(after.sleep_generation);
-      return {
-        state: "awake",
-        wakeMs,
-        reason: outcome.reason,
-        ...(outcome.chatGatewayReady ? { chatGatewayReady: true } : {}),
-        ...(gen !== null ? { sleepGeneration: gen } : {}),
-      };
+      return { state: "awake", wakeMs, reason: outcome.reason, ...(outcome.chatGatewayReady ? { chatGatewayReady: true } : {}), ...(gen !== null ? { sleepGeneration: gen } : {}) };
     }
     return { state: "failed", reason: "finish_not_recorded" };
   }
@@ -1214,13 +1221,7 @@ async function wakeUnderLease(
   const afterGen = parseSleepGeneration(after?.sleep_generation);
   const priorGen = parseSleepGeneration(row.sleep_generation);
   const exactSleepGeneration = afterGen ?? (priorGen !== null ? priorGen + 2 : null);
-  return {
-    state: "awake",
-    wakeMs,
-    reason: outcome.reason,
-    ...(outcome.chatGatewayReady ? { chatGatewayReady: true } : {}),
-    ...(exactSleepGeneration !== null ? { sleepGeneration: exactSleepGeneration } : {}),
-  };
+  return { state: "awake", wakeMs, reason: outcome.reason, ...(outcome.chatGatewayReady ? { chatGatewayReady: true } : {}), ...(exactSleepGeneration !== null ? { sleepGeneration: exactSleepGeneration } : {}) };
 }
 
 /**
@@ -1381,8 +1382,9 @@ export async function ensureHivraAgentAwake(
         }
       }
     : undefined;
-  const openId = normalizeStartupOpenId(options.openId);
-  const work = wakeUnderLease(row, agentId, operationId, openId, options.trigger, workDeadlineMs, deferWork, options.chatGateway, retainPostWakeWork).catch((error): EnsureAwakeResult => {
+  const explicitOpenId = parseOpenId(options.openId) ?? undefined;
+  const startupOpenId = normalizeStartupOpenId(explicitOpenId);
+  const work = wakeUnderLease(row, agentId, operationId, startupOpenId, options.trigger, workDeadlineMs, deferWork, options.chatGateway, retainPostWakeWork, explicitOpenId, options.onTimings).catch((error): EnsureAwakeResult => {
     log.error("agent wake threw after its lease was taken", error instanceof Error ? error : new Error(String(error)), {
       source: LOG_SOURCE,
       failureType: "agent_wake_lease_error",

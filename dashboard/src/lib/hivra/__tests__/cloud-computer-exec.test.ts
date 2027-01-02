@@ -189,6 +189,26 @@ describe("cloud-computer-exec", () => {
       ["python3", "-I", "-c", "print(1)"],
       { internal: true },
     );
+
+    mockExecuteGvisor.mockClear();
+    mockExecuteGvisor.mockResolvedValueOnce({ exitCode: 0, stdout: "ok\n", stderr: "" });
+    const userOut = await executeCloudComputerCommand("user_1", "00000000-0000-4000-8000-000000000706", {
+      argv: ["echo", "ok"],
+      computerRow: {
+        id: "00000000-0000-4000-8000-000000000706",
+        user_id: "user_1",
+        status: "running",
+        computer_substrate: "gvisor",
+        gvisor_sandbox_id: "sbx-1",
+      },
+    });
+    expect(userOut.exitCode).toBe(0);
+    expect(mockExecuteGvisor.mock.calls[0]).toHaveLength(3);
+    expect(mockExecuteGvisor).toHaveBeenCalledWith(
+      "user_1",
+      "00000000-0000-4000-8000-000000000706",
+      ["echo", "ok"],
+    );
   });
 
   it("stamps last_activity_at on user Proxmox KVM exec and skips it on internal preview probes", async () => {

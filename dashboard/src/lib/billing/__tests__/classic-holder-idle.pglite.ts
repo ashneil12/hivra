@@ -104,7 +104,7 @@ beforeEach(async () => {
   }) as never);
   jest.mocked(supabaseAdmin!.from).mockImplementation(((table: string) => {
     expect(table).toBe("hermes_instances");
-    const builder = { select: () => builder, eq: () => builder, neq: () => builder, single: async () => ({ data: await row() }) };
+    const builder = { select: () => builder, eq: () => builder, neq: () => builder, is: () => builder, not: () => builder, single: async () => ({ data: await row() }) };
     return builder;
   }) as never);
 });

@@ -11,6 +11,9 @@ import { discard } from "./agent-cli-meta";
 export const GUEST_LLM_APPLICATION_PROTOCOL = "hivra-llm-apply-v1" as const;
 const MAX_RESPONSE_BYTES = 8192;
 const DEADLINE_MS = 12000;
+const MIN_APPLY_BUDGET_MS = 3000;
+const INSPECT_TRANSIENT_BACKOFF_MS = [300, 600] as const;
+const TRANSIENT_INSPECT_STATUSES = new Set([502, 503, 504]);
 const Digest = z.string().regex(/^[a-f0-9]{64}$/);
 const OperationId = z.string().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
 const Model = z.string().regex(/^[A-Za-z0-9._:\/\[\]-]{1,64}$/).nullable();
@@ -126,9 +129,29 @@ async function json(response: Response, signal: AbortSignal): Promise<unknown> {
   }
 }
 
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error("Guest request deadline"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      reject(new Error("Guest request deadline"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function transport(target: GuestLlmTarget, fetcher: typeof ssrfSafeFetch, parentSignal?: AbortSignal) {
   const origin = validateHivraChatOrigin(`https://${target.hostname}`, target.hostname);
   if (!origin || !checkOutboundUrlSafety(origin).ok) throw new Error("Invalid guest origin");
+  const deadlineAt = performance.now() + DEADLINE_MS;
   const controller = new AbortController();
   const abort = () => controller.abort();
   const timeout = setTimeout(abort, DEADLINE_MS);
@@ -149,6 +172,19 @@ function transport(target: GuestLlmTarget, fetcher: typeof ssrfSafeFetch, parent
     });
     return bounded(pending, signal);
   };
+  // Read-only GET helper for inspect() only: tolerates brief post-boot
+  // Cloudflare Tunnel / edge 502/503/504 warm-up blips without ever retrying
+  // non-idempotent POST writes or violating the overall DEADLINE_MS bound.
+  const requestGetWithTransientRetry = async (path: string, authenticated: boolean) => {
+    for (let attempt = 0; ; attempt++) {
+      const response = await request(path, authenticated);
+      if (!TRANSIENT_INSPECT_STATUSES.has(response.status) || attempt >= INSPECT_TRANSIENT_BACKOFF_MS.length) {
+        return response;
+      }
+      discard(response);
+      await sleepWithSignal(INSPECT_TRANSIENT_BACKOFF_MS[attempt], signal);
+    }
+  };
   const receipt = async (response: Response) => {
     if (response.status !== 200 || !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get("cache-control") ?? "")) {
       discard(response); throw new Error("Unconfirmed guest response");
@@ -157,20 +193,22 @@ function transport(target: GuestLlmTarget, fetcher: typeof ssrfSafeFetch, parent
   };
   return {
     async inspect() {
-      const metadata = await request("/api/meta", false);
+      const metadata = await requestGetWithTransientRetry("/api/meta", false);
       if (metadata.status !== 200) { discard(metadata); throw new Error("Guest metadata unavailable"); }
       const compatible = z.object({ agentKind: z.literal(target.runtime), surfaceAuth: z.literal("post-cookie-v1"),
         llmApplication: z.literal(GUEST_LLM_APPLICATION_PROTOCOL) }).safeParse(await json(metadata, signal));
       if (!compatible.success) throw new UnsupportedGuest();
-      const authGate = await request("/api/llm/application", false);
+      const authGate = await requestGetWithTransientRetry("/api/llm/application", false);
       discard(authGate);
       if (authGate.status !== 401) throw new Error("Missing guest authentication");
-      return receipt(await request("/api/llm/application", true));
+      return receipt(await requestGetWithTransientRetry("/api/llm/application", true));
     },
     async apply(input: z.infer<typeof Application>) {
       return receipt(await request("/api/llm/application", true, JSON.stringify({ protocol: GUEST_LLM_APPLICATION_PROTOCOL,
         operationId: input.operationId, expectedStateDigest: input.expectedStateDigest, payload: input.payload })));
     },
+    aborted() { return signal.aborted; },
+    remainingMs() { return Math.max(0, deadlineAt - performance.now()); },
     close() { clearTimeout(timeout); parentSignal?.removeEventListener("abort", abort); abort(); },
   };
 }
@@ -207,6 +245,9 @@ export async function applyGuestLlmApplication(raw: GuestLlmApplication, fetcher
     if (matches(observed, expected)) return { status: "applied", receipt: observed, writeAttempted: false };
     if (observed.operationId === input.operationId) return { status: "not_sent", reason: "operation_conflict" };
     if (observed.stateDigest !== input.expectedStateDigest) return { status: "not_sent", reason: "state_conflict" };
+    if (signal?.aborted || client.aborted() || client.remainingMs() < MIN_APPLY_BUDGET_MS) {
+      return { status: "not_sent", reason: "unavailable" };
+    }
     writeAttempted = true;
     const applied = await client.apply(input);
     if (!matches(applied, expected)) throw new Error("Guest receipt mismatch");

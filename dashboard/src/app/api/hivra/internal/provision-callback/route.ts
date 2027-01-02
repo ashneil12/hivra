@@ -1,8 +1,11 @@
 import { NextRequest } from "next/server";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
+import { readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import {
   formatProvisionStageLabel,
+  isContainerReadyRawStage,
   isProvisionStage,
   mapHostLaunchStageToProvisionStage,
   verifyProvisionCallbackToken,
@@ -10,8 +13,19 @@ import {
 import { advanceProxmoxProvisionPoll } from "@/lib/hivra/proxmox-provision-poll";
 import { resolveHivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
 import { log } from "@/lib/logger";
+import {
+  elapsedMsSince,
+  scheduleWorkspaceOpenSpan,
+} from "@/lib/telemetry/workspace-open-latency";
 
 export const maxDuration = 60;
+const MAX_CALLBACK_BODY_BYTES = 4_096;
+const CALLBACK_BODY_TIMEOUT_MS = 5_000;
+
+function noStore<T extends Response>(response: T): T {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
 
 function extractCallbackToken(req: NextRequest): string | null {
   const headerToken = req.headers.get("x-hivra-callback-token")?.trim();
@@ -25,34 +39,40 @@ function extractCallbackToken(req: NextRequest): string | null {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!supabaseAdmin) return apiError("Database not configured", 500);
+    if (!supabaseAdmin) return noStore(apiError("Database not configured", 500));
     const token = extractCallbackToken(req);
-    if (!token) return apiError("Unauthorized", 401);
+    if (!token) return noStore(apiError("Unauthorized", 401));
 
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return apiError("Invalid JSON payload", 400);
+    const ip = getIP(req);
+    if (!enforceRateLimit(`provision_callback:${ip}`, { limit: 120, windowMs: 60_000 }).success) {
+      return noStore(apiError("Too many requests", 429));
     }
-    if (!body || typeof body !== "object") {
-      return apiError("Invalid callback payload", 400);
+
+    const parsed = await readBoundedJson(req, MAX_CALLBACK_BODY_BYTES, CALLBACK_BODY_TIMEOUT_MS);
+    if (!parsed.ok) {
+      if (parsed.reason === "too_large") return noStore(apiError("Payload too large", 413));
+      if (parsed.reason === "timeout") return noStore(apiError("Request body timeout", 408));
+      return noStore(apiError("Invalid JSON payload", 400));
+    }
+    const body = parsed.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return noStore(apiError("Invalid callback payload", 400));
     }
 
     const record = body as Record<string, unknown>;
     const agentId = typeof record.agentId === "string" ? record.agentId.trim() : "";
     const operationId = typeof record.operationId === "string" ? record.operationId.trim() : "";
-    const rawStage = typeof record.stage === "string" ? record.stage.trim() : "";
+    const rawStage = typeof record.stage === "string" ? record.stage.trim().toLowerCase() : "";
     const stage = isProvisionStage(rawStage)
       ? rawStage
       : mapHostLaunchStageToProvisionStage(rawStage);
 
     if (!agentId || !operationId || !stage) {
-      return apiError("Invalid callback payload", 400);
+      return noStore(apiError("Invalid callback payload", 400));
     }
 
     if (!verifyProvisionCallbackToken({ token, agentId, operationId })) {
-      return apiError("Unauthorized", 401);
+      return noStore(apiError("Unauthorized", 401));
     }
 
     const { data: agent, error: loadError } = await supabaseAdmin
@@ -60,37 +80,124 @@ export async function POST(req: NextRequest) {
       .select("*")
       .eq("id", agentId)
       .maybeSingle();
-    if (loadError) return apiError("Failed to load agent", 500);
-    if (!agent) return apiError("Agent not found", 404);
+    if (loadError) return noStore(apiError("Failed to load agent", 500));
+    if (!agent) return noStore(apiError("Agent not found", 404));
 
     if (String(agent.operation_id ?? "") !== operationId) {
-      return apiSuccess({ ignored: true, reason: "operation_mismatch" });
+      return noStore(apiSuccess({ ignored: true, reason: "operation_mismatch" }));
+    }
+    if (agent.status !== "provisioning" && agent.status !== "starting") {
+      return noStore(apiSuccess({ ignored: true, reason: "inactive_status" }));
+    }
+    if (agent.operation_kind !== "provision") {
+      return noStore(apiSuccess({ ignored: true, reason: "non_provision_operation" }));
     }
 
-    const existingPayload =
-      agent.operation_payload && typeof agent.operation_payload === "object"
-        ? (agent.operation_payload as Record<string, unknown>)
-        : {};
     const stageLabel = formatProvisionStageLabel(stage);
-    const nextPayload = {
-      ...existingPayload,
-      stage,
-      stage_label: stageLabel,
-      stage_updated_at: new Date().toISOString(),
-    };
+    const markContainerReady = isContainerReadyRawStage(rawStage);
+    let updatedAgent: Record<string, unknown> | null = null;
+    let containerReadyNewlyMarked = false;
 
-    const { data: updatedAgent, error: updateError } = await supabaseAdmin
-      .from("hivra_agents")
-      .update({ operation_payload: nextPayload })
-      .eq("id", agentId)
-      .eq("operation_id", operationId)
-      .select("*")
-      .maybeSingle();
-    if (updateError) return apiError("Failed to record provision stage", 503);
-    if (!updatedAgent) return apiSuccess({ ok: true, stage, stageLabel, converged: false, stale: true });
+    let usedRpc = false;
+    if (typeof supabaseAdmin.rpc === "function") {
+      const { data: rpcData, error: rpcError } = await supabaseAdmin.rpc(
+        "record_hivra_provision_stage",
+        {
+          p_agent_id: agentId,
+          p_operation_id: operationId,
+          p_stage: stage,
+          p_stage_label: stageLabel,
+          p_mark_container_ready: markContainerReady,
+        },
+      );
+      const missingRpc = rpcError?.code === "PGRST202" || rpcError?.code === "42883";
+      if (rpcError && !missingRpc) return noStore(apiError("Failed to record provision stage", 503));
+      if (!missingRpc) {
+        usedRpc = true;
+        const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+        if (rpcRow && typeof rpcRow === "object") {
+          const recordRow = rpcRow as {
+            operation_payload?: Record<string, unknown> | null;
+            agent_row?: Record<string, unknown> | null;
+            container_ready_newly_marked?: boolean;
+          };
+          if (
+            recordRow.operation_payload &&
+            typeof recordRow.operation_payload === "object" &&
+            !Array.isArray(recordRow.operation_payload)
+          ) {
+            updatedAgent = { ...agent, operation_payload: recordRow.operation_payload };
+          } else if (recordRow.agent_row && typeof recordRow.agent_row === "object") {
+            updatedAgent = recordRow.agent_row;
+          }
+          containerReadyNewlyMarked = recordRow.container_ready_newly_marked === true;
+        }
+      }
+    }
+    if (!usedRpc) {
+      const existingPayload =
+        agent.operation_payload &&
+        typeof agent.operation_payload === "object" &&
+        !Array.isArray(agent.operation_payload)
+          ? (agent.operation_payload as Record<string, unknown>)
+          : {};
+      const nowIso = new Date().toISOString();
+      containerReadyNewlyMarked =
+        markContainerReady && typeof existingPayload.container_ready_at !== "string";
+      const nextPayload = {
+        ...existingPayload,
+        stage,
+        stage_label: stageLabel,
+        stage_updated_at: nowIso,
+        ...(containerReadyNewlyMarked ? { container_ready_at: nowIso } : {}),
+      };
+
+      const { data: updatedRow, error: updateError } = await supabaseAdmin
+        .from("hivra_agents")
+        .update({ operation_payload: nextPayload })
+        .eq("id", agentId)
+        .eq("operation_id", operationId)
+        .in("status", ["provisioning", "starting"])
+        .eq("operation_kind", "provision")
+        .select("*")
+        .maybeSingle();
+      if (updateError) return noStore(apiError("Failed to record provision stage", 503));
+      updatedAgent = (updatedRow as Record<string, unknown> | null) ?? null;
+    }
+
+    if (!updatedAgent) return noStore(apiSuccess({ ok: true, stage, stageLabel, converged: false, stale: true }));
+
+    if (containerReadyNewlyMarked) {
+      const containerReadyMs =
+        elapsedMsSince(agent.created_at ?? agent.operation_started_at) ?? 0;
+      scheduleWorkspaceOpenSpan({
+        openId: operationId,
+        resourceKind: "hivra_agent",
+        resourceId: agentId,
+        stage: "container_ready",
+        outcome: "ok",
+        durationMs: containerReadyMs,
+        source: "provision-callback",
+        runtime: typeof agent.type === "string" ? agent.type : null,
+        detail: {
+          provision_stage: stage,
+          raw_stage: rawStage,
+        },
+      });
+    }
 
     let converged = false;
-    const targetAgent = updatedAgent as Record<string, unknown>;
+    let targetAgent = updatedAgent as Record<string, unknown>;
+    if (stage === "ready" && usedRpc) {
+      const { data: freshAgent } = await supabaseAdmin
+        .from("hivra_agents")
+        .select("*")
+        .eq("id", agentId)
+        .maybeSingle();
+      if (freshAgent && typeof freshAgent === "object") {
+        targetAgent = freshAgent as Record<string, unknown>;
+      }
+    }
     if (
       stage === "ready" &&
       (targetAgent.status === "provisioning" || targetAgent.status === "starting")
@@ -113,13 +220,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return apiSuccess({
+    return noStore(apiSuccess({
       ok: true,
       stage,
       stageLabel,
       converged,
-    });
+    }));
   } catch (err) {
-    return handleApiError(err);
+    return noStore(handleApiError(err));
   }
 }

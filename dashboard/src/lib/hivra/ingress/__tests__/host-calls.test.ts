@@ -93,17 +93,38 @@ describe("wake-report", () => {
 });
 
 describe("wake-request", () => {
-  it("starts the normal wake with trigger ingress and answers at once", async () => {
+  it("starts the normal wake with trigger ingress and correlates a minted UUID openId", async () => {
     const d = deps({ findAgent: jest.fn(async () => [napping({ sleep_state: "hibernated" })]) });
     const answer = await handleWakeRequest(HOST, { vmid: 1234, reason: "ticket" }, { deps: d });
     expect(answer).toEqual({ status: 200, body: { ok: true, vmid: 1234, state: "waking" } });
-    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress");
+    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 
-  it("records a doorbell as a channel wake", async () => {
+  it("correlates open_id strictly from the HMAC-signed JSON body", async () => {
+    const signedBodyOpenId = "99999999-9999-4999-8999-999999999999";
+    const reqDeps = deps({ findAgent: jest.fn(async () => [napping({ sleep_state: "hibernated" })]) });
+    await handleWakeRequest(
+      HOST,
+      { vmid: 1234, reason: "ticket", open_id: signedBodyOpenId },
+      { deps: reqDeps },
+    );
+    expect(reqDeps.ensureAwake).toHaveBeenCalledWith(AGENT, "ingress", signedBodyOpenId);
+
+    const repDeps = deps();
+    await handleWakeReport(
+      HOST,
+      { vmid: 1234, woke: "nap", from: "ticket", open_id: signedBodyOpenId },
+      repDeps,
+    );
+    expect(repDeps.logEvent).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({ open_id: signedBodyOpenId }),
+    }));
+  });
+
+  it("records a doorbell as a channel wake with a correlated UUID openId", async () => {
     const d = deps();
     await handleWakeRequest(HOST, { vmid: 1234, reason: "doorbell" }, { deps: d });
-    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "channel");
+    expect(d.ensureAwake).toHaveBeenCalledWith(AGENT, "channel", expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 
   it("does not wake an awake agent, and reports a refused wake", async () => {

@@ -412,4 +412,15 @@ describe("POST /api/hivra/agents/[id]/wake", () => {
       process.env = prevEnv;
     }
   });
+
+  it("propagates a strict UUID x-hivra-open-id into ensureHivraAgentAwake and echoes it in response headers", async () => {
+    const openId = "77777777-7777-4777-8777-777777777777";
+    const response = await POST(request({ "x-hivra-open-id": openId }), params);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-hivra-open-id")).toBe(openId);
+    expect(mockEnsure).toHaveBeenCalledWith(ID, expect.objectContaining({
+      openId,
+      trigger: "open",
+    }));
+  });
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { resourceInventory } from "@/lib/workspace/resource-inventory";
+import { buildAgentWakeFetchInit } from "@/lib/telemetry/open-id";
 
 // Client for the Hivra agents API (server-backed; replaces the localStorage
 // store). Agents are real rows in hivra_agents, provisioned through the
@@ -668,10 +669,7 @@ export type ChatWakeSource = "chat" | "chat-typing" | "chat-open";
 
 export async function wakeAgent(id: string, signal?: AbortSignal, source?: ChatWakeSource): Promise<WakeAgentResult> {
   try {
-    const r = await fetch(`/api/hivra/agents/${encodeURIComponent(id)}/wake`, {
-      method: "POST", cache: "no-store", signal,
-      ...(source ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) } : {}),
-    });
+    const r = await fetch(`/api/hivra/agents/${encodeURIComponent(id)}/wake`, buildAgentWakeFetchInit(id, signal, source));
     const j = await readJson(r);
     const data = j?.success === true && j.data && typeof j.data === "object" ? j.data as Record<string, unknown> : null;
     if (r.ok && data) {

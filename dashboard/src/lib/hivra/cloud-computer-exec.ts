@@ -157,12 +157,9 @@ export async function executeCloudComputerCommand(
     const lookupPromise = maybeLookupOwnedComputer(userId, computerId);
     if (!lookupPromise) {
       const argv = rawArgv ?? ["/bin/sh", "-lc", shellCommand];
-      const gvisorRes = (await executeGvisorComputerCommand(
-        userId,
-        computerId,
-        argv,
-        options.internal ? { internal: true } : undefined,
-      )) as Record<string, unknown>;
+      const gvisorRes = (await (options.internal
+        ? executeGvisorComputerCommand(userId, computerId, argv, { internal: true })
+        : executeGvisorComputerCommand(userId, computerId, argv))) as Record<string, unknown>;
       return {
         exitCode: Number.isInteger(gvisorRes?.exitCode) ? Number(gvisorRes.exitCode) : 0,
         stdout: typeof gvisorRes?.stdout === "string" ? gvisorRes.stdout : "",
@@ -218,12 +215,9 @@ export async function executeCloudComputerCommand(
         : ["/bin/sh", "-lc", shellCommand];
     }
     try {
-      const gvisorRes = (await executeGvisorComputerCommand(
-        userId,
-        computerId,
-        argv,
-        options.internal ? { internal: true } : undefined,
-      )) as Record<string, unknown>;
+      const gvisorRes = (await (options.internal
+        ? executeGvisorComputerCommand(userId, computerId, argv, { internal: true })
+        : executeGvisorComputerCommand(userId, computerId, argv))) as Record<string, unknown>;
       return {
         exitCode: Number.isInteger(gvisorRes?.exitCode) ? Number(gvisorRes.exitCode) : 0,
         stdout: typeof gvisorRes?.stdout === "string" ? gvisorRes.stdout : "",

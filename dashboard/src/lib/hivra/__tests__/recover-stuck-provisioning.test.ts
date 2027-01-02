@@ -1091,6 +1091,9 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       operationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       vmid: 1093,
       evidence: "recovery_log_marker",
+      openId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      durationMs: expect.any(Number),
+      containerToAppMs: null,
     });
     // Recovery keeps the box's tunnel — teardown is for terminal failures only.
     expect(deleteBoxTunnel).not.toHaveBeenCalled();

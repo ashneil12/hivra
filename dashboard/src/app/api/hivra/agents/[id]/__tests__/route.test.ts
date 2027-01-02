@@ -962,6 +962,9 @@ describe("GET /api/hivra/agents/[id]", () => {
       operationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       vmid: 1090,
       evidence: "host_ready_result",
+      openId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      durationMs: expect.any(Number),
+      containerToAppMs: null,
     });
   });
 
