@@ -469,7 +469,12 @@ describe("pr-bloat-ratchet Stage 2 regression guards (#1870)", () => {
     prBloat.scanJsTsSource("}/[".repeat(8000) + "][a]", "a.ts");
     prBloat.scanJsTsSource("}/[".repeat(8000) + "]" + "a".repeat(16000), "a.ts");
     prBloat.scanJsTsSource("}/ [".repeat(4000) + "] " + "a".repeat(16000) + "; x /", "a.ts");
+    prBloat.scanJsTsSource("'\\".repeat(40000), "a.tsx");
     prBloat.countSourceGrepCalls("fs.readFileSync(".repeat(4000) + '"a"' + ")".repeat(4000), "a.test.ts");
     expect(Date.now() - t1).toBeLessThan(250);
+    // Pass 4 lexer closures: TS generic division, multiline JSX `{1} \``, and TSX apostrophe keywords
+    expect(prBloat.countMockSpyCalls('type N<T> = number;\nconst x = 1 as N<string> / 2 + (jest.fn(), jest.spyOn(console, "log"), 1) / 2;\n', "a.test.ts")).toBe(2);
+    expect(prBloat.countMockSpyCalls("const el = (\n  <div>\n    {1} `\n    {jest.fn()}\n    {jest.fn()}\n  </div>\n);\n", "a.test.tsx")).toBe(2);
+    expect(prBloat.countMockSpyCalls("import'x'; const a = jest.fn(); const b = 'ok' as'ok';\n", "a.test.tsx")).toBe(1);
   });
 });

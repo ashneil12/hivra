@@ -1,18 +1,8 @@
 "use strict";
 
 /**
- * Zero-dependency, length-preserving JS/TS/JSX lexical scanner for
- * `pr-bloat-ratchet.cjs` (#1870 Slice 1).
- *
- * Returns `{ codeWithoutComments, codeWithoutStrings }` where BOTH strings have
- * exact 1:1 character offsets with the original source (masked characters are
- * replaced with spaces while newlines are preserved). Handles:
- *   - `//` and `/* ... *\/` comments
- *   - Single/double-quoted strings (terminated at unescaped `\n`)
- *   - JSX closing tags (`</tag>`, `</>`) and JSX text apostrophes / unclosed quotes
- *   - Arbitrarily nested template literals (`` `${`...`}` ``) and JSX bare backticks
- *   - Regex literals after control parens (`if (x) /re/`), blocks (`}`), keywords,
- *     and operators, while keeping division after postfix `++`/`--`, `)`, and `!`
+ * Zero-dependency, length-preserving JS/TS/JSX lexical scanner for `pr-bloat-ratchet.cjs` (#1870).
+ * Returns `{ codeWithoutComments, codeWithoutStrings }` with 1:1 character offsets (preserving newlines).
  */
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
@@ -21,6 +11,10 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
 ]);
 
 const PAREN_REGEX_KEYWORDS = new Set(["if", "while", "for", "with"]);
+const NON_APOSTROPHE_PREV_WORDS = new Set([
+  ...REGEX_PRECEDING_KEYWORDS, "import", "from", "export", "as", "satisfies", "extends", "implements", "of",
+]);
+const POST_REGEX_ALLOWED_WORDS = new Set(["in", "instanceof", "as", "satisfies", "of"]);
 
 const REGEX_PRECEDING_CHARS = new Set([
   "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">",
@@ -110,16 +104,16 @@ function scanJsTsSource(source, filePath = "test.ts") {
   let cachedNextSlashFrom = -1;
   let cachedNextSlashAt = -1;
 
+  const noClosingQuoteUntil = { "'": -1, '"': -1 };
   const hasClosingQuoteOnLine = (startIdx, quote) => {
+    if (startIdx < noClosingQuoteUntil[quote]) return false;
     let j = startIdx + 1;
     while (j < len && text[j] !== "\n") {
-      if (text[j] === "\\") {
-        j += 2;
-        continue;
-      }
+      if (text[j] === "\\") { j += 2; continue; }
       if (text[j] === quote) return true;
       j += 1;
     }
+    noClosingQuoteUntil[quote] = j;
     return false;
   };
 
@@ -265,19 +259,18 @@ function scanJsTsSource(source, filePath = "test.ts") {
       if (/^\s*<\/(?:[A-Za-z][A-Za-z0-9_$.-]*)?>/.test(rest)) return true;
     }
     if (!inJsxText) {
-      if (canStartRegex) return false;
+      if (canStartRegex && !justClosedBrace) return false;
       if (startIdx > 0 && /[A-Za-z0-9_$)\]]/.test(text[startIdx - 1])) return false;
       const lineStart = Math.max(text.lastIndexOf("\n", startIdx - 1) + 1, startIdx - 512);
       const linePrefix = text.slice(lineStart, startIdx);
-      const lastGt = linePrefix.lastIndexOf(">");
-      const lastExprAssign = Math.max(
-        linePrefix.lastIndexOf("="),
-        linePrefix.lastIndexOf("("),
-        linePrefix.lastIndexOf(","),
-        linePrefix.lastIndexOf("{"),
-        linePrefix.search(/\breturn\s+/)
-      );
-      if (lastExprAssign > lastGt) return false;
+      let bDepth = 0;
+      for (let k = 0; k < linePrefix.length; k += 1) {
+        const c = linePrefix[k];
+        if (c === "{") bDepth += 1;
+        else if (c === "}") bDepth = Math.max(0, bDepth - 1);
+        else if (bDepth === 0 && (c === "=" || c === "(" || c === "," || c === "[")) return false;
+      }
+      if (bDepth > 0 || /\breturn\s+/.test(linePrefix)) return false;
     }
     let j = startIdx + 1;
     let depth = 0;
@@ -433,7 +426,7 @@ function scanJsTsSource(source, filePath = "test.ts") {
           jsxTextQuoteSkipIdx = -1;
           skipAsJsxQuote = true;
         } else if (
-          (ch === "'" && i > 0 && /[A-Za-z0-9]/.test(text[i - 1]) && !REGEX_PRECEDING_KEYWORDS.has(lastWord)) ||
+          (ch === "'" && i > 0 && /[A-Za-z0-9]/.test(text[i - 1]) && !NON_APOSTROPHE_PREV_WORDS.has(lastWord)) ||
           !hasClosingQuoteOnLine(i, ch)
         ) {
           skipAsJsxQuote = true;
@@ -596,7 +589,18 @@ function scanJsTsSource(source, filePath = "test.ts") {
             let afterFlags = j + 1;
             while (afterFlags < len && /[dgimsuvy]/.test(text[afterFlags])) afterFlags += 1;
             const nextAfterRegex = afterFlags < len ? text[afterFlags] : "";
-            const invalidPostRegexToken = /[A-Za-z0-9_$'"`]/.test(nextAfterRegex);
+            let invalidPostRegexToken = /[A-Za-z0-9_$'"`]/.test(nextAfterRegex);
+            if (!invalidPostRegexToken && (nextAfterRegex === " " || nextAfterRegex === "\t")) {
+              let wsEnd = afterFlags;
+              while (wsEnd < len && (text[wsEnd] === " " || text[wsEnd] === "\t")) wsEnd += 1;
+              const afterWs = wsEnd < len ? text[wsEnd] : "";
+              if (/[0-9'"`(]/.test(afterWs)) invalidPostRegexToken = true;
+              else if (/[A-Za-z_$]/.test(afterWs)) {
+                let wEnd = wsEnd;
+                while (wEnd < len && /[A-Za-z0-9_$]/.test(text[wEnd])) wEnd += 1;
+                if (!POST_REGEX_ALLOWED_WORDS.has(text.slice(wsEnd, wEnd))) invalidPostRegexToken = true;
+              }
+            }
             const hitsJsxClosingTag =
               isJsx &&
               text[j - 1] === "<" &&
