@@ -6,18 +6,9 @@ import path from "node:path";
 import { z } from "zod";
 import type { ManagedGvisorAuthority } from "./managed-gvisor-authority";
 import { claudeSandboxPilot } from "./claude-sandbox-pilot";
-import {
-  managedGvisorDiskAdmissionEnabled,
-  managedGvisorIdlePilotConfig,
-} from "./managed-gvisor-launch-config";
-import {
-  GVISOR_ADAPTER_PATH,
-  preparationFailureMessage,
-  preparationFailureStage,
-  previousAdapter,
-  previousAdapterLacksDiskAdmission,
-  resolveDispatchCpuOvercommitRatio,
-} from "./gvisor-computer-dispatch-helpers";
+import { managedGvisorDiskAdmissionEnabled, managedGvisorIdlePilotConfig } from "./managed-gvisor-launch-config";
+import { touchHivraAgentLastActivity } from "./agent-last-activity";
+import { GVISOR_ADAPTER_PATH, preparationFailureMessage, preparationFailureStage, previousAdapter, previousAdapterLacksDiskAdmission, resolveDispatchCpuOvercommitRatio } from "./gvisor-computer-dispatch-helpers";
 import { isCanonicalGitCanaryDeployment } from "./canonical-git-canary";
 import { GvisorTierArchive, GvisorTierHandoff, gvisorTierIdleHours, gvisorTierKey, gvisorTierPilot } from "./gvisor-tier-handoff";
 
@@ -897,8 +888,9 @@ export async function openClaudeSandboxTerminal(userId: string, agentId: string)
   return { origin: pilot.origin, token: `v1.${expires}.${nonce}.${mac}` };
 }
 
-export async function executeGvisorComputerCommand(userId: string, agentId: string, argv: string[]) {
+export async function executeGvisorComputerCommand(userId: string, agentId: string, argv: string[], options?: { internal?: boolean }) {
   const requested = performance.now();
+  const stampActivity = options?.internal !== true;
   const agent = await loadAgent(userId, agentId);
   if (agent.deployment_mode === "hivra-managed") {
     if (agent.status !== "running" || agent.operation_id) {
@@ -920,6 +912,7 @@ export async function executeGvisorComputerCommand(userId: string, agentId: stri
           source: "gvisor-tier", durationMs: Math.round(performance.now() - requested),
         });
       }
+      if (stampActivity) await touchHivraAgentLastActivity(db(), { agentId: agent.id, userId });
       return result.receipt;
     }
     const binding = await readManagedGvisorBinding(userId, agent.id, undefined, true);
@@ -950,10 +943,13 @@ export async function executeGvisorComputerCommand(userId: string, agentId: stri
       const { data, error } = await db().rpc("complete_hivra_managed_gvisor_pilot_command", { p_customer: userId, p_computer: agent.id, p_claim: commandClaim });
       if (error || data !== true) throw new GvisorComputerError("conflict", "The sandbox command finished but its activity could not be confirmed. Do not replay it automatically.");
     }
+    if (stampActivity) await touchHivraAgentLastActivity(db(), { agentId: agent.id, userId });
     return result.receipt;
   }
   requireSelfManagedGvisorDispatch(agent);
-  return invoke(userId, agent.deployment_target_id, { operation: "exec", ownerHash: ownerHash(userId), computerId: agent.id, sandboxId: agent.gvisor_sandbox_id, argv }, agent);
+  const receipt = await invoke(userId, agent.deployment_target_id, { operation: "exec", ownerHash: ownerHash(userId), computerId: agent.id, sandboxId: agent.gvisor_sandbox_id, argv }, agent);
+  if (stampActivity) await touchHivraAgentLastActivity(db(), { agentId: agent.id, userId });
+  return receipt;
 }
 
 type ManagedGvisorIdlePilot = NonNullable<ReturnType<typeof managedGvisorIdlePilotConfig>>;

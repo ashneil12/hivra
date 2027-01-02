@@ -14,12 +14,14 @@ import { log } from "@/lib/logger";
  * - deployed        = user has at least one instance row (any status)
  * - went active     = an instance reached first_active_at
  * - used past day 1 = an instance has activity > 24h after first_active_at
- * - paid now        = current plan is one of the paid plans
+ * - paid now        = current plan is one of the paid plans OR the user has
+ *                     completed a PAYG sandbox-credit top-up
  *
  * "Instance" covers both lanes: hermes_instances and hivra_agents (Claude Code,
- * Codex, Agent Zero, computers…). A Hivra agent counts as active at its
- * provisioned_at boot stamp. hivra_agents has no activity timestamp, so a
- * Hivra-only user never counts as "used past day 1"; that stage undercounts.
+ * Codex, Agent Zero, computers, sandboxes…). A Hivra agent counts as active at
+ * its provisioned_at boot stamp and reports Day-1+ retention from its
+ * monotonic, real-activity last_activity_at column (falling back gracefully
+ * when an older schema lacks last_activity_at).
  *
  * Day-0 vs later upgrades prefer the upgraded_at column when it exists (it
  * ships in a separate instrumentation PR); until then the best available
@@ -150,18 +152,20 @@ export interface FunnelHivraAgentRow {
   user_id: string | null;
   created_at: string;
   provisioned_at: string | null;
+  last_activity_at?: string | null;
 }
 
 /**
  * Map a Hivra-lane agent onto the funnel's instance shape. provisioned_at is the
- * Hivra lane's boot stamp, the counterpart of hermes_instances.first_active_at.
+ * Hivra lane's boot stamp, the counterpart of hermes_instances.first_active_at,
+ * and last_activity_at tracks real owner/agent activity for Day-1+ retention.
  */
 export function hivraAgentToFunnelInstance(row: FunnelHivraAgentRow): FunnelInstanceRow {
   return {
     user_id: row.user_id,
     created_at: row.created_at,
     first_active_at: row.provisioned_at,
-    last_activity_at: null,
+    last_activity_at: row.last_activity_at ?? null,
   };
 }
 
@@ -188,7 +192,8 @@ export function groupInstancesByUser(
 export function buildWeeklyCohorts(
   subs: FunnelSubscriptionRow[],
   instancesByUser: Map<string, FunnelInstanceRow[]>,
-  weekStarts: string[]
+  weekStarts: string[],
+  paygBuyerIds?: ReadonlySet<string>
 ): FunnelWeeklyCohort[] {
   const byWeek = new Map<string, FunnelWeeklyCohort>(
     weekStarts.map((weekStart) => [
@@ -204,7 +209,7 @@ export function buildWeeklyCohorts(
     if (instances.length > 0) cohort.deployed += 1;
     if (instances.some((i) => i.first_active_at)) cohort.wentActive += 1;
     if (instances.some(instanceUsedPastDay1)) cohort.usedPastDay1 += 1;
-    if (isPaidPlan(sub.plan)) cohort.paidNow += 1;
+    if (isPaidPlan(sub.plan) || Boolean(paygBuyerIds?.has(sub.user_id))) cohort.paidNow += 1;
   }
   return weekStarts.map((w) => byWeek.get(w)!);
 }
@@ -272,12 +277,35 @@ async function fetchAllPages<T>(
 
 type AdminClient = NonNullable<typeof supabaseAdmin>;
 
+function isMissingTableError(error: QueryError | null | undefined): boolean {
+  if (!error) return false;
+  const code = error.code ?? "";
+  return code === "42P01" || code === "PGRST205";
+}
+
 /** Does hermes_subscriptions.upgraded_at exist yet? (Separate instrumentation PR.) */
 async function probeUpgradedAtColumn(client: AdminClient): Promise<boolean> {
   const { error } = await client.from("hermes_subscriptions").select("upgraded_at").limit(1);
   if (!error) return true;
-  if (error.code === "42703" || (error.message ?? "").includes("upgraded_at")) return false;
+  if (error.code === "42703" || error.code === "PGRST204" || (error.message ?? "").includes("upgraded_at")) return false;
   // Unrelated failure — assume present; the real fetch will surface the error.
+  return true;
+}
+
+/** Does hivra_agents.last_activity_at exist yet? (Graceful fallback before migration applies.) */
+async function probeHivraLastActivityAtColumn(client: AdminClient): Promise<boolean> {
+  const { error } = await client.from("hivra_agents").select("last_activity_at").limit(1);
+  if (!error) return true;
+  if (error.code === "42703" || error.code === "PGRST204" || (error.message ?? "").includes("last_activity_at")) return false;
+  return true;
+}
+
+/** Does sandbox_credit_ledger_entries exist yet? Probed once so OSS/self-host skips per-chunk queries. */
+async function probePaygSandboxCreditLedgerTable(client: AdminClient): Promise<boolean> {
+  const { error } = await client.from("sandbox_credit_ledger_entries").select("user_id").limit(1);
+  if (!error) return true;
+  if (isMissingTableError(error)) return false;
+  // Unrelated failure (including column errors 42703/PGRST204) — assume present so the real fetch surfaces it.
   return true;
 }
 
@@ -301,8 +329,12 @@ function fetchWindowSubscriptions(
 
 async function fetchInstancesForUsers(
   client: AdminClient,
-  userIds: string[]
+  userIds: string[],
+  hasHivraLastActivityAt = true
 ): Promise<FunnelInstanceRow[]> {
+  const hivraCols = hasHivraLastActivityAt
+    ? "user_id, created_at, provisioned_at, last_activity_at"
+    : "user_id, created_at, provisioned_at";
   const groups = await mapWithConcurrencyLimit(
     chunk(userIds, IN_CHUNK_SIZE),
     IN_CHUNK_CONCURRENCY,
@@ -316,19 +348,62 @@ async function fetchInstancesForUsers(
             .order("id")
             .range(from, to)
         ),
-        fetchAllPages<FunnelHivraAgentRow>("funnel cohort hivra agents", (from, to) =>
-          client
-            .from("hivra_agents")
-            .select("user_id, created_at, provisioned_at")
-            .in("user_id", ids)
-            .order("id")
-            .range(from, to)
+        fetchAllPages<FunnelHivraAgentRow>(
+          "funnel cohort hivra agents",
+          (from, to) =>
+            client
+              .from("hivra_agents")
+              .select(hivraCols)
+              .in("user_id", ids)
+              .order("id")
+              .range(from, to) as unknown as PromiseLike<PageResult<FunnelHivraAgentRow>>
         ),
       ]);
       return [...hermes, ...hivra.map(hivraAgentToFunnelInstance)];
     }
   );
   return groups.flat();
+}
+
+/**
+ * Users who have completed at least one prepaid PAYG sandbox-credit top-up.
+ * Degrades cleanly to an empty set on OSS/self-host schemas that do not carry
+ * the cloud PAYG ledger table.
+ */
+async function fetchPaygSandboxCreditBuyerIds(
+  client: AdminClient,
+  userIds: string[],
+  hasPaygLedgerTable = true
+): Promise<Set<string>> {
+  if (!hasPaygLedgerTable || userIds.length === 0) return new Set();
+  const groups = await mapWithConcurrencyLimit(
+    chunk(userIds, IN_CHUNK_SIZE),
+    IN_CHUNK_CONCURRENCY,
+    async (ids) => {
+      const rows: { user_id: string | null }[] = [];
+      for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await client
+          .from("sandbox_credit_ledger_entries")
+          .select("user_id")
+          .eq("entry_type", "payg_topup")
+          .eq("wallet_bucket", "prepaid_payg")
+          .gt("amount_micro_usd", 0)
+          .not("stripe_checkout_session_id", "is", null)
+          .in("user_id", ids)
+          .order("id")
+          .range(from, from + PAGE_SIZE - 1);
+        if (error) {
+          if (isMissingTableError(error)) return [];
+          throw queryError("funnel payg sandbox buyers", error);
+        }
+        const batch = data ?? [];
+        rows.push(...batch);
+        if (batch.length < PAGE_SIZE) break;
+      }
+      return rows.map((r) => r.user_id).filter((id): id is string => Boolean(id));
+    }
+  );
+  return new Set(groups.flat());
 }
 
 function fetchPayments(
@@ -362,21 +437,56 @@ function fetchPayments(
  */
 export async function fetchEngagedFreeUserIds(
   client: AdminClient,
-  activityCutoffIso: string
+  activityCutoffIso: string,
+  hasHivraLastActivityAt = true,
+  hasPaygLedgerTable?: boolean
 ): Promise<string[]> {
-  const liveActive = await fetchAllPages<{ user_id: string | null }>(
-    "funnel engaged instances",
-    (from, to) =>
-      client
-        .from("hermes_instances")
-        .select("user_id")
-        .eq("lifecycle_state", "active")
-        .gte("last_activity_at", activityCutoffIso)
-        .not("user_id", "is", null)
-        .order("id")
-        .range(from, to)
-  );
-  const userIds = [...new Set(liveActive.map((r) => r.user_id).filter((id): id is string => !!id))];
+  const [liveActive, hivraActive] = await Promise.all([
+    fetchAllPages<{ user_id: string | null }>(
+      "funnel engaged instances",
+      (from, to) =>
+        client
+          .from("hermes_instances")
+          .select("user_id")
+          .eq("lifecycle_state", "active")
+          .gte("last_activity_at", activityCutoffIso)
+          .not("user_id", "is", null)
+          .order("id")
+          .range(from, to)
+    ),
+    hasHivraLastActivityAt
+      ? (async () => {
+          const rows: { user_id: string | null }[] = [];
+          for (let from = 0; ; from += PAGE_SIZE) {
+            const { data, error } = await client
+              .from("hivra_agents")
+              .select("user_id")
+              .neq("status", "deleted")
+              .gte("last_activity_at", activityCutoffIso)
+              .not("user_id", "is", null)
+              .order("id")
+              .range(from, from + PAGE_SIZE - 1);
+            if (error) {
+              if (error.code === "42703" || error.code === "PGRST204" || (error.message ?? "").includes("last_activity_at")) {
+                return [];
+              }
+              throw queryError("funnel engaged hivra agents", error);
+            }
+            const batch = data ?? [];
+            rows.push(...batch);
+            if (batch.length < PAGE_SIZE) break;
+          }
+          return rows;
+        })()
+      : Promise.resolve<{ user_id: string | null }[]>([]),
+  ]);
+  const userIds = [
+    ...new Set(
+      [...liveActive, ...hivraActive]
+        .map((r) => r.user_id)
+        .filter((id): id is string => !!id)
+    ),
+  ];
   const engaged = new Set<string>();
   await mapWithConcurrencyLimit(
     chunk(userIds, IN_CHUNK_SIZE),
@@ -393,11 +503,25 @@ export async function fetchEngagedFreeUserIds(
       }
     }
   );
+  if (engaged.size > 0) {
+    const paygAvailable = hasPaygLedgerTable ?? (await probePaygSandboxCreditLedgerTable(client));
+    if (paygAvailable) {
+      const paygBuyerIds = await fetchPaygSandboxCreditBuyerIds(client, [...engaged], true);
+      for (const buyerId of paygBuyerIds) {
+        engaged.delete(buyerId);
+      }
+    }
+  }
   return [...engaged].sort();
 }
 
-async function fetchEngagedFreePool(client: AdminClient, activityCutoffIso: string): Promise<number> {
-  return (await fetchEngagedFreeUserIds(client, activityCutoffIso)).length;
+async function fetchEngagedFreePool(
+  client: AdminClient,
+  activityCutoffIso: string,
+  hasHivraLastActivityAt = true,
+  hasPaygLedgerTable?: boolean
+): Promise<number> {
+  return (await fetchEngagedFreeUserIds(client, activityCutoffIso, hasHivraLastActivityAt, hasPaygLedgerTable)).length;
 }
 
 async function fetchPlanTotals(
@@ -476,7 +600,11 @@ export async function getConversionFunnel(now = new Date()): Promise<ConversionF
   ).toISOString();
 
   try {
-    const hasUpgradedAt = await probeUpgradedAtColumn(client);
+    const [hasUpgradedAt, hasHivraLastActivityAt, hasPaygLedgerTable] = await Promise.all([
+      probeUpgradedAtColumn(client),
+      probeHivraLastActivityAtColumn(client),
+      probePaygSandboxCreditLedgerTable(client),
+    ]);
 
     const [
       windowSubs,
@@ -523,12 +651,14 @@ export async function getConversionFunnel(now = new Date()): Promise<ConversionF
             .range(from, to)
         ),
         fetchPayments(client, dailyWindowStartIso, hasUpgradedAt),
-        fetchEngagedFreePool(client, engagedCutoffIso),
+        fetchEngagedFreePool(client, engagedCutoffIso, hasHivraLastActivityAt, hasPaygLedgerTable),
         fetchPlanTotals(client),
       ]);
 
-    const cohortInstances = await fetchInstancesForUsers(client, [
-      ...new Set(windowSubs.map((s) => s.user_id)),
+    const cohortUserIds = [...new Set(windowSubs.map((s) => s.user_id))];
+    const [cohortInstances, paygBuyerIds] = await Promise.all([
+      fetchInstancesForUsers(client, cohortUserIds, hasHivraLastActivityAt),
+      fetchPaygSandboxCreditBuyerIds(client, cohortUserIds, hasPaygLedgerTable),
     ]);
 
     return {
@@ -536,7 +666,8 @@ export async function getConversionFunnel(now = new Date()): Promise<ConversionF
       weeklyCohorts: buildWeeklyCohorts(
         windowSubs,
         groupInstancesByUser(cohortInstances),
-        weekStarts
+        weekStarts,
+        paygBuyerIds
       ),
       daily: buildDailySeries(dayKeys, {
         signupDates: windowSubs.map((s) => s.created_at),

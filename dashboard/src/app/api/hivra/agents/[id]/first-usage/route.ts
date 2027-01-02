@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,7 +27,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .select("id");
 
     if (error) return apiError("Could not stamp first usage", 500);
-    return apiSuccess({ stamped: (data?.length ?? 0) === 1 });
+    const stamped = (data?.length ?? 0) === 1;
+    if (stamped) {
+      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+    }
+    return apiSuccess({ stamped });
   } catch (err) {
     return handleApiError(err);
   }

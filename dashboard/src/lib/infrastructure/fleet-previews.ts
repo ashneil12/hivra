@@ -284,6 +284,7 @@ async function proxyViaCloudComputer(
       stdin: stdinBuf,
       timeoutSeconds: 20,
       computerRow,
+      internal: true,
     });
   } catch (error) {
     if (error instanceof CloudComputerExecError) {

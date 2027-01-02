@@ -1,6 +1,10 @@
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { GvisorComputerError, openClaudeSandboxTerminal } from "@/lib/hivra/gvisor-computer-service";
+const mockTouchLastActivity = jest.fn().mockResolvedValue(true);
+jest.mock("@/lib/hivra/agent-last-activity", () => ({
+  touchHivraAgentLastActivity: (...args: unknown[]) => mockTouchLastActivity(...args),
+}));
 import { POST } from "../route";
 
 jest.mock("@clerk/nextjs/server", () => ({ auth: jest.fn() }));

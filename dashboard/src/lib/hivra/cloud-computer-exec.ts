@@ -10,6 +10,7 @@ import {
   validExecRequest,
 } from "@/lib/agent-links/exec-program";
 import { resolveHivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import { executeGvisorComputerCommand, GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
 import { checkProxmoxInstanceEncryptionPosture } from "@/lib/hivra/proxmox-lockdown";
 import { wakeForUserAction } from "@/lib/hivra/sleep-aware";
@@ -93,6 +94,7 @@ export interface CloudComputerExecOptions {
   stdin?: Buffer;
   timeoutSeconds?: number;
   computerRow?: Record<string, unknown>;
+  internal?: boolean;
 }
 
 export interface CloudComputerExecResult {
@@ -155,7 +157,9 @@ export async function executeCloudComputerCommand(
     const lookupPromise = maybeLookupOwnedComputer(userId, computerId);
     if (!lookupPromise) {
       const argv = rawArgv ?? ["/bin/sh", "-lc", shellCommand];
-      const gvisorRes = (await executeGvisorComputerCommand(userId, computerId, argv)) as Record<string, unknown>;
+      const gvisorRes = (await (options.internal
+        ? executeGvisorComputerCommand(userId, computerId, argv, { internal: true })
+        : executeGvisorComputerCommand(userId, computerId, argv))) as Record<string, unknown>;
       return {
         exitCode: Number.isInteger(gvisorRes?.exitCode) ? Number(gvisorRes.exitCode) : 0,
         stdout: typeof gvisorRes?.stdout === "string" ? gvisorRes.stdout : "",
@@ -211,7 +215,9 @@ export async function executeCloudComputerCommand(
         : ["/bin/sh", "-lc", shellCommand];
     }
     try {
-      const gvisorRes = (await executeGvisorComputerCommand(userId, computerId, argv)) as Record<string, unknown>;
+      const gvisorRes = (await (options.internal
+        ? executeGvisorComputerCommand(userId, computerId, argv, { internal: true })
+        : executeGvisorComputerCommand(userId, computerId, argv))) as Record<string, unknown>;
       return {
         exitCode: Number.isInteger(gvisorRes?.exitCode) ? Number(gvisorRes.exitCode) : 0,
         stdout: typeof gvisorRes?.stdout === "string" ? gvisorRes.stdout : "",
@@ -321,6 +327,10 @@ export async function executeCloudComputerCommand(
       `Computer refused execution (${parsed.reason}).`,
       retryable ? 503 : parsed.reason === "computer_not_running" ? 409 : 502,
     );
+  }
+
+  if (!options.internal) {
+    await touchHivraAgentLastActivity(supabaseAdmin, { agentId: computerId, userId });
   }
 
   return {

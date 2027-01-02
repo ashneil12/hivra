@@ -19,6 +19,7 @@ import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
 import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
 import { allowsOwnerChatPrewake } from "@/lib/hivra/owner-chat-prewake";
 import { waitForPublicChatGateway } from "@/lib/hivra/public-chat-wake";
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import {
   extractOpenIdFromHeaders,
   OPEN_ID_HEADER,
@@ -207,6 +208,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           });
         }
         chatGatewayProbeMs = Date.now() - probeStartedAt;
+      }
+      if (source === "chat" || source === "chat-typing") {
+        await touchHivraAgentLastActivity(supabaseAdmin, { agentId: String(agent.id), userId });
       }
       emitWakeSpan("ok", {
         ...timingDetail,

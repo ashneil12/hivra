@@ -1,5 +1,6 @@
 import { POST } from "../route";
 import { NextRequest } from "next/server";
+import { resetAgentLastActivityThrottleForTests } from "@/lib/hivra/agent-last-activity";
 import { ProxmoxExecutionContextError } from "@/lib/infrastructure/proxmox-execution-context";
 import { PORTABLE_HIVRA_PROVISIONER_VERSION } from "@/lib/infrastructure/portable-provisioner-contract";
 import { verifyActivityCollectorToken } from "@/lib/activity-observability/auth";
@@ -128,6 +129,7 @@ function makeRequest(body: Record<string, unknown>) {
 describe("POST /api/hivra/agents/[id]/action", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAgentLastActivityThrottleForTests();
     mockRevokeRemoteDesktopCapability.mockReset().mockResolvedValue({ ok: true, revoked: true });
     mockLifecycleUpdateError = null;
     mockAgentLookupError = null;
@@ -320,6 +322,14 @@ describe("POST /api/hivra/agents/[id]/action", () => {
       expect(response.status).toBe(200);
       expect(mockMutateGvisorComputer).toHaveBeenCalledWith("user-free", "agent-1", { action: adapterAction });
       expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      if (action === "sleep") {
+        expect(mockSupabaseRpc).not.toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.anything());
+      } else {
+        expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+          p_agent_id: "agent-1",
+          p_user_id: "user-free",
+        }));
+      }
     },
   );
 
@@ -356,10 +366,14 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     const response = await POST(request, { params: Promise.resolve({ id: "agent-1" }) });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ success: true, data: { snapshotId: expect.any(String), status: "ready" } });
-    expect(mockSupabaseRpc.mock.calls.map((call) => call[0])).toEqual([
+    expect(mockSupabaseRpc.mock.calls.map((call) => call[0]).filter((name) => name !== "touch_hivra_agent_last_activity")).toEqual([
       "begin_hivra_agent_snapshot",
       "complete_hivra_agent_snapshot",
     ]);
+    expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+      p_agent_id: "agent-1",
+      p_user_id: "user-free",
+    }));
     const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
     expect(script).toContain("flock -w 60 8");
     expect(script).toContain("refusing snapshot operation without the exact Hivra binding tag");
@@ -384,10 +398,14 @@ describe("POST /api/hivra/agents/[id]/action", () => {
     const response = await POST(request, { params: Promise.resolve({ id: "agent-1" }) });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, data: { snapshotId: mockSnapshot.id, status: "stopped" } });
-    expect(mockSupabaseRpc.mock.calls.map((call) => call[0])).toEqual([
+    expect(mockSupabaseRpc.mock.calls.map((call) => call[0]).filter((name) => name !== "touch_hivra_agent_last_activity")).toEqual([
       "begin_hivra_agent_snapshot_restore",
       "complete_hivra_agent_snapshot_restore",
     ]);
+    expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+      p_agent_id: "agent-1",
+      p_user_id: "user-free",
+    }));
     const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
     expect(script).toContain('qm rollback "$VMID" "$SNAPSHOT"');
     expect(script).not.toContain("qm start");
@@ -469,7 +487,15 @@ describe("POST /api/hivra/agents/[id]/action", () => {
       expect(operation).toEqual({ userId: "user-free", agentId: "agent-1", operationId: expect.any(String) });
       expect(mockClaimProviderPower).toHaveBeenCalledWith(operation, action);
       expect(mockProviderPower).toHaveBeenCalledWith(operation, "dispatch");
-      expect(mockSupabaseRpc).not.toHaveBeenCalled();
+      expect(mockSupabaseRpc.mock.calls.map((call) => call[0]).filter((name) => name !== "touch_hivra_agent_last_activity")).toEqual([]);
+      if (action === "stop") {
+        expect(mockSupabaseRpc).not.toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.anything());
+      } else {
+        expect(mockSupabaseRpc).toHaveBeenCalledWith("touch_hivra_agent_last_activity", expect.objectContaining({
+          p_agent_id: "agent-1",
+          p_user_id: "user-free",
+        }));
+      }
     });
     it.each<Record<string, string>>([{ Origin: "" }, { Origin: "https://other.example" }, { "Sec-Fetch-Site": "cross-site" }])("refuses a foreign mutation boundary %j", async headers => {
       expect((await POST(request("restart", headers), params)).status).toBe(403);

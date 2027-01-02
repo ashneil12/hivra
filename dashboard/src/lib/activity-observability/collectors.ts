@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
 import { mintActivityCollectorToken } from "./auth";
 import { NATIVE_TRACING_AGENT_TYPES } from "./types";
 
@@ -106,12 +107,21 @@ async function upsertCollectorState(client: SupabaseClient, row: () => Record<st
  * Record that the reporter delivered a heartbeat. `receivedAt` is the
  * dashboard's own receive time (never the guest clock) and
  * `credentialExpiresAt` comes from the token actually in use.
+ *
+ * Bare liveness pings (`hasRealActivity !== true`) NEVER stamp
+ * `hivra_agents.last_activity_at` so idle boxes cannot inflate retention.
  */
 export async function recordCollectorHeartbeat(
   client: SupabaseClient,
-  input: { agentId: string; userId: string; receivedAt: Date | string; credentialExpiresAt: string },
+  input: {
+    agentId: string;
+    userId: string;
+    receivedAt: Date | string;
+    credentialExpiresAt: string;
+    hasRealActivity?: boolean;
+  },
 ): Promise<boolean> {
-  return upsertCollectorState(client, () => {
+  const ok = await upsertCollectorState(client, () => {
     const at = iso(input.receivedAt);
     return {
       agent_id: input.agentId,
@@ -121,6 +131,14 @@ export async function recordCollectorHeartbeat(
       updated_at: at,
     };
   });
+  if (ok && input.hasRealActivity === true) {
+    await touchHivraAgentLastActivity(client, {
+      agentId: input.agentId,
+      userId: input.userId,
+      activityAt: input.receivedAt,
+    });
+  }
+  return ok;
 }
 
 /** Record that ingest accepted at least one new activity event from this computer. */
@@ -128,7 +146,7 @@ export async function recordCollectorEvents(
   client: SupabaseClient,
   input: { agentId: string; userId: string; receivedAt: Date | string; credentialExpiresAt?: string },
 ): Promise<boolean> {
-  return upsertCollectorState(client, () => {
+  const ok = await upsertCollectorState(client, () => {
     const at = iso(input.receivedAt);
     return {
       agent_id: input.agentId,
@@ -138,6 +156,14 @@ export async function recordCollectorEvents(
       updated_at: at,
     };
   });
+  if (ok) {
+    await touchHivraAgentLastActivity(client, {
+      agentId: input.agentId,
+      userId: input.userId,
+      activityAt: input.receivedAt,
+    });
+  }
+  return ok;
 }
 
 /**

@@ -638,4 +638,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20270102051500", name: "cloud_infra_startup_and_capacity_history" },
   { version: "20270102052000", name: "ops_events_resolved_at_mttr" },
   { version: "20270102052500", name: "workspace_open_latency_events" },
+  { version: "20270102070500", name: "hivra_agents_last_activity_at" },
 ];

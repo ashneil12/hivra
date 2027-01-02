@@ -11,6 +11,8 @@ import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/au
 import { createModelKeyCoordinator, ModelKeyError, type ModelKeyProblem } from "@/lib/hivra/model-key-coordinator";
 import { ModelKeyStoreError } from "@/lib/hivra/model-key-store";
 import { createLaunchModelCoordinator } from "@/lib/hivra/launch-model-coordinator";
+import { touchHivraAgentLastActivity } from "@/lib/hivra/agent-last-activity";
+import { supabaseAdmin } from "@/lib/supabase";
 import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import { noStore } from "@/app/api/hivra/managed-sessions/route-support";
 
@@ -65,6 +67,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const launches = createLaunchModelCoordinator();
     if (input.action === "continue_launch") {
       const outcome = await launches.continue(userId, id, input.requestId, input.automatic);
+      if (!input.automatic && outcome.status === "applied") {
+        await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+      }
       return noStore(apiSuccess(outcome, outcome.status === "applied" ? 200 : 202));
     }
     if (input.action === "cancel_launch") return noStore(apiSuccess(await launches.cancel(userId, id, input.requestId)));
@@ -72,6 +77,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const outcome = input.action === "resume"
       ? await coordinator.resume(userId, id, input.operationId)
       : await coordinator.start(userId, id, input.operationId, input.llm);
+    if (outcome.status !== "pending") {
+      await touchHivraAgentLastActivity(supabaseAdmin, { agentId: id, userId });
+    }
     return noStore(apiSuccess(outcome, outcome.status === "pending" ? 202 : 200));
   } catch (cause) { return failure(cause); }
 }

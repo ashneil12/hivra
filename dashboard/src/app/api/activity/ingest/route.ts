@@ -89,10 +89,12 @@ export async function POST(request:NextRequest){
   try { result=await persistTelemetryEvents(supabaseAdmin,claims.userId,agent,normalized.events); }
   catch { return apiError("Failed to persist telemetry",500,undefined,undefined,{source:"activity-ingest",route:ROUTE,failureType:"telemetry_persist_failed"}); }
   // Reporter state is keyed on the server's receive time, never the guest
-  // clock, and on the expiry of the credential actually presented.
+  // clock, and on the expiry of the credential actually presented. Bare
+  // liveness heartbeats do NOT bump hivra_agents.last_activity_at; only real
+  // accepted events (result.accepted > 0 via recordCollectorEvents) do.
   const receivedAt=new Date(); const credentialExpiresAt=new Date(claims.exp*1000).toISOString();
   const recorded=await Promise.all([
-    normalized.heartbeats.length?recordCollectorHeartbeat(supabaseAdmin,{agentId:agent.id,userId:claims.userId,receivedAt,credentialExpiresAt}):true,
+    normalized.heartbeats.length?recordCollectorHeartbeat(supabaseAdmin,{agentId:agent.id,userId:claims.userId,receivedAt,credentialExpiresAt,hasRealActivity:false}):true,
     result.accepted>0?recordCollectorEvents(supabaseAdmin,{agentId:agent.id,userId:claims.userId,receivedAt,credentialExpiresAt}):true,
   ]);
   if(recorded.includes(false)) log.warn("activity collector state not recorded",{source:"activity-ingest",route:ROUTE,agentId:agent.id});

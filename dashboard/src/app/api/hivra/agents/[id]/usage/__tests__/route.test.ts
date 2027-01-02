@@ -150,6 +150,7 @@ describe("GET /api/hivra/agents/[id]/usage", () => {
       const response = await get();
       expect(response.status).toBe(200);
       expect(rpcNames()).toEqual(["claim_hivra_computer_usage_refresh", "record_hivra_computer_usage"]);
+      expect(rpcNames()).not.toContain("touch_hivra_agent_last_activity");
       expect(rpcArgs("claim_hivra_computer_usage_refresh")).toEqual({ p_agent_id: ID, p_user_id: "owner", p_source: "proxmox", p_fresh_seconds: 20, p_claim_seconds: 20 });
       expect(rpcArgs("record_hivra_computer_usage")).toEqual({ p_agent_id: ID, p_user_id: "owner", p_sample: stored(), p_error_code: null, p_clear_sample: false });
       expect(mockRun).toHaveBeenCalledTimes(1);
