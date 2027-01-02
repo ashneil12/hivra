@@ -19,6 +19,7 @@ type RpcCapableDb = {
 } | null | undefined;
 
 export const CAPACITY_HISTORY_RETENTION_DAYS = 90;
+export const CAPACITY_HISTORY_PRUNE_BATCH_LIMIT = 5000;
 /** Prune once per day during the 03:00-03:04 UTC cron tick so table size stays bounded. */
 const DAILY_PRUNE_UTC_HOUR = 3;
 const DAILY_PRUNE_UTC_MAX_MINUTE = 4;
@@ -151,6 +152,7 @@ async function runDailyRetentionPruneRpc(
   db: RpcCapableDb,
   rpcName: "prune_proxmox_host_capacity_history" | "prune_sandbox_startup_events",
   retentionDays: number,
+  limit: number = CAPACITY_HISTORY_PRUNE_BATCH_LIMIT,
 ): Promise<{ pruned: boolean; deleted: number; failed: boolean; errorCode?: string }> {
   if (!db || typeof db.rpc !== "function") {
     return { pruned: false, deleted: 0, failed: false };
@@ -158,6 +160,7 @@ async function runDailyRetentionPruneRpc(
   try {
     const res = await db.rpc(rpcName, {
       p_retention_days: retentionDays,
+      p_limit: limit,
     });
     if (!res || typeof res !== "object") {
       return { pruned: false, deleted: 0, failed: true, errorCode: "invalid_response" };
@@ -186,13 +189,30 @@ async function runDailyRetentionPruneRpc(
 }
 
 /**
- * Runs 90-day retention pruning for both proxmox_host_capacity_history and
+ * Runs bounded 90-day retention pruning for sandbox_startup_events once daily
+ * during the 03:00 UTC window, decoupled from HIVRA_HOST_CAPACITY_ALERTS. Never throws.
+ */
+export async function pruneSandboxStartupEventsIfDue(
+  db: RpcCapableDb,
+  nowMs: number,
+  retentionDays: number = CAPACITY_HISTORY_RETENTION_DAYS,
+  limit: number = CAPACITY_HISTORY_PRUNE_BATCH_LIMIT,
+): Promise<{ pruned: boolean; deleted: number; failed: boolean; errorCode?: string }> {
+  if (!shouldRunDailyHistoryPrune(nowMs) || !db || typeof db.rpc !== "function") {
+    return { pruned: false, deleted: 0, failed: false };
+  }
+  return runDailyRetentionPruneRpc(db, "prune_sandbox_startup_events", retentionDays, limit);
+}
+
+/**
+ * Runs bounded 90-day retention pruning for both proxmox_host_capacity_history and
  * sandbox_startup_events once daily during the 03:00 UTC window. Never throws.
  */
 export async function pruneHostCapacityHistoryIfDue(
   db: RpcCapableDb,
   nowMs: number,
   retentionDays: number = CAPACITY_HISTORY_RETENTION_DAYS,
+  limit: number = CAPACITY_HISTORY_PRUNE_BATCH_LIMIT,
 ): Promise<{
   pruned: boolean;
   deleted: number;
@@ -204,8 +224,8 @@ export async function pruneHostCapacityHistoryIfDue(
     return { pruned: false, deleted: 0, startupEventsDeleted: 0, failed: false };
   }
   const [capRes, startupRes] = await Promise.all([
-    runDailyRetentionPruneRpc(db, "prune_proxmox_host_capacity_history", retentionDays),
-    runDailyRetentionPruneRpc(db, "prune_sandbox_startup_events", retentionDays),
+    runDailyRetentionPruneRpc(db, "prune_proxmox_host_capacity_history", retentionDays, limit),
+    runDailyRetentionPruneRpc(db, "prune_sandbox_startup_events", retentionDays, limit),
   ]);
   return {
     pruned: capRes.pruned || startupRes.pruned,

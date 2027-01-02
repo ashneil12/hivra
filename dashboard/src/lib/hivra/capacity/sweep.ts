@@ -30,7 +30,11 @@ import {
   type ServerDensityReport,
 } from "@/lib/hivra/capacity/density-admission";
 import { agentMemorySamplingEnabled, recordHostMemorySamples } from "@/lib/hivra/capacity/memory-use";
-import { pruneHostCapacityHistoryIfDue, recordHostCapacityHistorySample } from "@/lib/hivra/capacity/history";
+import {
+  pruneHostCapacityHistoryIfDue,
+  pruneSandboxStartupEventsIfDue,
+  recordHostCapacityHistorySample,
+} from "@/lib/hivra/capacity/history";
 import { isIdleRamReclaimEnabled } from "@/lib/hivra/idle-ram-reclaim";
 
 /**
@@ -376,11 +380,23 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
   const summary: HostCapacitySweepSummary = {
     skipped: false, hosts: 0, read: 0, probeFailed: 0, levels: { ok: 0, warn: 0, critical: 0 }, fleetFull: false, errors: 0,
   };
-  if (!hostCapacityAlertsEnabled(env)) return { ...summary, skipped: true, reason: "flag_off" };
+  const now = deps.now ?? Date.now;
   const db = deps.db ?? supabaseAdmin;
+  if (!hostCapacityAlertsEnabled(env)) {
+    if (db) {
+      const startupPrune = await pruneSandboxStartupEventsIfDue(db, now());
+      if (startupPrune.failed) {
+        log.warn("host capacity: failed to prune expired sandbox startup events", {
+          source: LOG_SOURCE,
+          failureType: "sandbox_startup_events_prune_failed",
+          ...(startupPrune.errorCode ? { errorCode: startupPrune.errorCode } : {}),
+        });
+      }
+    }
+    return { ...summary, skipped: true, reason: "flag_off" };
+  }
   if (!db) return { ...summary, skipped: true, reason: "no_database" };
 
-  const now = deps.now ?? Date.now;
   const runHostScript = deps.runHostScript ?? runProxmoxHostScript;
   const computeDensityReport = deps.computeDensityReport ?? computeServerDensityReport;
   const report = async (event: OpsEventInput) => {
@@ -655,7 +671,7 @@ export async function runHostCapacitySweep(deps: HostCapacitySweepDeps = {}): Pr
     });
   }
 
-  const pruneResult = await pruneHostCapacityHistoryIfDue(db, now());
+  const pruneResult = await pruneHostCapacityHistoryIfDue(db, startedAt);
   if (pruneResult.failed) {
     summary.errors += 1;
     log.warn("host capacity: failed to prune expired telemetry history", {

@@ -1270,4 +1270,49 @@ describe("sandbox_startup_events KVM wake telemetry", () => {
       p_error_code: "public_healthz_timeout",
     });
   });
+
+  it("suppresses startup telemetry when finishAgentWake returns false (stale wake lease)", async () => {
+    mockFinish.mockResolvedValueOnce(false);
+    mockReadRow
+      .mockResolvedValueOnce({ data: row({ proxmox_host: "node-a" }), error: null })
+      .mockResolvedValue({ data: row({ proxmox_host: "node-a", sleep_state: "hibernated", sleep_generation: 7 }), error: null });
+    mockRunScript.mockResolvedValueOnce({ ok: true, stdout: wakeReceipt(), stderr: "" });
+
+    const res = await ensureHivraAgentAwake(AGENT_ID, { ...fast, trigger: "open" });
+    expect(res).toEqual({ state: "failed", reason: "finish_not_recorded" });
+    expect(mockLogEvent).toHaveBeenCalledTimes(1);
+    expect(mockMemoryGrant.mock.calls.filter(([fn]) => fn === "record_sandbox_startup_event")).toHaveLength(0);
+  });
+
+  it("falls back to deployment_target_id when self-managed KVM proxmox_host is the sentinel", async () => {
+    mockReadRow
+      .mockResolvedValueOnce({
+        data: row({
+          proxmox_host: "__hivra_self_managed_no_ambient_authority__",
+          deployment_target_id: "self-target-01",
+        }),
+        error: null,
+      })
+      .mockResolvedValue({
+        data: row({
+          proxmox_host: "__hivra_self_managed_no_ambient_authority__",
+          deployment_target_id: "self-target-01",
+          sleep_state: "awake",
+          sleep_generation: 6,
+        }),
+        error: null,
+      });
+    mockRunScript.mockResolvedValueOnce({ ok: true, stdout: wakeReceipt(), stderr: "" });
+
+    const res = await ensureHivraAgentAwake(AGENT_ID, { ...fast, trigger: "open" });
+    expect(res.state).toBe("awake");
+    const startupCalls = mockMemoryGrant.mock.calls.filter(([fn]) => fn === "record_sandbox_startup_event");
+    expect(startupCalls).toHaveLength(1);
+    expect(startupCalls[0][1]).toMatchObject({
+      p_host_id: "self-target-01",
+      p_runtime_kind: "kvm",
+      p_trigger_kind: "wake",
+      p_outcome: "ready",
+    });
+  });
 });

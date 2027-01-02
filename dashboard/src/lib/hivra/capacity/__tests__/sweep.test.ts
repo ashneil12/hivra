@@ -667,7 +667,8 @@ describe("real host telemetry, counter deltas, and multi-lane seats", () => {
     expect(failSummary).toMatchObject({ read: 1, errors: 1 });
     expect(failingDb.updates).toHaveLength(1);
 
-    // Daily 03:00 UTC retention prune runs fail-open for BOTH capacity history and startup events.
+    // Daily 03:00 UTC retention prune runs fail-open in bounded batches for BOTH capacity history and startup events,
+    // keyed off sweep startedAt so a slow probe finishing past 03:04 UTC does not drift out of the window.
     const pruneDb = Object.assign(
       fakeDb({ proxmox_hosts: [host("nodea")] }),
       {
@@ -678,16 +679,39 @@ describe("real host telemetry, counter deltas, and multi-lane seats", () => {
           .mockResolvedValueOnce({ data: 7, error: null }),
       },
     );
+    let clockMs = Date.parse("2026-11-17T03:04:00.000Z");
     const pruneSummary = await runHostCapacitySweep({
       db: pruneDb,
       env: ON,
-      now: () => Date.parse("2026-11-17T03:02:00.000Z"),
+      now: () => clockMs,
       report: jest.fn().mockResolvedValue(null),
-      runHostScript: jest.fn(async () => probeOut) as never,
+      runHostScript: jest.fn(async () => {
+        clockMs = Date.parse("2026-11-17T03:05:30.000Z");
+        return probeOut;
+      }) as never,
     });
     expect(pruneSummary).toMatchObject({ read: 1, errors: 0 });
-    expect(pruneDb.rpc).toHaveBeenCalledWith("prune_proxmox_host_capacity_history", { p_retention_days: 90 });
-    expect(pruneDb.rpc).toHaveBeenCalledWith("prune_sandbox_startup_events", { p_retention_days: 90 });
+    expect(pruneDb.rpc).toHaveBeenCalledWith("prune_proxmox_host_capacity_history", { p_retention_days: 90, p_limit: 5000 });
+    expect(pruneDb.rpc).toHaveBeenCalledWith("prune_sandbox_startup_events", { p_retention_days: 90, p_limit: 5000 });
+
+    // Decoupled startup-events retention: even with HIVRA_HOST_CAPACITY_ALERTS=off, the 03:00 UTC tick still prunes
+    // sandbox_startup_events while preserving the skipped/flag_off sweep contract and skipping host probes.
+    const flagOffPruneDb = Object.assign(
+      fakeDb({ proxmox_hosts: [host("nodea")] }),
+      { rpc: jest.fn().mockResolvedValue({ data: 5, error: null }) },
+    );
+    const flagOffScript = jest.fn(async () => probeOut);
+    const flagOffSummary = await runHostCapacitySweep({
+      db: flagOffPruneDb,
+      env: { HIVRA_HOST_CAPACITY_ALERTS: "off" },
+      now: () => Date.parse("2026-11-17T03:02:00.000Z"),
+      report: jest.fn().mockResolvedValue(null),
+      runHostScript: flagOffScript as never,
+    });
+    expect(flagOffSummary).toMatchObject({ skipped: true, reason: "flag_off", read: 0 });
+    expect(flagOffScript).not.toHaveBeenCalled();
+    expect(flagOffPruneDb.rpc).toHaveBeenCalledTimes(1);
+    expect(flagOffPruneDb.rpc).toHaveBeenCalledWith("prune_sandbox_startup_events", { p_retention_days: 90, p_limit: 5000 });
 
     // Absent physicalCores in probe must pass null (never synthetic fallback 6) and 03:05 UTC skips prune.
     const noCoresDb = Object.assign(

@@ -183,7 +183,39 @@ describe("cloud infra append-only startup & hourly host capacity history (real P
         runAsRole(role, () => db.query(`select * from public.proxmox_host_capacity_history`)),
       ).rejects.toMatchObject({ code: "42501" });
       await expect(
+        runAsRole(role, () =>
+          db.query(
+            `insert into public.proxmox_host_capacity_history (host_id, bucket_hour, worst_level, can_admit_standard, mem_total_mb, min_mem_available_mb, peak_ram_used_pct, peak_oversubscription_ratio)
+             values ('node-a', '2027-01-02T12:00:00Z', 'ok', true, 128000, 64000, 50, 0.5)`,
+          ),
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        runAsRole(role, () => db.query(`update public.proxmox_host_capacity_history set worst_level = 'warn'`)),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        runAsRole(role, () => db.query(`delete from public.proxmox_host_capacity_history`)),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
         runAsRole(role, () => db.query(`select * from public.sandbox_startup_events`)),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        runAsRole(role, () =>
+          db.query(
+            `insert into public.sandbox_startup_events (open_id, agent_id, runtime_kind, trigger_kind, outcome)
+             values ($1::uuid, $2::uuid, 'kvm', 'wake', 'ready')`,
+            [OPEN_ID_1, AGENT_ID_1],
+          ),
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        runAsRole(role, () => db.query(`update public.sandbox_startup_events set outcome = 'failed'`)),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        runAsRole(role, () => db.query(`delete from public.sandbox_startup_events`)),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        runAsRole(role, () => db.query(`select nextval('public.sandbox_startup_events_id_seq')`)),
       ).rejects.toMatchObject({ code: "42501" });
       await expect(
         runAsRole(role, () =>
@@ -382,6 +414,104 @@ describe("cloud infra append-only startup & hourly host capacity history (real P
     expect(rows.rows[0]?.recorded_at.toISOString()).toBe("2027-01-02T12:20:00.000Z");
   });
 
+  it("derives hour-boundary vmstat deltas from prior bucket raw counters across stale caller deltas, >15m gaps, reboots, and out-of-order :05 -> :00 arrivals", async () => {
+    // 12:55Z closes bucket 12:00 with raw oom=10, swap=200.
+    await runAsRole("service_role", () =>
+      db.query(
+        `select public.record_proxmox_host_capacity_sample(
+           'node-roll', '2027-01-02T12:55:00Z'::timestamptz, 'ok', true,
+           131072, 90000, 0.5, 16, 4.0, 'pve/data', 900000, 40.0, 15.0,
+           0.5, 0.1, 10, 200, 0, 0, 4, 0, 1, 5, 20480
+         )`,
+      ),
+    );
+
+    // 13:05Z arrives BEFORE delayed 13:00Z, AND caller passes stale inflated deltas (99, 999)
+    // as if proxmox_hosts.update failed at 12:55Z. DB must derive exact 12:55->13:05 delta
+    // from bucket 12:00 raw counters (15-10=5, 230-200=30).
+    await runAsRole("service_role", () =>
+      db.query(
+        `select public.record_proxmox_host_capacity_sample(
+           'node-roll', '2027-01-02T13:05:00Z'::timestamptz, 'ok', true,
+           131072, 85000, 0.6, 16, 5.0, 'pve/data', 900000, 45.0, 16.0,
+           0.6, 0.1, 15, 230, 99, 999, 5, 0, 1, 6, 24576
+         )`,
+      ),
+    );
+
+    // Delayed 13:00Z sample arrives out of order with higher RAM peak (min_mem=40000) and raw 13/218:
+    // must merge peak RAM without dropping or double-counting the 12:55->13:05 deltas.
+    await runAsRole("service_role", () =>
+      db.query(
+        `select public.record_proxmox_host_capacity_sample(
+           'node-roll', '2027-01-02T13:00:00Z'::timestamptz, 'warn', true,
+           131072, 40000, 0.9, 16, 8.0, 'pve/data', 900000, 60.0, 20.0,
+           1.5, 0.3, 13, 218, 3, 18, 7, 0, 0, 7, 28672
+         )`,
+      ),
+    );
+
+    // >15m gap across hour boundary into 14:20Z where caller passes 0 deltas (!previousFresh):
+    // DB still captures exact 13:05->14:20 delta from bucket 13:00 raw counters (17-15=2, 245-230=15).
+    await runAsRole("service_role", () =>
+      db.query(
+        `select public.record_proxmox_host_capacity_sample(
+           'node-roll', '2027-01-02T14:20:00Z'::timestamptz, 'ok', true,
+           131072, 92000, 0.5, 16, 4.0, 'pve/data', 900000, 42.0, 15.0,
+           0.4, 0.1, 17, 245, 0, 0, 4, 0, 1, 5, 20480
+         )`,
+      ),
+    );
+
+    // Reboot across hour boundary into 15:00Z (raw counters reset to 0 and 3, caller passes 50/500):
+    // DB clamps reboot delta to 0/0.
+    await runAsRole("service_role", () =>
+      db.query(
+        `select public.record_proxmox_host_capacity_sample(
+           'node-roll', '2027-01-02T15:00:00Z'::timestamptz, 'ok', true,
+           131072, 110000, 0.3, 16, 2.0, 'pve/data', 900000, 30.0, 10.0,
+           0.1, 0.0, 0, 3, 50, 500, 2, 0, 2, 4, 16384
+         )`,
+      ),
+    );
+
+    const buckets = await runAsRole("service_role", () =>
+      db.query<{
+        bucket_hour: Date;
+        worst_level: string;
+        min_mem_available_mb: number;
+        vmstat_oom_kills_raw: string;
+        vmstat_swap_out_pages_raw: string;
+        oom_kills_delta: string;
+        swap_out_pages_delta: string;
+      }>(`
+        select bucket_hour, worst_level, min_mem_available_mb,
+               vmstat_oom_kills_raw::text, vmstat_swap_out_pages_raw::text,
+               oom_kills_delta::text, swap_out_pages_delta::text
+          from public.proxmox_host_capacity_history
+         where host_id = 'node-roll'
+         order by bucket_hour asc
+      `),
+    );
+
+    expect(
+      buckets.rows.map((r) => ({
+        hour: r.bucket_hour.toISOString(),
+        worst_level: r.worst_level,
+        min_mem_available_mb: r.min_mem_available_mb,
+        raw_oom: r.vmstat_oom_kills_raw,
+        raw_swap: r.vmstat_swap_out_pages_raw,
+        delta_oom: r.oom_kills_delta,
+        delta_swap: r.swap_out_pages_delta,
+      })),
+    ).toEqual([
+      { hour: "2027-01-02T12:00:00.000Z", worst_level: "ok", min_mem_available_mb: 90000, raw_oom: "10", raw_swap: "200", delta_oom: "0", delta_swap: "0" },
+      { hour: "2027-01-02T13:00:00.000Z", worst_level: "warn", min_mem_available_mb: 40000, raw_oom: "15", raw_swap: "230", delta_oom: "5", delta_swap: "30" },
+      { hour: "2027-01-02T14:00:00.000Z", worst_level: "ok", min_mem_available_mb: 92000, raw_oom: "17", raw_swap: "245", delta_oom: "2", delta_swap: "15" },
+      { hour: "2027-01-02T15:00:00.000Z", worst_level: "ok", min_mem_available_mb: 110000, raw_oom: "0", raw_swap: "3", delta_oom: "0", delta_swap: "0" },
+    ]);
+  });
+
   it("appends sandbox_startup_events with open_id handoff and deduplicates idempotency_key replays", async () => {
     const firstInsert = await runAsRole("service_role", () =>
       db.query<{ inserted: boolean }>(
@@ -486,6 +616,47 @@ describe("cloud infra append-only startup & hourly host capacity history (real P
     );
     expect(piiRow.rows).toEqual([{ host_id: null, error_code: "unclassified_error" }]);
 
+    // Null p_open_id mints a UUID automatically and managed gVisor sentinel collapses to host_id = null.
+    await runAsRole("service_role", () =>
+      db.query(
+        `select public.record_sandbox_startup_event(
+           null, $1::uuid, $1::uuid, '__hivra_managed_gvisor_no_ambient_authority__', 'gvisor', 'create',
+           'container_ready', 'ready', 210, false, null, 'sentinel-gvisor-1'
+         )`,
+        [SANDBOX_ID_1],
+      ),
+    );
+    const sentinelRow = await runAsRole("service_role", () =>
+      db.query<{ open_id: string; host_id: string | null }>(
+        `select open_id::text, host_id from public.sandbox_startup_events where idempotency_key = 'sentinel-gvisor-1'`,
+      ),
+    );
+    expect(sentinelRow.rows).toHaveLength(1);
+    expect(sentinelRow.rows[0]?.open_id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect(sentinelRow.rows[0]?.host_id).toBeNull();
+
+    // Direct service_role inserts still enforce table-level host_id & idempotency_key format CHECKs,
+    // and RPC rejects invalid idempotency_key characters with 22023.
+    await expect(
+      runAsRole("service_role", () =>
+        db.query(
+          `insert into public.sandbox_startup_events (open_id, agent_id, host_id, runtime_kind, trigger_kind, outcome)
+           values ($1::uuid, $2::uuid, 'https://bad.host/x', 'kvm', 'wake', 'ready')`,
+          [OPEN_ID_1, AGENT_ID_1],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      runAsRole("service_role", () =>
+        db.query(
+          `select public.record_sandbox_startup_event($1::uuid, $2::uuid, null, 'node-a', 'kvm', 'wake', 'container_ready', 'ready', 100, false, null, 'bad key with spaces')`,
+          [OPEN_ID_1, AGENT_ID_1],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "22023" });
+
     // Check constraints reject invalid boot_stage, runtime_kind, outcome, and missing subject.
     await expect(
       runAsRole("service_role", () =>
@@ -505,8 +676,11 @@ describe("cloud infra append-only startup & hourly host capacity history (real P
     ).rejects.toMatchObject({ code: "22023" });
   });
 
-  it("prunes rows older than 90 days while retaining recent telemetry and rejecting invalid retention bounds", async () => {
+  it("prunes rows older than 90 days in bounded p_limit batches while retaining recent telemetry and rejecting invalid bounds", async () => {
     await runAsRole("service_role", async () => {
+      await db.query(
+        `select public.record_proxmox_host_capacity_sample('node-a', now() - interval '96 days', 'ok', true, 131072, 65536, 0.5)`,
+      );
       await db.query(
         `select public.record_proxmox_host_capacity_sample('node-a', now() - interval '95 days', 'ok', true, 131072, 65536, 0.5)`,
       );
@@ -514,8 +688,12 @@ describe("cloud infra append-only startup & hourly host capacity history (real P
         `select public.record_proxmox_host_capacity_sample('node-a', now() - interval '2 days', 'ok', true, 131072, 65536, 0.5)`,
       );
       await db.query(
-        `select public.record_sandbox_startup_event($1::uuid, $2::uuid, null, 'node-a', 'kvm', 'wake', 'container_ready', 'ready', 800, false, null, 'old-evt', now() - interval '95 days')`,
+        `select public.record_sandbox_startup_event($1::uuid, $2::uuid, null, 'node-a', 'kvm', 'wake', 'container_ready', 'ready', 800, false, null, 'old-evt-1', now() - interval '96 days')`,
         [OPEN_ID_1, AGENT_ID_1],
+      );
+      await db.query(
+        `select public.record_sandbox_startup_event($1::uuid, $2::uuid, null, 'node-a', 'kvm', 'wake', 'container_ready', 'ready', 810, false, null, 'old-evt-2', now() - interval '95 days')`,
+        [OPEN_ID_3, AGENT_ID_1],
       );
       await db.query(
         `select public.record_sandbox_startup_event($1::uuid, $2::uuid, null, 'node-a', 'kvm', 'wake', 'container_ready', 'ready', 750, false, null, 'new-evt', now() - interval '2 days')`,
@@ -523,15 +701,27 @@ describe("cloud infra append-only startup & hourly host capacity history (real P
       );
     });
 
-    const capPruned = await runAsRole("service_role", () =>
+    // p_limit = 1 deletes exactly 1 of 2 expired rows on both tables.
+    const capBatch1 = await runAsRole("service_role", () =>
+      db.query<{ deleted: string }>(`select public.prune_proxmox_host_capacity_history(90, 1)::text as deleted`),
+    );
+    expect(capBatch1.rows[0]?.deleted).toBe("1");
+
+    const evtBatch1 = await runAsRole("service_role", () =>
+      db.query<{ deleted: string }>(`select public.prune_sandbox_startup_events(90, 1)::text as deleted`),
+    );
+    expect(evtBatch1.rows[0]?.deleted).toBe("1");
+
+    // 1-arg default call compatibility drains the remaining 1 expired row while retaining recent rows.
+    const capBatch2 = await runAsRole("service_role", () =>
       db.query<{ deleted: string }>(`select public.prune_proxmox_host_capacity_history(90)::text as deleted`),
     );
-    expect(capPruned.rows[0]?.deleted).toBe("1");
+    expect(capBatch2.rows[0]?.deleted).toBe("1");
 
-    const evtPruned = await runAsRole("service_role", () =>
+    const evtBatch2 = await runAsRole("service_role", () =>
       db.query<{ deleted: string }>(`select public.prune_sandbox_startup_events(90)::text as deleted`),
     );
-    expect(evtPruned.rows[0]?.deleted).toBe("1");
+    expect(evtBatch2.rows[0]?.deleted).toBe("1");
 
     const remainingCap = await runAsRole("service_role", () =>
       db.query<{ count: string }>(`select count(*)::text as count from public.proxmox_host_capacity_history`),
@@ -546,7 +736,19 @@ describe("cloud infra append-only startup & hourly host capacity history (real P
       runAsRole("service_role", () => db.query(`select public.prune_proxmox_host_capacity_history(0)`)),
     ).rejects.toMatchObject({ code: "22023" });
     await expect(
+      runAsRole("service_role", () => db.query(`select public.prune_proxmox_host_capacity_history(90, 0)`)),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
+      runAsRole("service_role", () => db.query(`select public.prune_proxmox_host_capacity_history(90, 50001)`)),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
       runAsRole("service_role", () => db.query(`select public.prune_sandbox_startup_events(4000)`)),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
+      runAsRole("service_role", () => db.query(`select public.prune_sandbox_startup_events(90, 0)`)),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
+      runAsRole("service_role", () => db.query(`select public.prune_sandbox_startup_events(90, 50001)`)),
     ).rejects.toMatchObject({ code: "22023" });
   });
 });

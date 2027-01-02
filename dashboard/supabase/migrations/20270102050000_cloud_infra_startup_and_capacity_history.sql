@@ -115,6 +115,10 @@ declare
   v_ram_used_pct  numeric(5,2);
   v_cpu_load_pct  numeric(6,2);
   v_pool_name     text;
+  v_oom_raw       bigint;
+  v_swap_raw      bigint;
+  v_prev_oom_raw  bigint;
+  v_prev_swap_raw bigint;
   v_oom_delta     bigint;
   v_swap_delta    bigint;
 begin
@@ -153,8 +157,38 @@ begin
     else null
   end;
   v_pool_name := nullif(left(trim(coalesce(p_pool_name, '')), 128), '');
-  v_oom_delta := greatest(coalesce(p_oom_kills_delta, 0), 0);
-  v_swap_delta := greatest(coalesce(p_swap_out_pages_delta, 0), 0);
+  v_oom_raw := case
+    when p_vmstat_oom_kills_raw is not null and p_vmstat_oom_kills_raw >= 0 then p_vmstat_oom_kills_raw
+    else null
+  end;
+  v_swap_raw := case
+    when p_vmstat_swap_out_pages_raw is not null and p_vmstat_swap_out_pages_raw >= 0 then p_vmstat_swap_out_pages_raw
+    else null
+  end;
+
+  -- Derive initial hour-boundary deltas from the latest prior bucket's persisted
+  -- monotonic raw counters (PK backward scan) so stale proxmox_hosts.capacity_reading,
+  -- overlapping sweeps, >15m gaps, or out-of-order :05 -> :00 arrivals never
+  -- double-count or drop kernel pressure deltas across hour rollovers.
+  select h.vmstat_oom_kills_raw, h.vmstat_swap_out_pages_raw
+    into v_prev_oom_raw, v_prev_swap_raw
+    from public.proxmox_host_capacity_history h
+   where h.host_id = v_host_id
+     and h.bucket_hour < v_bucket_hour
+     and (h.vmstat_oom_kills_raw is not null or h.vmstat_swap_out_pages_raw is not null)
+   order by h.bucket_hour desc
+   limit 1;
+
+  v_oom_delta := case
+    when v_oom_raw is not null and v_prev_oom_raw is not null then
+      greatest(0::bigint, v_oom_raw - v_prev_oom_raw)
+    else greatest(coalesce(p_oom_kills_delta, 0), 0)
+  end;
+  v_swap_delta := case
+    when v_swap_raw is not null and v_prev_swap_raw is not null then
+      greatest(0::bigint, v_swap_raw - v_prev_swap_raw)
+    else greatest(coalesce(p_swap_out_pages_delta, 0), 0)
+  end;
 
   insert into public.proxmox_host_capacity_history as h (
     host_id,
@@ -205,8 +239,8 @@ begin
     case when p_pool_metadata_used_pct is not null then least(100.00::numeric, greatest(0.00::numeric, round(p_pool_metadata_used_pct::numeric, 2))) else null end,
     case when p_mem_psi_some_avg10 is not null then least(100.00::numeric, greatest(0.00::numeric, round(p_mem_psi_some_avg10::numeric, 2))) else null end,
     case when p_mem_psi_full_avg10 is not null then least(100.00::numeric, greatest(0.00::numeric, round(p_mem_psi_full_avg10::numeric, 2))) else null end,
-    case when p_vmstat_oom_kills_raw is not null and p_vmstat_oom_kills_raw >= 0 then p_vmstat_oom_kills_raw else null end,
-    case when p_vmstat_swap_out_pages_raw is not null and p_vmstat_swap_out_pages_raw >= 0 then p_vmstat_swap_out_pages_raw else null end,
+    v_oom_raw,
+    v_swap_raw,
     v_oom_delta,
     v_swap_delta,
     case when p_running_vms is not null and p_running_vms >= 0 then p_running_vms else null end,
@@ -295,7 +329,8 @@ grant execute on function public.record_proxmox_host_capacity_sample(
 ) to service_role;
 
 create or replace function public.prune_proxmox_host_capacity_history(
-  p_retention_days integer default 90
+  p_retention_days integer default 90,
+  p_limit          integer default 5000
 )
 returns bigint
 language plpgsql
@@ -308,17 +343,30 @@ begin
   if p_retention_days is null or p_retention_days < 1 or p_retention_days > 3650 then
     raise exception 'retention_days must be between 1 and 3650' using errcode = '22023';
   end if;
+  if p_limit is null or p_limit < 1 or p_limit > 50000 then
+    raise exception 'limit must be between 1 and 50000' using errcode = '22023';
+  end if;
 
-  delete from public.proxmox_host_capacity_history
-   where bucket_hour < (now() - make_interval(days => p_retention_days));
+  set local lock_timeout = '2s';
+
+  with doomed as (
+    select ctid
+      from public.proxmox_host_capacity_history
+     where bucket_hour < (now() - make_interval(days => p_retention_days))
+     order by bucket_hour asc
+     limit p_limit
+  )
+  delete from public.proxmox_host_capacity_history h
+   using doomed d
+   where h.ctid = d.ctid;
 
   get diagnostics v_deleted = row_count;
   return v_deleted;
 end;
 $$;
 
-revoke all on function public.prune_proxmox_host_capacity_history(integer) from public, anon, authenticated;
-grant execute on function public.prune_proxmox_host_capacity_history(integer) to service_role;
+revoke all on function public.prune_proxmox_host_capacity_history(integer, integer) from public, anon, authenticated;
+grant execute on function public.prune_proxmox_host_capacity_history(integer, integer) to service_role;
 
 -- 2. public.sandbox_startup_events --------------------------------------------
 
@@ -327,7 +375,7 @@ create table if not exists public.sandbox_startup_events (
   open_id         uuid        not null,
   agent_id        uuid,
   sandbox_id      uuid,
-  host_id         text        check (host_id is null or char_length(trim(host_id)) between 1 and 128),
+  host_id         text        check (host_id is null or host_id ~ '^[a-z0-9][a-z0-9._-]{0,127}$'),
   runtime_kind    text        not null check (runtime_kind in ('gvisor', 'kvm')),
   trigger_kind    text        not null check (trigger_kind in ('create', 'start', 'wake')),
   boot_stage      text        not null default 'container_ready' check (boot_stage in ('container_ready')),
@@ -335,7 +383,10 @@ create table if not exists public.sandbox_startup_events (
   boot_ms         integer     check (boot_ms is null or (boot_ms >= 0 and boot_ms <= 3600000)),
   warm_pool_hit   boolean     not null default false,
   error_code      text        check (error_code is null or error_code ~ '^[a-z0-9][a-z0-9_-]{0,127}$'),
-  idempotency_key text        check (idempotency_key is null or char_length(trim(idempotency_key)) between 1 and 256),
+  idempotency_key text        check (
+    idempotency_key is null
+    or (char_length(idempotency_key) between 1 and 256 and idempotency_key ~ '^[A-Za-z0-9:._-]+$')
+  ),
   recorded_at     timestamptz not null default now(),
   constraint sandbox_startup_events_subject_check check (agent_id is not null or sandbox_id is not null),
   constraint sandbox_startup_events_ready_error_check check (outcome <> 'ready' or error_code is null)
@@ -406,6 +457,7 @@ begin
   v_host_id := nullif(lower(trim(coalesce(p_host_id, ''))), '');
   if v_host_id is not null and (
     v_host_id = '__hivra_self_managed_no_ambient_authority__'
+    or v_host_id = '__hivra_managed_gvisor_no_ambient_authority__'
     or v_host_id !~ '^[a-z0-9][a-z0-9._-]{0,127}$'
   ) then
     v_host_id := null;
@@ -419,6 +471,9 @@ begin
     end if;
   end if;
   v_idempotency_key := nullif(left(trim(coalesce(p_idempotency_key, '')), 256), '');
+  if v_idempotency_key is not null and v_idempotency_key !~ '^[A-Za-z0-9:._-]+$' then
+    raise exception 'invalid idempotency_key format' using errcode = '22023';
+  end if;
 
   insert into public.sandbox_startup_events (
     open_id,
@@ -465,7 +520,8 @@ grant execute on function public.record_sandbox_startup_event(
 ) to service_role;
 
 create or replace function public.prune_sandbox_startup_events(
-  p_retention_days integer default 90
+  p_retention_days integer default 90,
+  p_limit          integer default 5000
 )
 returns bigint
 language plpgsql
@@ -478,14 +534,27 @@ begin
   if p_retention_days is null or p_retention_days < 1 or p_retention_days > 3650 then
     raise exception 'retention_days must be between 1 and 3650' using errcode = '22023';
   end if;
+  if p_limit is null or p_limit < 1 or p_limit > 50000 then
+    raise exception 'limit must be between 1 and 50000' using errcode = '22023';
+  end if;
 
-  delete from public.sandbox_startup_events
-   where recorded_at < (now() - make_interval(days => p_retention_days));
+  set local lock_timeout = '2s';
+
+  with doomed as (
+    select id
+      from public.sandbox_startup_events
+     where recorded_at < (now() - make_interval(days => p_retention_days))
+     order by recorded_at asc, id asc
+     limit p_limit
+  )
+  delete from public.sandbox_startup_events e
+   using doomed d
+   where e.id = d.id;
 
   get diagnostics v_deleted = row_count;
   return v_deleted;
 end;
 $$;
 
-revoke all on function public.prune_sandbox_startup_events(integer) from public, anon, authenticated;
-grant execute on function public.prune_sandbox_startup_events(integer) to service_role;
+revoke all on function public.prune_sandbox_startup_events(integer, integer) from public, anon, authenticated;
+grant execute on function public.prune_sandbox_startup_events(integer, integer) to service_role;

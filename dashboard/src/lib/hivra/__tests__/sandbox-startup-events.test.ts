@@ -26,6 +26,7 @@ describe("sandbox-startup-events helper", () => {
 
     expect(normalizeStartupHostId("  NODE-A ")).toBe("node-a");
     expect(normalizeStartupHostId("__hivra_self_managed_no_ambient_authority__")).toBeNull();
+    expect(normalizeStartupHostId("__hivra_managed_gvisor_no_ambient_authority__")).toBeNull();
     expect(normalizeStartupHostId("https://user:pass@host.invalid/x")).toBeNull();
     expect(normalizeStartupHostId("node with spaces")).toBeNull();
     expect(normalizeStartupHostId("   ")).toBeNull();
@@ -166,5 +167,23 @@ describe("sandbox-startup-events helper", () => {
       failed: false,
       skipped: true,
     });
+
+    // Non-conforming idempotencyKey characters are dropped fail-closed to null rather than breaking telemetry.
+    const cleanKeyRpc = jest.fn().mockResolvedValue({ data: true, error: null });
+    await recordSandboxStartupEvent(
+      {
+        openId: OPEN_ID,
+        agentId: AGENT_ID,
+        runtimeKind: "kvm",
+        triggerKind: "wake",
+        outcome: "ready",
+        idempotencyKey: "bad key with spaces",
+      },
+      { rpc: cleanKeyRpc },
+    );
+    expect(cleanKeyRpc).toHaveBeenCalledWith(
+      "record_sandbox_startup_event",
+      expect.objectContaining({ p_idempotency_key: null }),
+    );
   });
 });

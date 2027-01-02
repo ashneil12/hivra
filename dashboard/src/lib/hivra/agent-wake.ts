@@ -1123,10 +1123,10 @@ async function performWakeSteps(
  */
 type DeferWork = (work: Promise<unknown>) => boolean;
 
-/** Writes the wake event and fail-open startup telemetry row, with the generation the row has once the lease is given back. */
+/** Writes the wake event and (when lease commit succeeded) fail-open startup telemetry row. */
 async function recordWakeEvent(input: {
-  agentId: string; operationId: string; openId: string; fallbackHost: unknown;
-  trigger: AgentSleepEventTrigger; fromState: string; outcome: WakeOutcome; wakeMs: number; after?: AgentRow | null;
+  agentId: string; operationId: string; openId: string; fallbackHost: unknown; fallbackTargetId?: unknown;
+  recordStartupEvent: boolean; trigger: AgentSleepEventTrigger; fromState: string; outcome: WakeOutcome; wakeMs: number; after?: AgentRow | null;
 }): Promise<void> {
   const after = input.after === undefined ? await tryReadRow(input.agentId) : input.after;
   await Promise.allSettled([
@@ -1135,11 +1135,11 @@ async function recordWakeEvent(input: {
       fromState: input.fromState, toState: input.outcome.result, generation: parseSleepGeneration(after?.sleep_generation),
       durationMs: input.wakeMs, reason: input.outcome.reason, detail: { ...input.outcome.detail, total_ms: input.wakeMs },
     }),
-    recordKvmWakeStartupEvent({
+    ...(input.recordStartupEvent ? [recordKvmWakeStartupEvent({
       openId: input.openId, agentId: input.agentId, operationId: input.operationId,
-      afterHost: after?.proxmox_host, fallbackHost: input.fallbackHost,
+      afterHost: after?.proxmox_host, fallbackHost: input.fallbackHost, fallbackTargetId: after?.deployment_target_id ?? input.fallbackTargetId,
       result: input.outcome.result, cold: input.outcome.cold, reason: input.outcome.reason, wakeMs: input.wakeMs,
-    }),
+    })] : []),
   ]);
 }
 
@@ -1157,13 +1157,14 @@ async function wakeUnderLease(
   // The lease is always given back before the answer.
   const finished = await finishAgentWake({ agentId, operationId, result: outcome.result });
   let after: AgentRow | null = null;
+  const eventBase = { agentId, operationId, openId, fallbackHost: row.proxmox_host, fallbackTargetId: row.deployment_target_id, trigger, fromState, outcome, wakeMs };
   if (finished && deferWork) {
     // Only the event still needs the row. Both can wait until the answer is sent.
-    const record = recordWakeEvent({ agentId, operationId, openId, fallbackHost: row.proxmox_host, trigger, fromState, outcome, wakeMs }).catch(() => undefined);
+    const record = recordWakeEvent({ ...eventBase, recordStartupEvent: true }).catch(() => undefined);
     if (!deferWork(record)) await record;
   } else {
     after = await tryReadRow(agentId);
-    await recordWakeEvent({ agentId, operationId, openId, fallbackHost: row.proxmox_host, trigger, fromState, outcome, wakeMs, after });
+    await recordWakeEvent({ ...eventBase, recordStartupEvent: finished, after });
   }
 
   if (!finished) {

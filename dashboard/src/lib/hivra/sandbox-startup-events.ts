@@ -19,8 +19,10 @@ const LOG_SOURCE = "sandbox-startup-events";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOST_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 const STRICT_ERROR_CODE_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9:._-]{1,256}$/;
 const MAX_BOOT_MS = 3_600_000;
 const SELF_MANAGED_SENTINEL_HOST = "__hivra_self_managed_no_ambient_authority__";
+const MANAGED_GVISOR_SENTINEL_HOST = "__hivra_managed_gvisor_no_ambient_authority__";
 
 type RpcResult = { data?: unknown; error?: { code?: string; message?: string } | null };
 export type StartupEventsDb = {
@@ -77,7 +79,14 @@ export function normalizeStartupOpenId(value?: string | null): string {
 export function normalizeStartupHostId(value?: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim().toLowerCase();
-  if (!trimmed || trimmed === SELF_MANAGED_SENTINEL_HOST || !HOST_ID_RE.test(trimmed)) return null;
+  if (
+    !trimmed ||
+    trimmed === SELF_MANAGED_SENTINEL_HOST ||
+    trimmed === MANAGED_GVISOR_SENTINEL_HOST ||
+    !HOST_ID_RE.test(trimmed)
+  ) {
+    return null;
+  }
   return trimmed;
 }
 
@@ -117,9 +126,9 @@ function normalizeBootMs(value: number | null | undefined): number | null {
 
 function normalizeIdempotencyKey(value?: string | null): string | null {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, 256);
+  const trimmed = value.trim().slice(0, 256);
+  if (!trimmed || !IDEMPOTENCY_KEY_RE.test(trimmed)) return null;
+  return trimmed;
 }
 
 function isMissingSchemaError(error: { code?: string; message?: string } | null | undefined): boolean {
@@ -208,6 +217,7 @@ export async function recordKvmWakeStartupEvent(input: {
   operationId: string;
   afterHost: unknown;
   fallbackHost: unknown;
+  fallbackTargetId?: unknown;
   result: "awake" | "wake_failed";
   cold: boolean;
   reason: string;
@@ -218,7 +228,10 @@ export async function recordKvmWakeStartupEvent(input: {
     openId: input.openId,
     agentId: input.agentId,
     sandboxId: null,
-    hostId: normalizeStartupHostId(input.afterHost) ?? normalizeStartupHostId(input.fallbackHost),
+    hostId:
+      normalizeStartupHostId(input.afterHost) ??
+      normalizeStartupHostId(input.fallbackHost) ??
+      normalizeStartupHostId(input.fallbackTargetId),
     runtimeKind: "kvm",
     triggerKind: "wake",
     bootStage: "container_ready",
