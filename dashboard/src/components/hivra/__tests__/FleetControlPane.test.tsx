@@ -391,10 +391,12 @@ describe("FleetControlPane", () => {
     expect(replace).toHaveBeenCalledWith("/dashboard/agent/ubuntu?tab=chat");
   });
 
-  it("drops the app-open doorway cleanly to the Home list if the attached read fails or omits the recent target", () => {
+  it("drops the app-open doorway cleanly to the Home list if the attached read fails, omits the recent target, or Hivra fails", () => {
     appOpenAtHome = true;
     const attachmentId = "66666666-6666-4666-8666-666666666666";
     opened([`a-${attachmentId}`, "chat"]);
+
+    // 1) Clean settle that omits the remembered attached agent (e.g. deleted).
     mockedUseWorkspaceAgents.mockReturnValue(
       state({ agents: [ubuntu, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: false }),
     );
@@ -402,6 +404,15 @@ describe("FleetControlPane", () => {
     expect(screen.getByText("Loading your agents and computers…")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Where will you work?" })).not.toBeInTheDocument();
 
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: true }),
+    );
+    view.rerender(<FleetControlPane />);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Where will you work?" })).toBeInTheDocument();
+    view.unmount();
+
+    // 2) Attached read fails.
     mockedUseWorkspaceAgents.mockReturnValue(
       state({
         agents: [ubuntu, hermes],
@@ -412,7 +423,23 @@ describe("FleetControlPane", () => {
         attachedError: "Unavailable",
       }),
     );
-    view.rerender(<FleetControlPane />);
+    const failedAttached = render(<FleetControlPane />);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Where will you work?" })).toBeInTheDocument();
+    failedAttached.unmount();
+
+    // 3) Hivra already failed while attached is still pending -> no need to wait on attached.
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({
+        agents: [ubuntu, hermes],
+        loading: false,
+        hivraSettled: true,
+        hermesSettled: true,
+        attachedSettled: false,
+        hivraError: "Unavailable",
+      }),
+    );
+    render(<FleetControlPane />);
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "Where will you work?" })).toBeInTheDocument();
   });

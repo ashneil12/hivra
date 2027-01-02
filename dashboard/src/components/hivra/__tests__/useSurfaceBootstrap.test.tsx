@@ -20,15 +20,17 @@ function Harness({
   token,
   metadataCache = null,
   surface = "agent-runtime",
+  expected = true,
   renderForm = false,
 }: {
   url: string;
   token: string | null;
   metadataCache?: SurfaceMetadataCache | null;
   surface?: string;
+  expected?: boolean;
   renderForm?: boolean;
 }) {
-  const { status, generation, starting, formRef } = useSurfaceBootstrap({ url, token, active: true, surface, metadataCache });
+  const { status, generation, starting, formRef } = useSurfaceBootstrap({ url, token, active: true, surface, expected, metadataCache });
   return (
     <div>
       <span data-testid="status">{status}</span>
@@ -701,5 +703,99 @@ describe("useSurfaceBootstrap gateway entry readiness", () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(screen.getByTestId("status")).toHaveTextContent("ready");
     expect(screen.getByTestId("generation")).toHaveTextContent("2");
+  });
+
+  it("merges Effect 2 re-runs via advance() on metadataCache swap or expected toggle without regressing generation or lastProbeAt", async () => {
+    let bootId = "boot_11111111";
+    let failMeta = false;
+    let metaCalls = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/meta")) {
+        metaCalls += 1;
+        if (failMeta) return { ok: false, status: 502, json: async () => ({}) } as unknown as Response;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ agentKind: "claude", surfaceAuth: "post-cookie-v1", bootId }),
+        } as unknown as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const cacheA = createSurfaceMetadataCache();
+    await cacheA.read("https://box.example.com/api/meta", "tok-1");
+    expect(metaCalls).toBe(1);
+
+    const view = render(
+      <Harness
+        url="https://box.example.com/terminal/"
+        token="tok-1"
+        metadataCache={cacheA}
+        surface="terminal"
+        expected
+        renderForm
+      />,
+    );
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("generation")).toHaveTextContent("1");
+
+    // Background recheck observes rotated bootId -> generation advances 1 -> 2.
+    bootId = "boot_22222222";
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(SURFACE_RECHECK_INTERVAL_MS + 100);
+    });
+    expect(screen.getByTestId("generation")).toHaveTextContent("2");
+
+    // Toggling expected right after the background probe must not roll lastProbeAt back or trigger another /api/meta call.
+    const callsAfterAdvance = metaCalls;
+    view.rerender(
+      <Harness
+        url="https://box.example.com/terminal/"
+        token="tok-1"
+        metadataCache={cacheA}
+        surface="terminal"
+        expected={false}
+        renderForm
+      />,
+    );
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(metaCalls).toBe(callsAfterAdvance);
+    expect(screen.getByTestId("generation")).toHaveTextContent("2");
+
+    // Swapping metadataCache with a transient failure must preserve the loaded frame at generation 2 (not wipe to unavailable).
+    const cacheB = createSurfaceMetadataCache();
+    failMeta = true;
+    view.rerender(
+      <Harness
+        url="https://box.example.com/terminal/"
+        token="tok-1"
+        metadataCache={cacheB}
+        surface="terminal"
+        expected={false}
+        renderForm
+      />,
+    );
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("generation")).toHaveTextContent("2");
+
+    // Swapping metadataCache with another rotated bootId must advance monotonically 2 -> 3 (never rewind to 1).
+    const cacheC = createSurfaceMetadataCache();
+    failMeta = false;
+    bootId = "boot_33333333";
+    view.rerender(
+      <Harness
+        url="https://box.example.com/terminal/"
+        token="tok-1"
+        metadataCache={cacheC}
+        surface="terminal"
+        expected={false}
+        renderForm
+      />,
+    );
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId("status")).toHaveTextContent("ready");
+    expect(screen.getByTestId("generation")).toHaveTextContent("3");
   });
 });
