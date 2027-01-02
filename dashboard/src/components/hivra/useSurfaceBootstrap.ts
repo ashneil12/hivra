@@ -535,13 +535,16 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
   );
   const [access, setAccess] = useState<SurfaceAccess | null>(() => initialWarm?.access ?? null);
   const hasCreds = Boolean(metadataUrl && token);
-  const [hadCreds, setHadCreds] = useState(hasCreds);
-  if (hadCreds !== hasCreds) {
-    setHadCreds(hasCreds);
-    if (!hasCreds) setAccess(null);
+  const accessKey = hasCreds ? `${probeKey}|${token}` : "";
+  const [prevAccessKey, setPrevAccessKey] = useState(accessKey);
+  const [resetVersion, setResetVersion] = useState(0);
+  if (prevAccessKey !== accessKey) {
+    setPrevAccessKey(accessKey);
+    setAccess(null);
+    setResetVersion((version) => version + 1);
   }
   const initialWarmRef = useRef<{ key: string; cache: SurfaceMetadataCache | null; fetchedAt: number } | null>(
-    initialWarm ? { key: `${probeKey}|${token ?? ""}`, cache: metadataCache, fetchedAt: initialWarm.fetchedAt } : null,
+    initialWarm ? { key: accessKey, cache: metadataCache, fetchedAt: initialWarm.fetchedAt } : null,
   );
   const current = access?.key === probeKey && access.token === token ? access : null;
   const status: SurfaceAccessStatus = !metadataUrl || !token ? "unavailable" : current?.status ?? "checking";
@@ -559,14 +562,20 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
       initialWarmRef.current = null;
       return;
     }
-    const warmKey = `${probeKey}|${token}`;
     if (
       probeVersion === 0
-      && initialWarmRef.current?.key === warmKey
+      && resetVersion === 0
+      && initialWarmRef.current?.key === accessKey
       && initialWarmRef.current.cache === metadataCache
-      && metadataCache?.peek?.(metadataUrl, token) !== null
     ) {
-      lastProbeAt.current = initialWarmRef.current.fetchedAt;
+      // If the cache entry aged out or was invalidated between render and effect,
+      // leave lastProbeAt unseeded (0) so the background effect runs one advance()
+      // check instead of launching a parallel read() that could race firstAccess().
+      const stillFresh = metadataCache?.peek?.(metadataUrl, token) !== null;
+      lastProbeAt.current = Math.max(
+        lastProbeAt.current,
+        stillFresh ? initialWarmRef.current.fetchedAt : 0,
+      );
       return;
     }
     initialWarmRef.current = null;
@@ -582,12 +591,17 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
         probe = await refineEntryProbe(probe, origin, entryPath, token, controller.signal);
         if (controller.signal.aborted) return;
       }
-      lastProbeAt.current = Date.now();
+      const now = Date.now();
+      lastProbeAt.current = now;
       reportProbe(probe, origin, surface, expected, lastFailure);
-      setAccess(firstAccess(probeKey, token, probe, Date.now()));
+      setAccess((previous) =>
+        previous && previous.key === probeKey && previous.token === token
+          ? advance(previous, probe, now)
+          : firstAccess(probeKey, token, probe, now),
+      );
     });
     return () => controller.abort();
-  }, [expected, metadataCache, metadataUrl, origin, pathname, probeKey, probeVersion, surface, token]);
+  }, [accessKey, expected, metadataCache, metadataUrl, origin, pathname, probeKey, probeVersion, resetVersion, surface, token]);
 
   // Each generation signs its own, newly mounted frame in (hosts key the
   // iframe on it). The bearer only ever travels in this POST body.

@@ -364,6 +364,59 @@ describe("FleetControlPane", () => {
     expect(replace).toHaveBeenCalledWith("/dashboard/agent/ubuntu?tab=chat");
   });
 
+  it("keeps the app-open doorway up while attached agents are still settling even after Hivra and Hermes finish", () => {
+    appOpenAtHome = true;
+    const attachmentId = "55555555-5555-4555-8555-555555555555";
+    const added = agent(`a-${attachmentId}`, "Codex on MY_UBUNTU_DESKTOP", {
+      id: "ubuntu",
+      href: "/dashboard/agent/ubuntu?tab=chat",
+      attachment: { id: attachmentId, computerId: "ubuntu", computerName: "MY_UBUNTU_DESKTOP", phase: "attached" },
+    });
+    opened([`a-${attachmentId}`, "chat"]);
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: false }),
+    );
+    const view = render(<FleetControlPane />);
+    expect(screen.getByText("Loading your agents and computers…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where will you work?" })).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes, added], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: true }),
+    );
+    view.rerender(<FleetControlPane />);
+    expect(screen.getByText("Opening Codex on MY_UBUNTU_DESKTOP…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where will you work?" })).not.toBeInTheDocument();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/dashboard/agent/ubuntu?tab=chat");
+  });
+
+  it("drops the app-open doorway cleanly to the Home list if the attached read fails or omits the recent target", () => {
+    appOpenAtHome = true;
+    const attachmentId = "66666666-6666-4666-8666-666666666666";
+    opened([`a-${attachmentId}`, "chat"]);
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({ agents: [ubuntu, hermes], loading: false, hivraSettled: true, hermesSettled: true, attachedSettled: false }),
+    );
+    const view = render(<FleetControlPane />);
+    expect(screen.getByText("Loading your agents and computers…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where will you work?" })).not.toBeInTheDocument();
+
+    mockedUseWorkspaceAgents.mockReturnValue(
+      state({
+        agents: [ubuntu, hermes],
+        loading: false,
+        hivraSettled: true,
+        hermesSettled: true,
+        attachedSettled: true,
+        attachedError: "Unavailable",
+      }),
+    );
+    view.rerender(<FleetControlPane />);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Where will you work?" })).toBeInTheDocument();
+  });
+
   it("makes the opening action explicit and does not call a stopped resource open", () => {
     mockedUseWorkspaceAgents.mockReturnValue(state({ agents: [codex, ubuntu, { ...hermes, state: "stopped" }] }));
     render(<FleetControlPane requested />);

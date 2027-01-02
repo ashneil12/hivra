@@ -167,8 +167,15 @@ export function FleetControlPane({ requested = false, attentionRequested = false
 
 
   // Opening the app at Home is a doorway to the working surface: do not paint
-  // the list while inventory loads or while the resume navigation is pending.
-  if (appOpen && !requested && !attentionRequested && (loading || resume)) {
+  // the list while inventory loads, while an attached-agent resume target is
+  // still settling, or while the resume navigation is pending.
+  const awaitingAttachedResume = Boolean(
+    recents[0]?.uid.startsWith("a-")
+      && !(hivraSettled && attachedSettled)
+      && !hivraError
+      && !attachedError,
+  );
+  if (appOpen && !requested && !attentionRequested && (loading || awaitingAttachedResume || resume)) {
     return <div className={styles.opening} role="status">
       <span>{resume ? `Opening ${resume.agent.name}…` : "Loading your agents and computers…"}</span>
       <Link href="/dashboard?runtimes=1">Choose another agent or computer</Link>
