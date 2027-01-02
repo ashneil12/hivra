@@ -443,7 +443,8 @@ describe("Account Shared Memory API routes", () => {
       );
       expect(res.status).toBe(403);
       const json = await res.json();
-      expect(json.error).toContain("Power");
+      expect(json.error).toContain("Power ($19.99/mo), Command ($99/mo), or self-hosted deployments ($0)");
+      expect(json.error).not.toMatch(/Command \(\$49\/mo\)/);
 
       mockSetOrgBrainBackend.mockResolvedValue({ orgId: ORG_ID, backend: "gbrain" });
       const byoConnectRes = await gbrainPOST(

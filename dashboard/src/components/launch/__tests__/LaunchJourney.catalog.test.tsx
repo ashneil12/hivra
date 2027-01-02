@@ -367,10 +367,10 @@ describe("every catalog agent launches in the Launch journey", () => {
     expect(routerPushMock).not.toHaveBeenCalled();
   });
 
-  it("does not launch DeepSeek Harness for a Free account, and offers a plan rather than its own computer", async () => {
+  it("offers connecting your own server ($0) or choosing a plan for DeepSeek Harness on a Free account", async () => {
     fetchPlanStrictMock.mockResolvedValue(FREE_PLAN);
     await chooseAgent("DeepSeek Harness");
-    await waitFor(() => expect(screen.getByText(/DeepSeek Harness runs on Hivra Cloud only, and that needs a paid plan/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/DeepSeek Harness on Hivra Cloud needs a paid plan\. Your free account works with your own server/)).toBeInTheDocument());
     expect(screen.getByTestId("launch-primary-action")).toBeDisabled();
     expect(createAgentMock).not.toHaveBeenCalled();
   });

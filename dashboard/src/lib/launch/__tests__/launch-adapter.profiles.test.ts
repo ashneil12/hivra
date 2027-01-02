@@ -350,8 +350,7 @@ describe("Hermes launches through its instance lane as the welcome deploy form d
     const error = await submitLaunchDraft(draftFor("hermes", hermesResources), MANAGED).catch(caught => caught);
     expect(error).toBeInstanceOf(LaunchCorrectableError);
     expect(error.action).toEqual({ kind: "open", label: "Choose a plan", href: "/dashboard/billing?tab=plans" });
-    expect(error.message).toBe("Hermes runs on Hivra Cloud only, and that needs a paid plan. Choose a plan to launch it.");
-    expect(error.message).not.toMatch(/own computer|connect one/i);
+    expect(error.message).toBe("Hermes on Hivra Cloud needs a paid plan. Choose a plan, or run Hermes on your own connected server for $0.");
   });
 
   it("offers the owner's existing agent when the plan holds only one", async () => {
@@ -401,9 +400,76 @@ describe("Hermes launches through its instance lane as the welcome deploy form d
     await expect(submitLaunchDraft(draftFor("hermes", hermesResources), MANAGED)).rejects.toBeInstanceOf(HivraLaunchRejectedError);
   });
 
-  it("never sends Hermes to a server the owner connected", async () => {
-    await expect(submitLaunchDraft(draftFor("hermes", hermesResources), SELF_MANAGED)).rejects.toMatchObject({ code: "hermes_managed_only" });
+  it("routes Hermes on a self-managed connected server through /api/hivra/agents with native setup ($0, no receipt ID, no /api/instances)", async () => {
+    jest.mocked(createAgent).mockResolvedValue(created("hermes"));
+    await expect(submitLaunchDraft(draftFor("hermes", hermesResources, { mode: "native" }), SELF_MANAGED))
+      .resolves.toMatchObject({ id: AGENT_ID });
     expect(fetchCalls).toHaveLength(0);
+    const sent = jest.mocked(createAgent).mock.calls[0][0];
+    expect(sent).toMatchObject({
+      type: "hermes",
+      name: "Hermes 1",
+      cpu: 2,
+      ram: 4,
+      browser: false,
+      managedVenice: false,
+      deployment: SELF_MANAGED,
+    });
+    expect(sent).not.toHaveProperty("llm");
+    expect(sent).not.toHaveProperty("launchRequestId");
+  });
+
+  it("routes Hermes on a self-managed connected server through /api/hivra/agents with the owner's Venice BYOK key ($0)", async () => {
+    jest.mocked(createAgent).mockResolvedValue(created("hermes"));
+    const draft = draftFor("hermes", hermesResources, { mode: "api-key", provider: "venice", model: "deepseek-v4-pro" });
+    await expect(submitLaunchDraft(draft, SELF_MANAGED, { apiKey: "synthetic-venice-key" }))
+      .resolves.toMatchObject({ id: AGENT_ID });
+    expect(fetchCalls).toHaveLength(0);
+    const sent = jest.mocked(createAgent).mock.calls[0][0];
+    expect(sent).toMatchObject({
+      type: "hermes",
+      managedVenice: false,
+      browser: false,
+      llm: { provider: "venice", mode: "byok", model: "deepseek-v4-pro", apiKey: "synthetic-venice-key" },
+      deployment: SELF_MANAGED,
+    });
+    expect(sent).not.toHaveProperty("launchRequestId");
+  });
+
+  it("rejects non-Venice launch-time API key providers for Hermes on self-managed so the user picks Venice or native setup", async () => {
+    const draft = draftFor("hermes", hermesResources, { mode: "api-key", provider: "openrouter" });
+    await expect(submitLaunchDraft(draft, SELF_MANAGED, { apiKey: "synthetic-openrouter-key" }))
+      .rejects.toMatchObject({ code: "hermes_self_managed_provider_unsupported" });
+    expect(createAgent).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  it("never mints managed credits for Hermes on self-managed when the known balance is empty, while deferring unknown balance checks to the server", async () => {
+    const draft = draftFor("hermes", hermesResources, { mode: "credits" });
+    await expect(submitLaunchDraft(draft, SELF_MANAGED, { balance: { state: "known", cardMicroUsd: 0, hermesosMicroUsd: 0 } }))
+      .rejects.toMatchObject({ code: "hermes_self_managed_credits_required" });
+    expect(createAgent).not.toHaveBeenCalled();
+
+    jest.mocked(createAgent).mockResolvedValue(created("hermes"));
+    await expect(submitLaunchDraft(draft, SELF_MANAGED, { balance: { state: "unknown" } }))
+      .resolves.toMatchObject({ id: AGENT_ID });
+    expect(createAgent).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  it("reconciles and opens a self-managed Hermes launch through /api/hivra/agents rather than /api/instances", async () => {
+    const selfDraft = draftFor("hermes", {
+      ...hermesResources,
+      capacity: { mode: "self-managed", targetId: SELF_MANAGED.targetId },
+      submittedDeployment: SELF_MANAGED,
+    });
+    jest.mocked(listAgentsResult).mockResolvedValue({
+      error: null,
+      agents: [created("hermes", { name: "Hermes 1", created_at: new Date().toISOString() } as Partial<HivraAgent>)],
+    });
+    await expect(reconcileLaunchDraft(selfDraft)).resolves.toMatchObject({ id: AGENT_ID });
+    expect(fetchCalls).toHaveLength(0);
+    expect(launchResultHref(selfDraft, AGENT_ID)).toBe(`/dashboard/agent/${AGENT_ID}?welcome=1&tab=aeon`);
   });
 });
 
@@ -448,9 +514,22 @@ describe("DeepSeek Harness launches as its acceptance did", () => {
     expect(createAgent).not.toHaveBeenCalled();
   });
 
-  it("never sends it to a server the owner connected", async () => {
-    await expect(submitLaunchDraft(draftFor("deepseek-harness", {}, { mode: "credits" }), SELF_MANAGED)).rejects.toMatchObject({ code: "deepseek_managed_only" });
+  it("launches on a connected self-managed server with the owner's Venice API key ($0) and blocks known-empty credits", async () => {
+    const creditsDraft = draftFor("deepseek-harness", {}, { mode: "credits" });
+    await expect(submitLaunchDraft(creditsDraft, SELF_MANAGED, { balance: { state: "known", cardMicroUsd: 0, hermesosMicroUsd: 0 } }))
+      .rejects.toMatchObject({ code: "deepseek_self_managed_credits_required" });
     expect(createAgent).not.toHaveBeenCalled();
+
+    jest.mocked(createAgent).mockResolvedValue(created("deepseek-harness"));
+    const draft = draftFor("deepseek-harness", {}, { mode: "api-key", model: "deepseek-v4-pro" });
+    await expect(submitLaunchDraft(draft, SELF_MANAGED, { apiKey: "synthetic-venice-key" })).resolves.toMatchObject({ id: AGENT_ID });
+    expect(jest.mocked(createAgent).mock.calls[0][0]).toMatchObject({
+      type: "deepseek-harness",
+      managedVenice: false,
+      browser: false,
+      llm: { provider: "venice", mode: "byok", model: "deepseek-v4-pro", apiKey: "synthetic-venice-key" },
+      deployment: SELF_MANAGED,
+    });
   });
 
   it("looks for what a lost answer created instead of sending it again", async () => {
@@ -497,9 +576,42 @@ describe("Hermes on a Hivra computer launches the generic agent type `hermes`", 
     expect(sent).not.toHaveProperty("llm");
   });
 
-  it("never sends it to a server the owner connected", async () => {
-    await expect(submitLaunchDraft(draftFor("hermes-computer", {}, { mode: "credits" }), SELF_MANAGED)).rejects.toMatchObject({ code: "hermes_managed_only" });
+  it("launches Hermes computer on a connected self-managed server with native setup or Venice BYOK ($0)", async () => {
+    jest.mocked(createAgent).mockResolvedValue(created("hermes"));
+    await expect(submitLaunchDraft(draftFor("hermes-computer", {}, { mode: "native" }), SELF_MANAGED))
+      .resolves.toMatchObject({ id: AGENT_ID });
+    expect(jest.mocked(createAgent).mock.calls[0][0]).toMatchObject({
+      type: "hermes",
+      managedVenice: false,
+      deployment: SELF_MANAGED,
+    });
+    expect(jest.mocked(createAgent).mock.calls[0][0]).not.toHaveProperty("llm");
+    expect(jest.mocked(createAgent).mock.calls[0][0]).not.toHaveProperty("launchRequestId");
+
+    await expect(submitLaunchDraft(draftFor("hermes-computer", {}, { mode: "api-key", model: "deepseek-v4-pro" }), SELF_MANAGED, { apiKey: "synthetic-venice-key" }))
+      .resolves.toMatchObject({ id: AGENT_ID });
+    expect(jest.mocked(createAgent).mock.calls[1][0]).toMatchObject({
+      type: "hermes",
+      managedVenice: false,
+      llm: { provider: "venice", mode: "byok", model: "deepseek-v4-pro", apiKey: "synthetic-venice-key" },
+      deployment: SELF_MANAGED,
+    });
+  });
+
+  it("blocks unfunded credits on self-managed Hermes computer and allows explicitly funded credits", async () => {
+    await expect(submitLaunchDraft(draftFor("hermes-computer", {}, { mode: "credits" }), SELF_MANAGED, { balance: { state: "known", cardMicroUsd: 0, hermesosMicroUsd: 0 } }))
+      .rejects.toMatchObject({ code: "hermes_self_managed_credits_required" });
     expect(createAgent).not.toHaveBeenCalled();
+
+    jest.mocked(createAgent).mockResolvedValue(created("hermes"));
+    await expect(submitLaunchDraft(draftFor("hermes-computer", {}, { mode: "credits" }), SELF_MANAGED, { balance: FUNDED }))
+      .resolves.toMatchObject({ id: AGENT_ID });
+    expect(jest.mocked(createAgent).mock.calls[0][0]).toMatchObject({
+      type: "hermes",
+      managedVenice: true,
+      llm: { provider: "venice", mode: "managed", model: "deepseek-v4-1-flash", walletType: "card" },
+      deployment: SELF_MANAGED,
+    });
   });
 });
 

@@ -848,7 +848,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
           `Nous has two routes, and its pages describe both (figures as of ${formatCheckedMonth()}). The first is credit. Cloud agents are charged from your Nous credit once a day, in arrears, on actual use: while an agent runs, compute is metered to the second plus storage, and while it is stopped you pay storage only. Inference and tool usage are billed separately from the same credit balance. Its page asks for at least $2 in credits, or an active subscription, to deploy a cloud agent. Top-ups are $10, $20, $50, $100 or $200, and the pages state no minimum top-up.`,
           `Nous's public pages do not list per-size prices. They say instance prices are per day, exclude inference and tool usage, and are shown only in the Portal deploy screen, so this page quotes no daily figure. Read the rate for the size you want there before you confirm, and compare on what is public: the plan prices and RAM and disk below, and the $2 credit minimum.`,
           `The second route is a plan. Nous lists Plus at $20 a month with one cloud agent (4 GB of RAM and 25 GB of disk), Super at $100 a month with five times Plus usage and one cloud agent (4 GB of RAM and 100 GB of disk), and Ultra at $200 a month with ten times Plus usage and one cloud agent (8 GB of RAM and 100 GB of disk). Its pages say bigger sizes and extra agents use credits, billed by the day. The pages we read do not state a vCPU count for these plans, and a plan's price covers more than hosting, because it includes Nous model usage.`,
-          `Hivra's price is a different shape. ${ENTRY_PRICE_PROSE} buys a computer for the agent, and ${formatPlanSize("larger")} buys more room. ${AI_USAGE} A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} Hermes runs on Hivra Cloud only. A Proxmox server you connect yourself runs OpenClaw, Agent Zero, Claude Code, Codex and Aeon, not Hermes.`,
+          `Hivra's price is a different shape. ${ENTRY_PRICE_PROSE} buys a computer for the agent, and ${formatPlanSize("larger")} buys more room. ${AI_USAGE} A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} A Proxmox server you connect yourself runs Hermes, OpenClaw, Agent Zero, Claude Code, Codex and Aeon at $0 from Hivra.`,
         ),
       },
       {
@@ -923,11 +923,11 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
               },
               {
                 lead: "Lena, a hobbyist who wants to try an agent before spending anything:",
-                text: `A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} Hermes runs on Hivra Cloud only. Pick Nous's $2 minimum if you only want to see Hermes run, knowing that fee is non-refundable. Pick Hivra's $9.99 entry plan (2 vCPU and 4 GB) if you want a refundable month on a card payment.`,
+                text: `A Hivra account costs nothing. ${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} A free Hivra account also runs Hermes on a compatible Proxmox server you connect yourself ($0 from Hivra). Pick Nous's $2 minimum if you only want to see Hermes run on hosted compute without a monthly plan, knowing that fee is non-refundable. Pick Hivra's $9.99 entry plan (2 vCPU and 4 GB) if you want a refundable month on a card payment.`,
               },
               {
                 lead: "Raj, who already runs a Proxmox server at home:",
-                text: "On a Proxmox server you connect, Hivra runs OpenClaw, Agent Zero, Claude Code, Codex and Aeon, not Hermes. If Hermes is what you want, pick Nous or a paid Hivra Cloud computer. If another agent is what you want, a free Hivra account and your own server keeps it on hardware you own. Nous's pages describe its own hosted instances and do not describe connecting your own machine.",
+                text: "On a Proxmox server you connect, Hivra runs Hermes, OpenClaw, Agent Zero, Claude Code, Codex and Aeon on hardware you own with a free Hivra account ($0 from Hivra). Nous's pages describe its own hosted instances and do not describe connecting your own machine.",
               },
             ],
           },

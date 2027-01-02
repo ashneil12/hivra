@@ -66,7 +66,7 @@ const AGENT_TILES: readonly ChooseTile[] = [
 ];
 
 export const COMPUTER_TILES: readonly ChooseTile[] = [
-  { id: "ubuntu-server", name: "Linux computer", description: "A headless Linux VM with Terminal and Files on a paid Hivra Cloud plan.", icon: Terminal },
+  { id: "ubuntu-server", name: "Linux computer", description: "A headless Linux VM with Terminal and Files on Hivra Cloud or your connected server.", icon: Terminal },
   { id: "ubuntu-desktop", name: "Ubuntu Desktop", description: "A desktop, terminal and files you open in your browser.", icon: Monitor },
   { id: "linux-terminal", name: "Linux Sandbox", description: "One-shot shell commands and a persistent workspace on a server you've connected.", icon: TerminalSquare },
   { id: "omarchy", name: "Omarchy", description: "A ready-made Omarchy desktop you open in your browser.", icon: null },

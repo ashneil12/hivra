@@ -13,7 +13,20 @@ const mockDecline = jest.fn();
 const mockCancel = jest.fn();
 
 jest.mock("server-only", () => ({}));
-jest.mock("@clerk/nextjs/server", () => ({ auth: (...args: unknown[]) => mockAuth(...args) }));
+jest.mock("@clerk/nextjs/server", () => ({
+  auth: (...args: unknown[]) => mockAuth(...args),
+  clerkClient: jest.fn(async () => ({
+    users: {
+      getUser: jest.fn().mockResolvedValue({ createdAt: Date.parse("2026-06-01T00:00:00Z") }),
+    },
+  })),
+}));
+jest.mock("@/lib/billing/instance-entitlement", () => ({
+  resolveEffectiveSubscription: jest.fn().mockResolvedValue({ plan: "free", source: "free", status: "active" }),
+}));
+jest.mock("@/lib/billing/cloud-holder-eligibility", () => ({
+  hasActiveCloudHolderAccess: jest.fn().mockResolvedValue(false),
+}));
 jest.mock("@/lib/authenticated-rate-limit", () => ({
   enforceAuthenticatedRouteRateLimit: (...args: unknown[]) => mockRateLimit(...args),
 }));
@@ -42,6 +55,7 @@ jest.mock("@/lib/infrastructure/server-enrollment-service", () => {
   };
 });
 
+import { accountNeedsPlanForFree } from "@/lib/billing/free-plan-closure";
 import { ServerEnrollmentError } from "@/lib/infrastructure/server-enrollment-service";
 import { GET as LIST, POST as ISSUE } from "../route";
 import { GET as STATUS } from "../[id]/route";
@@ -198,5 +212,20 @@ describe("owner enrollment routes (T19)", () => {
     mockRateLimit.mockReturnValue(new Response(null, { status: 429 }));
     expect((await ISSUE(mutation("", {}))).status).toBe(429);
     expect(mockIssue).not.toHaveBeenCalled();
+  });
+
+  it("never blocks BYO server enrollment issuance with free_plan_closed even when HIVRA_FREE_PLAN_CLOSED_AT is in the past", async () => {
+    const previous = process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+    process.env.HIVRA_FREE_PLAN_CLOSED_AT = "2020-01-01T00:00:00Z";
+    try {
+      // Prove accountNeedsPlanForFree genuinely evaluates true for this post-cutoff Free account.
+      expect(await accountNeedsPlanForFree("user_owner")).toBe(true);
+      const response = await ISSUE(mutation("", {}));
+      expect(response.status).toBe(201);
+      expect(mockIssue).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previous === undefined) delete process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+      else process.env.HIVRA_FREE_PLAN_CLOSED_AT = previous;
+    }
   });
 });

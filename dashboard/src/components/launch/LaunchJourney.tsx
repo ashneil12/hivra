@@ -108,6 +108,7 @@ import {
   modelAccessOptions,
   modelAccessProblem,
   modelCostNote,
+  normalizeHermesSelfManagedModelAccess,
   recommendedModelAccessMode,
   savedKeyHint,
   withModelAccessDefault,
@@ -251,7 +252,7 @@ function withRecommendedSize(
   // A host list that is still loading reports no host; keep the size until
   // the evidence is back instead of flickering through the recommendation.
   if (current.launchRequestId !== context.restoredFor || context.loading) return current;
-  const resources = recommendedHere(current.profileId, context.mode, context.selectedTarget, context.plan);
+  const resources = recommendedHere(current.profileId === "hermes" && context.mode === "self-managed" ? "hermes-computer" : current.profileId, context.mode, context.selectedTarget, context.plan);
   return sameLaunchSize(resources, current.resources) ? current : { ...current, resources };
 }
 
@@ -871,14 +872,10 @@ export function LaunchJourney(
     // A self-managed-only profile opens on the owner's infrastructure even
     // before a compatible host exists. Linux Sandbox is the exception only
     // when the server says this deployment's managed sandbox lane is configured.
-    managedAvailable: profile?.managedCapacity !== "self-managed-only"
-      || (draft?.profileId === "linux-terminal" && managedLinuxSandboxEligible),
-    // Hermes and DeepSeek Harness run on Hivra Cloud only, whatever was chosen for another agent.
+    managedAvailable: profile?.managedCapacity !== "self-managed-only" || (draft?.profileId === "linux-terminal" && managedLinuxSandboxEligible),
     selfManagedAvailable: !runsOnHivraCloudOnly(draft?.profileId ?? null),
-    // Hivra Cloud needs a paid plan, so a Free account opens on a ready host
-    // it connected instead of on a plan blocker.
     preferSelfManaged: planChecked && Boolean(plan?.usage) && !isPaidPlan(plan),
-    targetKind: profile?.placementRuntimeId === "linux-terminal" ? "gvisor" : "any",
+    targetKind: profile?.placementRuntimeId === "linux-terminal" ? "gvisor" : (profile?.placementRuntimeId === "deepseek-harness" || profile?.placementRuntimeId === "catalog-app") ? "proxmox" : "any",
     lockedTargetId: draft?.profileId === "claude-code-sandbox" ? claudeSandboxTargetId : undefined,
   });
 
@@ -1527,8 +1524,10 @@ export function LaunchJourney(
   const browserOn = hasBrowser && draft.browser;
   const poolExempt = isPoolExempt(draft.profileId);
   const fitSubject = draft.profileId ? launchProfileFitSubject(draft.profileId, { managedLinuxSandboxEligible }) : null;
-  const hermes = draft.profileId === "hermes";
-  const resourceFloor = draft.profileId ? launchResourcePolicy(draft.profileId, { browser: draft.browser }).floor : null;
+  const hermesSelfManaged = draft.profileId === "hermes" && (draft.submittedDeployment ? draft.submittedDeployment.mode === "self-managed" : destination.mode === "self-managed");
+  const hermes = draft.profileId === "hermes" && !hermesSelfManaged;
+  const effectiveProfileId: LaunchProfileId | null = hermesSelfManaged ? "hermes-computer" : draft.profileId;
+  const resourceFloor = effectiveProfileId ? launchResourcePolicy(effectiveProfileId, { browser: draft.browser }).floor : null;
   const targetCapacity = measuredTargetCapacity(destination.selectedTarget);
   const wholeProviderComputer = destination.mode === "self-managed" && isWholeProviderComputer(destination.selectedTarget);
   // A provider VM is exclusive, not a requested slice of its free memory.
@@ -1541,9 +1540,7 @@ export function LaunchJourney(
       && targetCapacity.cpu >= requiredCapacity.cpu
       && targetCapacity.ramGb >= requiredCapacity.ram,
   );
-  // Every computer Hivra Cloud runs needs a paid plan. A Free account is refused
-  // below whatever the agent, so this does not decide who needs one.
-  // Hermes (and Omarchy) cannot run on a server you connected.
+  // Profiles with ownServer: false (such as Omarchy) cannot run on a server you connected.
   const ownServerOk = fitSubject?.ownServer !== false;
   const compatibleOwnServerAvailable = ownServerOk && destination.readyTargets.length > 0;
   const managedPaidRequired = fitSubject !== null && fitSubject.hivraCloud === "plan" && fitSubject.minPlan !== "free";
@@ -1580,18 +1577,15 @@ export function LaunchJourney(
   const substrate = gvisorComputer && destination.mode === "hivra-managed"
     ? "managed-gvisor" as const
     : launchSubstrate(destination.mode, destination.selectedTarget);
-  // Small / Medium / Large as they run here: a preset whose reservation fits
-  // stays available with its maximum brought down to what each one may reach.
-  const presetOptions = draft.profileId && currentProfile
-    ? fitSizePresets(sizePresets(draft.profileId, { browser: browserOn }), sizeLimits, currentProfile)
-    : [];
+  const presetOptions = effectiveProfileId && currentProfile ? fitSizePresets(sizePresets(effectiveProfileId, { browser: browserOn }), sizeLimits, currentProfile) : [];
   const currentPreset = matchingSizePreset(draft.resources, presetOptions);
   const currentSizeLabel = sizeLabel(draft.resources, presetOptions);
   const currentFittedPreset = presetOptions.find(preset => preset.id === currentPreset?.id) ?? null;
   const sizeFitsHere = sizeWithinLimits(draft.resources, sizeLimits);
+  const sizeBelowFloor = destination.mode === "self-managed" && !wholeProviderComputer && resourceFloor !== null && (draft.resources.cpu < resourceFloor.cpu || draft.resources.ram < resourceFloor.ram);
   // Offered in a size blocker: one click to a preset that runs here.
-  const fittingPreset = !sizeFitsHere && !wholeProviderComputer ? fittingPresetFor(presetOptions, draft.resources) : null;
-  const nameProblem = draft.profileId ? launchNameProblem(draft.profileId, draft.name) : null;
+  const fittingPreset = (!sizeFitsHere || sizeBelowFloor) && !wholeProviderComputer ? fittingPresetFor(presetOptions, draft.resources) : null;
+  const nameProblem = effectiveProfileId ? launchNameProblem(effectiveProfileId, draft.name) : null;
   // The plan an upgrade blocker offers: the cheapest one this launch can go
   // ahead on afterwards. Hivra's own size is fitted again to the new plan, so
   // it offers the plan the Choose badge named; the owner's size is kept.
@@ -1648,6 +1642,10 @@ export function LaunchJourney(
       ? "The selected host does not have enough measured capacity for this size. Choose a smaller size, or choose another host."
       : "The selected host does not have enough measured capacity for this size.";
     offerBrowserOff = browserOn && targetFitsWithoutBrowser;
+    offerFittingPreset = true;
+  }
+  else if (sizeBelowFloor && resourceFloor) {
+    capacityBlocker = `${currentProfile?.name ?? "This agent"} on your own server needs at least ${resourceFloor.cpu} CPU and ${resourceFloor.ram} GB RAM.`;
     offerFittingPreset = true;
   }
   else if (destination.mode === "hivra-managed" && managedEntitlementRequired) capacityBlocker = "Hivra Cloud isn't available for Windows. Choose a server you connected.";
@@ -1727,7 +1725,7 @@ export function LaunchJourney(
   const modelSettingsSupported = destination.mode !== "self-managed"
     || targetSupportsLaunchModelSettings(destination.selectedTarget, currentProfile?.runtimeId);
   const modelAccessShown = hasModelAccess(draft.profileId);
-  const modelOptions = draft.profileId && modelAccessShown ? modelAccessOptions(draft.profileId, {
+  const modelOptions = effectiveProfileId && modelAccessShown ? modelAccessOptions(effectiveProfileId, {
     selfHosted,
     providerComputer: wholeProviderComputer,
     selfManaged: destination.mode === "self-managed",
@@ -1736,17 +1734,17 @@ export function LaunchJourney(
   }) : [];
   const modelProblem = digitalOceanLane
     ? digitalOceanHarness ? digitalOceanModelProblem(digitalOceanHarness, draft.digitalOcean, currentPastedKey, savedKeys) : null
-    : !draft.profileId || !modelAccessShown
+    : !effectiveProfileId || !modelAccessShown
     ? null
     : draft.modelAccess.mode === "credits" && creditsBalance.state === "loading"
       ? "Checking your Hivra credits…"
-      : modelAccessProblem(draft.profileId, draft.modelAccess, {
+      : modelAccessProblem(effectiveProfileId, draft.modelAccess, {
         name: draft.name,
         pastedKey: currentPastedKey,
         savedKeys,
         options: modelOptions,
       });
-  const keyProviders = draft.profileId ? apiKeyProviders(draft.profileId, savedKeys) : [];
+  const keyProviders = effectiveProfileId ? apiKeyProviders(effectiveProfileId, savedKeys) : [];
   const digitalOceanSummary = digitalOceanLane && digitalOceanHarness
     ? digitalOceanModelSummary(digitalOceanHarness, draft.digitalOcean, savedKeys)
     : null;
@@ -1791,7 +1789,7 @@ export function LaunchJourney(
     }
     const details = PROFILE_DETAILS[profileId];
     const fresh = createLaunchDraft();
-    // Hermes and DeepSeek Harness run on Hivra Cloud only, whatever the last profile used.
+    // Profiles without connected-server support stay on Hivra Cloud, whatever the last profile used.
     const mode = runsOnHivraCloudOnly(profileId) ? "hivra-managed" as const : destination.mode;
     const browser = profileHasBrowser(profileId)
       && (recommendedBrowser(profileId, mode, destination.selectedTarget, plan) ?? false);
@@ -1824,7 +1822,7 @@ export function LaunchJourney(
       browserSource: "recommended",
       resources: profileHasBrowser(profileId)
         ? recommendedForPlan(profileId, plan, browser)
-        : recommendedHere(profileId, mode, destination.selectedTarget, plan),
+        : recommendedHere(profileId === "hermes" && mode === "self-managed" ? "hermes-computer" : profileId, mode, destination.selectedTarget, plan),
       modelAccess: {
         ...freshModelAccess(),
         mode: recommendedModelAccessMode(profileId, modelDefaultContext(profileId)),
@@ -1904,27 +1902,21 @@ export function LaunchJourney(
   const choosePreset = (preset: SizePreset) => {
     updateDraft({ resources: { ...preset.resources, source: "custom" } });
   };
+  const hermesSelfManagedAccess = (mode: "hivra-managed" | "self-managed") => {
+    const modelAccess = mode === "self-managed" ? normalizeHermesSelfManagedModelAccess(draft.profileId, draft.modelAccess, savedKeys) : null;
+    if (!modelAccess) return {};
+    setCurrentPastedKey("");
+    return { modelAccess };
+  };
   const chooseDestinationMode = (mode: "hivra-managed" | "self-managed") => {
     destination.setMode(mode);
     setWindowsDownloadTask(null);
-    updateDraft({
-      capacity: mode === "hivra-managed"
-        ? { mode, targetId: null }
-        : { mode, targetId: destination.selectedTarget?.id ?? destination.readyTargets[0]?.id ?? null },
-      windowsIsoDownload: null,
-    });
+    updateDraft({ capacity: mode === "hivra-managed" ? { mode, targetId: null } : { mode, targetId: destination.selectedTarget?.id ?? destination.readyTargets[0]?.id ?? null }, ...hermesSelfManagedAccess(mode), windowsIsoDownload: null });
   };
   const chooseTarget = (targetId: string) => {
     destination.setSelectedTargetId(targetId);
     setWindowsDownloadTask(null);
-    updateDraft({
-      capacity: { mode: "self-managed", targetId },
-      windowsIsoVolume: null,
-      windowsIsoEvidence: null,
-      windowsIsoSource: "unknown",
-      windowsIsoDownload: null,
-      windowsRightsAttested: false,
-    });
+    updateDraft({ capacity: { mode: "self-managed", targetId }, ...hermesSelfManagedAccess("self-managed"), windowsIsoVolume: null, windowsIsoEvidence: null, windowsIsoSource: "unknown", windowsIsoDownload: null, windowsRightsAttested: false });
   };
   const startWindowsDownload = async () => {
     const deployment = destination.deployment;
@@ -2038,7 +2030,7 @@ export function LaunchJourney(
     // Hivra agents and computers report readiness from the server once they
     // answer. Hermes' instance lane has no such report, so its funnel step is
     // recorded here, when Hivra accepts the launch, as the welcome flow did.
-    if (submitted.profileId === "hermes") {
+    if (submitted.profileId === "hermes" && submitted.submittedDeployment?.mode !== "self-managed") {
       captureLaunchEvent("activation_instance_ready", {
         ...context,
         hasInstanceId: true,
@@ -2435,15 +2427,15 @@ export function LaunchJourney(
       ? `Your ${plan.name} plan lets each ${draft.resourceKind ?? "agent"} use up to ${formatLaunchSize(plan.maxCpuPerAgent, plan.maxRamPerAgent)}, so ${currentFittedPreset.label}'s maximum stops there.`
       : `This server has ${formatLaunchSize(maximumCpuLimit, maximumRamLimit)} in total, so ${currentFittedPreset.label}'s maximum stops there.`
     : null;
-  const cost = draft.profileId ? costSummary({
-    profileId: draft.profileId,
+  const cost = effectiveProfileId ? costSummary({
+    profileId: effectiveProfileId,
     substrate,
     planName: plan?.name ?? null,
     cloudPlanAccess: planChecked && plan?.usage ? isPaidPlan(plan) ? "paid" : "free" : "unknown",
-    modelNote: modelCostNote(draft.profileId, draft.modelAccess),
+    modelNote: modelCostNote(effectiveProfileId, draft.modelAccess),
     planOnHold: planHold ? planHold.planName : null,
   }) : "";
-  const whatItCanUse = draft.profileId ? capabilitySummary(draft.profileId, { browser: browserOn }) : "";
+  const whatItCanUse = effectiveProfileId ? capabilitySummary(effectiveProfileId, { browser: browserOn }) : "";
   const launchLabel = draft.profileId === "windows" ? "Start Windows setup"
     : digitalOceanLane ? "Launch and start billing"
     : `Launch ${currentProfile?.name ?? ""}`.trim();
@@ -2683,7 +2675,7 @@ export function LaunchJourney(
             <div className={styles.notice} role="status" data-testid="launch-free-notice">
               <Cloud size={16} aria-hidden />
               <span className={styles.noticeBody}>
-                <span>Hivra Cloud is part of a paid plan, from {firstPaidPrice} a month. On Free you can run Claude Code, Codex and other agents on a Proxmox VE server you connect, or Linux Sandbox on an Ubuntu server. Hermes needs a paid plan.</span>
+                <span>Hivra Cloud is part of a paid plan, from {firstPaidPrice} a month. On Free you can run Claude Code, Codex, Hermes and other agents on a Proxmox VE server you connect, or Linux Sandbox on an Ubuntu server.</span>
                 <span className={styles.noticeActions}>
                   <Link href="/dashboard/billing">See plans</Link>
                   <button type="button" onClick={() => setCapacitySheetOpen(true)}>Connect my own server</button>
@@ -2825,8 +2817,8 @@ export function LaunchJourney(
                   <span className={styles.planLabel}>Where it runs</span>
                   <span className={styles.planValue}>
                     <span className={styles.planSummary}>
-                      <strong>{whereTitle}</strong>
-                      {whereDetail ? <small>{whereDetail}</small> : null}
+                      <strong>{whereTitle}</strong>{whereDetail ? <small>{whereDetail}</small> : null}
+                      {!digitalOceanLane && destination.mode === "self-managed" && destination.selectedTarget && substrate !== "provider-vm" && !capacityBlocker ? <em className={styles.fitBadge} data-tone="fits">$0 on your server</em> : null}
                     </span>
                     {!whereForcedOpen ? (
                       <button
@@ -3031,11 +3023,11 @@ export function LaunchJourney(
                 </div>
               ) : null}
 
-              {modelAccessShown && draft.profileId ? (
+              {modelAccessShown && effectiveProfileId ? (
                 <div className={`${styles.planRow} ${styles.modelAccessRow}`}>
                   <span className={styles.planLabel} aria-hidden>Model access</span>
                   <ModelAccessControl
-                    profileId={draft.profileId}
+                    profileId={effectiveProfileId}
                     agentName={draft.name}
                     access={draft.modelAccess}
                     options={modelOptions}

@@ -353,14 +353,12 @@ export const ALL_AGENTS: AgentDef[] = [
     browser: false,
     badge: "Alpha",
     accent: "#4f7cff",
-    // Launchable on Hivra Cloud only, through the same managed Proxmox launch
-    // its acceptance harness exercises (dashboard/scripts/deepseek-proxmox-canary.ts):
-    // no browser, named HTTPS access required. The launch route refuses it on a
-    // connected server or a computer in the owner's own cloud, which have no
-    // acceptance for it. DeepSeek's own settings refuse a key from a remote
-    // browser, so it gets its model at LAUNCH over the generic HIVRA_MODEL_* env
-    // (same path as Agent Zero): Hivra credits through managed Venice, or the
-    // owner's own Venice key. No connect step.
+    // Runs on Hivra Cloud (paid plan) or on a connected Proxmox server ($0 with
+    // the owner's own Venice API key, provisioner >= 2026.11.10.5): no browser.
+    // DeepSeek's own settings refuse a key from a remote browser, so it gets its
+    // model at LAUNCH over the generic HIVRA_MODEL_* env (same path as Agent
+    // Zero): Hivra credits through managed Venice, or the owner's own Venice
+    // key. No connect step.
     available: true,
     surface: "dashboard",
     floor: { cpu: 2, ram: 3 },
@@ -438,11 +436,11 @@ interface PlanDef {
 }
 
 export const PLANS: Record<PlanTier, PlanDef> = {
-  // A free account is sign-up only: the owner connects their own computer.
+  // A free account is sign-up only: the owner connects their own computer ($0).
   // It holds no Hivra-run computer, so it has no CPU or memory here.
-  free: { id: "free", name: "Free", maxAgents: AGENT_SLOTS.free, cpu: 0, ramGb: 0, blurb: "Connect your own computer. Hivra-run computers need a paid plan." },
-  pro: { id: "pro", name: "Pro", maxAgents: AGENT_SLOTS.operator, cpu: 2, ramGb: 4, blurb: "Up to 3 agents. Full capability." },
-  power: { id: "power", name: "Power", maxAgents: AGENT_SLOTS.fleet, cpu: 4, ramGb: 8, blurb: "Up to 5 agents. No capability caps." },
+  free: { id: "free", name: "Free", maxAgents: AGENT_SLOTS.free, cpu: 0, ramGb: 0, blurb: "Free ($0) on your own server or self-host. Hivra Cloud computers need a paid plan." },
+  pro: { id: "pro", name: "Pro", maxAgents: AGENT_SLOTS.operator, cpu: 2, ramGb: 4, blurb: `Up to ${AGENT_SLOTS.operator} hosted agents on Hivra Cloud.` },
+  power: { id: "power", name: "Power", maxAgents: AGENT_SLOTS.fleet, cpu: 4, ramGb: 8, blurb: `Up to ${AGENT_SLOTS.fleet} hosted agents on Hivra Cloud.` },
 };
 
 const TIER_RANK: Record<PlanTier, number> = { free: 0, pro: 1, power: 2 };

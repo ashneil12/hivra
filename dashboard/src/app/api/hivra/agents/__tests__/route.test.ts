@@ -18,6 +18,7 @@ import {
 } from "@/lib/infrastructure/portable-provisioner-contract";
 import { verifyActivityCollectorToken } from "@/lib/activity-observability/auth";
 import { ACTIVITY_COLLECTOR_TTL_SECONDS } from "@/lib/activity-observability/collectors";
+import { accountNeedsPlanForFree } from "@/lib/billing/free-plan-closure";
 import { log } from "@/lib/logger";
 
 const mockAuth = jest.fn();
@@ -270,7 +271,7 @@ function selfManagedExecutionContext(overrides: {
   totalCores?: number | null;
   availableMemoryBytes?: number | null;
   availableStorageBytes?: number | null;
-  supportedCatalogRuntimeIds?: Array<"claude-code" | "codex" | "aeon" | "openclaw" | "agent-zero" | "deepseek-harness" | "linux-desktop">;
+  supportedCatalogRuntimeIds?: Array<"claude-code" | "codex" | "aeon" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "catalog-app" | "hermes" | "deepseek-harness" | "linux-desktop" | "linux-server">;
   omitRuntimeCompatibility?: boolean;
   provisionerVersion?: string;
 } = {}) {
@@ -288,8 +289,13 @@ function selfManagedExecutionContext(overrides: {
             "aeon",
             "openclaw",
             "agent-zero",
+            "openbot",
+            "nuphos",
+            "catalog-app",
+            "hermes",
             "deepseek-harness",
             "linux-desktop",
+            "linux-server",
           ],
         },
       };
@@ -347,6 +353,11 @@ function selfManagedExecutionContext(overrides: {
 
 jest.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
+  clerkClient: jest.fn(async () => ({
+    users: {
+      getUser: jest.fn().mockResolvedValue({ createdAt: Date.parse("2026-06-01T00:00:00Z") }),
+    },
+  })),
 }));
 
 jest.mock("@/lib/supabase", () => ({
@@ -3576,15 +3587,46 @@ describe("POST /api/hivra/agents", () => {
       expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
     });
 
-    it("is refused on a server the owner connected before any host is read", async () => {
-      paidPlan();
+    it("launches on a server the owner connected for free ($0) with a BYOK Venice key", async () => {
+      mockEnforceFreeAccountRefusal = true;
+      mockTunnelConfigured = true;
+      mockRunProxmoxHostScript
+        .mockReset()
+        .mockResolvedValueOnce({ ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.251.20.50"}\n' })
+        .mockResolvedValue({ ok: true, stdout: "ok\n" });
       const response = await POST(makeRequest({
-        type: "deepseek-harness", name: "OWN SERVER", cpu: 2, ram: 4, deployment: SELF_MANAGED_DEPLOYMENT,
+        type: "deepseek-harness",
+        name: "OWN SERVER",
+        cpu: 2,
+        ram: 4,
+        llm: { provider: "venice", mode: "byok", apiKey: "synthetic-venice-key" },
+        deployment: SELF_MANAGED_DEPLOYMENT,
       }) as never);
-      expect(response.status).toBe(409);
-      expect(await response.json()).toEqual(expect.objectContaining({ code: "deepseek_managed_only" }));
-      expect(mockResolveSelfManagedProxmoxExecutionContext).not.toHaveBeenCalled();
-      expect(mockGetInfrastructureTarget).not.toHaveBeenCalled();
+      expect(response.status).toBe(201);
+      expect(mockResolveSelfManagedProxmoxExecutionContext).toHaveBeenCalledTimes(1);
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+        type: "deepseek-harness",
+        deployment_mode: "self-managed",
+        managed_venice: false,
+      }));
+      expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
+      expect(mockRunProxmoxHostScript).toHaveBeenCalled();
+    });
+
+    it("fails fast without ghost rows when named HTTPS access is missing on self-managed Proxmox", async () => {
+      mockLocalAuthMode = true;
+      mockTunnelConfigured = false;
+      mockEnforceFreeAccountRefusal = true;
+      const response = await POST(makeRequest({
+        type: "deepseek-harness",
+        name: "SELF HOST DEEPSEEK",
+        cpu: 2,
+        ram: 4,
+        llm: { provider: "venice", mode: "byok", apiKey: "synthetic-venice-key" },
+        deployment: SELF_MANAGED_DEPLOYMENT,
+      }) as never);
+      expect(response.status).toBe(503);
+      expect((await response.json()).error).toMatch(/named HTTPS access/);
       expect(mockAgentInsert).not.toHaveBeenCalled();
       expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
     });
@@ -3592,12 +3634,19 @@ describe("POST /api/hivra/agents", () => {
     it("never reaches the private provider adapter for a computer in the owner's own cloud", async () => {
       paidPlan();
       mockGetInfrastructureTarget.mockResolvedValue(providerVmTarget());
-      const request = makeRequest({ type: "deepseek-harness", name: "MY CLOUD", cpu: 2, ram: 4, deployment: SELF_MANAGED_DEPLOYMENT });
+      const request = makeRequest({
+        type: "deepseek-harness",
+        name: "MY CLOUD",
+        cpu: 2,
+        ram: 4,
+        llm: { provider: "venice", mode: "byok", apiKey: "synthetic-venice-key" },
+        deployment: SELF_MANAGED_DEPLOYMENT,
+      });
       request.headers.set("Origin", "https://hivra.cloud");
       const response = await POST(request as never);
       expect(response.status).toBe(409);
+      expect((await response.json()).error).toMatch(/connected Proxmox server or Hivra Cloud/i);
       expect(mockLaunchProviderAgent).not.toHaveBeenCalled();
-      expect(mockGetInfrastructureTarget).not.toHaveBeenCalled();
     });
 
     it("takes no browser or launch receipt", async () => {
@@ -3670,6 +3719,296 @@ describe("POST /api/hivra/agents", () => {
     expect(mockLaunchReserve).not.toHaveBeenCalled();
     expect(mockAgentInsert).not.toHaveBeenCalled();
     expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+  });
+
+  describe("100% Free ($0) BYO hardware & self-host parity (#1771)", () => {
+    const mockSelfManagedKickoff = (vmid = 200, octet = 50) => {
+      mockRunProxmoxHostScript
+        .mockReset()
+        .mockResolvedValueOnce({ ok: true, stdout: `HIVRA_PROVISION_RESULT {"vmid":${vmid},"ip":"10.251.20.${octet}"}\n` })
+        .mockResolvedValue({ ok: true, stdout: "ok\n" });
+    };
+
+    it("allows Ubuntu Desktop on a self-hosted direct-HTTPS provider VM without Cloudflare Tunnel, while failing fast on tunnel-free Proxmox", async () => {
+      mockLocalAuthMode = true;
+      mockTunnelConfigured = false;
+      mockEnforceFreeAccountRefusal = true;
+      const previousAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+      process.env.NEXT_PUBLIC_APP_URL = "https://hivra.selfhost.example";
+      try {
+        // Self-hosted provider VM with direct HTTPS reverse proxy succeeds without Cloudflare Tunnel.
+        const agentId = "99999999-9999-4999-8999-999999999999";
+        mockGetInfrastructureTarget.mockResolvedValueOnce(providerVmTarget());
+        mockLaunchProviderAgent.mockResolvedValueOnce({
+          agent: { id: agentId, type: "linux-desktop", computer_profile: "ubuntu-desktop", status: "provisioning" },
+        });
+        const providerDesktop = await POST(makeRequest({
+          type: "linux-desktop",
+          computerProfile: "ubuntu-desktop",
+          name: "SELF HOST DIRECT DESKTOP",
+          cpu: 2,
+          ram: 4,
+          browser: false,
+          launchRequestId: LAUNCH_REQUEST_ID,
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(providerDesktop.status).toBe(202);
+        expect(mockLaunchProviderAgent).toHaveBeenCalledWith(expect.objectContaining({
+          type: "linux-desktop",
+          computerProfile: "ubuntu-desktop",
+        }));
+        expect(mockCreateBoxTunnel).not.toHaveBeenCalled();
+
+        // Proxmox without Cloudflare Tunnel fails fast at 503 BEFORE any DB insert or host script.
+        const proxmoxDesktop = await POST(makeRequest({
+          type: "linux-desktop",
+          computerProfile: "ubuntu-desktop",
+          name: "PROXMOX NO TUNNEL",
+          cpu: 2,
+          ram: 4,
+          browser: false,
+          launchRequestId: "33333333-3333-4333-8333-333333333333",
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(proxmoxDesktop.status).toBe(503);
+        expect((await proxmoxDesktop.json()).error).toMatch(/named HTTPS tunnel access/i);
+        expect(mockAgentInsert).not.toHaveBeenCalled();
+        expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      } finally {
+        if (previousAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+        else process.env.NEXT_PUBLIC_APP_URL = previousAppUrl;
+      }
+    });
+
+    it("unlocks digest-pinned catalog apps on compatible self-managed hosts (>= 2026.11.26.1) and rejects older self-managed hosts cleanly", async () => {
+      mockEnforceFreeAccountRefusal = true;
+      mockTunnelConfigured = true;
+      const prevCatalog = process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG;
+      const prevChannel = process.env.HIVRA_MANAGED_PROVISIONER_CHANNEL;
+      process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = "1";
+      process.env.HIVRA_MANAGED_PROVISIONER_CHANNEL = "default";
+      try {
+        // Compatible self-managed host succeeds even on Free account & non-canary channel.
+        mockSelfManagedKickoff(202, 52);
+        const okResponse = await POST(makeRequest({
+          type: "rustpad",
+          name: "BYO RUSTPAD",
+          cpu: 1,
+          ram: 2,
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(okResponse.status).toBe(201);
+        expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+          type: "rustpad",
+          deployment_mode: "self-managed",
+        }));
+
+        // Older self-managed host (< 2026.11.26.1) gets an actionable 409 update message.
+        mockResolveSelfManagedProxmoxExecutionContext.mockResolvedValueOnce(
+          selfManagedExecutionContext({ provisionerVersion: "2026.11.25.2" }),
+        );
+        const oldHostResponse = await POST(makeRequest({
+          type: "rustpad",
+          name: "OLD HOST RUSTPAD",
+          cpu: 1,
+          ram: 2,
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(oldHostResponse.status).toBe(409);
+        expect((await oldHostResponse.json()).error).toMatch(/needs an update/i);
+
+        // Non-Proxmox provider VM returns a clean 409 instead of entering launchProviderAgent.
+        mockGetInfrastructureTarget.mockResolvedValueOnce(providerVmTarget());
+        const providerResponse = await POST(makeRequest({
+          type: "rustpad",
+          name: "PROVIDER RUSTPAD",
+          cpu: 1,
+          ram: 2,
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(providerResponse.status).toBe(409);
+        expect((await providerResponse.json()).error).toMatch(/connected Proxmox server or Hivra Cloud/i);
+        expect(mockLaunchProviderAgent).not.toHaveBeenCalled();
+
+        // Managed non-canary still rejects digest-pinned catalog apps.
+        const managedResponse = await POST(makeRequest({
+          type: "rustpad",
+          name: "MANAGED RUSTPAD",
+          cpu: 1,
+          ram: 2,
+        }) as never);
+        expect(managedResponse.status).toBe(409);
+        expect((await managedResponse.json()).error).toMatch(/managed Canary provisioner/i);
+      } finally {
+        if (prevCatalog === undefined) delete process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG;
+        else process.env.NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG = prevCatalog;
+        if (prevChannel === undefined) delete process.env.HIVRA_MANAGED_PROVISIONER_CHANNEL;
+        else process.env.HIVRA_MANAGED_PROVISIONER_CHANNEL = prevChannel;
+      }
+    });
+
+    it("launches OpenBot and Nuphos on a connected Proxmox server for a Free ($0) account with user keys", async () => {
+      mockEnforceFreeAccountRefusal = true;
+      mockTunnelConfigured = true;
+      const { getAgent } = await import("@/lib/hivra/agent-catalog");
+      const openbotDef = getAgent("openbot")!;
+      const nuphosDef = getAgent("nuphos")!;
+      const prevOpenbotAvailable = openbotDef.available;
+      const prevNuphosAvailable = nuphosDef.available;
+      const prevOpenbotEnv = process.env.NEXT_PUBLIC_HIVRA_OPENBOT_AGENT;
+      const prevNuphosEnv = process.env.NEXT_PUBLIC_HIVRA_NUPHOS_AGENT;
+      openbotDef.available = true;
+      nuphosDef.available = true;
+      process.env.NEXT_PUBLIC_HIVRA_OPENBOT_AGENT = "1";
+      process.env.NEXT_PUBLIC_HIVRA_NUPHOS_AGENT = "1";
+      try {
+        mockSelfManagedKickoff(203, 53);
+        const openbotRes = await POST(makeRequest({
+          type: "openbot",
+          name: "BYO OPENBOT",
+          cpu: 1,
+          ram: 3,
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(openbotRes.status).toBe(201);
+        expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+          type: "openbot",
+          deployment_mode: "self-managed",
+          managed_venice: false,
+        }));
+
+        mockSelfManagedKickoff(204, 54);
+        const nuphosRes = await POST(makeRequest({
+          type: "nuphos",
+          name: "BYO NUPHOS",
+          cpu: 1,
+          ram: 3,
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(nuphosRes.status).toBe(201);
+        expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+          type: "nuphos",
+          deployment_mode: "self-managed",
+          managed_venice: false,
+        }));
+      } finally {
+        openbotDef.available = prevOpenbotAvailable;
+        nuphosDef.available = prevNuphosAvailable;
+        if (prevOpenbotEnv === undefined) delete process.env.NEXT_PUBLIC_HIVRA_OPENBOT_AGENT;
+        else process.env.NEXT_PUBLIC_HIVRA_OPENBOT_AGENT = prevOpenbotEnv;
+        if (prevNuphosEnv === undefined) delete process.env.NEXT_PUBLIC_HIVRA_NUPHOS_AGENT;
+        else process.env.NEXT_PUBLIC_HIVRA_NUPHOS_AGENT = prevNuphosEnv;
+      }
+    });
+
+    it("never blocks self-managed launches with free_plan_closed even when HIVRA_FREE_PLAN_CLOSED_AT is in the past", async () => {
+      mockEnforceFreeAccountRefusal = true;
+      mockSubscriptionRow = null;
+      mockTokenQualificationRows = [];
+      mockSelfManagedKickoff(205, 55);
+      const previous = process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+      process.env.HIVRA_FREE_PLAN_CLOSED_AT = "2020-01-01T00:00:00Z";
+      try {
+        // Prove accountNeedsPlanForFree genuinely evaluates true for this post-cutoff Free account.
+        expect(await accountNeedsPlanForFree("user-1")).toBe(true);
+        const response = await POST(makeRequest({
+          type: "claude-code",
+          name: "BYO CLAUDE",
+          cpu: 1,
+          ram: 2,
+          deployment: SELF_MANAGED_DEPLOYMENT,
+        }) as never);
+        expect(response.status).toBe(201);
+      } finally {
+        if (previous === undefined) delete process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+        else process.env.HIVRA_FREE_PLAN_CLOSED_AT = previous;
+      }
+    });
+
+    it("never enforces AGENT_SLOTS.free = 1 (plan_agent_limit) on self-managed BYO server launches for Free accounts", async () => {
+      mockEnforceFreeAccountRefusal = true;
+      mockSubscriptionRow = null;
+      // Already running 2 active agents — above AGENT_SLOTS.free (1).
+      mockExistingAgents = [
+        { id: "byo-agent-1", type: "claude-code", name: "BYO 1", status: "running", cpu: 1, ram: 2 },
+        { id: "byo-agent-2", type: "openclaw", name: "BYO 2", status: "running", cpu: 1, ram: 2 },
+      ];
+
+      mockSelfManagedKickoff(206, 56);
+      const first = await POST(makeRequest({
+        type: "claude-code",
+        name: "BYO 3",
+        cpu: 1,
+        ram: 2,
+        deployment: SELF_MANAGED_DEPLOYMENT,
+      }) as never);
+      expect(first.status).toBe(201);
+
+      mockSelfManagedKickoff(207, 57);
+      const second = await POST(makeRequest({
+        type: "agent-zero",
+        name: "BYO 4",
+        cpu: 1,
+        ram: 2,
+        deployment: SELF_MANAGED_DEPLOYMENT,
+      }) as never);
+      expect(second.status).toBe(201);
+
+      // Verify both self-managed rows inserted cleanly with zero managed plan-slot RPC calls.
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ name: "BYO 3", deployment_mode: "self-managed" }));
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ name: "BYO 4", deployment_mode: "self-managed" }));
+      const managedSlotRpcCalls = mockSupabaseRpc.mock.calls.filter(
+        ([fn]: [string]) => fn === "insert_hivra_managed_agent" || fn === "reserve_hivra_launch_model_request_v3",
+      );
+      expect(managedSlotRpcCalls).toHaveLength(0);
+    });
+
+    it("launches Hermes on a self-managed connected Proxmox server for a Free account with BYOK Venice or native setup ($0)", async () => {
+      mockEnforceFreeAccountRefusal = true;
+      mockSubscriptionRow = null;
+      mockTunnelConfigured = true;
+      mockResolveSelfManagedProxmoxExecutionContext.mockResolvedValue(
+        selfManagedExecutionContext({ provisionerVersion: "2026.11.12.1" }),
+      );
+
+      mockSelfManagedKickoff(208, 58);
+      const byokRes = await POST(makeRequest({
+        type: "hermes",
+        name: "BYO HERMES KEY",
+        cpu: 2,
+        ram: 4,
+        browser: false,
+        managedVenice: false,
+        llm: { provider: "venice", mode: "byok", apiKey: "vk_synthetic_byok_hermes_key", model: "deepseek-v4-pro" },
+        deployment: SELF_MANAGED_DEPLOYMENT,
+      }) as never);
+      expect(byokRes.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+        type: "hermes",
+        name: "BYO HERMES KEY",
+        deployment_mode: "self-managed",
+        managed_venice: false,
+        llm_config: expect.objectContaining({ provider: "venice", mode: "byok", model: "deepseek-v4-pro" }),
+      }));
+
+      mockSelfManagedKickoff(209, 59);
+      const nativeRes = await POST(makeRequest({
+        type: "hermes",
+        name: "BYO HERMES NATIVE",
+        cpu: 2,
+        ram: 4,
+        browser: false,
+        managedVenice: false,
+        deployment: SELF_MANAGED_DEPLOYMENT,
+      }) as never);
+      expect(nativeRes.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+        type: "hermes",
+        name: "BYO HERMES NATIVE",
+        deployment_mode: "self-managed",
+        managed_venice: false,
+      }));
+    });
   });
 
   it("launches Aeon on an exhausted pool (slot-only), pinned to a 0.5 CPU / 512 MB footprint", async () => {

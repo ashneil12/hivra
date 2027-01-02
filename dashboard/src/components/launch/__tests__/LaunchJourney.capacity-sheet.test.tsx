@@ -153,7 +153,7 @@ it("tells a Free account about the paid plan on Choose, and Connect my own serve
   await screen.findByRole("heading", { name: "What do you want to launch?" });
 
   const notice = await screen.findByTestId("launch-free-notice");
-  expect(notice).toHaveTextContent("Hivra Cloud is part of a paid plan, from $9.99 a month. On Free you can run Claude Code, Codex and other agents on a Proxmox VE server you connect, or Linux Sandbox on an Ubuntu server. Hermes needs a paid plan.");
+  expect(notice).toHaveTextContent("Hivra Cloud is part of a paid plan, from $9.99 a month. On Free you can run Claude Code, Codex, Hermes and other agents on a Proxmox VE server you connect, or Linux Sandbox on an Ubuntu server.");
   expect(within(notice).getByRole("link", { name: "See plans" })).toHaveAttribute("href", "/dashboard/billing");
 
   fireEvent.click(within(notice).getByRole("button", { name: "Connect my own server" }));

@@ -411,11 +411,11 @@ describe("feature page claims", () => {
 
   // Connecting a server of your own is what a free account is for, so it is not a Hetzner-only preview any more
   // (owner decision 2026-10-21). Hermes still runs on Hivra Cloud only (lib/launch/contracts.ts, ownServer false).
-  it("names the connect-your-own-server option for the five agents that have it, and Hermes as Hivra Cloud only", async () => {
+  it("names the connect-your-own-server option including Hermes", async () => {
     const text = visibleText((await renderFeature("no-docker-hosting")).container);
-    expect(text).toContain("Hermes runs on Hivra Cloud only.");
+    expect(text).not.toContain("Hermes runs on Hivra Cloud only.");
     expect(text).toContain(
-      "Claude Code, Codex, OpenClaw, Agent Zero and Aeon can also run on a server you connect yourself, using a Proxmox VE server connected with SSH details. Hivra-run computers require a paid plan unless you're admitted through gated, capacity-limited token-holder access for supported computers. Paid plans start at $9.99 a month for 2 vCPU and 4 GB of RAM. A free account works with a computer or server you connect yourself.",
+      "Hermes, Claude Code, Codex, OpenClaw, Agent Zero and Aeon can also run on a server you connect yourself, using a Proxmox VE server connected with SSH details. Hivra-run computers require a paid plan unless you're admitted through gated, capacity-limited token-holder access for supported computers. Paid plans start at $9.99 a month for 2 vCPU and 4 GB of RAM. A free account works with a computer or server you connect yourself.",
     );
     expect(text).toContain("Not on Hivra Cloud today. For Claude Code, Codex, OpenClaw, Agent Zero and Aeon, you can connect your own Proxmox VE server with SSH details and choose where it runs.");
     expect(text).not.toMatch(/\bin preview\b|preview bring-your-own|Hetzner-project deployment option/);

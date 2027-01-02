@@ -113,7 +113,7 @@ export const NO_DOCKER_HOSTING: FeaturePageContent = {
       blocks: [
         {
           kind: "p",
-          text: `**Hermes** runs on Hivra Cloud only. Claude Code, Codex, OpenClaw, Agent Zero and Aeon can also run on a server you connect yourself, using a Proxmox VE server connected with SSH details. ${HOSTED_COMPUTE_NEEDS_PLAN} Hivra checks what each server can run, and features can differ from a Hivra Cloud computer.`,
+          text: `Hermes, Claude Code, Codex, OpenClaw, Agent Zero and Aeon can also run on a server you connect yourself, using a Proxmox VE server connected with SSH details. ${HOSTED_COMPUTE_NEEDS_PLAN} Hivra checks what each server can run, and features can differ from a Hivra Cloud computer.`,
         },
         {
           kind: "p",

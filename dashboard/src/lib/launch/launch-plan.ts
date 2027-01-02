@@ -102,9 +102,13 @@ export function launchProfileFitSubject(
   }
   // Every agent reads its plan tier and pool use from the catalog. The floor
   // is the launch policy's: the same as the catalog's for every agent but the
-  // Hermes instance lane, which keeps its own smaller one. Hermes as an
-  // instance runs on Hivra Cloud only.
-  return catalogSubject(profile.runtimeId, { ownServer: profile.ownServer, floor });
+  // legacy Hermes instance lane (Hivra Cloud), while self-managed Hermes uses
+  // the 1 CPU / 2 GB Hivra computer floor in ownServerHolds.
+  return catalogSubject(profile.runtimeId, {
+    placementRuntimeId: profile.placementRuntimeId,
+    ownServer: profile.ownServer,
+    floor,
+  });
 }
 
 export type LaunchFit = {
@@ -230,13 +234,19 @@ function targetKind(target: DeploymentTargetDto): string | undefined {
 export function ownServerHolds(subject: LaunchFitSubject, targets: readonly DeploymentTargetDto[]): boolean {
   if (!subject.ownServer) return false;
   return targets.some(target => {
-    if (subject.targetKind === "gvisor" && targetKind(target) !== "gvisor") return false;
+    const kind = targetKind(target);
+    if (subject.targetKind === "gvisor" && kind !== "gvisor") return false;
+    if (kind === "provider-vm" && (subject.placementRuntimeId === "deepseek-harness" || subject.placementRuntimeId === "catalog-app")) return false;
     if (!targetSupportsCatalogRuntime(target, subject.placementRuntimeId)) return false;
     const capacity = measuredTargetCapacity(target);
     // A provider computer is used whole; it needs runtime headroom, not a slice.
-    const needed = targetKind(target) === "provider-vm"
-      ? providerComputerResourceFloor(subject.placementRuntimeId, false)
+    // Self-managed Hermes runs via /api/hivra/agents (1 CPU / 2 GB floor), not /api/instances.
+    const ownFloor = subject.placementRuntimeId === "hermes"
+      ? { cpu: Math.max(subject.floor.cpu, 1), ram: Math.max(subject.floor.ram, 2) }
       : subject.floor;
+    const needed = kind === "provider-vm"
+      ? providerComputerResourceFloor(subject.placementRuntimeId, false)
+      : ownFloor;
     return capacity.cpu >= needed.cpu && capacity.ramGb >= needed.ram;
   });
 }

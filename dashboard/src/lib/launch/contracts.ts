@@ -245,8 +245,7 @@ export type ProfileDetailEntry = {
   placementRuntimeId: "codex" | "claude-code" | "hermes" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness"
     | "catalog-app" | "linux-desktop" | "linux-server" | "linux-terminal" | "windows-installer";
   managedCapacity: "plan" | "entitlement-required" | "self-managed-only";
-  /** Whether a server the owner connected can run it. Hermes runs on Hivra
-   * Cloud only. */
+  /** Whether a server the owner connected can run it. */
   ownServer: boolean;
   lane: LaunchLane;
   /** The optional browser on its computer. "follows-destination" starts on
@@ -301,7 +300,9 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, ProfileDetailEntry> = {
     runtimeId: "hermes",
     placementRuntimeId: "hermes",
     managedCapacity: "plan",
-    ownServer: false,
+    // Runs on Hivra Cloud (legacy instances lane) or on a connected Proxmox
+    // server ($0 via /api/hivra/agents, provisioner >= 2026.11.12.1).
+    ownServer: true,
     lane: "hermes-instance",
     browser: "none",
     sizing: "pinned",
@@ -315,10 +316,9 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, ProfileDetailEntry> = {
     runtimeId: "hermes",
     placementRuntimeId: "hermes",
     managedCapacity: "plan",
-    // Hivra Cloud only for now: the install and its readiness are accepted
-    // there first (Canary); a connected server or a computer in the owner's
-    // own cloud comes after.
-    ownServer: false,
+    // Runs on Hivra Cloud (paid plan) or on a connected Proxmox server ($0,
+    // provisioner >= 2026.11.12.1).
+    ownServer: true,
     lane: "hivra-agent",
     browser: "none",
     sizing: "pinned",
@@ -405,9 +405,9 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, ProfileDetailEntry> = {
     runtimeId: "deepseek-harness",
     placementRuntimeId: "deepseek-harness",
     managedCapacity: "plan",
-    // Accepted only on Hivra's managed hosts: no connected server, no computer
-    // in the owner's own cloud.
-    ownServer: false,
+    // Runs on Hivra Cloud (paid plan) or on a connected Proxmox server ($0)
+    // with the owner's own Venice API key (provisioner >= 2026.11.10.5).
+    ownServer: true,
     lane: "hivra-agent",
     browser: "none",
     // The size its acceptance ran at, always kept: the route accepts no maxima.
@@ -529,11 +529,9 @@ export const LAUNCH_PROFILE_IDS: readonly LaunchProfileId[] = [
   ...UNIVERSAL_CATALOG_IDS,
 ];
 
-/** Profiles that run on Hivra Cloud only, whatever else was chosen. Hermes has
- * its own instance lane; DeepSeek Harness and Hermes as a Hivra computer are
- * accepted only on Hivra's hosts so far. */
+/** Profiles that run on Hivra Cloud only (no connected-server support). */
 export function runsOnHivraCloudOnly(profileId: LaunchProfileId | null): boolean {
-  return profileId !== null && (PROFILE_DETAILS[profileId].lane === "hermes-instance" || profileId === "deepseek-harness" || profileId === "hermes-computer");
+  return profileId !== null && !PROFILE_DETAILS[profileId].ownServer;
 }
 
 /** Profiles whose computer can carry the optional browser. */

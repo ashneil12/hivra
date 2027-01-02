@@ -545,14 +545,16 @@ describe("/agents/[slug]", () => {
     expect(text).toContain("Hivra cannot exempt those jobs from GitHub's Actions limits or pricing.");
   });
 
-  it("Hermes says it runs on Hivra Cloud only and shared plan copy explains the holder exception", async () => {
+  it("Hermes reflects connected-server availability and shared plan copy explains the holder exception", async () => {
     const read = async (slug: string) => {
       const { container } = render(await AgentPage({ params: Promise.resolve({ slug }) }));
       const text = container.querySelector("main")!.textContent ?? "";
       cleanup();
       return text;
     };
-    expect(await read("hermes")).toContain("Hermes runs on Hivra Cloud only.");
+    const hermesText = await read("hermes");
+    expect(hermesText).not.toContain("Hermes runs on Hivra Cloud only.");
+    expect(hermesText).toContain("A free account works with a computer or server you connect yourself.");
     for (const { slug } of AGENT_SEO_ENTRIES) {
       const text = await read(slug);
       expect(text).toContain("Hivra-run computers require a paid plan unless you're admitted through gated, capacity-limited token-holder access for supported computers.");

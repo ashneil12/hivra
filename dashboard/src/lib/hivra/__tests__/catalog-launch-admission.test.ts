@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { offeredAgentTiles } from "@/components/launch/launch-tiles";
-import { PORTABLE_HIVRA_PROVISIONER_VERSION } from "@/lib/infrastructure/portable-provisioner-contract";
+import {
+  CATALOG_APP_PINNED_DIGEST_RUNTIME_ID,
+  PORTABLE_HIVRA_PROVISIONER_VERSION,
+  PORTABLE_HIVRA_RUNTIME_MINIMUM_VERSIONS,
+  provisionerVersionMeetsRuntimeMinimum,
+} from "@/lib/infrastructure/portable-provisioner-contract";
 import { canCertifyCatalog } from "../catalog-certifier-access";
 import { getCatalogAppManifest, UNIVERSAL_CATALOG_IDS } from "../catalog-manifests";
 import { hasCurrentCatalogCertification, matchesCatalogCertificate } from "../catalog-manifests/certification";
@@ -145,12 +150,35 @@ it("refuses catalog launches when the flag is off and admits both Verified and C
   expect(mockFrom).toHaveBeenCalled();
 
   mockFrom.mockClear();
-  const pinnedBlocked = await launchHivraAgentForUser("user_Other", {
+  const selfManagedPinned = await launchHivraAgentForUser("user_Other", {
     type: "rustpad",
     cpu: 2,
     ram: 4,
     deployment: selfManagedDeployment,
   });
-  expect(pinnedBlocked.status).toBe(409);
+  // Self-managed digest-pinned catalog apps are unlocked and proceed to target
+  // verification (Proxmox target + provisioner >= 2026.11.26.1).
+  expect(selfManagedPinned.status).not.toBe(400);
+  expect(selfManagedPinned.status).not.toBe(409);
+  expect(mockFrom).toHaveBeenCalled();
+  expect(PORTABLE_HIVRA_RUNTIME_MINIMUM_VERSIONS[CATALOG_APP_PINNED_DIGEST_RUNTIME_ID]).toBe("2026.11.26.1");
+  expect(provisionerVersionMeetsRuntimeMinimum("2026.11.25.2", CATALOG_APP_PINNED_DIGEST_RUNTIME_ID)).toBe(false);
+  expect(provisionerVersionMeetsRuntimeMinimum("2026.11.26.1", CATALOG_APP_PINNED_DIGEST_RUNTIME_ID)).toBe(true);
+
+  jest.replaceProperty(process, "env", {
+    ...process.env,
+    ...CANARY,
+    VERCEL_PROJECT_PRODUCTION_URL: "hivra.cloud",
+    VERCEL_GIT_COMMIT_REF: "main",
+    NEXT_PUBLIC_HIVRA_UNIVERSAL_CATALOG: "1",
+  });
+  mockFrom.mockClear();
+  const managedNonCanaryPinnedBlocked = await launchHivraAgentForUser("user_Other", {
+    type: "rustpad",
+    cpu: 2,
+    ram: 4,
+    deployment: { mode: "hivra-managed" },
+  });
+  expect(managedNonCanaryPinnedBlocked.status).toBe(409);
   expect(mockFrom).not.toHaveBeenCalled();
 });

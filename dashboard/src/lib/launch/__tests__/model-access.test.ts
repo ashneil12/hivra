@@ -145,9 +145,13 @@ describe("the model access choices", () => {
     expect(options.credits.offerAddCredit).toBe(false);
   });
 
-  it("explains that dashboard agents can't set up credits on a computer in the owner's own cloud", () => {
+  it("explains that dashboard agents can't set up credits or launch-time API keys on a computer in the owner's own cloud", () => {
     expect(byMode("openclaw", { ...CONTEXT, selfManaged: true, providerComputer: true }).credits.unavailable)
       .toBe("Hivra credits can't be set up for OpenClaw on a computer in your own cloud yet.");
+    expect(byMode("hermes-computer", { ...CONTEXT, selfManaged: true, providerComputer: true })["api-key"].unavailable)
+      .toMatch(/API key setup at launch isn't supported for Hermes on a computer in your own cloud/);
+    expect(byMode("codex", { ...CONTEXT, selfManaged: true, providerComputer: true })["api-key"].unavailable)
+      .toBeNull();
   });
 });
 

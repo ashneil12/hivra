@@ -7,6 +7,7 @@ import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import {
+  GBRAIN_UPGRADE_REASON,
   createGbrainHttpBrainAdapter,
   createHivraPostgresBrainAdapter,
   evaluateGbrainPlanEligibility,
@@ -174,7 +175,7 @@ export async function POST(req: NextRequest) {
       if (!eligibility.eligible) {
         return apiError(
           eligibility.reason ??
-            "Managed gbrain spin-up inside your workspace pool requires Power ($19.99/mo), Command ($49/mo), or a self-hosted deployment. You can still connect your own self-hosted gbrain endpoint on any plan.",
+            `${GBRAIN_UPGRADE_REASON} You can still connect your own self-hosted gbrain endpoint for free ($0) on any plan.`,
           403,
           undefined,
           {
@@ -280,8 +281,7 @@ export async function POST(req: NextRequest) {
     if (action === "provision_managed" || (action === "migrate_to_gbrain" && useManaged)) {
       if (!eligibility.eligible) {
         return apiError(
-          eligibility.reason ??
-            "Managed gbrain requires Power ($19.99/mo), Command ($49/mo), or a self-hosted deployment.",
+          eligibility.reason ?? GBRAIN_UPGRADE_REASON,
           403,
           undefined,
           { planKey: plan.planKey, eligibility },

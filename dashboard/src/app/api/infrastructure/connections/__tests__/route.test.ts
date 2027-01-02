@@ -43,9 +43,23 @@ jest.mock("@/lib/authenticated-rate-limit", () => ({
 jest.mock("@clerk/nextjs/server", () => ({
   auth: jest.fn(),
   currentUser: jest.fn().mockResolvedValue(null),
+  clerkClient: jest.fn(async () => ({
+    users: {
+      getUser: jest.fn().mockResolvedValue({ createdAt: Date.parse("2026-06-01T00:00:00Z") }),
+    },
+  })),
+}));
+
+jest.mock("@/lib/billing/instance-entitlement", () => ({
+  resolveEffectiveSubscription: jest.fn().mockResolvedValue({ plan: "free", source: "free", status: "active" }),
+}));
+
+jest.mock("@/lib/billing/cloud-holder-eligibility", () => ({
+  hasActiveCloudHolderAccess: jest.fn().mockResolvedValue(false),
 }));
 
 import { auth } from "@clerk/nextjs/server";
+import { accountNeedsPlanForFree } from "@/lib/billing/free-plan-closure";
 import { GET, POST } from "../route";
 
 const privateKey = [
@@ -302,5 +316,20 @@ describe("/api/infrastructure/connections", () => {
 
     expect((await POST(unauthenticated)).status).toBe(401);
     expect(mockCreateConnection).not.toHaveBeenCalled();
+  });
+
+  it("never blocks BYO server connections with free_plan_closed even when HIVRA_FREE_PLAN_CLOSED_AT is in the past", async () => {
+    const previous = process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+    process.env.HIVRA_FREE_PLAN_CLOSED_AT = "2020-01-01T00:00:00Z";
+    try {
+      // Prove accountNeedsPlanForFree genuinely evaluates true for this post-cutoff Free account.
+      expect(await accountNeedsPlanForFree("user_a")).toBe(true);
+      const response = await POST(post(validBody()));
+      expect(response.status).toBe(201);
+      expect(mockCreateConnection).toHaveBeenCalledWith("user_a", validBody());
+    } finally {
+      if (previous === undefined) delete process.env.HIVRA_FREE_PLAN_CLOSED_AT;
+      else process.env.HIVRA_FREE_PLAN_CLOSED_AT = previous;
+    }
   });
 });

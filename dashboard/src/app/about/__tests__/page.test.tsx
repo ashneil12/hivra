@@ -175,7 +175,8 @@ describe("/about copy (token surfaces off, the production default)", () => {
       "Choose where it runs.",
       "Bring your own AI access.",
     ]);
-    expect(today).toHaveTextContent("Hermes runs on Hivra Cloud only. Paid plans are the standard way to launch Hivra-run computers. Separate, gated and capacity-limited admission can apply to supported computers.");
+    expect(today).not.toHaveTextContent("Hermes runs on Hivra Cloud only.");
+    expect(today).toHaveTextContent("Paid plans are the standard way to launch Hivra-run computers. Separate, gated and capacity-limited admission can apply to supported computers.");
     expect(today).toHaveTextContent("Examples include Claude Code, Codex, Hermes, OpenClaw, Agent Zero and Aeon.");
     expect(within(today).getByRole("link", { name: "agent catalog" })).toHaveAttribute("href", "/agents");
     expect(buildAboutContent({ tokens: true }).today[0].text).toContain(HOSTED_COMPUTE_NEEDS_PLAN_SHORT);

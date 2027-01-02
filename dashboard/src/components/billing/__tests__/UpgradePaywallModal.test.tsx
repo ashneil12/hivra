@@ -35,10 +35,10 @@ describe("UpgradePaywallModal", () => {
       expect(screen.getByRole("dialog", { name: title })).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
       // Free vs paid comparison, one row each.
-      // The free account does include one agent on your own computer, so the
-      // agents row says that instead of "Not included".
+      // Every feature is free ($0) on a user's own connected server or self-host;
+      // paid plans add Hivra-hosted cloud compute.
       expect(screen.getByText("Free").nextElementSibling).toHaveTextContent(
-        feature === "agents" ? "1 agent, on your own computer" : "Not included"
+        feature === "agents" ? "Unlimited on your own server ($0)" : "Free ($0) on your own server"
       );
       expect(screen.getByText("Paid plan · from $9.99/mo").nextElementSibling).toHaveTextContent(
         /included · 2 vCPU total · 8 agents/i
@@ -86,7 +86,7 @@ describe("UpgradePaywallModal", () => {
     );
 
     expect(screen.getByText(/run a fleet of agents/i)).toBeInTheDocument();
-    expect(screen.getByText(/the free account includes one agent on your own computer/i)).toBeInTheDocument();
+    expect(screen.getByText(/run unlimited agents on your own connected servers for free \(\$0\)/i)).toBeInTheDocument();
     expect(posthog.capture).toHaveBeenCalledWith("paywall_viewed", {
       surface: "second_agent",
       feature: "agents",

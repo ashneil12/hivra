@@ -95,11 +95,10 @@ describe("buildLlmsTxt", () => {
     expect(withAgentTools).toContain("SOUL.md generator");
   });
 
-  it("says Hermes is Hivra Cloud only and never implies it runs on your own cloud account or server", () => {
+  it("describes Hermes on Hivra Cloud and connected Proxmox servers without implying a cloud-account bypass", () => {
     const txt = buildLlmsTxt({ siteUrl: SITE });
-    expect(txt).toContain("Hermes runs on Hivra Cloud only.");
-    // The retired sentence listed Hermes among agents that launch "on Hivra Cloud
-    // or your own cloud account or server".
+    expect(txt).toContain("Hermes runs on Hivra Cloud (paid plan) or on a connected Proxmox server ($0 with your own Venice API key or native provider setup and provisioner release 2026.11.12.1 or later).");
+    expect(txt).not.toContain("Hermes runs on Hivra Cloud only.");
     expect(txt).not.toMatch(/your own cloud account/i);
     expect(txt).toContain("self-host the platform on your own server");
   });
@@ -112,8 +111,8 @@ describe("buildLlmsTxt", () => {
     expect(txt).toContain(`[Linux sandboxes](${SITE}/sandboxes)`);
     expect(txt).toContain("Hivra-run computers require a paid plan unless you're admitted through gated, capacity-limited token-holder access for supported computers.");
     expect(txt).toContain(`[Agent catalog](${SITE}/agents)`);
-    expect(txt).toContain("DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later.");
-    expect(txt).toContain("OpenBot and Nuphos are available on Hivra Cloud");
+    expect(txt).toContain("DeepSeek Harness runs on Hivra Cloud (paid plan) or on a connected Proxmox server ($0 with your own Venice API key and provisioner release 2026.11.10.5 or later).");
+    expect(txt).toContain("OpenBot and Nuphos run on Hivra Cloud (paid plan) or on a connected Proxmox server");
     expect(txt.split(rule)).toHaveLength(2);
     expect(txt).not.toMatch(/\bneed a paid (?:size|plan)\b/i);
     expect(txt).not.toMatch(/OpenClaw and Agent Zero need/);

@@ -6,7 +6,7 @@ export const doc: DocPage = {
   section: "computers",
   title: "Linux computer",
   metaTitle: "Linux computer: a light Linux machine with a terminal",
-  metaDescription: "A light headless Ubuntu computer with a terminal and files, and no desktop. It runs on Hivra Cloud with a paid plan. Here is what it does and does not do.",
+  metaDescription: "A light headless Ubuntu computer with a terminal and files, and no desktop. Runs on Hivra Cloud (paid plan) or your connected Proxmox server.",
   summary: "A light Linux computer with a terminal and files, and no desktop.",
   lastReviewed: "2026-11-17",
   status: "available",
@@ -23,9 +23,9 @@ export const doc: DocPage = {
     {
       heading: "Before you start",
       paragraphs: [
-        `This Linux computer runs on a paid Hivra Cloud plan, from ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE}. For a shell workspace on a server you connect yourself, see [Linux Sandbox](/docs/linux-sandbox). See [what you pay for](/docs/plans-and-billing).`,
-        "You need:\n\n- A Hivra account and a paid plan with room left in its CPU and memory pool. A Linux computer's reserved CPU and memory count against that pool.\n- A browser. There is nothing to install on your own machine.\n- Nothing else. No model key and no AI sign-in is asked for, because the computer has no agent on it.",
-        "This page describes the Hivra Cloud lane, which is the one Hivra's status page lists for the Linux computer. If you want a terminal workspace on a server of your own, see [Linux Sandbox](/docs/linux-sandbox) and [Run agents on your own server](/docs/connect-your-own-server).",
+        `This Linux computer runs on a paid Hivra Cloud plan, from ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE}, or on a connected Proxmox VE server you own (provisioner release 2026.11.10.4 or later) with no Hivra hosting charge. For a lightweight shell workspace on an Ubuntu server, see [Linux Sandbox](/docs/linux-sandbox). See [what you pay for](/docs/plans-and-billing).`,
+        "You need:\n\n- Either a paid Hivra Cloud plan with room left in its CPU and memory pool, or a compatible Proxmox VE server you connected.\n- A browser. There is nothing to install on your own machine.\n- Nothing else. No model key and no AI sign-in is asked for, because the computer has no agent on it.",
+        "If you want to connect your own server first, see [Run agents on your own server](/docs/connect-your-own-server) and [Linux Sandbox](/docs/linux-sandbox).",
       ],
     },
     {
@@ -93,7 +93,7 @@ export const doc: DocPage = {
     },
     {
       q: "Is it free?",
-      a: "The Linux computer runs only on Hivra Cloud today and needs a paid plan. For a terminal workspace on a server you connect yourself, see Linux Sandbox.",
+      a: "Running a Linux computer on your own connected Proxmox VE server carries no Hivra hosting charge. Running it on Hivra Cloud requires a paid plan. For a lightweight shell workspace on Ubuntu, see Linux Sandbox.",
     },
     {
       q: "How small can it be?",

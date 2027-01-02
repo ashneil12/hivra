@@ -53,7 +53,7 @@ function makeState(overrides: Partial<SharedMemoryStateView> = {}): SharedMemory
       eligible: false,
       planKey: "operator",
       isSelfHosted: false,
-      reason: "Dedicated gbrain requires Power ($19.99/mo), Command ($49/mo), or Self-hosted.",
+      reason: "Dedicated managed gbrain is available on Power ($19.99/mo), Command ($99/mo), or self-hosted deployments ($0).",
       poolProfile: DEFAULT_POOL,
     },
     isSelfHosted: false,
